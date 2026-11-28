@@ -20,6 +20,23 @@
   .card .theme { font-size:13px; line-height:1.55; margin-top:5px; }
   .go { flex:none; color:#fff; font-weight:700; font-size:13px; padding:9px 13px; border-radius:999px; white-space:nowrap; }
   .site-logo { height:54px; width:auto; max-width:100%; display:block; margin:0 auto; }
+
+  .sec { margin-top:30px; }
+  .sec h2 { font-size:17px; font-weight:800; margin-bottom:10px; }
+  .feed { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .fcard { background:#fff; border:1px solid var(--line); border-radius:14px; overflow:hidden; text-decoration:none; color:var(--ink); }
+  .fcard img { width:100%; aspect-ratio:1; object-fit:cover; display:block; background:#F3EDE3; }
+  .fcard .ft { padding:8px 10px; }
+  .fcard .who { font-size:11px; opacity:.6; }
+  .fcard .ttl { font-size:13px; font-weight:700; line-height:1.45; margin-top:2px; }
+  .rk { background:#fff; border:1px solid var(--line); border-radius:14px; padding:6px 12px; }
+  .rk a { display:flex; align-items:center; gap:10px; padding:9px 0; border-bottom:1px solid var(--line); text-decoration:none; color:var(--ink); }
+  .rk a:last-child { border-bottom:none; }
+  .rk .no { font-weight:800; font-size:15px; width:22px; text-align:center; color:#B96A00; flex:none; }
+  .rk img { width:44px; height:44px; border-radius:10px; object-fit:cover; flex:none; background:#F3EDE3; }
+  .rk .rn { flex:1; min-width:0; font-size:13px; font-weight:700; line-height:1.4; }
+  .rk .rc { font-size:12px; color:#C2506E; font-weight:700; flex:none; }
+  .empty-note { font-size:12px; opacity:.6; padding:8px 2px; }
   footer { margin-top:36px; font-size:11px; opacity:.6; text-align:center; line-height:1.6; }
 </style>
   <link rel="icon" href="/favicon.ico" sizes="any">
@@ -79,7 +96,84 @@
       <span class="go" style="background:#CE5F88">見る</span>
     </a>
   </div>
+
+  <div class="sec" id="feed-sec" style="display:none">
+    <h2>新着の投稿</h2>
+    <div class="feed" id="feed"></div>
+  </div>
+  <div class="sec" id="rank-sec" style="display:none">
+    <h2>みんなのいいねランキング</h2>
+    <div class="rk" id="ranking"></div>
+  </div>
   <footer>テーマ on アイテム<br>各アカウントのInstagramでも毎日アイテムを紹介しています。<br><a href="/terms.html" style="color:inherit">利用規約</a>　<a href="/privacy.html" style="color:inherit">プライバシーポリシー</a></footer>
 </div>
+
+<script>
+const TENANTS = [
+  { id:'kokonyasu', name:'ここにゃす' },
+  { id:'mugi', name:'むぎ' },
+  { id:'nemu', name:'白に生きる' },
+  { id:'soruto', name:'そると' },
+  { id:'tsuku', name:'つく' },
+];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const absUrl = (t, img) => !img ? '' : (/^https?:\/\//.test(img) || img.startsWith('/')) ? img : '/' + t + '/' + img;
+async function loadTenant(t) {
+  try { const r = await fetch('/' + t.id + '/data.json', { cache:'no-store' }); if (!r.ok) return null; return await r.json(); }
+  catch (e) { return null; }
+}
+(async () => {
+  const datas = {};
+  await Promise.all(TENANTS.map(async t => { datas[t.id] = await loadTenant(t); }));
+  // 新着フィード: 各テナントの published 先頭2件
+  const feed = document.getElementById('feed');
+  let feedHtml = '';
+  for (const t of TENANTS) {
+    const d = datas[t.id]; if (!d) continue;
+    const posts = (d.posts || []).filter(p => p && p.status === 'published').slice(0, 2);
+    for (const p of posts) {
+      const img = (Array.isArray(p.images) && p.images[0]) || '';
+      feedHtml += '<a class="fcard" href="/' + t.id + '/#post/' + encodeURIComponent(p.post_id) + '">'
+        + (img ? '<img src="' + esc(absUrl(t.id, img)) + '" alt="" loading="lazy">' : '')
+        + '<div class="ft"><div class="who">' + esc(t.name) + '</div><div class="ttl">' + esc(p.title || '') + '</div></div></a>';
+    }
+  }
+  if (feedHtml) { feed.innerHTML = feedHtml; document.getElementById('feed-sec').style.display = ''; }
+  // ランキング
+  try {
+    const r = await fetch('/api/v1/ranking', { cache:'no-store' });
+    if (r.ok) {
+      const j = await r.json();
+      const items = (j.items || []).slice(0, 10);
+      if (items.length) {
+        const rk = document.getElementById('ranking');
+        rk.innerHTML = items.map((it, i) => {
+          const d = datas[it.tenant];
+          let name = it.product_id, img = '', postId = '';
+          if (d) {
+            const prod = (d.products || []).find(x => x && x.id === it.product_id);
+            if (prod) name = prod.name || name;
+            for (const p of (d.posts || [])) {
+              if (p && Array.isArray(p.product_ids) && p.product_ids.includes(it.product_id)) {
+                postId = p.post_id;
+                const sl = (Array.isArray(p.slides) ? p.slides : []).find(x => x && x.product_id === it.product_id);
+                img = (sl && sl.image) || (Array.isArray(p.images) && p.images[0]) || '';
+                break;
+              }
+            }
+          }
+          const tname = (TENANTS.find(t => t.id === it.tenant) || {}).name || it.tenant;
+          const href = '/' + it.tenant + '/' + (postId ? '#post/' + encodeURIComponent(postId) : '');
+          return '<a href="' + href + '"><span class="no">' + (i + 1) + '</span>'
+            + (img ? '<img src="' + esc(absUrl(it.tenant, img)) + '" alt="" loading="lazy">' : '')
+            + '<span class="rn">' + esc(name) + '<br><span style="font-weight:400;font-size:11px;opacity:.6">' + esc(tname) + '</span></span>'
+            + '<span class="rc">♥ ' + it.count + '</span></a>';
+        }).join('');
+        document.getElementById('rank-sec').style.display = '';
+      }
+    }
+  } catch (e) { /* ランキングは無ければ出さない */ }
+})();
+</script>
 </body>
 </html>
