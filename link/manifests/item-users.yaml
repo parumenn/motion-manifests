@@ -177,3 +177,34 @@ spec:
     port: 8080
     targetPort: 8080
   type: ClusterIP
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: item-users-price-check
+  namespace: default
+  labels:
+    app: item-users
+spec:
+  schedule: "0 1 * * *"
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+          - name: curl
+            image: curlimages/curl:8.5.0
+            args:
+            - -s
+            - -f
+            - -X
+            - POST
+            - -H
+            - "x-internal-token: $(INTERNAL_TOKEN)"
+            - http://item-users-svc:8080/api/v1/internal/price-check
+            envFrom:
+            - secretRef:
+                name: item-users-secret

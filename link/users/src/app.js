@@ -93,7 +93,7 @@ function createApp({ pool, mailer }) {
 
       // X-Item-Client validation for mutating endpoints (except specific auth ones)
       const isMutating = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method);
-      const isAuthExempt = pathname === '/api/v1/auth/email/request' || pathname === '/api/v1/auth/email/verify';
+      const isAuthExempt = pathname === '/api/v1/auth/email/request' || pathname === '/api/v1/auth/email/verify' || pathname === '/api/v1/internal/price-check';
       if (isMutating && !isAuthExempt) {
         if (req.headers['x-item-client'] !== '1') {
           return sendJson(res, 403, { error: 'Forbidden' });
@@ -269,6 +269,12 @@ function createApp({ pool, mailer }) {
           );
           if (insertLike.rows.length > 0) {
             migratedCount++;
+            await pool.query(
+              `INSERT INTO price_watches (tenant, product_id, canonical_id)
+               VALUES ($1, $2, $3)
+               ON CONFLICT DO NOTHING`,
+              [item.tenant, item.product_id, canonicalId]
+            );
           }
         }
 
@@ -352,6 +358,80 @@ function createApp({ pool, mailer }) {
       }
 
       // 8. GET /api/v1/likes
+      // Internal: price-drop check batch (invoked daily by CronJob)
+      if (method === 'POST' && pathname === '/api/v1/internal/price-check') {
+        const token = process.env.INTERNAL_TOKEN;
+        if (!token || !hashEqual(req.headers['x-internal-token'] || '', token)) {
+          return sendJson(res, 403, { error: 'Forbidden' });
+        }
+        const { rows: watches } = await pool.query(
+          'SELECT tenant, product_id, baseline_price, last_price FROM price_watches'
+        );
+        const byTenant = {};
+        for (const w of watches) {
+          (byTenant[w.tenant] = byTenant[w.tenant] || []).push(w);
+        }
+        let checked = 0, baselined = 0, notified = 0;
+        for (const [tenant, list] of Object.entries(byTenant)) {
+          let data = null;
+          try {
+            const r = await fetch('https://go.parumenn.com/' + tenant + '/data.json', {
+              headers: { 'User-Agent': 'item-users-pricecheck/1.0' },
+            });
+            if (r.ok) data = await r.json();
+          } catch (e) { /* skip tenant on fetch failure */ }
+          if (!data) continue;
+          const priceMap = new Map();
+          for (const p of (data.products || [])) {
+            if (p && p.id && typeof p.price === 'number') priceMap.set(p.id, p);
+          }
+          for (const w of list) {
+            const prod = priceMap.get(w.product_id);
+            if (!prod) continue;
+            checked++;
+            const cur = prod.price;
+            if (w.baseline_price == null) {
+              await pool.query(
+                'UPDATE price_watches SET baseline_price=$1, last_price=$1, last_checked_at=NOW() WHERE tenant=$2 AND product_id=$3',
+                [cur, tenant, w.product_id]
+              );
+              baselined++;
+              continue;
+            }
+            const drop = w.baseline_price - cur;
+            if (cur < w.baseline_price && drop >= 100 && drop / w.baseline_price >= 0.05) {
+              const { rows: likers } = await pool.query(
+                `SELECT l.user_id FROM likes l JOIN users u ON u.id = l.user_id
+                 WHERE l.tenant=$1 AND l.product_id=$2 AND l.notify = true AND u.deleted_at IS NULL`,
+                [tenant, w.product_id]
+              );
+              for (const liker of likers) {
+                const dup = await pool.query(
+                  `SELECT 1 FROM notifications WHERE user_id=$1 AND type='price_drop' AND tenant=$2 AND product_id=$3 AND payload->>'new_price' = $4 LIMIT 1`,
+                  [liker.user_id, tenant, w.product_id, String(cur)]
+                );
+                if (dup.rows.length) continue;
+                await pool.query(
+                  `INSERT INTO notifications (user_id, type, tenant, product_id, payload) VALUES ($1,'price_drop',$2,$3,$4)`,
+                  [liker.user_id, tenant, w.product_id, JSON.stringify({ name: prod.name || w.product_id, old_price: w.baseline_price, new_price: cur })]
+                );
+                notified++;
+              }
+              await pool.query(
+                'UPDATE price_watches SET baseline_price=$1, last_price=$1, last_checked_at=NOW(), last_notified_at=NOW() WHERE tenant=$2 AND product_id=$3',
+                [cur, tenant, w.product_id]
+              );
+            } else {
+              await pool.query(
+                'UPDATE price_watches SET last_price=$1, last_checked_at=NOW() WHERE tenant=$2 AND product_id=$3',
+                [cur, tenant, w.product_id]
+              );
+            }
+          }
+        }
+        return sendJson(res, 200, { ok: true, watches: watches.length, checked, baselined, notified });
+      }
+
       if (method === 'GET' && pathname === '/api/v1/likes') {
         const auth = await authenticate();
         if (!auth) return sendJson(res, 401, { error: 'Unauthorized' });

@@ -129,7 +129,7 @@ async function toggleLike(pid) {
   if (ME) {
     const key = TENANT + ':' + pid;
     if (MYLIKES.has(key)) { await api('DELETE', `/api/v1/likes/${TENANT}/${encodeURIComponent(pid)}`); MYLIKES.delete(key); }
-    else { await api('PUT', '/api/v1/likes', { tenant: TENANT, product_id: pid, notify: false }); MYLIKES.set(key, { notify: false }); }
+    else { await api('PUT', '/api/v1/likes', { tenant: TENANT, product_id: pid, notify: true }); MYLIKES.set(key, { notify: true }); }
   } else {
     let g = guestLikes();
     if (g.some(x => x.tenant === TENANT && x.product_id === pid)) g = g.filter(x => !(x.tenant === TENANT && x.product_id === pid));
