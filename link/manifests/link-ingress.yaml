@@ -9,6 +9,13 @@ spec:
   - host: go.parumenn.com
     http:
       paths:
+      - path: /api
+        pathType: Prefix
+        backend:
+          service:
+            name: item-users-svc
+            port:
+              number: 8080
       - path: /
         pathType: Prefix
         backend:
@@ -20,6 +27,13 @@ spec:
   - host: xn--28j2a2bwg7em2vmhs219bu3ub.parumenn.com
     http:
       paths:
+      - path: /api
+        pathType: Prefix
+        backend:
+          service:
+            name: item-users-svc
+            port:
+              number: 8080
       - path: /
         pathType: Prefix
         backend:

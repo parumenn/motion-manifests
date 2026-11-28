@@ -139,8 +139,10 @@ spec:
         env:
         - name: PORT
           value: "8080"
-        - name: MAIL_MODE
-          value: "log"
+        - name: NODE_ENV
+          value: "production"
+        - name: COOKIE_SECURE
+          value: "1"
         envFrom:
         - secretRef:
             name: item-users-secret
