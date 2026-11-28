@@ -66,6 +66,7 @@ const productById = id => DATA.products.find(p => p.id === id);
 const postById = id => DATA.posts.find(p => p.post_id === id);
 
 function productRow(p) {
+  if (!p) return '';
   return `<div class="product">
     <img src="${ver(p.image)}" alt="">
     <div class="info">
@@ -100,7 +101,7 @@ function homeView() {
     <div class="results" id="results"></div>
     <h2 class="section">投稿一覧</h2>
     <div class="grid">
-      ${DATA.posts.filter(p => p.status !== 'scheduled' && p.status !== 'idea').map(p => `<a href="#post/${p.post_id}"><img src="${ver(p.images[0])}" alt="${p.theme}"></a>`).join('')}
+      ${DATA.posts.filter(p => p.status !== 'scheduled' && p.status !== 'idea').map(p => `<a href="#post/${p.post_id}"><img src="${ver((p.images || [])[0] || '')}" alt="${p.theme}"></a>`).join('')}
     </div>
     <footer>リンク先は楽天市場などの販売ページです。<br>価格は投稿時点のものです。最新価格はリンク先でご確認ください。</footer>`;
   const q = document.getElementById('q');
@@ -121,13 +122,13 @@ function postView(postId) {
     <a class="back" href="#">← もどる</a>
     <div class="theme">${post.theme}</div>
     <div class="deckwrap">
-      <div class="deck" id="deck">${post.images.map(src => `<div class="dcard"><img src="${ver(src)}" alt=""></div>`).join('')}</div>
-      <div class="deckmeta"><span id="deckcount">1 / ${post.images.length}</span><span>タップ／スワイプで次の画像</span></div>
+      <div class="deck" id="deck">${(post.images || []).map(src => `<div class="dcard"><img src="${ver(src)}" alt=""></div>`).join('')}</div>
+      <div class="deckmeta"><span id="deckcount">1 / ${(post.images || []).length}</span><span>タップ／スワイプで次の画像</span></div>
     </div>
     <h2 class="section">この投稿の商品</h2>
-    <div class="results">${post.product_ids.map(id => productRow(productById(id))).join('')}</div>`;
+    <div class="results">${(post.product_ids || []).map(id => productRow(productById(id))).join('')}</div>`;
   window.scrollTo(0, 0);
-  initDeck(post.images.length);
+  initDeck((post.images || []).length);
 }
 
 function initDeck(n) {
@@ -200,7 +201,7 @@ function route() {
   if (mPost) postView(mPost[1]); else homeView();
 }
 
-fetch('data.json', { cache: 'no-store' }).then(r => r.json()).then(d => { DATA = d; route(); });
+fetch('data.json', { cache: 'no-store' }).then(r => r.json()).then(d => { DATA = d; route(); }).catch(() => { app.innerHTML = '<div style="padding:24px;font-size:14px;line-height:1.7">読み込みに失敗しました。<br>通信環境を確認して、ページを再読み込みしてみてください。</div>'; });
 window.addEventListener('hashchange', route);
 </script>
 </body>
