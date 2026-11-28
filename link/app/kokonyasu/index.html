@@ -63,9 +63,9 @@
   .deckactions { display:flex; gap:10px; margin-top:12px; }
   .deckactions .abtn { flex:1; text-align:center; padding:12px 10px; font-size:15px; }
   .deckactions .like-next { border-color:var(--pink); color:var(--pink); }
-  @keyframes cardIn { from { opacity:0; transform:scale(.975) translateY(6px); } to { opacity:1; transform:scale(1) translateY(0); } }
+  @keyframes cardIn { from { transform:translateY(-10px) scale(.965); } to { transform:translateY(0) scale(1); } }
   @keyframes fadeUp { from { opacity:0; transform:translateY(8px); } to { opacity:1; transform:translateY(0); } }
-  .dcard.front { animation:cardIn .38s ease; }
+  .dcard.front { animation:cardIn .38s ease; will-change:transform; }
   .curprod > * { animation:fadeUp .38s ease; }
   .swipehint { position:absolute; top:30px; z-index:3; pointer-events:none; opacity:0; font-weight:800; font-size:17px; padding:9px 15px; border-radius:999px; background:rgba(255,255,255,.94); box-shadow:0 6px 18px rgba(91,70,54,.22); will-change:opacity,transform; }
   .swipehint.like { left:14px; color:var(--pink); border:2px solid var(--pink); transform:rotate(-8deg) scale(.85); }
@@ -369,12 +369,12 @@ function initStreamDeck(stream) {
     busy = true;
     const front = document.getElementById('frontCard');
     if (front) { front.style.transition = 'transform .38s ease, opacity .38s ease'; front.style.transform = `translateX(${like ? 130 : -130}%) rotate(${like ? 8 : -8}deg)`; front.style.opacity = '0'; }
-    setTimeout(() => { idx++; busy = false; render(); }, like || item.type === 'slide' ? 360 : 60);
+    setTimeout(() => { idx++; busy = false; render(); }, like || item.type === 'slide' ? 395 : 60);
   }
   document.getElementById('curNextBtn').addEventListener('click', () => advance(false));
   document.getElementById('curLikeBtn').addEventListener('click', () => advance(true));
   let sx = null, dx = 0;
-  deck.addEventListener('pointerdown', e => { sx = e.clientX; dx = 0; });
+  deck.addEventListener('pointerdown', e => { sx = e.clientX; dx = 0; const front = document.getElementById('frontCard'); if (front) front.style.animation = 'none'; });
   deck.addEventListener('pointermove', e => {
     if (sx === null || busy) return;
     dx = e.clientX - sx;
