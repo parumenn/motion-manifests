@@ -27,7 +27,7 @@ data:
       }
       location = /__auth/check {
         internal;
-        proxy_pass http://mugi-link-auth-svc.default.svc.cluster.local:8080/check;
+        proxy_pass http://link-auth-svc.default.svc.cluster.local:8080/check;
         proxy_http_version 1.1;
         proxy_pass_request_body off;
         proxy_set_header Content-Length "";
@@ -36,7 +36,7 @@ data:
       }
       # 認証API (パスワード/パスキー) は mugi-link-auth バックエンドへ
       location /auth-api/ {
-        proxy_pass http://mugi-link-auth-svc.default.svc.cluster.local:8080/;
+        proxy_pass http://link-auth-svc.default.svc.cluster.local:8080/;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
