@@ -182,7 +182,7 @@ async function loadCounts() {
 
 // ---------- 共通パーツ ----------
 function acctBarHtml() {
-  if (ME) return `<div class="acctbar"><span class="who">${esc(ME.email)}</span><a class="abtn" href="#likes">♥ いいね一覧</a><a class="abtn" href="#ranking">ランキング</a><a class="abtn" href="#settings">設定</a><button class="abtn" id="logoutBtn">ログアウト</button></div>`;
+  if (ME) return `<div class="acctbar"><span class="who">${esc(ME.email)}</span><a class="abtn" href="#likes">♥ いいね一覧</a><a class="abtn" href="#ranking">ランキング</a><a class="abtn" href="#notifications">通知</a><a class="abtn" href="#settings">設定</a><button class="abtn" id="logoutBtn">ログアウト</button></div>`;
   return `<div class="acctbar"><span class="who">ゲストとして閲覧中</span><a class="abtn" href="#likes">♥ いいね一覧</a><a class="abtn" href="#ranking">ランキング</a><button class="abtn solid" id="loginBtn">ログイン</button></div>`;
 }
 function bannerHtml() {
@@ -472,7 +472,7 @@ async function settingsView() {
       <div class="product"><div class="info"><div class="name">表示名</div>
         <div style="display:flex;gap:8px;margin-top:8px"><input id="dnInput" type="text" value="${esc(ME.display_name || '')}" placeholder="表示名（任意）" style="flex:1;padding:10px;border:2px solid var(--sage);border-radius:10px;font-family:inherit;font-size:14px"><button class="abtn" id="dnSave">保存</button></div>
       </div></div>
-      <div class="product"><div class="info"><div class="name">お知らせ</div><div class="price" id="notifLine">読み込み中…</div></div></div>
+      <div class="product"><div class="info"><div class="name">お知らせ</div><div class="price" id="notifLine">読み込み中…</div></div><div class="buys"><a class="abtn" href="#notifications">通知を見る</a></div></div>
       <div class="product"><div class="info"><div class="name" style="color:#C0392B">退会する</div><div class="price">いいね・通知設定・履歴など、アカウントのデータがすべて削除されます。</div></div><div class="buys"><button class="abtn" id="withdrawBtn" style="border-color:#C0392B;color:#C0392B">退会</button></div></div>
     </div>
     <footer><a href="/terms.html" style="color:inherit">利用規約</a>　<a href="/privacy.html" style="color:inherit">プライバシーポリシー</a></footer>`;
@@ -489,6 +489,37 @@ async function settingsView() {
   });
 }
 
+// ---------- 通知 ----------
+async function notificationsView() {
+  if (!ME) { homeView(); openLogin(); return; }
+  app.innerHTML = `<a class="back" href="#">← もどる</a><div class="theme">通知</div><div class="results" id="notifList"><div class="empty">読み込み中…</div></div>`;
+  window.scrollTo(0, 0);
+  const list = document.getElementById('notifList');
+  let items = [];
+  try { const r = await api('GET', '/api/v1/notifications'); items = Array.isArray(r) ? r : []; } catch { items = []; }
+  if (!items.length) { list.innerHTML = '<div class="empty">まだ通知はありません。♡した商品が値下がりすると、ここにお知らせします。</div>'; return; }
+  list.innerHTML = items.map(n => {
+    const pl = n.payload || {};
+    const date = n.created_at ? new Date(n.created_at).toLocaleDateString('ja-JP') : '';
+    let title = 'お知らせ', detail = '';
+    if (n.type === 'price_drop') {
+      title = `${pl.name || n.product_id} が値下がりしました`;
+      detail = `¥${Number(pl.old_price || 0).toLocaleString()} → ¥${Number(pl.new_price || 0).toLocaleString()}`;
+    } else if (n.type === 'restock') {
+      title = `${pl.name || n.product_id} が再入荷しました`;
+    }
+    let link = '';
+    if (n.tenant === TENANT) {
+      const post = (DATA.posts || []).find(p => p && Array.isArray(p.product_ids) && p.product_ids.includes(n.product_id));
+      if (post) link = `<div class="buys"><a class="abtn" href="#post/${encodeURIComponent(post.post_id)}">見にいく</a></div>`;
+    } else if (n.tenant) {
+      link = `<div class="buys"><a class="abtn" href="/${esc(n.tenant)}/">見にいく</a></div>`;
+    }
+    return `<div class="product"><div class="info"><span class="badge">${esc(n.product_id || '')}</span><div class="name">${esc(title)}</div><div class="price">${esc(detail)}${detail ? '　' : ''}${esc(date)}</div></div>${link}</div>`;
+  }).join('');
+  items.filter(n => !n.read_at).forEach(n => { api('POST', `/api/v1/notifications/${n.id}/read`).catch(() => {}); });
+}
+
 // ---------- ルーティング ----------
 function route() {
   if (window._deckCleanup) { window._deckCleanup(); window._deckCleanup = null; }
@@ -502,6 +533,7 @@ function route() {
   if (h === '#settings') { settingsView(); return; }
   if (h === '#likes') { likesView(); return; }
   if (h === '#ranking') { rankingView(); return; }
+  if (h === '#notifications') { notificationsView(); return; }
   if (mPost) postView(mPost[1]); else homeView();
 }
 
