@@ -34,7 +34,7 @@ data:
       }
       location = /__auth_mugi/check {
         internal;
-        proxy_pass http://mugi-link-auth-svc.default.svc.cluster.local:8080/check;
+        proxy_pass http://link-auth-svc.default.svc.cluster.local:8080/check;
         proxy_http_version 1.1;
         proxy_pass_request_body off;
         proxy_set_header Content-Length "";
@@ -43,7 +43,7 @@ data:
       }
       # Mugi admin auth API goes to the mugi-link-auth backend (per-account separation)
       location /mugi/auth-api/ {
-        proxy_pass http://mugi-link-auth-svc.default.svc.cluster.local:8080/;
+        proxy_pass http://link-auth-svc.default.svc.cluster.local:8080/;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
@@ -63,7 +63,7 @@ data:
       }
       location = /__auth_nemu/check {
         internal;
-        proxy_pass http://nemu-link-auth-svc.default.svc.cluster.local:8080/check;
+        proxy_pass http://link-auth-svc.default.svc.cluster.local:8080/check;
         proxy_http_version 1.1;
         proxy_pass_request_body off;
         proxy_set_header Content-Length "";
@@ -72,7 +72,7 @@ data:
       }
       # Nemu admin auth API goes to the nemu-link-auth backend (per-account separation)
       location /nemu/auth-api/ {
-        proxy_pass http://nemu-link-auth-svc.default.svc.cluster.local:8080/;
+        proxy_pass http://link-auth-svc.default.svc.cluster.local:8080/;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
@@ -92,7 +92,7 @@ data:
       }
       location = /__auth_soruto/check {
         internal;
-        proxy_pass http://soruto-link-auth-svc.default.svc.cluster.local:8080/check;
+        proxy_pass http://link-auth-svc.default.svc.cluster.local:8080/check;
         proxy_http_version 1.1;
         proxy_pass_request_body off;
         proxy_set_header Content-Length "";
@@ -101,7 +101,7 @@ data:
       }
       # そると admin auth API goes to the soruto-link-auth backend (per-account separation)
       location /soruto/auth-api/ {
-        proxy_pass http://soruto-link-auth-svc.default.svc.cluster.local:8080/;
+        proxy_pass http://link-auth-svc.default.svc.cluster.local:8080/;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
@@ -121,7 +121,7 @@ data:
       }
       location = /__auth_tsuku/check {
         internal;
-        proxy_pass http://tsuku-link-auth-svc.default.svc.cluster.local:8080/check;
+        proxy_pass http://link-auth-svc.default.svc.cluster.local:8080/check;
         proxy_http_version 1.1;
         proxy_pass_request_body off;
         proxy_set_header Content-Length "";
@@ -130,7 +130,7 @@ data:
       }
       # つく admin auth API goes to the tsuku-link-auth backend (per-account separation)
       location /tsuku/auth-api/ {
-        proxy_pass http://tsuku-link-auth-svc.default.svc.cluster.local:8080/;
+        proxy_pass http://link-auth-svc.default.svc.cluster.local:8080/;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
@@ -150,16 +150,16 @@ data:
       }
       location = /__auth_kokonyasu/check {
         internal;
-        proxy_pass http://kokonyasu-link-auth-svc.default.svc.cluster.local:8080/check;
+        proxy_pass http://link-auth-svc.default.svc.cluster.local:8080/check;
         proxy_http_version 1.1;
         proxy_pass_request_body off;
         proxy_set_header Content-Length "";
         proxy_set_header Cookie $http_cookie;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
       }
-      # ここにゃす admin auth API goes to the kokonyasu-link-auth backend (per-account separation)
+      # admin auth API は全テナント共通の link-auth へ (2026-11-29 共通化)
       location /kokonyasu/auth-api/ {
-        proxy_pass http://kokonyasu-link-auth-svc.default.svc.cluster.local:8080/;
+        proxy_pass http://link-auth-svc.default.svc.cluster.local:8080/;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
