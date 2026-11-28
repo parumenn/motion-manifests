@@ -111,22 +111,6 @@ spec:
       labels:
         app: item-users
     spec:
-      initContainers:
-      - name: prepare
-        image: node:20-alpine
-        command:
-        - sh
-        - -c
-        - |
-          while [ ! -f /git/linkcurrent/link/users/src/index.js ]; do sleep 2; done
-          cp -r /git/linkcurrent/link/users/. /work/
-          cd /work && npm install --omit=dev --no-audit --no-fund
-        volumeMounts:
-        - name: content
-          mountPath: /git
-          readOnly: true
-        - name: work
-          mountPath: /work
       containers:
       - name: git-sync
         image: registry.k8s.io/git-sync/git-sync:v4.2.4
@@ -143,8 +127,13 @@ spec:
       - name: app
         image: node:20-alpine
         command:
-        - node
-        - /work/src/index.js
+        - sh
+        - -c
+        - |
+          while [ ! -f /git/linkcurrent/link/users/src/index.js ]; do sleep 2; done
+          cp -r /git/linkcurrent/link/users/. /work/
+          cd /work && npm install --omit=dev --no-audit --no-fund
+          exec node /work/src/index.js
         ports:
         - containerPort: 8080
         env:
@@ -156,9 +145,11 @@ spec:
         - secretRef:
             name: item-users-secret
         volumeMounts:
+        - name: content
+          mountPath: /git
+          readOnly: true
         - name: work
           mountPath: /work
-          readOnly: true
         resources:
           requests:
             memory: "128Mi"
