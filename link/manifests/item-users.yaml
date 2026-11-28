@@ -1,0 +1,186 @@
+# テーマ on アイテム ユーザ基盤 (item-users)
+# コードは motion-manifests の link/users/ に置き、git-sync で配信する (link-auth と同じ方式)。
+# 秘密 (DB接続・HASH_PEPPER) は Git に入れず、k8s Secret item-users-secret から注入する。
+# 当面は Ingress の /api パスを開けず、クラスタ内検証のみ。公開は SMTP 資格情報を
+# Secret に入れて NODE_ENV=production にした上で、link-ingress に /api を足して行う。
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: item-users-pg-pv
+spec:
+  capacity:
+    storage: 5Gi
+  accessModes:
+    - ReadWriteOnce
+  persistentVolumeReclaimPolicy: Retain
+  hostPath:
+    path: /home/parumenn-admin/item-users-pgdata
+    type: Directory
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: item-users-pg
+  namespace: default
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 5Gi
+  volumeName: item-users-pg-pv
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: item-users-pg
+  namespace: default
+  labels:
+    app: item-users-pg
+spec:
+  serviceName: item-users-pg
+  replicas: 1
+  selector:
+    matchLabels:
+      app: item-users-pg
+  template:
+    metadata:
+      labels:
+        app: item-users-pg
+    spec:
+      containers:
+      - name: postgres
+        image: postgres:16-alpine
+        ports:
+        - containerPort: 5432
+        env:
+        - name: POSTGRES_DB
+          value: itemusers
+        - name: POSTGRES_USER
+          value: itemusers
+        - name: POSTGRES_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: item-users-secret
+              key: PG_PASSWORD
+        - name: PGDATA
+          value: /var/lib/postgresql/data/pgdata
+        volumeMounts:
+        - name: data
+          mountPath: /var/lib/postgresql/data
+        resources:
+          requests:
+            memory: "128Mi"
+            cpu: "100m"
+          limits:
+            memory: "512Mi"
+      volumes:
+      - name: data
+        persistentVolumeClaim:
+          claimName: item-users-pg
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: item-users-pg
+  namespace: default
+spec:
+  selector:
+    app: item-users-pg
+  ports:
+  - port: 5432
+    targetPort: 5432
+  type: ClusterIP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: item-users
+  namespace: default
+  labels:
+    app: item-users
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: item-users
+  template:
+    metadata:
+      labels:
+        app: item-users
+    spec:
+      initContainers:
+      - name: prepare
+        image: node:20-alpine
+        command:
+        - sh
+        - -c
+        - |
+          while [ ! -f /git/linkcurrent/link/users/src/index.js ]; do sleep 2; done
+          cp -r /git/linkcurrent/link/users/. /work/
+          cd /work && npm install --omit=dev --no-audit --no-fund
+        volumeMounts:
+        - name: content
+          mountPath: /git
+          readOnly: true
+        - name: work
+          mountPath: /work
+      containers:
+      - name: git-sync
+        image: registry.k8s.io/git-sync/git-sync:v4.2.4
+        args:
+        - --repo=https://github.com/parumenn/motion-manifests
+        - --ref=main
+        - --root=/git
+        - --link=linkcurrent
+        - --period=120s
+        - --max-failures=30
+        volumeMounts:
+        - name: content
+          mountPath: /git
+      - name: app
+        image: node:20-alpine
+        command:
+        - node
+        - /work/src/index.js
+        ports:
+        - containerPort: 8080
+        env:
+        - name: PORT
+          value: "8080"
+        - name: MAIL_MODE
+          value: "log"
+        envFrom:
+        - secretRef:
+            name: item-users-secret
+        volumeMounts:
+        - name: work
+          mountPath: /work
+          readOnly: true
+        resources:
+          requests:
+            memory: "128Mi"
+            cpu: "100m"
+          limits:
+            memory: "512Mi"
+      volumes:
+      - name: content
+        emptyDir: {}
+      - name: work
+        emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: item-users-svc
+  namespace: default
+spec:
+  selector:
+    app: item-users
+  ports:
+  - protocol: TCP
+    port: 8080
+    targetPort: 8080
+  type: ClusterIP

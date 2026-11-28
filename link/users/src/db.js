@@ -1,0 +1,85 @@
+const { Pool } = require('pg');
+
+const SCHEMA = `
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+CREATE TABLE IF NOT EXISTS users(
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  email citext UNIQUE NOT NULL,
+  display_name text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  last_login_at timestamptz,
+  deleted_at timestamptz);
+CREATE EXTENSION IF NOT EXISTS citext;
+CREATE TABLE IF NOT EXISTS email_codes(
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  email citext NOT NULL,
+  code_hash text NOT NULL,
+  purpose text NOT NULL DEFAULT 'login',
+  expires_at timestamptz NOT NULL,
+  attempts int NOT NULL DEFAULT 0,
+  used_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now());
+CREATE INDEX IF NOT EXISTS idx_email_codes_email ON email_codes(email, created_at DESC);
+CREATE TABLE IF NOT EXISTS sessions(
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  token_hash text UNIQUE NOT NULL,
+  user_id uuid NOT NULL REFERENCES users(id),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  expires_at timestamptz NOT NULL,
+  user_agent text);
+CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+CREATE TABLE IF NOT EXISTS passkeys(
+  credential_id text PRIMARY KEY,
+  user_id uuid NOT NULL REFERENCES users(id),
+  public_key text NOT NULL,
+  counter bigint NOT NULL DEFAULT 0,
+  transports text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  last_used_at timestamptz);
+CREATE TABLE IF NOT EXISTS canonical_products(
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  jan text, asin text, rakuten_key text, name text, brand text,
+  created_at timestamptz NOT NULL DEFAULT now());
+CREATE UNIQUE INDEX IF NOT EXISTS idx_canonical_jan ON canonical_products(jan) WHERE jan IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_canonical_asin ON canonical_products(asin) WHERE asin IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_canonical_rakuten ON canonical_products(rakuten_key) WHERE rakuten_key IS NOT NULL;
+CREATE TABLE IF NOT EXISTS product_refs(
+  tenant text NOT NULL, product_id text NOT NULL,
+  canonical_id uuid REFERENCES canonical_products(id),
+  PRIMARY KEY(tenant, product_id));
+CREATE TABLE IF NOT EXISTS likes(
+  user_id uuid NOT NULL REFERENCES users(id),
+  tenant text NOT NULL, product_id text NOT NULL,
+  canonical_id uuid REFERENCES canonical_products(id),
+  notify boolean NOT NULL DEFAULT false,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY(user_id, tenant, product_id));
+CREATE INDEX IF NOT EXISTS idx_likes_product ON likes(tenant, product_id);
+CREATE INDEX IF NOT EXISTS idx_likes_canonical ON likes(canonical_id);
+CREATE TABLE IF NOT EXISTS price_watches(
+  tenant text NOT NULL, product_id text NOT NULL,
+  canonical_id uuid REFERENCES canonical_products(id),
+  baseline_price int, last_price int, in_stock boolean,
+  last_checked_at timestamptz, last_notified_at timestamptz,
+  PRIMARY KEY(tenant, product_id));
+CREATE TABLE IF NOT EXISTS notifications(
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id uuid NOT NULL REFERENCES users(id),
+  type text NOT NULL, tenant text, product_id text, payload jsonb,
+  created_at timestamptz NOT NULL DEFAULT now(), read_at timestamptz);
+CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS view_history(
+  user_id uuid NOT NULL REFERENCES users(id),
+  tenant text NOT NULL, product_id text NOT NULL,
+  viewed_at timestamptz NOT NULL DEFAULT now());
+`;
+
+async function migrate(pool) {
+  await pool.query(SCHEMA);
+}
+
+function createPool() {
+  return new Pool({ connectionString: process.env.DATABASE_URL });
+}
+
+module.exports = { createPool, migrate, SCHEMA };
