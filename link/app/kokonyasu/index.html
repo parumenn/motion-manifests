@@ -182,7 +182,7 @@ async function loadCounts() {
 
 // ---------- 共通パーツ ----------
 function acctBarHtml() {
-  if (ME) return `<div class="acctbar"><span class="who">${esc(ME.email)}</span><a class="abtn" href="#likes">♥ いいね一覧</a><a class="abtn" href="#ranking">ランキング</a><button class="abtn" id="logoutBtn">ログアウト</button></div>`;
+  if (ME) return `<div class="acctbar"><span class="who">${esc(ME.email)}</span><a class="abtn" href="#likes">♥ いいね一覧</a><a class="abtn" href="#ranking">ランキング</a><a class="abtn" href="#settings">設定</a><button class="abtn" id="logoutBtn">ログアウト</button></div>`;
   return `<div class="acctbar"><span class="who">ゲストとして閲覧中</span><a class="abtn" href="#likes">♥ いいね一覧</a><a class="abtn" href="#ranking">ランキング</a><button class="abtn solid" id="loginBtn">ログイン</button></div>`;
 }
 function bannerHtml() {
@@ -460,6 +460,35 @@ document.getElementById('lmVerify').addEventListener('click', async () => {
   } catch { msg.textContent = 'コードが違うか、期限切れです'; }
 });
 
+
+// ---------- 設定・退会 ----------
+async function settingsView() {
+  if (!ME) { homeView(); openLogin(); return; }
+  app.innerHTML = `
+    <a class="back" href="#">← もどる</a>
+    <div class="theme">設定</div>
+    <div class="results">
+      <div class="product"><div class="info"><div class="name">メールアドレス</div><div class="price">${esc(ME.email)}</div></div></div>
+      <div class="product"><div class="info"><div class="name">表示名</div>
+        <div style="display:flex;gap:8px;margin-top:8px"><input id="dnInput" type="text" value="${esc(ME.display_name || '')}" placeholder="表示名（任意）" style="flex:1;padding:10px;border:2px solid var(--sage);border-radius:10px;font-family:inherit;font-size:14px"><button class="abtn" id="dnSave">保存</button></div>
+      </div></div>
+      <div class="product"><div class="info"><div class="name">お知らせ</div><div class="price" id="notifLine">読み込み中…</div></div></div>
+      <div class="product"><div class="info"><div class="name" style="color:#C0392B">退会する</div><div class="price">いいね・通知設定・履歴など、アカウントのデータがすべて削除されます。</div></div><div class="buys"><button class="abtn" id="withdrawBtn" style="border-color:#C0392B;color:#C0392B">退会</button></div></div>
+    </div>
+    <footer><a href="/terms.html" style="color:inherit">利用規約</a>　<a href="/privacy.html" style="color:inherit">プライバシーポリシー</a></footer>`;
+  window.scrollTo(0, 0);
+  document.getElementById('dnSave').addEventListener('click', async () => {
+    const v = document.getElementById('dnInput').value.trim();
+    try { const r = await api('PATCH', '/api/v1/me', { display_name: v || null }); ME = r.user || ME; alert('保存しました'); } catch { alert('保存できませんでした'); }
+  });
+  try { const c = await api('GET', '/api/v1/notifications/unread-count'); document.getElementById('notifLine').textContent = c.count ? `未読の通知が ${c.count} 件あります` : '未読の通知はありません'; } catch { document.getElementById('notifLine').textContent = ''; }
+  document.getElementById('withdrawBtn').addEventListener('click', async () => {
+    if (!confirm('本当に退会しますか？アカウントのデータがすべて削除されます。')) return;
+    if (!confirm('この操作は取り消せません。退会してよいですか？')) return;
+    try { await api('DELETE', '/api/v1/me'); ME = null; MYLIKES = new Map(); location.hash = ''; route(); } catch { alert('退会できませんでした'); }
+  });
+}
+
 // ---------- ルーティング ----------
 function route() {
   if (window._deckCleanup) { window._deckCleanup(); window._deckCleanup = null; }
@@ -470,6 +499,7 @@ function route() {
     const p = productById(mR[1].toUpperCase());
     if (p) { location.replace(buyUrl(p)); return; }
   }
+  if (h === '#settings') { settingsView(); return; }
   if (h === '#likes') { likesView(); return; }
   if (h === '#ranking') { rankingView(); return; }
   if (mPost) postView(mPost[1]); else homeView();
