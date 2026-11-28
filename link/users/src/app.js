@@ -151,6 +151,11 @@ function createApp({ pool, mailer }) {
           return sendJson(res, 400, { error: 'Invalid email' });
         }
 
+        // Login mail is paused until the service sender address is ready
+        if (process.env.MAIL_DISABLED === '1') {
+          return sendJson(res, 503, { error: 'login_paused' });
+        }
+
         // Rate limit: 5 requests in last 1 hour
         const countRes = await pool.query(
           `SELECT COUNT(*) FROM email_codes WHERE email = $1 AND created_at > NOW() - INTERVAL '1 hour'`,

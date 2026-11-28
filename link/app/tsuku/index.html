@@ -48,7 +48,7 @@
   .grid { display:grid; grid-template-columns:repeat(3,1fr); gap:3px; }
   .grid a { display:block; aspect-ratio:4/5; overflow:hidden; border-radius:6px; }
   .grid img { width:100%; height:100%; object-fit:cover; display:block; }
-  .deckwrap { margin-top:4px; }
+  .deckwrap { margin-top:4px; position:relative; }
   .deck { position:relative; aspect-ratio:4/5; touch-action:pan-y; user-select:none; -webkit-user-select:none; margin-top:14px; }
   .dcard { position:absolute; inset:0; border-radius:14px; overflow:hidden; background:#fff; box-shadow:0 10px 28px rgba(91,70,54,.18); will-change:transform; }
   .dcard img { width:100%; height:100%; object-fit:cover; display:block; pointer-events:none; }
@@ -63,6 +63,13 @@
   .deckactions { display:flex; gap:10px; margin-top:12px; }
   .deckactions .abtn { flex:1; text-align:center; padding:12px 10px; font-size:15px; }
   .deckactions .like-next { border-color:var(--pink); color:var(--pink); }
+  @keyframes cardIn { from { opacity:0; transform:scale(.975) translateY(6px); } to { opacity:1; transform:scale(1) translateY(0); } }
+  @keyframes fadeUp { from { opacity:0; transform:translateY(8px); } to { opacity:1; transform:translateY(0); } }
+  .dcard.front { animation:cardIn .38s ease; }
+  .curprod > * { animation:fadeUp .38s ease; }
+  .swipehint { position:absolute; top:30px; z-index:3; pointer-events:none; opacity:0; font-weight:800; font-size:17px; padding:9px 15px; border-radius:999px; background:rgba(255,255,255,.94); box-shadow:0 6px 18px rgba(91,70,54,.22); will-change:opacity,transform; }
+  .swipehint.like { left:14px; color:var(--pink); border:2px solid var(--pink); transform:rotate(-8deg) scale(.85); }
+  .swipehint.next { right:14px; color:var(--sage); border:2px solid var(--sage); transform:rotate(8deg) scale(.85); }
   .curprod { margin-top:14px; }
   .back { display:inline-block; margin:4px 0 14px; color:var(--sage); font-weight:700; text-decoration:none; font-size:14px; }
   .theme { font-size:17px; font-weight:700; margin-bottom:6px; }
@@ -289,7 +296,7 @@ function postView(postId) {
     ${acctBarHtml()}
     <div class="theme" id="deckTheme">${esc(post.theme || '')}</div>
     <div class="deckwrap">
-      <div class="deck" id="deck"></div>
+      <div class="deck" id="deck"></div><div class="swipehint like" id="swipeLike">♥ いいね</div><div class="swipehint next" id="swipeNext">次へ →</div>
       <div class="deckmeta"><span id="deckcount"></span><span>右スワイプ＝いいね／左スワイプ＝次へ</span></div>
       <div class="deckactions">
         <button class="abtn like-next" id="curLikeBtn">♡ いいねして次へ</button>
@@ -308,6 +315,9 @@ function initStreamDeck(stream) {
   const deck = document.getElementById('deck');
   const countEl = document.getElementById('deckcount');
   const themeEl = document.getElementById('deckTheme');
+  const likeHint = document.getElementById('swipeLike');
+  const nextHint = document.getElementById('swipeNext');
+  function resetHints() { if (likeHint) likeHint.style.opacity = 0; if (nextHint) nextHint.style.opacity = 0; }
   const curProd = document.getElementById('curProd');
   let idx = 0, busy = false;
   const totalSlides = stream.filter(s => s.type === 'slide').length;
@@ -317,6 +327,7 @@ function initStreamDeck(stream) {
     return `<img src="${ver(item.src)}" alt="">`;
   }
   function render() {
+    resetHints();
     if (idx >= stream.length) {
       deck.innerHTML = `<div class="endcard"><div>ここまで見てくれてありがとう！</div><a class="abtn solid" href="#likes" style="width:100%">♥ いいね一覧を見る</a><a class="abtn" href="#ranking" style="width:100%">みんなのランキング</a><a class="abtn" href="#" style="width:100%">ホームへもどる</a></div>`;
       countEl.textContent = '';
@@ -352,12 +363,13 @@ function initStreamDeck(stream) {
   }
   async function advance(like) {
     if (busy || idx >= stream.length) return;
+    resetHints();
     const item = stream[idx];
     if (like && item.type === 'slide' && item.product_id && !isLiked(item.product_id)) await toggleLike(item.product_id);
     busy = true;
     const front = document.getElementById('frontCard');
-    if (front) { front.style.transition = 'transform .32s ease, opacity .32s ease'; front.style.transform = `translateX(${like ? 130 : -130}%) rotate(${like ? 8 : -8}deg)`; front.style.opacity = '0'; }
-    setTimeout(() => { idx++; busy = false; render(); }, like || item.type === 'slide' ? 300 : 60);
+    if (front) { front.style.transition = 'transform .38s ease, opacity .38s ease'; front.style.transform = `translateX(${like ? 130 : -130}%) rotate(${like ? 8 : -8}deg)`; front.style.opacity = '0'; }
+    setTimeout(() => { idx++; busy = false; render(); }, like || item.type === 'slide' ? 360 : 60);
   }
   document.getElementById('curNextBtn').addEventListener('click', () => advance(false));
   document.getElementById('curLikeBtn').addEventListener('click', () => advance(true));
@@ -368,15 +380,21 @@ function initStreamDeck(stream) {
     dx = e.clientX - sx;
     const front = document.getElementById('frontCard');
     if (front) { front.style.transition = 'none'; front.style.transform = `translateX(${dx}px) rotate(${dx / 20}deg)`; }
+    const p = Math.min(Math.abs(dx) / 90, 1);
+    if (likeHint) { const q = dx > 0 ? p : 0; likeHint.style.opacity = q; likeHint.style.transform = `rotate(-8deg) scale(${0.85 + 0.15 * q})`; }
+    if (nextHint) { const q = dx < 0 ? p : 0; nextHint.style.opacity = q; nextHint.style.transform = `rotate(8deg) scale(${0.85 + 0.15 * q})`; }
   });
   function endDrag() {
     if (sx === null) return;
     const front = document.getElementById('frontCard');
-    if (front) front.style.transition = '';
+    resetHints();
     if (dx > 55) advance(true);
     else if (dx < -55) advance(false);
-    else if (Math.abs(dx) < 6) advance(false);
-    else render();
+    else if (front) {
+      front.style.transition = 'transform .32s ease';
+      front.style.transform = '';
+      setTimeout(() => { front.style.transition = ''; }, 340);
+    }
     sx = null; dx = 0;
   }
   deck.addEventListener('pointerup', endDrag);
@@ -442,7 +460,7 @@ document.getElementById('lmSend').addEventListener('click', async () => {
     document.getElementById('lmStep2').style.display = '';
     msg.textContent = 'コードを送りました。メールを確認してね（10分以内）';
     document.getElementById('lmCode').focus();
-  } catch { msg.textContent = '送信できませんでした。少し待って試してね'; }
+  } catch (e) { msg.textContent = String(e && e.message).includes('503') ? 'ログインは準備中です。もう少し待ってね' : '送信できませんでした。少し待って試してね'; }
 });
 document.getElementById('lmVerify').addEventListener('click', async () => {
   const email = document.getElementById('lmEmail').value.trim();
