@@ -2,6 +2,7 @@ const { Pool } = require('pg');
 
 const SCHEMA = `
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
+CREATE EXTENSION IF NOT EXISTS citext;
 CREATE TABLE IF NOT EXISTS users(
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   email citext UNIQUE NOT NULL,
@@ -9,7 +10,6 @@ CREATE TABLE IF NOT EXISTS users(
   created_at timestamptz NOT NULL DEFAULT now(),
   last_login_at timestamptz,
   deleted_at timestamptz);
-CREATE EXTENSION IF NOT EXISTS citext;
 CREATE TABLE IF NOT EXISTS email_codes(
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   email citext NOT NULL,
