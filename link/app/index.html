@@ -4,6 +4,10 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>テーマ on アイテム｜テーマ別アイテム紹介まとめ</title>
+<meta name="description" content="いろんなテーマでInstagramで商品紹介をしているアカウントたちのまとめサイト。気になる商品を♡すると、値下がりしたときに通知でお知らせします。">
+<meta property="og:title" content="テーマ on アイテム｜テーマ別アイテム紹介まとめ">
+<meta property="og:description" content="いろんなテーマでInstagramで商品紹介をしているアカウントたちのまとめサイト。気になる商品を♡すると、値下がりしたときに通知でお知らせします。">
+<meta property="og:type" content="website">
 <style>
   :root { --ink:#5B4636; --line:#EADFD2; --bg:#FFFBF3; }
   * { box-sizing:border-box; margin:0; padding:0; }
@@ -60,6 +64,20 @@
   .rk .rc { font-size:12px; color:#C2506E; font-weight:700; flex:none; }
   .empty-note { font-size:12px; opacity:.6; padding:8px 2px; }
   footer { margin-top:36px; font-size:11px; opacity:.6; text-align:center; line-height:1.6; }
+  .mini button { font-size:12px; font-weight:700; color:var(--ink); background:#fff; border:1px solid var(--line); padding:6px 10px; border-radius:999px; white-space:nowrap; cursor:pointer; font-family:inherit; }
+  .mini button:active { background:#FFF4E5; }
+  .modal-bg { position:fixed; inset:0; background:rgba(60,50,40,.45); display:none; align-items:flex-end; justify-content:center; z-index:60; }
+  .modal-bg.open { display:flex; }
+  .modal { background:#fff; width:100%; max-width:480px; border-radius:18px 18px 0 0; padding:22px 18px 30px; max-height:88vh; overflow-y:auto; color:var(--ink); }
+  .modal h3 { font-size:17px; margin-bottom:8px; }
+  .modal p { font-size:13px; line-height:1.6; opacity:.85; }
+  .modal input { width:100%; padding:13px 14px; font-size:16px; border:2px solid #D8C7B2; border-radius:12px; outline:none; margin-top:12px; font-family:inherit; background:#fff; color:var(--ink); }
+  .modal .pbtn { display:block; width:100%; text-align:center; margin-top:12px; padding:13px; font-size:15px; font-weight:700; border-radius:999px; border:2px solid #D8C7B2; background:#fff; color:var(--ink); cursor:pointer; font-family:inherit; }
+  .modal .pbtn.solid { background:#B07B4F; border-color:#B07B4F; color:#fff; }
+  .modal .msg { font-size:13px; margin-top:10px; min-height:18px; }
+  .modal .x { float:right; border:none; background:none; font-size:20px; cursor:pointer; color:#B07B4F; }
+  .modal .lm-links { margin-top:14px; display:flex; flex-direction:column; gap:9px; font-size:13px; }
+  .modal .lm-links a { color:#B07B4F; font-weight:700; }
   /* ===== PC（広い画面）: 横幅を活かす。モバイル表示は上記ベースのまま不変 ===== */
   @media (min-width:768px) {
     .wrap { max-width:1160px; padding:36px 32px 64px; }
@@ -103,11 +121,14 @@
     <a href="#themes">テーマ</a>
     <a href="#feed-sec">新着</a>
     <a href="#rank-sec">ランキング</a>
+    <button type="button" id="navLogin">ログイン</button>
+    <button type="button" id="navSettings" style="display:none">設定</button>
+    <button type="button" id="navLogout" style="display:none">ログアウト</button>
   </nav>
   <!-- サイトロゴ: 差し替えは /logo.png を置き換えるだけ（全ページ共通で参照） -->
   <h1><img class="site-logo" src="/logo.png?v=2" alt="テーマ on アイテム"></h1>
   <p class="sub">いろんなテーマに沿って、Instagramで商品紹介をしている<br>アカウントたちのまとめサイトです。<br>気になるテーマから、アイテムを探してみてください。</p>
-  <div style="background:#FFF4E5;border:1px solid #F0D9AE;border-radius:12px;padding:12px 14px;font-size:13px;line-height:1.6;margin-top:16px;">気になる商品を <b style="color:#B96A00">♡</b> しておくと、<b>値下がり</b>したときに通知でお知らせします。各アカウントのページで、メールだけでアカウントを作れます。</div>
+  <div style="background:#FFF4E5;border:1px solid #F0D9AE;border-radius:12px;padding:12px 14px;font-size:13px;line-height:1.6;margin-top:16px;">気になる商品を <b style="color:#B96A00">♡</b> しておくと、<b>値下がり</b>したときに通知でお知らせします。メールアドレスとパスワードでアカウントを作れます。</div>
   <div id="themes">
     <div class="sec-head"><h2>テーマから探す</h2><span class="hint">スワイプ／ドラッグ／ホイールで横に動きます →</span></div>
   <div class="rail-wrap">
@@ -180,9 +201,26 @@
     <h2>みんなのいいねランキング</h2>
     <div class="rk" id="ranking"></div>
   </div>
-  <footer>テーマ on アイテム<br>各アカウントのInstagramでも毎日アイテムを紹介しています。<br><a href="/terms.html" style="color:inherit">利用規約</a>　<a href="/privacy.html" style="color:inherit">プライバシーポリシー</a></footer>
+  <footer>テーマ on アイテム<br>各アカウントのInstagramでも毎日アイテムを紹介しています。<br>商品リンクにはアフィリエイトリンクが含まれます。<br><a href="/terms.html" style="color:inherit">利用規約</a>　<a href="/privacy.html" style="color:inherit">プライバシーポリシー</a></footer>
 </div>
 
+<div class="modal-bg" id="loginModal">
+  <div class="modal">
+    <button class="x" id="lmClose" aria-label="閉じる">×</button>
+    <h3 id="lmTitle">ログイン</h3>
+    <div id="lmBody"></div>
+    <div class="msg" id="lmMsg"></div>
+    <p style="margin-top:14px;font-size:11px;opacity:.65">ログイン／登録すると<a href="/terms.html" target="_blank" rel="noopener">利用規約</a>と<a href="/privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>に同意したものとみなします。</p>
+  </div>
+</div>
+<div class="modal-bg" id="settingsModal">
+  <div class="modal">
+    <button class="x" id="smClose" aria-label="閉じる">×</button>
+    <h3>設定（マイページ）</h3>
+    <div id="smBody"></div>
+    <div class="msg" id="smMsg"></div>
+  </div>
+</div>
 <script>
 const TENANTS = [
   { id:'kokonyasu', name:'ここにゃす' },
@@ -214,7 +252,7 @@ async function loadTenant(t) {
       const img = (Array.isArray(p.images) && p.images[0]) || '';
       feedHtml += '<a class="fcard" href="/' + t.id + '/#post/' + encodeURIComponent(p.post_id) + '">'
         + (img ? '<img src="' + esc(absUrl(t.id, img)) + '" alt="" loading="lazy">' : '')
-        + '<div class="ft"><div class="who">' + esc(t.name) + '</div><div class="ttl">' + esc(p.title || '') + '</div></div></a>';
+        + '<div class="ft"><div class="who">' + esc(t.name) + '</div><div class="ttl">' + esc(p.theme || '') + '</div></div></a>';
     }
   }
   if (feedHtml) { feed.innerHTML = feedHtml; document.getElementById('feed-sec').style.display = ''; }
@@ -320,6 +358,343 @@ async function loadTenant(t) {
   }, true);
   upd();
 })();
+</script>
+<script>
+// ---------- アカウント（ポータル） ----------
+let ME = null;
+async function apiRaw(method, path, body) {
+  const r = await fetch(path, { method, headers: { 'X-Item-Client': '1', ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  const json = await r.json().catch(() => ({}));
+  return { status: r.status, json };
+}
+async function api(method, path, body) {
+  const { status, json } = await apiRaw(method, path, body);
+  if (status < 200 || status >= 300) throw new Error(path + ' -> ' + status);
+  return json;
+}
+function guestLikes() { try { return JSON.parse(localStorage.getItem('iu_guest_likes_v1') || '[]'); } catch { return []; } }
+function setGuestLikes(v) { localStorage.setItem('iu_guest_likes_v1', JSON.stringify(v)); }
+async function loadMe() { try { const m = await api('GET', '/api/v1/me'); ME = m.user || m; } catch { ME = null; } }
+
+// ---------- ログイン／登録（パスワード＋端末信頼モデル） ----------
+const modal = document.getElementById('loginModal');
+const lmBody = document.getElementById('lmBody');
+const lmTitle = document.getElementById('lmTitle');
+const lmMsg = document.getElementById('lmMsg');
+const lmCloseBtn = document.getElementById('lmClose');
+let lmState = { step: 'login', email: '', setupToken: '', forced: false };
+function lmSetMsg(t) { lmMsg.textContent = t || ''; }
+function openLogin(mode) {
+  const stepMap = { login: 'login', register: 'registerEmail', reset: 'resetEmail', migrate: 'migrateEmail', setpw: 'setPw' };
+  lmState = { step: stepMap[mode] || 'login', email: (ME && ME.email) || '', setupToken: '', forced: mode === 'setpw' };
+  lmSetMsg('');
+  modal.classList.add('open');
+  lmRender();
+}
+function closeLogin() { if (lmState.forced) return; modal.classList.remove('open'); }
+lmCloseBtn.addEventListener('click', closeLogin);
+modal.addEventListener('click', e => { if (e.target === modal) closeLogin(); });
+async function onAuthSuccess(res) {
+  if (res && res.migrated) setGuestLikes([]);
+  await loadMe();
+  if (ME && ME.password_set === false) {
+    lmState = { step: 'setPw', email: ME.email, setupToken: '', forced: true };
+    lmSetMsg('ログインしました。続けてパスワードを設定してください（必須）');
+    modal.classList.add('open');
+    lmRender();
+    return;
+  }
+  lmState.forced = false;
+  modal.classList.remove('open');
+  renderAcctNav();
+}
+function lmPwFieldsHtml(idp) {
+  return `<input id="${idp}Pw" type="password" autocomplete="new-password" placeholder="パスワード（8文字以上）">
+    <input id="${idp}Pw2" type="password" autocomplete="new-password" placeholder="パスワード（確認）">`;
+}
+function lmReadPw(idp) {
+  const pw = document.getElementById(idp + 'Pw').value;
+  const pw2 = document.getElementById(idp + 'Pw2').value;
+  if (pw.length < 8) { lmSetMsg('パスワードは8文字以上にしてください'); return null; }
+  if (pw !== pw2) { lmSetMsg('パスワード（確認）が一致しません'); return null; }
+  return pw;
+}
+function lmCodeFieldHtml() {
+  return `<input id="lmCode" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="6桁コード" maxlength="6">`;
+}
+function lmRender() {
+  const s = lmState;
+  lmCloseBtn.style.display = s.forced ? 'none' : '';
+  const emailField = `<input id="lmEmail" type="email" inputmode="email" autocomplete="email" placeholder="メールアドレス" value="${esc(s.email)}">`;
+  const views = {
+    login: () => {
+      lmTitle.textContent = 'ログイン';
+      return `<p>メールアドレスとパスワードでログインします。</p>${emailField}
+        <input id="lmPw" type="password" autocomplete="current-password" placeholder="パスワード">
+        <button class="pbtn solid" id="lmDo">ログインする</button>
+        <div class="lm-links">
+          <a href="#" id="lmGoRegister">はじめての方はこちら（新規登録）</a>
+          <a href="#" id="lmGoReset">パスワードを忘れた方</a>
+          <a href="#" id="lmGoMigrate">パスワード未設定の方（旧方式でログイン）</a>
+        </div>`;
+    },
+    loginCode: () => {
+      lmTitle.textContent = '確認コード入力';
+      return `<p>この端末では初めてのログインです。${esc(s.email)} に送った6桁コードを入力してください（10分以内）。</p>${lmCodeFieldHtml()}
+        <button class="pbtn solid" id="lmDo">確認する</button>`;
+    },
+    registerEmail: () => {
+      lmTitle.textContent = '新規登録';
+      return `<p>メールアドレスに6桁の確認コードを送ります。</p>${emailField}
+        <button class="pbtn solid" id="lmDo">コードを送る</button>
+        <div class="lm-links"><a href="#" id="lmGoLogin">アカウントがある方はこちら（ログイン）</a></div>`;
+    },
+    registerCode: () => {
+      lmTitle.textContent = '確認コード入力';
+      return `<p>${esc(s.email)} に送った6桁コードを入力してください（10分以内）。</p>${lmCodeFieldHtml()}
+        <button class="pbtn solid" id="lmDo">確認する</button>`;
+    },
+    registerPw: () => {
+      lmTitle.textContent = 'パスワード設定';
+      return `<p>メール確認できました。ログイン用のパスワードを設定してください。</p>${lmPwFieldsHtml('lm')}
+        <button class="pbtn solid" id="lmDo">登録を完了する</button>`;
+    },
+    migrateEmail: () => {
+      lmTitle.textContent = '旧方式でログイン';
+      return `<p>パスワード未設定のアカウント用です。メールアドレスに6桁のログインコードを送ります。ログイン後にパスワード設定が必要です。</p>${emailField}
+        <button class="pbtn solid" id="lmDo">コードを送る</button>
+        <div class="lm-links"><a href="#" id="lmGoLogin">パスワードでログインする方はこちら</a></div>`;
+    },
+    migrateCode: () => {
+      lmTitle.textContent = '確認コード入力';
+      return `<p>${esc(s.email)} に送った6桁コードを入力してください（10分以内）。</p>${lmCodeFieldHtml()}
+        <button class="pbtn solid" id="lmDo">ログインする</button>`;
+    },
+    setPw: () => {
+      lmTitle.textContent = 'パスワードを設定してください';
+      return `<p>このアカウントはパスワード未設定です。安全のため、パスワードを設定してください。</p>${lmPwFieldsHtml('lm')}
+        <button class="pbtn solid" id="lmDo">パスワードを設定する</button>`;
+    },
+    resetEmail: () => {
+      lmTitle.textContent = 'パスワードをリセット';
+      return `<p>登録メールアドレスに6桁の確認コードを送ります。</p>${emailField}
+        <button class="pbtn solid" id="lmDo">コードを送る</button>
+        <div class="lm-links"><a href="#" id="lmGoLogin">ログインに戻る</a></div>`;
+    },
+    resetCode: () => {
+      lmTitle.textContent = '確認コード入力';
+      return `<p>${esc(s.email)} に送った6桁コードを入力してください（10分以内）。</p>${lmCodeFieldHtml()}
+        <button class="pbtn solid" id="lmDo">確認する</button>`;
+    },
+    resetPw: () => {
+      lmTitle.textContent = '新しいパスワード';
+      return `<p>新しいパスワードを設定してください。リセットすると、他の端末のログインはすべて無効になります。</p>${lmPwFieldsHtml('lm')}
+        <button class="pbtn solid" id="lmDo">パスワードを変更する</button>`;
+    },
+  };
+  lmBody.innerHTML = (views[s.step] || views.login)();
+  const go = (id, step) => { const el = document.getElementById(id); if (el) el.addEventListener('click', e => { e.preventDefault(); lmState.step = step; lmSetMsg(''); lmRender(); }); };
+  go('lmGoRegister', 'registerEmail');
+  go('lmGoReset', 'resetEmail');
+  go('lmGoMigrate', 'migrateEmail');
+  go('lmGoLogin', 'login');
+  const doBtn = document.getElementById('lmDo');
+  if (doBtn) doBtn.addEventListener('click', lmSubmit);
+  const firstInput = lmBody.querySelector('input');
+  if (firstInput) setTimeout(() => firstInput.focus(), 50);
+}
+function lmEmailVal() { const el = document.getElementById('lmEmail'); return el ? el.value.trim() : lmState.email; }
+async function lmSubmit() {
+  const s = lmState;
+  const step = s.step;
+  lmSetMsg('送信中…');
+  try {
+    if (step === 'login') {
+      const email = lmEmailVal();
+      const password = document.getElementById('lmPw').value;
+      if (!email || !password) { lmSetMsg('メールアドレスとパスワードを入れてね'); return; }
+      s.email = email;
+      const { status, json } = await apiRaw('POST', '/api/v1/auth/login', { email, password, guest_likes: guestLikes() });
+      if (status === 200) { await onAuthSuccess(json); return; }
+      if (json.code_required || json.error === 'email_code_required') { s.step = 'loginCode'; lmSetMsg(''); lmRender(); return; }
+      if (json.error === 'password_not_set') { s.step = 'migrateEmail'; lmRender(); lmSetMsg('このアカウントはパスワード未設定です。メールコードでログインして、パスワードを設定してください'); return; }
+      if (json.error === 'Invalid email or password') { lmSetMsg('メールアドレスまたはパスワードが違います'); return; }
+      lmSetMsg('ログインできませんでした。時間をおいて試してください');
+      return;
+    }
+    if (step === 'loginCode') {
+      const code = document.getElementById('lmCode').value.trim();
+      if (!code) { lmSetMsg('コードを入れてね'); return; }
+      const { status, json } = await apiRaw('POST', '/api/v1/auth/login/verify-code', { email: s.email, code, guest_likes: guestLikes() });
+      if (status === 200) { await onAuthSuccess(json); return; }
+      lmSetMsg('コードが違うか、期限切れです');
+      return;
+    }
+    if (step === 'registerEmail') {
+      const email = lmEmailVal();
+      if (!email) { lmSetMsg('メールアドレスを入れてね'); return; }
+      s.email = email;
+      const { status, json } = await apiRaw('POST', '/api/v1/auth/register/request', { email });
+      if (status === 200) { s.step = 'registerCode'; lmRender(); lmSetMsg('コードを送りました。メールを確認してね'); return; }
+      if (json.error === 'already_registered') { s.step = 'login'; lmRender(); lmSetMsg('このメールアドレスは登録済みです。ログインしてください'); return; }
+      if (json.error === 'account_exists_password_not_set') { s.step = 'migrateEmail'; lmRender(); lmSetMsg('このメールアドレスはパスワード未設定のアカウントです。コードでログインして設定してください'); return; }
+      if (status === 429) { lmSetMsg('送信回数が多すぎます。しばらく待ってから試してください'); return; }
+      if (status === 503) { lmSetMsg('登録は準備中です。もう少し待ってね'); return; }
+      lmSetMsg('送信できませんでした。メールアドレスを確認してください');
+      return;
+    }
+    if (step === 'registerCode') {
+      const code = document.getElementById('lmCode').value.trim();
+      if (!code) { lmSetMsg('コードを入れてね'); return; }
+      const { status, json } = await apiRaw('POST', '/api/v1/auth/register/verify', { email: s.email, code });
+      if (status === 200 && json.setup_token) { s.setupToken = json.setup_token; s.step = 'registerPw'; lmSetMsg(''); lmRender(); return; }
+      lmSetMsg('コードが違うか、期限切れです');
+      return;
+    }
+    if (step === 'registerPw') {
+      const pw = lmReadPw('lm');
+      if (!pw) return;
+      const { status, json } = await apiRaw('POST', '/api/v1/auth/register/set-password', { setup_token: s.setupToken, password: pw });
+      if (status === 200) { await onAuthSuccess(json); return; }
+      lmSetMsg('設定できませんでした。最初からやり直してください');
+      return;
+    }
+    if (step === 'migrateEmail') {
+      const email = lmEmailVal();
+      if (!email) { lmSetMsg('メールアドレスを入れてね'); return; }
+      s.email = email;
+      const { status } = await apiRaw('POST', '/api/v1/auth/email/request', { email });
+      if (status === 200) { s.step = 'migrateCode'; lmRender(); lmSetMsg('コードを送りました。メールを確認してね'); return; }
+      if (status === 503) { lmSetMsg('ログインは準備中です。もう少し待ってね'); return; }
+      lmSetMsg('送信できませんでした。少し待って試してね');
+      return;
+    }
+    if (step === 'migrateCode') {
+      const code = document.getElementById('lmCode').value.trim();
+      if (!code) { lmSetMsg('コードを入れてね'); return; }
+      const { status, json } = await apiRaw('POST', '/api/v1/auth/email/verify', { email: s.email, code, guest_likes: guestLikes() });
+      if (status === 200) { await onAuthSuccess(json); return; }
+      if (status === 403 && json.error === 'password_login_required') { s.step = 'login'; lmRender(); lmSetMsg('このアカウントはパスワードログインが必要です'); return; }
+      lmSetMsg('コードが違うか、期限切れです');
+      return;
+    }
+    if (step === 'setPw') {
+      const pw = lmReadPw('lm');
+      if (!pw) return;
+      const { status, json } = await apiRaw('POST', '/api/v1/auth/password/set', { password: pw });
+      if (status === 200) { ME = json.user || ME; if (ME) ME.password_set = true; lmState.forced = false; modal.classList.remove('open'); renderAcctNav(); return; }
+      if (json.error === 'Password already set') { await loadMe(); lmState.forced = false; modal.classList.remove('open'); renderAcctNav(); return; }
+      lmSetMsg('設定できませんでした。時間をおいて試してください');
+      return;
+    }
+    if (step === 'resetEmail') {
+      const email = lmEmailVal();
+      if (!email) { lmSetMsg('メールアドレスを入れてね'); return; }
+      s.email = email;
+      const { status } = await apiRaw('POST', '/api/v1/auth/password/reset/request', { email });
+      if (status === 200) { s.step = 'resetCode'; lmRender(); lmSetMsg('登録済みの場合はコードを送りました。メールを確認してね'); return; }
+      if (status === 429) { lmSetMsg('送信回数が多すぎます。しばらく待ってから試してください'); return; }
+      lmSetMsg('送信できませんでした。少し待って試してね');
+      return;
+    }
+    if (step === 'resetCode') {
+      const code = document.getElementById('lmCode').value.trim();
+      if (!code) { lmSetMsg('コードを入れてね'); return; }
+      const { status, json } = await apiRaw('POST', '/api/v1/auth/password/reset/verify', { email: s.email, code });
+      if (status === 200 && json.setup_token) { s.setupToken = json.setup_token; s.step = 'resetPw'; lmSetMsg(''); lmRender(); return; }
+      lmSetMsg('コードが違うか、期限切れです');
+      return;
+    }
+    if (step === 'resetPw') {
+      const pw = lmReadPw('lm');
+      if (!pw) return;
+      const { status, json } = await apiRaw('POST', '/api/v1/auth/password/reset/set-password', { setup_token: s.setupToken, password: pw });
+      if (status === 200) { await onAuthSuccess(json); return; }
+      lmSetMsg('設定できませんでした。最初からやり直してください');
+      return;
+    }
+  } catch (e) {
+    lmSetMsg('通信エラーです。時間をおいて試してください');
+  }
+}
+
+
+// ---------- ポータル: アカウント状態・設定 ----------
+function renderAcctNav() {
+  const li = document.getElementById('navLogin');
+  const st = document.getElementById('navSettings');
+  const lo = document.getElementById('navLogout');
+  if (!li || !st || !lo) return;
+  li.style.display = ME ? 'none' : '';
+  st.style.display = ME ? '' : 'none';
+  lo.style.display = ME ? '' : 'none';
+  if (ME && ME.password_set === false) st.textContent = '設定（パスワード未設定）';
+  else st.textContent = '設定';
+}
+const smModal = document.getElementById('settingsModal');
+function openSettings() {
+  if (!ME) { openLogin(); return; }
+  renderSettings();
+  smModal.classList.add('open');
+}
+function closeSettings() { smModal.classList.remove('open'); }
+document.getElementById('smClose').addEventListener('click', closeSettings);
+smModal.addEventListener('click', e => { if (e.target === smModal) closeSettings(); });
+function renderSettings() {
+  const body = document.getElementById('smBody');
+  const msg = document.getElementById('smMsg');
+  msg.textContent = '';
+  const pwSet = ME.password_set !== false;
+  body.innerHTML = `
+    <p>メールアドレス：${esc(ME.email)}</p>
+    <div style="margin-top:14px;font-weight:700;font-size:14px">表示名</div>
+    <div style="display:flex;gap:8px"><input id="smDn" type="text" value="${esc(ME.display_name || '')}" placeholder="表示名（任意）" style="flex:1"><button class="pbtn" id="smDnSave" style="width:auto;margin-top:12px;padding:13px 16px">保存</button></div>
+    <div style="margin-top:16px;font-weight:700;font-size:14px">パスワード</div>
+    ${pwSet
+      ? '<p>設定済みです</p><button class="pbtn" id="smPwReset">パスワードを変更する</button>'
+      : `<p style="color:#C0392B;font-weight:700">未設定です。安全のため設定してください</p>
+         <input id="smPw" type="password" autocomplete="new-password" placeholder="パスワード（8文字以上）">
+         <input id="smPw2" type="password" autocomplete="new-password" placeholder="パスワード（確認）">
+         <button class="pbtn solid" id="smPwSet">パスワードを設定する</button>`}
+    <div style="margin-top:16px;font-weight:700;font-size:14px">いいね・通知</div>
+    <p>いいね一覧と通知は、各アカウントのページの「設定／通知」から見られます。</p>
+    <div style="margin-top:16px;font-weight:700;font-size:14px;color:#C0392B">退会する</div>
+    <p>いいね・通知設定・履歴など、アカウントのデータがすべて削除されます。</p>
+    <div id="smWdArea"><button class="pbtn" id="smWd" style="border-color:#C0392B;color:#C0392B">退会</button></div>`;
+  document.getElementById('smDnSave').addEventListener('click', async () => {
+    const v = document.getElementById('smDn').value.trim();
+    try { const r = await api('PATCH', '/api/v1/me', { display_name: v || null }); ME = r.user || ME; msg.textContent = '保存しました'; } catch { msg.textContent = '保存できませんでした。時間をおいて試してください'; }
+  });
+  const rst = document.getElementById('smPwReset');
+  if (rst) rst.addEventListener('click', () => { closeSettings(); openLogin('reset'); });
+  const setb = document.getElementById('smPwSet');
+  if (setb) setb.addEventListener('click', async () => {
+    const pw = document.getElementById('smPw').value;
+    const pw2 = document.getElementById('smPw2').value;
+    if (pw.length < 8) { msg.textContent = 'パスワードは8文字以上にしてください'; return; }
+    if (pw !== pw2) { msg.textContent = 'パスワード（確認）が一致しません'; return; }
+    try {
+      const { status, json } = await apiRaw('POST', '/api/v1/auth/password/set', { password: pw });
+      if (status === 200 || json.error === 'Password already set') { await loadMe(); renderSettings(); renderAcctNav(); msg.textContent = 'パスワードを設定しました'; return; }
+      msg.textContent = '設定できませんでした。時間をおいて試してください';
+    } catch { msg.textContent = '設定できませんでした。時間をおいて試してください'; }
+  });
+  document.getElementById('smWd').addEventListener('click', () => {
+    const area = document.getElementById('smWdArea');
+    area.innerHTML = '<button class="pbtn" id="smWdYes" style="border-color:#C0392B;background:#C0392B;color:#fff">本当に退会する</button><button class="pbtn" id="smWdNo">やめる</button>';
+    msg.textContent = 'この操作は取り消せません。本当に退会しますか？';
+    document.getElementById('smWdNo').addEventListener('click', renderSettings);
+    document.getElementById('smWdYes').addEventListener('click', async () => {
+      msg.textContent = '退会処理中…';
+      try { await api('DELETE', '/api/v1/me'); ME = null; closeSettings(); renderAcctNav(); }
+      catch { msg.textContent = '退会できませんでした。時間をおいて試してください'; }
+    });
+  });
+}
+document.getElementById('navLogin').addEventListener('click', () => openLogin());
+document.getElementById('navSettings').addEventListener('click', openSettings);
+document.getElementById('navLogout').addEventListener('click', async () => { await api('POST', '/api/v1/auth/logout').catch(() => {}); ME = null; renderAcctNav(); });
+loadMe().then(renderAcctNav);
 </script>
 </body>
 </html>
