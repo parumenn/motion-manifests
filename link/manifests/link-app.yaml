@@ -342,7 +342,7 @@ data:
       location ~* "\.webmanifest$" {
         types { }
         default_type application/manifest+json;
-        try_files  =404;
+        try_files $uri =404;
       }
       location / {
         try_files $uri $uri/ =404;
@@ -371,7 +371,7 @@ spec:
         app: link-app
       annotations:
         # ConfigMap(default.conf) の sha256。conf 変更時は必ず更新し Pod をロールさせる。
-        checksum/link-nginx-conf: "773e9d7210df3ddf63d48ce875224b374789f9af4ae595583c69faefa8defc35"
+        checksum/link-nginx-conf: "2c3eb8409f10e11053bdeab94fd02d8f6c55938d3c980e074596e4f27b86a4e7"
     spec:
       containers:
       - name: git-sync
