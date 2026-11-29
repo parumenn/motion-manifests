@@ -150,6 +150,10 @@ a.btnlink { background:var(--brown); color:#fff; font-weight:700; font-size:12px
 .ana-legend { display:flex; gap:6px; flex-wrap:wrap; margin-top:8px; padding:0 4px;}
 .ana-leg { display:inline-flex; gap:6px; align-items:center; border:1px solid var(--line); background:#fff; border-radius:999px; padding:4px 10px; font-size:12px; font-weight:700; cursor:pointer; font-family:inherit; color:var(--brown);}
 .ana-leg.off { opacity:.38;}
+.ana-leg.hl { border-color:var(--brown); box-shadow:0 0 0 2px rgba(91,70,54,.35); background:#fdf6ec;}
+.ana-leg.dim { opacity:.4;}
+.ana-tip .ana-tip-main { font-size:13px; font-weight:800;}
+.ana-tip .ana-tip-sub { opacity:.62;}
 .ana-note { font-size:12px; opacity:.85; margin-top:8px; padding:0 4px; line-height:1.6;}
 .ana-h { font-size:14px; font-weight:700; margin-bottom:8px;}
 .ana-status-row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; padding:6px 0; border-bottom:1px dashed var(--line); font-size:13px;}
@@ -1369,6 +1373,7 @@ function anaChartHtml(seriesList, dates) {
     }
   }
   // 系列（欠測日は線を繋がない）
+  const ptsPx = [];
   for (const s of seriesList) {
     const pts = [...s.points].sort((a, b) => a.date < b.date ? -1 : 1);
     let dAttr = '';
@@ -1379,14 +1384,15 @@ function anaChartHtml(seriesList, dates) {
       else dAttr += `L ${x(p.date)} ${y(p.value)} `;
       prev = p.date;
     }
-    if (dAttr) g += `<path d="${dAttr}" fill="none" stroke="${s.color}" stroke-width="2" ${s.dashed ? 'stroke-dasharray="5 4" opacity="0.65"' : ''}/>`;
+    if (dAttr) g += `<path class="ana-line" data-anaslug="${s.slug}" d="${dAttr}" fill="none" stroke="${s.color}" stroke-width="2" ${s.dashed ? 'stroke-dasharray="5 4" opacity="0.65"' : ''}/>`;
     for (const p of pts) {
       if (!dates.includes(p.date)) continue;
-      g += `<circle cx="${x(p.date)}" cy="${y(p.value)}" r="3" fill="${s.color}"/>`;
+      g += `<circle class="ana-pt" data-anaslug="${s.slug}" data-anadate="${p.date}" cx="${x(p.date)}" cy="${y(p.value)}" r="3" fill="${s.color}"/>`;
+      ptsPx.push({ slug: s.slug, date: p.date, cx: x(p.date), cy: y(p.value) });
     }
   }
   g += `<line id="anaGuide" x1="0" y1="${PT}" x2="0" y2="${PT + ih}" stroke="#5B4636" stroke-width="1" opacity="0" stroke-dasharray="3 3"/>`;
-  anaGeom = { dates, seriesList, W, PL, iw, n };
+  anaGeom = { dates, seriesList, W, H, PL, iw, n, pts: ptsPx };
   return `<div class="ana-chart-wrap" id="anaChartWrap"><svg id="anaSvg" viewBox="0 0 ${W} ${H}" role="img" aria-label="フォロワー推移グラフ">${g}</svg><div class="ana-tip" id="anaTip"></div></div>`
     + (paceText ? `<div class="ana-note">${anaEsc(paceText)}</div>` : '')
     + '<div class="ana-note">▼ は投稿した日です。報告の無い日は線を繋いでいません。</div>';
@@ -1573,25 +1579,77 @@ function renderAnalytics() {
       renderAnalytics();
     }));
   }
-  // ツールチップ
+  // ツールチップ＋プロット強調（特定の点に乗ったら、そのアカウントを主役にする）
   const svg = document.getElementById('anaSvg');
   const tip = document.getElementById('anaTip');
   const guide = document.getElementById('anaGuide');
   if (svg && tip && anaGeom) {
+    const clearHi = () => {
+      svg.querySelectorAll('.ana-line').forEach(el => { el.style.opacity = ''; el.style.strokeWidth = ''; });
+      svg.querySelectorAll('.ana-pt').forEach(el => { el.style.opacity = ''; el.style.stroke = ''; el.style.strokeWidth = ''; el.setAttribute('r', '3'); });
+      document.querySelectorAll('#anaLegend .ana-leg').forEach(el => el.classList.remove('hl', 'dim'));
+    };
+    const applyHi = (slug, date) => {
+      const acct = slug.replace(/:following$/, '');
+      svg.querySelectorAll('.ana-line').forEach(el => {
+        const on = el.getAttribute('data-anaslug') === slug;
+        el.style.opacity = on ? '1' : '0.12';
+        el.style.strokeWidth = on ? '3.2' : '';
+      });
+      svg.querySelectorAll('.ana-pt').forEach(el => {
+        const on = el.getAttribute('data-anaslug') === slug;
+        el.style.opacity = on ? '1' : '0.12';
+        if (on && el.getAttribute('data-anadate') === date) { el.setAttribute('r', '5.5'); el.style.stroke = '#fff'; el.style.strokeWidth = '1.6'; }
+        else { el.setAttribute('r', '3'); el.style.stroke = ''; el.style.strokeWidth = ''; }
+      });
+      document.querySelectorAll('#anaLegend .ana-leg').forEach(el => {
+        const on = el.getAttribute('data-analeg') === acct;
+        el.classList.toggle('hl', on);
+        el.classList.toggle('dim', !on);
+      });
+    };
     const onPoint = e => {
       const rect = svg.getBoundingClientRect();
-      if (!rect.width) return;
+      if (!rect.width || !rect.height) return;
       const px = (e.clientX - rect.left) / rect.width * anaGeom.W;
+      const py = (e.clientY - rect.top) / rect.height * anaGeom.H;
       const n = anaGeom.n;
-      let idx = n <= 1 ? 0 : Math.round((px - anaGeom.PL) / anaGeom.iw * (n - 1));
-      idx = Math.max(0, Math.min(n - 1, idx));
+      // 最も近いプロット点を探す（しきい値内なら、そのアカウントを主役にする）
+      let focus = null, best = 16 * 16;
+      for (const q of (anaGeom.pts || [])) {
+        const dx = q.cx - px, dy = q.cy - py, d2 = dx * dx + dy * dy;
+        if (d2 < best) { best = d2; focus = q; }
+      }
+      let idx;
+      if (focus) {
+        idx = anaGeom.dates.indexOf(focus.date);
+        if (idx < 0) idx = 0;
+      } else {
+        idx = n <= 1 ? 0 : Math.round((px - anaGeom.PL) / anaGeom.iw * (n - 1));
+        idx = Math.max(0, Math.min(n - 1, idx));
+      }
       const date = anaGeom.dates[idx];
       const gx = anaGeom.PL + (n <= 1 ? anaGeom.iw / 2 : (idx / (n - 1)) * anaGeom.iw);
       if (guide) { guide.setAttribute('x1', gx); guide.setAttribute('x2', gx); guide.setAttribute('opacity', '0.5'); }
       let rows = `<b>${date.replace(/-/g, '/')}</b>`;
-      for (const s of anaGeom.seriesList) {
-        const p = s.points.find(pt => pt.date === date);
-        rows += `<br><span style="color:${s.color}">●</span> ${anaEsc(s.name)}：${p ? anaFmtVal(p.value) : '未報告'}`;
+      if (focus) {
+        applyHi(focus.slug, date);
+        const fs = anaGeom.seriesList.find(s => s.slug === focus.slug);
+        if (fs) {
+          const p = fs.points.find(pt => pt.date === date);
+          rows += `<br><span class="ana-tip-main"><span style="color:${fs.color}">●</span> ${anaEsc(fs.name)}：${p ? anaFmtVal(p.value) : '未報告'}</span>`;
+        }
+        for (const s of anaGeom.seriesList) {
+          if (s.slug === focus.slug) continue;
+          const p = s.points.find(pt => pt.date === date);
+          rows += `<br><span class="ana-tip-sub"><span style="color:${s.color}">●</span> ${anaEsc(s.name)}：${p ? anaFmtVal(p.value) : '未報告'}</span>`;
+        }
+      } else {
+        clearHi();
+        for (const s of anaGeom.seriesList) {
+          const p = s.points.find(pt => pt.date === date);
+          rows += `<br><span style="color:${s.color}">●</span> ${anaEsc(s.name)}：${p ? anaFmtVal(p.value) : '未報告'}`;
+        }
       }
       tip.innerHTML = rows;
       tip.style.display = 'block';
@@ -1604,7 +1662,7 @@ function renderAnalytics() {
     };
     svg.addEventListener('pointermove', onPoint);
     svg.addEventListener('pointerdown', onPoint);
-    svg.addEventListener('pointerleave', () => { tip.style.display = 'none'; if (guide) guide.setAttribute('opacity', '0'); });
+    svg.addEventListener('pointerleave', () => { tip.style.display = 'none'; if (guide) guide.setAttribute('opacity', '0'); clearHi(); });
   }
   // CSV
   const csvBtn = document.getElementById('anaCsv');
