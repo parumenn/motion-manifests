@@ -156,7 +156,7 @@ export async function hashPassword(password) {
 }
 
 // ---------- state store ----------
-let state = { passkeys: [], sessions: {}, fb: {}, postnow: {}, fb_requests: {}, fb_general: {} };
+let state = { passkeys: [], sessions: {}, fb: {}, postnow: {}, fb_requests: {}, fb_general: {}, fb_kinds: {} };
 function loadState() {
   try {
     const raw = fs.readFileSync(STATE_FILE, 'utf8');
@@ -169,6 +169,7 @@ function loadState() {
         postnow: (parsed.postnow && typeof parsed.postnow === 'object' && !Array.isArray(parsed.postnow)) ? parsed.postnow : {},
         fb_requests: (parsed.fb_requests && typeof parsed.fb_requests === 'object' && !Array.isArray(parsed.fb_requests)) ? parsed.fb_requests : {},
         fb_general: (parsed.fb_general && typeof parsed.fb_general === 'object' && !Array.isArray(parsed.fb_general)) ? parsed.fb_general : {},
+        fb_kinds: (parsed.fb_kinds && typeof parsed.fb_kinds === 'object' && !Array.isArray(parsed.fb_kinds)) ? parsed.fb_kinds : {},
       };
     }
   } catch { /* 初回は空で開始 */ }
@@ -555,6 +556,7 @@ const server = http.createServer(async (req, res) => {
           return sendJson(res, 400, { error: 'bad_post_id', message: '投稿IDが不正です' });
         }
         let text = typeof body.text === 'string' ? body.text : '';
+        const kind = body.kind === 'praise' ? 'praise' : 'request';
         if (text.length > FB_TEXT_MAX) return sendJson(res, 400, { error: 'text_too_long', message: 'FBが長すぎます' });
         if (!text.trim()) {
           const saved = state.fb && state.fb[tenant] && state.fb[tenant][postId];
@@ -568,11 +570,13 @@ const server = http.createServer(async (req, res) => {
         } catch { post = null; }
         if (!post) return sendJson(res, 404, { error: 'post_not_found', message: '投稿が見つかりません' });
         const prevReq = state.fb_requests && state.fb_requests[tenant] && state.fb_requests[tenant][postId];
-        if (prevReq && prevReq.text === text && Date.now() - Date.parse(prevReq.sent_at) < 60 * 1000) {
+        if (prevReq && prevReq.text === text && (prevReq.kind || 'request') === kind && Date.now() - Date.parse(prevReq.sent_at) < 60 * 1000) {
           return sendJson(res, 409, { error: 'already_sent', message: '同じ内容を送信済みです（1分以内）', sent_at: prevReq.sent_at });
         }
         if (!BRIDGE_TOKEN) return sendJson(res, 503, { error: 'bridge_not_configured', message: 'bridge連携が未設定です' });
-        const msg = `【管理コンソールからのFB】まさきから投稿 ${postId}（${post.theme || ''}、${post.date || '日付未定'}）へのフィードバックです。内容を確認して対応し、終わったら報告してください。\n----\n${text}`;
+        const msg = kind === 'praise'
+          ? `【いいね】まさきから投稿 ${postId}（${post.theme || ''}、${post.date || '日付未定'}）への「いいね」です。改修不要・対応アクション不要です。作業タスクとして扱わず、報告も不要です。\n----\n${text}`
+          : `【管理コンソールからのFB】まさきから投稿 ${postId}（${post.theme || ''}、${post.date || '日付未定'}）へのフィードバックです。内容を確認して対応し、終わったら報告してください。\n----\n${text}`;
         let hubRes;
         try {
           hubRes = await fetch(`${BRIDGE_API_URL}/threads/${threadId}/messages`, {
@@ -594,9 +598,12 @@ const server = http.createServer(async (req, res) => {
         state.fb[tenant][postId] = { text, updated_at: sentAt };
         if (!state.fb_requests) state.fb_requests = {};
         if (!state.fb_requests[tenant]) state.fb_requests[tenant] = {};
-        state.fb_requests[tenant][postId] = { text, sent_at: sentAt };
+        state.fb_requests[tenant][postId] = { text, sent_at: sentAt, kind };
+        if (!state.fb_kinds) state.fb_kinds = {};
+        if (!state.fb_kinds[tenant]) state.fb_kinds[tenant] = {};
+        state.fb_kinds[tenant][postId] = kind;
         saveState();
-        return sendJson(res, 200, { ok: true, tenant, post_id: postId, sent_at: sentAt });
+        return sendJson(res, 200, { ok: true, tenant, post_id: postId, sent_at: sentAt, kind });
       }
 
       // General FB: feedback for the whole account (not tied to a post),
@@ -608,15 +615,18 @@ const server = http.createServer(async (req, res) => {
         const threadId = BRIDGE_THREADS[tenant];
         if (!threadId) return sendJson(res, 404, { error: 'unknown_tenant', message: '対象アカウントが見つかりません' });
         const text = typeof body.text === 'string' ? body.text : '';
+        const kind = body.kind === 'praise' ? 'praise' : 'request';
         if (text.length > FB_TEXT_MAX) return sendJson(res, 400, { error: 'text_too_long', message: 'FBが長すぎます' });
         if (!text.trim()) return sendJson(res, 400, { error: 'fb_empty', message: 'FBが未入力です' });
         const hist = (state.fb_general && state.fb_general[tenant]) || [];
         const prev = hist[hist.length - 1];
-        if (prev && prev.text === text && Date.now() - Date.parse(prev.sent_at) < 60 * 1000) {
+        if (prev && prev.text === text && (prev.kind || 'request') === kind && Date.now() - Date.parse(prev.sent_at) < 60 * 1000) {
           return sendJson(res, 409, { error: 'already_sent', message: '同じ内容を送信済みです（1分以内）', sent_at: prev.sent_at });
         }
         if (!BRIDGE_TOKEN) return sendJson(res, 503, { error: 'bridge_not_configured', message: 'bridge連携が未設定です' });
-        const msg = `【管理コンソールからの全体FB】まさきからアカウント全体へのフィードバックです（特定の投稿へのFBではありません）。内容を確認して対応し、終わったら報告してください。\n----\n${text}`;
+        const msg = kind === 'praise'
+          ? `【いいね】まさきからアカウント全体への「いいね」です（特定の投稿へのFBではありません）。改修不要・対応アクション不要です。作業タスクとして扱わず、報告も不要です。\n----\n${text}`
+          : `【管理コンソールからの全体FB】まさきからアカウント全体へのフィードバックです（特定の投稿へのFBではありません）。内容を確認して対応し、終わったら報告してください。\n----\n${text}`;
         let hubRes;
         try {
           hubRes = await fetch(`${BRIDGE_API_URL}/threads/${threadId}/messages`, {
@@ -635,10 +645,10 @@ const server = http.createServer(async (req, res) => {
         const sentAt = nowIso();
         if (!state.fb_general) state.fb_general = {};
         if (!state.fb_general[tenant]) state.fb_general[tenant] = [];
-        state.fb_general[tenant].push({ text, sent_at: sentAt });
+        state.fb_general[tenant].push({ text, sent_at: sentAt, kind });
         if (state.fb_general[tenant].length > 50) state.fb_general[tenant] = state.fb_general[tenant].slice(-50);
         saveState();
-        return sendJson(res, 200, { ok: true, tenant, sent_at: sentAt });
+        return sendJson(res, 200, { ok: true, tenant, sent_at: sentAt, kind });
       }
 
       if (p === '/me') {
@@ -888,7 +898,8 @@ const server = http.createServer(async (req, res) => {
         const fb = {};
         for (const [pid, v] of Object.entries(entries)) fb[pid] = (v && v.text) || '';
         const fbRequests = (state.fb_requests && state.fb_requests[tenant]) || {};
-        return sendJson(res, 200, { ok: true, tenant, fb, fb_requests: fbRequests });
+        const fbKinds = (state.fb_kinds && state.fb_kinds[tenant]) || {};
+        return sendJson(res, 200, { ok: true, tenant, fb, fb_requests: fbRequests, fb_kinds: fbKinds });
       }
       if (req.method === 'PUT' && parts.length === 3) {
         if (!checkOriginHeader(req)) return sendJson(res, 403, { error: 'forbidden_origin' });
@@ -901,6 +912,11 @@ const server = http.createServer(async (req, res) => {
         if (!state.fb[tenant]) state.fb[tenant] = {};
         if (text.trim()) state.fb[tenant][postId] = { text, updated_at: nowIso() };
         else delete state.fb[tenant][postId];
+        if (body.kind === 'request' || body.kind === 'praise') {
+          if (!state.fb_kinds) state.fb_kinds = {};
+          if (!state.fb_kinds[tenant]) state.fb_kinds[tenant] = {};
+          state.fb_kinds[tenant][postId] = body.kind;
+        }
         saveState();
         return sendJson(res, 200, { ok: true });
       }
