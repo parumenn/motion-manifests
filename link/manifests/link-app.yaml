@@ -339,6 +339,11 @@ data:
         proxy_set_header X-Forwarded-Proto $scheme;
       }
       error_page 404 /404.html;
+      location ~* "\.webmanifest$" {
+        types { }
+        default_type application/manifest+json;
+        try_files  =404;
+      }
       location / {
         try_files $uri $uri/ =404;
       }
@@ -366,7 +371,7 @@ spec:
         app: link-app
       annotations:
         # ConfigMap(default.conf) の sha256。conf 変更時は必ず更新し Pod をロールさせる。
-        checksum/link-nginx-conf: "4f4a4762b6432050cdda015fdd8dcc34ae1d7dcc59816b6411a23937f583f982"
+        checksum/link-nginx-conf: "773e9d7210df3ddf63d48ce875224b374789f9af4ae595583c69faefa8defc35"
     spec:
       containers:
       - name: git-sync
