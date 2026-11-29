@@ -1,0 +1,21 @@
+# muse5 リンクサイト専用 ArgoCD Application
+# motion-app（path=.）がこのマニフェストを適用して muse5-link-site アプリを登録する（app-of-apps）。
+# muse5-link-site は muse5-link/manifests/ 配下だけを管理する。認証バックエンドのみ。サイト実ファイルは link/app/muse5/（link-app の git-sync が配信）。
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: muse5-link-site
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/parumenn/motion-manifests
+    targetRevision: HEAD
+    path: muse5-link/manifests
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: default
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true

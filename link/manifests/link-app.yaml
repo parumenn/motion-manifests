@@ -165,6 +165,35 @@ data:
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
       }
+      # muse5（統合テナント /muse5/）の短縮リンクと管理ページ認証
+      location ~ "^/muse5/r/([A-Z][0-9]{2})$" {
+        return 302 /muse5/#r/$1;
+      }
+      location = /muse5/admin.html {
+        auth_request /__auth_muse5/check;
+        error_page 401 = @muse5_admin_login_redirect;
+        try_files $uri =404;
+      }
+      location @muse5_admin_login_redirect {
+        return 302 https://$host/muse5/admin-login.html?next=$request_uri;
+      }
+      location = /__auth_muse5/check {
+        internal;
+        proxy_pass http://link-auth-svc.default.svc.cluster.local:8080/check;
+        proxy_http_version 1.1;
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length "";
+        proxy_set_header Cookie $http_cookie;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+      }
+      # muse5 admin auth API goes to the common link-auth backend (unified 2026-11-29)
+      location /muse5/auth-api/ {
+        proxy_pass http://link-auth-svc.default.svc.cluster.local:8080/;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+      }
       # 管理ページは認証必須 (link-auth の /check に auth_request)
       location = /admin.html {
         auth_request /__auth/check;
