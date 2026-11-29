@@ -289,28 +289,28 @@ data:
         return 301 /siromiya/;
       }
       location ~ "^/muse5/(.*)$" {
-        return 301 /siromiya/;
+        return 301 /siromiya/$1$is_args$args;
       }
       # 旧パス /muse6/ は新パス /otel/ へ恒久リダイレクト（2026-11-29 公開パス改名）
       location = /muse6 {
         return 301 /otel/;
       }
       location ~ "^/muse6/(.*)$" {
-        return 301 /otel/;
+        return 301 /otel/$1$is_args$args;
       }
       # 旧パス /muse7/ は新パス /crache/ へ恒久リダイレクト（2026-11-29 公開パス改名）
       location = /muse7 {
         return 301 /crache/;
       }
       location ~ "^/muse7/(.*)$" {
-        return 301 /crache/;
+        return 301 /crache/$1$is_args$args;
       }
       # 旧パス /muse8/ は新パス /romu/ へ恒久リダイレクト（2026-11-29 公開パス改名）
       location = /muse8 {
         return 301 /romu/;
       }
       location ~ "^/muse8/(.*)$" {
-        return 301 /romu/;
+        return 301 /romu/$1$is_args$args;
       }
       # 管理ページは認証必須 (link-auth の /check に auth_request)
       location = /admin.html {
@@ -365,7 +365,7 @@ spec:
         app: link-app
       annotations:
         # ConfigMap(default.conf) の sha256。conf 変更時は必ず更新し Pod をロールさせる。
-        checksum/link-nginx-conf: "e9311971b8eca3c281252061e829fc8cb9fd37233f17ac247e6b048cec71d0c6"
+        checksum/link-nginx-conf: "0fe7b7f937a1fa07fab9dc68afa76828e761dd8e78c497f067f0a2be9e2335ed"
     spec:
       containers:
       - name: git-sync
