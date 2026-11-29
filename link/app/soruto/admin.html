@@ -99,14 +99,80 @@ a.btnlink { background:var(--brown); color:#fff; font-weight:700; font-size:12px
 .prow .plinks { margin-top:5px; font-size:12px; display:flex; gap:12px; flex-wrap:wrap;}
 .prow .plinks a { color:var(--sage); font-weight:700;}
 .idb { display:inline-block; background:var(--brown); color:#fff; font-weight:700; font-size:11px; padding:2px 8px; border-radius:999px; letter-spacing:.06em; margin-right:6px; vertical-align:1px;}
+/* ---- 階層構造（グローバルナビ／概要／設定モーダル） ---- */
+.topbar { display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:12px;}
+.apptitle { font-size:17px; font-weight:800;}
+.gearbtn { background:#fff; border:1px solid var(--line); color:var(--brown); font-family:inherit; font-size:13px; font-weight:700; padding:8px 14px; border-radius:999px; cursor:pointer; white-space:nowrap;}
+.gearbtn:active { opacity:.75;}
+.gnav { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:16px; padding:10px; background:#fff; border:1px solid var(--line); border-radius:14px;}
+.gnav button { background:var(--bg); border:1px solid var(--line); color:var(--brown); font-family:inherit; font-size:14px; font-weight:800; padding:9px 18px; border-radius:999px; cursor:pointer;}
+.gnav button.active { background:var(--brown); color:#fff; border-color:var(--brown);}
+.ovgrid { display:grid; grid-template-columns:repeat(auto-fill,minmax(240px,1fr)); gap:12px;}
+.ovcard { display:flex; flex-direction:column; align-items:flex-start; gap:4px; background:#fff; border:1px solid var(--line); border-radius:14px; padding:12px 14px; cursor:pointer; font-family:inherit; color:var(--brown); text-align:left; box-shadow:0 4px 14px rgba(91,70,54,.06);}
+.ovcard .aname { font-size:15px; font-weight:800;}
+.ovcard .cnt { font-size:12px; opacity:.8;}
+.ovcard .alert { background:#a33b3b; color:#fff; font-size:11px; font-weight:700; padding:1px 8px; border-radius:999px;}
+.ovcard .ovstatus { font-size:11px; opacity:.75; line-height:1.6;}
+.ovcard .ng { color:#a33b3b; font-weight:700;}
+.settings-card { max-width:560px; max-height:88vh; overflow-y:auto;}
+.settings-head { display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;}
+.settings-head .stitle { font-size:16px; font-weight:800;}
+.modal-card .theme { font-size:16px; font-weight:700; margin-bottom:4px;}
+.modal-card .meta { font-size:12px; opacity:.8; margin-bottom:8px;}
+.fbgen-text { width:100%; min-height:90px; border:1px solid var(--line); border-radius:10px; padding:9px 10px; font-size:13px; font-family:inherit; color:var(--brown); background:var(--bg); resize:vertical; outline:none;}
+.fbgen-text:focus { border-color:var(--sage);}
+.fbgen-history { font-size:12px; margin-top:12px; border-top:1px dashed var(--line); padding-top:8px; line-height:1.5;}
+.fbgen-history .hrow { padding:5px 0; border-bottom:1px dashed var(--line); word-break:break-all;}
+.fbgen-history .hwhen { opacity:.65; font-size:11px;}
+/* ---- 分析タブ ---- */
+.ana-controls { background:#fff; border:1px solid var(--line); border-radius:14px; padding:12px 14px; margin-bottom:14px;}
+.ana-row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:8px;}
+.ana-row:last-child { margin-bottom:0;}
+.ana-label { font-size:12px; font-weight:700; opacity:.75; min-width:64px;}
+.seg { display:flex; gap:6px; flex-wrap:wrap;}
+.seg button { background:#fff; border:1px solid var(--line); color:var(--brown); font-family:inherit; font-size:12px; font-weight:700; padding:6px 12px; border-radius:999px; cursor:pointer;}
+.seg button.active { background:var(--sage); color:#fff; border-color:var(--sage);}
+.ana-check { font-size:12px; font-weight:700; display:flex; gap:6px; align-items:center; cursor:pointer;}
+.ana-check input { width:16px; height:16px;}
+.ana-chip { display:inline-flex; gap:6px; align-items:center; background:#fff; border:1px solid var(--line); border-radius:999px; padding:5px 11px; font-size:12px; font-weight:700; cursor:pointer;}
+.ana-chip input { width:15px; height:15px;}
+.dot { width:10px; height:10px; border-radius:50%; display:inline-block; flex:none;}
+.ana-kpis { display:grid; grid-template-columns:repeat(4,1fr); gap:10px; margin-bottom:14px;}
+@media (max-width:640px) { .ana-kpis { grid-template-columns:repeat(2,1fr); } }
+.kpi { background:#fff; border:1px solid var(--line); border-radius:14px; padding:10px 12px;}
+.kpi .kl { font-size:11px; opacity:.7; font-weight:700;}
+.kpi .kv { font-size:20px; font-weight:800; margin-top:2px;}
+.kpi .ks { font-size:11px; opacity:.75; margin-top:2px; line-height:1.5;}
+.ana-chart-card { padding:14px 10px 10px;}
+.ana-chart-wrap { position:relative;}
+.ana-chart-wrap svg { width:100%; height:auto; display:block; touch-action:pan-y;}
+.ana-tip { position:absolute; pointer-events:none; background:rgba(91,70,54,.94); color:#fff; font-size:11px; line-height:1.55; border-radius:10px; padding:7px 10px; display:none; z-index:5; max-width:240px; white-space:nowrap;}
+.ana-legend { display:flex; gap:6px; flex-wrap:wrap; margin-top:8px; padding:0 4px;}
+.ana-leg { display:inline-flex; gap:6px; align-items:center; border:1px solid var(--line); background:#fff; border-radius:999px; padding:4px 10px; font-size:12px; font-weight:700; cursor:pointer; font-family:inherit; color:var(--brown);}
+.ana-leg.off { opacity:.38;}
+.ana-note { font-size:12px; opacity:.85; margin-top:8px; padding:0 4px; line-height:1.6;}
+.ana-h { font-size:14px; font-weight:700; margin-bottom:8px;}
+.ana-status-row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; padding:6px 0; border-bottom:1px dashed var(--line); font-size:13px;}
+.ana-status-row:last-child { border-bottom:none;}
+.ana-badge-ng { background:#a33b3b; color:#fff; font-size:11px; font-weight:700; padding:2px 9px; border-radius:999px;}
+.ana-alert { background:#fdf1ec; border:1px solid #e3b7a7; color:#8c3b22; border-radius:12px; padding:9px 12px; font-size:12px; line-height:1.6; margin-bottom:12px;}
+.ana-goal-row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; padding:6px 0; border-bottom:1px dashed var(--line); font-size:13px;}
+.ana-goal-row:last-child { border-bottom:none;}
+.ana-goal-row input { width:110px; padding:7px 9px; border:1px solid var(--line); border-radius:10px; font-size:13px; font-family:inherit; color:var(--brown); background:var(--bg); outline:none;}
+.ana-tablewrap { overflow-x:auto;}
+.ana-tablewrap .membertable td.num, .ana-tablewrap .membertable th.num { text-align:right;}
+.ana-tablewrap td.miss { color:#b0a696; font-size:11px;}
+.ana-datein { padding:7px 9px; border:1px solid var(--line); border-radius:10px; font-size:13px; font-family:inherit; color:var(--brown); background:#fff;}
 </style>
   <link rel="icon" href="/favicon.ico" sizes="any">
   <link rel="icon" type="image/png" href="/favicon.png">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 </head>
 <body>
-<div class="wrap" style="padding-bottom:0">
-  <div class="card">
+<div class="modal-overlay" id="settingsModal">
+<div class="modal-card settings-card" role="dialog" aria-modal="true" aria-label="設定">
+<div class="settings-head"><div class="stitle">設定</div><button type="button" class="modal-cancel" id="settingsClose">閉じる</button></div>
+
     <div class="theme" style="margin-right:0">管理者メニュー</div>
     <div class="meta" id="authInfo">ログイン情報を確認中…</div>
     <div class="rowbtns">
@@ -130,7 +196,8 @@ a.btnlink { background:var(--brown); color:#fff; font-weight:700; font-size:12px
       </div>
       <div class="msg" id="stepupMsg"></div>
     </div>
-  </div>
+  
+</div>
 </div>
 <div class="wrap wide" id="app">読み込み中…</div>
 <div class="toast" id="toast">コピーしました</div>
@@ -221,6 +288,8 @@ const adminPageUrl = id => '/' + id + '/admin.html';
 const store = {};
 let current = SELF_ID;
 let activeTab = 'scheduled';
+let section = 'overview';
+let renderedSection = null;
 let prodQuery = '';
 let dashAgents = null;
 
@@ -303,6 +372,20 @@ idea: scheduled.filter(x => x.info.isIdea).length
 };
 }
 
+function fbBlockHtml(post) {
+return `
+<div class="fb">
+<label>フィードバック（サーバに自動保存）</label>
+<textarea data-fb="${post.post_id}" placeholder="画像の直してほしい点など"></textarea>
+<div class="row">
+<span class="saved" data-saved="${post.post_id}"></span>
+<button type="button" class="copy small" data-copy="${post.post_id}">このFBをコピー</button>
+<button type="button" class="copy small" data-fbsend="${post.post_id}">FBを送信</button>
+<span class="saved" data-fbsent="${post.post_id}"></span>
+</div>
+</div>`;
+}
+
 function cardHtml(post, info, tid, data, isOwn) {
 const dateLabel = post.date? post.date.replace(/-/g, '/'): '未定';
 const kind = info.published? '投稿日': '投稿予定日';
@@ -316,17 +399,7 @@ const postNowHtml = (!info.published && !info.isIdea) ? `
 <button type="button" class="postnow" data-postnow="${post.post_id}">今すぐ投稿</button>
 <span class="pnstatus" data-pnstatus="${post.post_id}"></span>
 </div>` : '';
-const fbHtml = `
-<div class="fb">
-<label>フィードバック（サーバに自動保存）</label>
-<textarea data-fb="${post.post_id}" placeholder="画像の直してほしい点など"></textarea>
-<div class="row">
-<span class="saved" data-saved="${post.post_id}"></span>
-<button type="button" class="copy small" data-copy="${post.post_id}">このFBをコピー</button>
-<button type="button" class="copy small" data-fbsend="${post.post_id}">FBを送信</button>
-<span class="saved" data-fbsent="${post.post_id}"></span>
-</div>
-</div>`;
+
 const overdueCls = (!info.published && info.diff!== null && info.diff < 0)? ' overdue': '';
 return `<div class="card${overdueCls}" data-post-id="${post.post_id}">
 <span class="cbadge ${info.badge.cls}">${info.badge.text}</span>
@@ -336,7 +409,29 @@ ${slidesHtml}
 <div class="pids">${(post.product_ids || []).map(id => `<span class="badge">${id}</span>`).join('')}</div>
 ${postNowHtml}
 ${igHtml}
-${fbHtml}
+</div>`;
+}
+
+function fbCardHtml(post, info) {
+const dateLabel = post.date? post.date.replace(/-/g, '/'): '未定';
+const kind = info.published? '投稿日': '投稿予定日';
+return `<div class="card" data-post-id="${post.post_id}">
+<span class="cbadge ${info.badge.cls}">${info.badge.text}</span>
+<div class="theme">${post.theme}</div>
+<div class="meta">${kind}：${dateLabel} ／ ${post.post_id}</div>
+${fbBlockHtml(post)}
+</div>`;
+}
+
+function fbGeneralCardHtml() {
+const tt = TENANTS.find(x => x.id === current);
+return `<div class="card">
+<div class="theme" style="margin-right:0">全体フィードバック</div>
+<div class="meta">宛先：<b>${tenantName(current)}</b>${tt && tt.ig? '（@' + tt.ig + '）': ''} ／ 特定の投稿ではなく、アカウント全体へのフィードバックです</div>
+<div class="rowbtns">
+<button type="button" class="copy" id="fbGeneralBtn">全体フィードバックを書く</button>
+<span class="saved" id="fbGeneralLast"></span>
+</div>
 </div>`;
 }
 
@@ -498,6 +593,97 @@ showToast(await copyText(lines.join('\n'))? `${lines.length}件コピーしま�
 });
 }
 
+// ---------- 全体フィードバック ----------
+let fbGeneralStore = {};
+let fbGeneralLoaded = {};
+function fbGeneralLastText(tid) {
+const h = fbGeneralStore[tid] || [];
+if (!h.length) return '';
+return '送信済み ' + fmtSentAt(h[h.length - 1].sent_at);
+}
+async function loadFbGeneral(tid) {
+try {
+const { status, json } = await apiJson('/fb-general/' + tid);
+if (status === 200 && json && Array.isArray(json.history)) fbGeneralStore[tid] = json.history;
+} catch (e) { /* 履歴が取れなくても送信は可能 */ }
+fbGeneralLoaded[tid] = true;
+if (tid === current) {
+const last = document.getElementById('fbGeneralLast');
+if (last) last.textContent = fbGeneralLastText(tid);
+renderFbGenHistory();
+}
+}
+function renderFbGenHistory() {
+const box = document.getElementById('fbGenHistory');
+if (!box) return;
+const h = [...(fbGeneralStore[current] || [])].reverse();
+const esc = s => String(s == null? '': s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+box.innerHTML = h.length? '<b>送信履歴</b>' + h.map(e => `<div class="hrow"><span class="hwhen">${fmtSentAt(e.sent_at)}</span><br>${esc(e.text).slice(0, 160)}</div>`).join(''): 'まだ送信履歴はありません。';
+}
+function wireFbGeneral() {
+const last = document.getElementById('fbGeneralLast');
+if (last) last.textContent = fbGeneralLastText(current);
+if (!fbGeneralLoaded[current]) loadFbGeneral(current);
+const btn = document.getElementById('fbGeneralBtn');
+if (btn) btn.addEventListener('click', openFbGeneral);
+}
+function closeFbGeneral() {
+const ov = document.getElementById('fbGenModal');
+if (ov) ov.classList.remove('show');
+}
+function openFbGeneral() {
+let ov = document.getElementById('fbGenModal');
+if (!ov) {
+ov = document.createElement('div');
+ov.id = 'fbGenModal';
+ov.className = 'modal-overlay';
+ov.innerHTML = `<div class="modal-card" role="dialog" aria-modal="true">
+<div class="theme">全体フィードバック</div>
+<div class="meta" id="fbGenDest"></div>
+<textarea class="fbgen-text" id="fbGenText" placeholder="アカウント全体へのフィードバックを書いてください"></textarea>
+<div class="fbgen-history" id="fbGenHistory"></div>
+<div class="modal-btns" style="margin-top:14px">
+<button type="button" class="modal-cancel" id="fbGenCancel">キャンセル</button>
+<button type="button" class="postnow" id="fbGenSend">送信する</button>
+</div></div>`;
+document.body.appendChild(ov);
+ov.addEventListener('click', e => { if (e.target === ov) closeFbGeneral(); });
+ov.querySelector('#fbGenCancel').addEventListener('click', closeFbGeneral);
+ov.querySelector('#fbGenSend').addEventListener('click', sendFbGeneral);
+}
+const tt = TENANTS.find(x => x.id === current);
+ov.querySelector('#fbGenDest').innerHTML = `宛先：<b>${tenantName(current)}</b>${tt && tt.ig? '（@' + tt.ig + '）': ''} ／ 特定の投稿へのFBではありません`;
+renderFbGenHistory();
+if (!fbGeneralLoaded[current]) loadFbGeneral(current);
+ov.classList.add('show');
+}
+async function sendFbGeneral() {
+const ta = document.getElementById('fbGenText');
+const text = ta? ta.value: '';
+if (!text.trim()) { showToast('FBが未入力です'); return; }
+const btn = document.getElementById('fbGenSend');
+btn.disabled = true;
+try {
+const { status, json } = await apiJson('/fb-general/' + current, 'POST', { text });
+if (status === 200) {
+if (!fbGeneralStore[current]) fbGeneralStore[current] = [];
+fbGeneralStore[current].push({ text, sent_at: json.sent_at });
+const last = document.getElementById('fbGeneralLast');
+if (last) last.textContent = fbGeneralLastText(current);
+if (ta) ta.value = '';
+showToast('全体FBを送信しました');
+closeFbGeneral();
+} else if (status === 409) {
+showToast('同じ内容を送信済みです（連送防止）');
+} else {
+showToast('失敗：' + ((json && (json.message || json.error)) || '送信に失敗しました'));
+}
+} catch (e) {
+showToast('失敗：通信エラー');
+}
+btn.disabled = false;
+}
+
 function renderSwitcher() {
 const bar = document.getElementById('acctBar');
 if (!bar) return;
@@ -632,14 +818,12 @@ const extNote = '';
 sumEl.innerHTML = `<div class="summary">
 <span class="num">投稿済み <b>${s.pub}</b> 件</span>
 <span class="num">ストック（未投稿）<b>${s.scheduled.length}</b> 件（うち企画中 <b>${s.idea}</b> 件）</span>
-<span style="flex:1"></span>
-<button type="button" class="copy" id="copyAll">FBをまとめてコピー</button>
 </div>`;
 const tabDefs = [
 { key: 'scheduled', label: `投稿予定（${s.scheduled.length}）` },
 { key: 'published', label: `投稿済み（${s.pub}）` },
 { key: 'products', label: `商品（${(data.products || []).length}）` },
-{ key: 'members', label: '会員' }
+{ key: 'feedback', label: 'フィードバック' }
 ];
 tabsEl.innerHTML = tabDefs.map(t => `<button type="button" class="tab${t.key === activeTab? ' active': ''}" data-tab="${t.key}">${t.label}</button>`).join('');
 tabsEl.querySelectorAll('[data-tab]').forEach(b => b.addEventListener('click', () => {
@@ -661,13 +845,17 @@ if (!over.length && !rest.length) html += '<div class="empty">投稿予定はあ
 const pub = [...s.published].sort(byDateDesc);
 orderedPosts = pub.map(x => x.post);
 html += pub.length? `<div class="grid">${pub.map(x => cardHtml(x.post, x.info, current, data, isOwn)).join('')}</div>`: '<div class="empty">投稿済みはありません。</div>';
-} else if (activeTab === 'members') {
-html += '<div id="membersBox"><div class="empty">会員情報を読み込み中…</div></div>';
+} else if (activeTab === 'feedback') {
+const schedAsc = [...s.scheduled].sort(byDateAsc);
+const pubDesc = [...s.published].sort(byDateDesc);
+orderedPosts = [...schedAsc, ...pubDesc].map(x => x.post);
+html += fbGeneralCardHtml();
+html += `<div class="summary"><span class="num">投稿別フィードバック</span><span style="flex:1"></span><button type="button" class="copy" id="copyAll">FBをまとめてコピー</button></div>`;
+html += orderedPosts.length? [...schedAsc, ...pubDesc].map(x => fbCardHtml(x.post, x.info)).join(''): '<div class="empty">投稿がありません。</div>';
 } else {
 html += renderProducts(s);
 }
 contentEl.innerHTML = html;
-if (activeTab === 'members') loadMembers();
 if (activeTab === 'products') {
 const input = document.getElementById('prodSearch');
 if (input) {
@@ -690,16 +878,64 @@ if (newCount && countEl) countEl.textContent = newCount.textContent;
 });
 }
 }
-if (activeTab !== 'products' && activeTab !== 'members') {
-if (fbLoaded[current]) wireFb(data, orderedPosts);
+if (activeTab === 'feedback') {
+if (fbLoaded[current]) { wireFb(data, orderedPosts); wireFbGeneral(); }
 else loadFb(current);
+} else if (activeTab !== 'products') {
 wirePostNow(data);
 }
 }
 
+const AGENT_SKELETON = `
+<div class="accounts" id="acctBar"></div>
+<div id="dashInfo"></div>
+<h1 id="acctTitle">管理ページ</h1>
+<div class="sub">投稿ストックの確認と画像フィードバック用（このページは公開ページからリンクされていません）</div>
+<div class="acctlinks" id="acctLinks"></div>
+<div id="summaryBar"></div>
+<div class="tabs" id="tabsBar"></div>
+<div id="content"><div class="empty">読み込み中…</div></div>`;
+
+function renderOverview() {
+const root = document.getElementById('overviewRoot');
+if (!root) return;
+const okHtml = v => v === true? 'OK': (v === false? '<span class="ng">NG</span>': '未報告');
+root.innerHTML = '<div class="ovgrid">' + TENANTS.map(tn => {
+const s = store[tn.id];
+const a = dashAgents? dashAgents[tn.id]: null;
+let counts, alert = '';
+if (!s) counts = '読込中…';
+else if (s.error) counts = '取得失敗';
+else {
+counts = `公開${s.pub}・ストック${s.stock}`;
+if (s.stock <= 3) alert = `<span class="alert">あと${s.stock}日で枯渇</span>`;
+}
+const status = a? `IG ${okHtml(a.ig && a.ig.ok)} ／ 楽天 ${okHtml(a.rakuten && a.rakuten.ok)}<br>最終投稿日 ${a.last_post_date || '—'} ／ 今日の投稿 ${(a.post_today && a.post_today.done)? '済': '未'}`: '運用状態 未取得';
+return `<button type="button" class="ovcard" data-ov="${tn.id}"><span class="aname">${tenantName(tn.id)}</span><span class="cnt">${counts}</span>${alert}<span class="ovstatus">${status}</span></button>`;
+}).join('') + '</div>';
+root.querySelectorAll('[data-ov]').forEach(b => b.addEventListener('click', () => {
+current = b.getAttribute('data-ov');
+prodQuery = '';
+section = 'agent';
+renderAll();
+}));
+}
+
 function renderAll() {
-renderSwitcher();
-renderMain();
+document.querySelectorAll('#gnav [data-sec]').forEach(b => b.classList.toggle('active', b.getAttribute('data-sec') === section));
+const root = document.getElementById('secRoot');
+if (!root) return;
+if (renderedSection !== section) {
+renderedSection = section;
+if (section === 'agent') root.innerHTML = AGENT_SKELETON;
+else if (section === 'overview') root.innerHTML = '<h1>概要</h1><div class="sub">全アカウントの運用状態サマリー（カードを選ぶとそのアカウントのページへ）</div><div id="overviewRoot"><div class="empty">読み込み中…</div></div>';
+else if (section === 'members') root.innerHTML = '<h1>会員一覧</h1><div class="sub">全アカウント共通の会員一覧です</div><div id="membersBox"><div class="empty">会員情報を読み込み中…</div></div>';
+else if (section === 'analytics') root.innerHTML = '<div id="analyticsBox"><div class="empty">分析データを読み込み中…</div></div>';
+}
+if (section === 'agent') { renderSwitcher(); renderMain(); }
+else if (section === 'overview') renderOverview();
+else if (section === 'members') loadMembers();
+else if (section === 'analytics') loadAnalytics();
 }
 
 async function loadTenant(id) {
@@ -714,7 +950,7 @@ if (id === SELF_ID) window.ADMIN_DATA = d;
 store[id] = { error: true };
 }
 renderSwitcher();
-if (id === current) renderMain();
+renderAll();
 }
 
 async function refreshTenant(id) {
@@ -726,7 +962,7 @@ store[id] = Object.assign({ data: d }, computeItems(d));
 if (id === SELF_ID) window.ADMIN_DATA = d;
 } catch (e) { /* keep stale data on refresh failure */ }
 renderSwitcher();
-if (id === current) renderMain();
+renderAll();
 }
 let lastFocusRefresh = 0;
 function refreshOnReturn() {
@@ -739,15 +975,21 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) refr
 window.addEventListener('focus', refreshOnReturn);
 
 app.innerHTML = `
-<div class="accounts" id="acctBar"></div>
-<div id="dashInfo"></div>
-<h1 id="acctTitle">管理ページ</h1>
-<div class="sub">投稿ストックの確認と画像フィードバック用（このページは公開ページからリンクされていません）</div>
-<div class="acctlinks" id="acctLinks"></div>
-<div id="summaryBar"></div>
-<div class="tabs" id="tabsBar"></div>
-<div id="content"><div class="empty">読み込み中…</div></div>
+<div class="topbar"><div class="apptitle">リンクサイト管理コンソール</div><button type="button" class="gearbtn" id="settingsBtn">⚙ 設定</button></div>
+<nav class="gnav" id="gnav">
+<button type="button" data-sec="overview">概要</button>
+<button type="button" data-sec="agent">エージェント</button>
+<button type="button" data-sec="members">会員</button>
+<button type="button" data-sec="analytics">分析</button>
+</nav>
+<div id="secRoot"></div>
 <footer>FBはサーバに保存されます。どの端末からでも同じ内容が見られます。</footer>`;
+document.querySelectorAll('#gnav [data-sec]').forEach(b => b.addEventListener('click', () => { section = b.getAttribute('data-sec'); renderAll(); }));
+const settingsModalEl = document.getElementById('settingsModal');
+document.getElementById('settingsBtn').addEventListener('click', () => settingsModalEl.classList.add('show'));
+document.getElementById('settingsClose').addEventListener('click', () => settingsModalEl.classList.remove('show'));
+settingsModalEl.addEventListener('click', e => { if (e.target === settingsModalEl) settingsModalEl.classList.remove('show'); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !confirmResolve) settingsModalEl.classList.remove('show'); });
 renderAll();
 TENANTS.forEach(t => loadTenant(t.id));
 fetch('https://bridge.parumenn.com/status.json', { cache: 'no-store' })
@@ -755,7 +997,7 @@ fetch('https://bridge.parumenn.com/status.json', { cache: 'no-store' })
 .then(d => {
 dashAgents = {};
 (d.agents || []).forEach(a => { dashAgents[a.slug || a.agent_id] = a; });
-renderDash();
+renderAll();
 })
 .catch(() => { /* 取得できない場合は運用状態を表示しない */ });
 </script>
@@ -909,5 +1151,535 @@ document.getElementById('stepupPkBtn').addEventListener('click', async () => {
 });
 loadAuthInfo();
 </script>
+<script>
+// ---------- 分析タブ ----------
+const ANA_START = '2026-11-29';
+const ANA_COLORS = { kokonyasu: '#B07B4F', mugi: '#BC6A86', nemu: '#555555', soruto: '#C96A28', tsuku: '#CE5F88', siromiya: '#C9A227', otel: '#3E5C76', crache: '#7A8F6E', romu: '#6FA287' };
+const anaColor = slug => ANA_COLORS[slug] || '#5B4636';
+const anaEsc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+let anaData = null;
+let anaDataKey = '';
+let anaDataAt = 0;
+let anaSelMode = 'all';       // 'total' | 'all' | 'custom'
+let anaSelCustom = null;      // Set<slug>（custom時）
+let anaPreset = '30d';
+let anaFrom = '';
+let anaTo = '';
+let anaView = 'raw';          // 'raw' | 'delta' | 'rate'
+let anaShowFollowing = false;
+let anaHidden = {};           // slug -> true（凡例で非表示）
+let anaGeom = null;           // グラフのツールチップ用ジオメトリ
+
+const anaPad = n => String(n).padStart(2, '0');
+const anaFmtD = d => d.getFullYear() + '-' + anaPad(d.getMonth() + 1) + '-' + anaPad(d.getDate());
+const anaParse = s => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s || ''); return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null; };
+const anaAddDays = (s, n) => { const d = anaParse(s); if (!d) return s; d.setDate(d.getDate() + n); return anaFmtD(d); };
+const anaDaysBetween = (a, b) => { const da = anaParse(a), db = anaParse(b); return (da && db) ? Math.round((db - da) / 86400000) : 0; };
+const anaToday = () => anaFmtD(new Date());
+const anaShort = s => { const d = anaParse(s); return d ? (d.getMonth() + 1) + '/' + d.getDate() : s; };
+
+function anaRange() {
+  const today = anaToday();
+  switch (anaPreset) {
+    case '7d': return { from: anaAddDays(today, -6), to: today };
+    case '30d': return { from: anaAddDays(today, -29), to: today };
+    case '90d': return { from: anaAddDays(today, -89), to: today };
+    case '6m': return { from: anaAddDays(today, -182), to: today };
+    case '1y': return { from: anaAddDays(today, -364), to: today };
+    case 'ytd': return { from: today.slice(0, 4) + '-01-01', to: today };
+    case 'all': return { from: ANA_START, to: today };
+    case 'custom': {
+      let f = anaFrom || ANA_START, t = anaTo || today;
+      if (f > t) { const tmp = f; f = t; t = tmp; }
+      return { from: f, to: t };
+    }
+  }
+  return { from: ANA_START, to: today };
+}
+function anaDates(from, to) {
+  const out = [];
+  let d = from;
+  while (d <= to && out.length < 800) { out.push(d); d = anaAddDays(d, 1); }
+  return out;
+}
+function anaAccounts() { return anaData ? anaData.accounts : []; }
+function anaCustomSet() {
+  if (!anaSelCustom) anaSelCustom = new Set([SELF_ID]);
+  return anaSelCustom;
+}
+function anaSelected() {
+  const all = anaAccounts();
+  if (anaSelMode === 'custom') { const set = anaCustomSet(); return all.filter(a => set.has(a.slug) && !anaHidden[a.slug]); }
+  if (anaSelMode === 'all') return all.filter(a => !anaHidden[a.slug]);
+  return all;
+}
+function anaSelectedForKpi() {
+  const all = anaAccounts();
+  if (anaSelMode === 'custom') { const set = anaCustomSet(); return all.filter(a => set.has(a.slug)); }
+  return all;
+}
+function anaPoints(acct, metric) {
+  const m = new Map();
+  for (const r of (acct.series || [])) {
+    if (r[metric] !== null && r[metric] !== undefined) m.set(r.date, r[metric]);
+  }
+  return m;
+}
+function anaViewPoints(acct, metric) {
+  const raw = anaPoints(acct, metric);
+  const dates = [...raw.keys()].sort();
+  if (anaView === 'raw') return dates.map(d => ({ date: d, value: raw.get(d) }));
+  const out = [];
+  for (let i = 1; i < dates.length; i++) {
+    const prev = raw.get(dates[i - 1]), cur = raw.get(dates[i]);
+    if (anaView === 'delta') out.push({ date: dates[i], value: cur - prev });
+    else if (prev) out.push({ date: dates[i], value: (cur - prev) / prev * 100 });
+  }
+  return out;
+}
+function anaTotalRaw(metric) {
+  const { from, to } = anaRange();
+  const dates = anaDates(from, to);
+  const maps = anaAccounts().map(a => anaPoints(a, metric));
+  const last = maps.map(() => null);
+  const out = [];
+  for (const d of dates) {
+    let any = false, sum = 0;
+    maps.forEach((m, i) => { if (m.has(d)) last[i] = m.get(d); if (last[i] !== null) { sum += last[i]; any = true; } });
+    if (any) out.push({ date: d, value: sum });
+  }
+  return out;
+}
+function anaTotalPoints(metric) {
+  const raw = anaTotalRaw(metric);
+  if (anaView === 'raw') return raw;
+  const out = [];
+  for (let i = 1; i < raw.length; i++) {
+    if (anaView === 'delta') out.push({ date: raw[i].date, value: raw[i].value - raw[i - 1].value });
+    else if (raw[i - 1].value) out.push({ date: raw[i].date, value: (raw[i].value - raw[i - 1].value) / raw[i - 1].value * 100 });
+  }
+  return out;
+}
+function anaChartSeries() {
+  const list = [];
+  if (anaSelMode === 'total') {
+    list.push({ slug: '__total', name: '合計', color: '#5B4636', points: anaTotalPoints('followers'), posts: anaAccounts().flatMap(a => a.posts_in_period || []), acct: null });
+    return list;
+  }
+  for (const a of anaSelected()) {
+    list.push({ slug: a.slug, name: a.name, color: anaColor(a.slug), points: anaViewPoints(a, 'followers'), posts: a.posts_in_period || [], acct: a });
+    if (anaShowFollowing && anaView === 'raw') {
+      list.push({ slug: a.slug + ':following', name: a.name + '（フォロー中）', color: anaColor(a.slug), dashed: true, points: anaViewPoints(a, 'following'), posts: [], acct: a });
+    }
+  }
+  return list;
+}
+const anaFmtVal = v => {
+  if (v === null || v === undefined || isNaN(v)) return '—';
+  if (anaView === 'rate') return (v > 0 ? '+' : '') + v.toFixed(1) + '%';
+  if (anaView === 'delta') return (v > 0 ? '+' : '') + Math.round(v);
+  return String(Math.round(v));
+};
+
+function anaChartHtml(seriesList, dates) {
+  const W = 720, H = 300, PL = 46, PR = 12, PT = 18, PB = 26;
+  const iw = W - PL - PR, ih = H - PT - PB;
+  const allVals = [];
+  seriesList.forEach(s => s.points.forEach(p => allVals.push(p.value)));
+  let goalAcct = null;
+  if (anaView === 'raw' && seriesList.length === 1 && seriesList[0].acct && seriesList[0].acct.goal_followers) {
+    goalAcct = seriesList[0].acct;
+    allVals.push(goalAcct.goal_followers);
+  }
+  if (!allVals.length) {
+    anaGeom = null;
+    return '<div class="empty">この期間の報告データはまだありません。データは毎日蓄積されます（蓄積開始：2026年11月29日）。</div>';
+  }
+  let min = Math.min(...allVals), max = Math.max(...allVals);
+  if (anaView !== 'raw') { min = Math.min(min, 0); max = Math.max(max, 0); }
+  if (min === max) { max += 1; min -= 1; }
+  const padV = (max - min) * 0.08;
+  max += padV;
+  min = anaView === 'raw' ? Math.max(0, min - padV) : min - padV;
+  const n = dates.length;
+  const x = d => { const i = dates.indexOf(d); return PL + (n <= 1 ? iw / 2 : (i / (n - 1)) * iw); };
+  const y = v => PT + (1 - (v - min) / (max - min)) * ih;
+  let g = '';
+  // 横グリッド＋Yラベル
+  for (let i = 0; i <= 4; i++) {
+    const v = min + (max - min) * i / 4;
+    const yy = y(v);
+    g += `<line x1="${PL}" y1="${yy}" x2="${W - PR}" y2="${yy}" stroke="#e5ded6" stroke-width="1"/>`;
+    g += `<text x="${PL - 5}" y="${yy + 4}" font-size="10" fill="#8a7a6a" text-anchor="end">${anaFmtVal(v)}</text>`;
+  }
+  if (anaView !== 'raw') {
+    g += `<line x1="${PL}" y1="${y(0)}" x2="${W - PR}" y2="${y(0)}" stroke="#c9bcb0" stroke-width="1"/>`;
+  }
+  // Xラベル
+  const step = Math.max(1, Math.ceil(n / 6));
+  dates.forEach((d, i) => {
+    if (i % step === 0 || i === n - 1) g += `<text x="${x(d)}" y="${H - 8}" font-size="10" fill="#8a7a6a" text-anchor="middle">${anaShort(d)}</text>`;
+  });
+  // 投稿マーカー（上端）
+  const markerSeen = new Set();
+  for (const s of seriesList) {
+    for (const p of (s.posts || [])) {
+      if (!p.date || !dates.includes(p.date)) continue;
+      const key = s.slug + '|' + p.date;
+      if (markerSeen.has(key)) continue;
+      markerSeen.add(key);
+      const mx = x(p.date);
+      g += `<path d="M ${mx} ${PT - 14} l 5 8 h -10 z" fill="${s.color}"><title>${anaEsc(s.name)} 投稿：${anaEsc(p.theme || '')}（${p.date}）</title></path>`;
+    }
+  }
+  // 目標ライン＋ペース予測
+  let paceText = '';
+  if (goalAcct) {
+    const gv = goalAcct.goal_followers;
+    if (gv >= min && gv <= max) {
+      g += `<line x1="${PL}" y1="${y(gv)}" x2="${W - PR}" y2="${y(gv)}" stroke="#a33b3b" stroke-width="1.5" stroke-dasharray="6 4"/>`;
+      g += `<text x="${W - PR - 2}" y="${y(gv) - 5}" font-size="11" fill="#a33b3b" text-anchor="end" font-weight="700">目標 ${gv}</text>`;
+    }
+    const raw = anaPoints(goalAcct, 'followers');
+    const ds = [...raw.keys()].sort();
+    if (ds.length >= 2) {
+      const first = { date: ds[0], value: raw.get(ds[0]) };
+      const lastP = { date: ds[ds.length - 1], value: raw.get(ds[ds.length - 1]) };
+      const span = anaDaysBetween(first.date, lastP.date);
+      if (span > 0) {
+        const rate = (lastP.value - first.value) / span;
+        if (rate > 0 && lastP.value < gv) {
+          const reach = anaAddDays(lastP.date, Math.ceil((gv - lastP.value) / rate));
+          paceText = `現在のペース（+${rate.toFixed(1)}人/日）では、目標 ${gv} 人に ${anaShort(reach)} ごろ到達の見込みです。`;
+          const toD = dates[dates.length - 1];
+          const avail = anaDaysBetween(lastP.date, toD);
+          if (avail > 0 && dates.includes(lastP.date)) {
+            const projVal = lastP.value + rate * avail;
+            let ex, ey;
+            if (projVal >= gv) { ex = x(reach); ey = y(gv); }
+            else { ex = x(toD); ey = y(projVal); }
+            if (ey >= PT && ey <= PT + ih) {
+              g += `<line x1="${x(lastP.date)}" y1="${y(lastP.value)}" x2="${ex}" y2="${ey}" stroke="${seriesList[0].color}" stroke-width="1.5" stroke-dasharray="3 4" opacity="0.7"/>`;
+            }
+          }
+        } else if (lastP.value >= gv) {
+          paceText = `目標 ${gv} 人に到達しています。`;
+        }
+      }
+    }
+  }
+  // 系列（欠測日は線を繋がない）
+  for (const s of seriesList) {
+    const pts = [...s.points].sort((a, b) => a.date < b.date ? -1 : 1);
+    let dAttr = '';
+    let prev = null;
+    for (const p of pts) {
+      if (!dates.includes(p.date)) continue;
+      if (!prev || anaDaysBetween(prev, p.date) > 1) dAttr += `M ${x(p.date)} ${y(p.value)} `;
+      else dAttr += `L ${x(p.date)} ${y(p.value)} `;
+      prev = p.date;
+    }
+    if (dAttr) g += `<path d="${dAttr}" fill="none" stroke="${s.color}" stroke-width="2" ${s.dashed ? 'stroke-dasharray="5 4" opacity="0.65"' : ''}/>`;
+    for (const p of pts) {
+      if (!dates.includes(p.date)) continue;
+      g += `<circle cx="${x(p.date)}" cy="${y(p.value)}" r="3" fill="${s.color}"/>`;
+    }
+  }
+  g += `<line id="anaGuide" x1="0" y1="${PT}" x2="0" y2="${PT + ih}" stroke="#5B4636" stroke-width="1" opacity="0" stroke-dasharray="3 3"/>`;
+  anaGeom = { dates, seriesList, W, PL, iw, n };
+  return `<div class="ana-chart-wrap" id="anaChartWrap"><svg id="anaSvg" viewBox="0 0 ${W} ${H}" role="img" aria-label="フォロワー推移グラフ">${g}</svg><div class="ana-tip" id="anaTip"></div></div>`
+    + (paceText ? `<div class="ana-note">${anaEsc(paceText)}</div>` : '')
+    + '<div class="ana-note">▼ は投稿した日です。報告の無い日は線を繋いでいません。</div>';
+}
+
+function anaKpiHtml() {
+  const accts = anaSelectedForKpi();
+  let cur = null, deltaSum = 0, deltaBase = 0, deltaAny = false, posts = 0, likes = 0, likesAny = false;
+  for (const a of accts) {
+    const raw = anaPoints(a, 'followers');
+    const ds = [...raw.keys()].sort();
+    if (ds.length) {
+      cur = (cur || 0) + raw.get(ds[ds.length - 1]);
+      if (ds.length >= 2) { deltaSum += raw.get(ds[ds.length - 1]) - raw.get(ds[0]); deltaBase += raw.get(ds[0]); deltaAny = true; }
+    }
+    posts += (a.posts_in_period || []).length;
+    if (a.likes_in_period !== null && a.likes_in_period !== undefined) { likes += a.likes_in_period; likesAny = true; }
+  }
+  const deltaHtml = deltaAny
+    ? `<div class="kv">${deltaSum > 0 ? '+' : ''}${deltaSum}</div><div class="ks">${deltaBase ? ((deltaSum > 0 ? '+' : '') + (deltaSum / deltaBase * 100).toFixed(1) + '%') : ''}（期間の最初と最後の報告の差）</div>`
+    : '<div class="kv">—</div><div class="ks">報告が2日分たまると表示されます</div>';
+  return `<div class="ana-kpis">
+<div class="kpi"><div class="kl">フォロワー数（現在）</div><div class="kv">${cur === null ? '—' : cur}</div><div class="ks">選択中アカウントの最新報告の合計</div></div>
+<div class="kpi"><div class="kl">期間の増減</div>${deltaHtml}</div>
+<div class="kpi"><div class="kl">期間内の投稿</div><div class="kv">${posts}</div><div class="ks">件（サイト公開分）</div></div>
+<div class="kpi"><div class="kl">期間内のサイト♡</div><div class="kv">${likesAny ? likes : '—'}</div><div class="ks">件</div></div>
+</div>`;
+}
+
+function anaStale(a) {
+  const today = anaToday();
+  if (!a.last_report_at) {
+    const age = anaDaysBetween(ANA_START, today);
+    return { ng: age >= 2, days: age, label: '未報告' };
+  }
+  const d = new Date(a.last_report_at);
+  if (isNaN(d)) return { ng: false, days: 0, label: '未報告' };
+  const lastDate = anaFmtD(d);
+  const diff = anaDaysBetween(lastDate, today);
+  const hh = anaPad(d.getHours()), mm = anaPad(d.getMinutes());
+  return { ng: diff >= 2, days: diff, label: `最終報告 ${anaShort(lastDate)} ${hh}:${mm}` };
+}
+function anaStatusHtml() {
+  return anaAccounts().map(a => {
+    const st = anaStale(a);
+    return `<div class="ana-status-row"><span class="dot" style="background:${anaColor(a.slug)}"></span><b>${anaEsc(a.name)}</b><span>${st.label}</span>${st.ng ? `<span class="ana-badge-ng">応答なし（${st.days}日未報告）</span>` : ''}</div>`;
+  }).join('');
+}
+function anaAlertsHtml() {
+  const alerts = [];
+  for (const a of anaAccounts()) {
+    const raw = anaPoints(a, 'followers');
+    const ds = [...raw.keys()].sort();
+    for (let i = 1; i < ds.length; i++) {
+      const prev = raw.get(ds[i - 1]), cur = raw.get(ds[i]);
+      const drop = prev - cur;
+      if (drop >= 5 || (prev > 0 && drop / prev >= 0.05)) {
+        alerts.push(`⚠ ${anaEsc(a.name)}：${anaShort(ds[i])} にフォロワーが ${drop} 人減少（${prev} → ${cur}）`);
+      }
+    }
+  }
+  if (!alerts.length) return '';
+  return `<div class="ana-alert">${alerts.slice(0, 5).join('<br>')}</div>`;
+}
+function anaGoalsHtml() {
+  return anaAccounts().map(a => {
+    const cur = a.goal_followers;
+    return `<div class="ana-goal-row"><span class="dot" style="background:${anaColor(a.slug)}"></span><b>${anaEsc(a.name)}</b>`
+      + `<span>現在：${cur === null || cur === undefined ? '未設定' : cur + ' 人'}</span>`
+      + `<input type="number" min="0" step="1" id="goal-in-${a.slug}" placeholder="目標人数" value="${cur === null || cur === undefined ? '' : cur}">`
+      + `<button type="button" class="copy small" data-goal-save="${a.slug}">保存</button>`
+      + (cur === null || cur === undefined ? '' : `<button type="button" class="copy small" data-goal-clear="${a.slug}">解除</button>`)
+      + `<span class="saved" data-goal-msg="${a.slug}"></span></div>`;
+  }).join('');
+}
+function anaTableHtml() {
+  const { from, to } = anaRange();
+  const allDates = anaDates(from, to);
+  const dates = [...allDates].reverse();
+  const accts = anaSelMode === 'custom' ? anaSelectedForKpi() : anaAccounts();
+  const maps = accts.map(a => anaPoints(a, 'followers'));
+  const fmaps = accts.map(a => anaPoints(a, 'following'));
+  const totalMap = new Map(anaTotalRaw('followers').map(p => [p.date, p.value]));
+  const showTotal = anaSelMode === 'total';
+  let head = '<tr><th>日付</th>' + accts.map(a => `<th class="num">${anaEsc(a.name)}</th>`).join('')
+    + (anaShowFollowing ? accts.map(a => `<th class="num">${anaEsc(a.name)} フォロー中</th>`).join('') : '')
+    + (showTotal ? '<th class="num">合計</th>' : '') + '</tr>';
+  const cap = 92;
+  const rows = dates.slice(0, cap).map(d => {
+    let tds = accts.map((a, i) => {
+      const v = maps[i].get(d);
+      return v === undefined ? '<td class="miss">未報告</td>' : `<td class="num">${v}</td>`;
+    }).join('');
+    if (anaShowFollowing) {
+      tds += accts.map((a, i) => {
+        const v = fmaps[i].get(d);
+        return v === undefined ? '<td class="miss">未報告</td>' : `<td class="num">${v}</td>`;
+      }).join('');
+    }
+    if (showTotal) {
+      const tv = totalMap.get(d);
+      tds += tv === undefined ? '<td class="miss">未報告</td>' : `<td class="num">${tv}</td>`;
+    }
+    return `<tr><td>${d.replace(/-/g, '/')}</td>${tds}</tr>`;
+  }).join('');
+  const note = dates.length > cap ? `<div class="ana-note">表は直近${cap}日分を表示しています（CSVは全期間分です）。</div>` : '';
+  return `<div class="ana-tablewrap"><table class="membertable"><thead>${head}</thead><tbody>${rows}</tbody></table></div>${note}`;
+}
+function anaCsvText() {
+  const accts = anaSelectedForKpi();
+  const rows = [['date', 'account', 'name', 'followers', 'following', 'posts_count']];
+  for (const a of accts) {
+    const sorted = [...(a.series || [])].sort((x, y) => x.date < y.date ? -1 : 1);
+    for (const r of sorted) {
+      rows.push([r.date, a.slug, a.name, r.followers === null || r.followers === undefined ? '' : r.followers, r.following === null || r.following === undefined ? '' : r.following, r.posts_count === null || r.posts_count === undefined ? '' : r.posts_count]);
+    }
+  }
+  const esc = c => { const s = String(c); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+  return rows.map(r => r.map(esc).join(',')).join('\n');
+}
+
+function renderAnalytics() {
+  const box = document.getElementById('analyticsBox');
+  if (!box || !anaData) return;
+  const { from, to } = anaRange();
+  const dates = anaDates(from, to);
+  const seriesList = anaChartSeries();
+  const anyData = anaAccounts().some(a => (a.series || []).length);
+  const presetDefs = [['7d', '7日'], ['30d', '30日'], ['90d', '90日'], ['6m', '6ヶ月'], ['1y', '1年'], ['ytd', '今年'], ['all', '全期間'], ['custom', 'カスタム']];
+  const modeDefs = [['total', '合計'], ['all', '全員個別'], ['custom', '選んで比較']];
+  const viewDefs = [['raw', '実数'], ['delta', '日次増減'], ['rate', '増加率']];
+  let html = '';
+  html += `<div class="ana-controls">
+<div class="ana-row"><span class="ana-label">アカウント</span><div class="seg">${modeDefs.map(([k, l]) => `<button type="button" data-anamode="${k}" class="${anaSelMode === k ? 'active' : ''}">${l}</button>`).join('')}</div></div>`;
+  if (anaSelMode === 'custom') {
+    const set = anaCustomSet();
+    html += `<div class="ana-row"><span class="ana-label">比較対象</span>${anaAccounts().map(a => `<label class="ana-chip"><input type="checkbox" data-anacustom="${a.slug}" ${set.has(a.slug) ? 'checked' : ''}><span class="dot" style="background:${anaColor(a.slug)}"></span>${anaEsc(a.name)}</label>`).join('')}</div>`;
+  }
+  html += `<div class="ana-row"><span class="ana-label">期間</span><div class="seg">${presetDefs.map(([k, l]) => `<button type="button" data-anapreset="${k}" class="${anaPreset === k ? 'active' : ''}">${l}</button>`).join('')}</div></div>`;
+  if (anaPreset === 'custom') {
+    html += `<div class="ana-row"><span class="ana-label">日付指定</span><input type="date" class="ana-datein" id="anaFromIn" value="${anaFrom || from}"> 〜 <input type="date" class="ana-datein" id="anaToIn" value="${anaTo || to}"><button type="button" class="copy small" id="anaDateApply">適用</button></div>`;
+  }
+  html += `<div class="ana-row"><span class="ana-label">表示</span><div class="seg">${viewDefs.map(([k, l]) => `<button type="button" data-anaview="${k}" class="${anaView === k ? 'active' : ''}">${l}</button>`).join('')}</div><label class="ana-check"><input type="checkbox" id="anaFollowing" ${anaShowFollowing ? 'checked' : ''}> フォロー中も表示</label></div>
+</div>`;
+  if (!anyData) {
+    html += '<div class="card"><div class="empty">データを蓄積中です（蓄積開始：2026年11月29日）。エージェントの毎日の報告が届くと、ここに推移グラフが表示されます。</div></div>';
+  } else {
+    html += anaKpiHtml();
+    html += `<div id="anaAlerts">${anaAlertsHtml()}</div>`;
+    html += `<div class="card ana-chart-card"><div class="ana-h" style="padding:0 4px">フォロワー推移（${from.replace(/-/g, '/')} 〜 ${to.replace(/-/g, '/')}）</div><div id="anaChart">${anaChartHtml(seriesList, dates)}</div><div class="ana-legend" id="anaLegend"></div></div>`;
+    html += `<div class="card"><div class="ana-h">日次データ</div><div id="anaTable">${anaTableHtml()}</div><div class="ana-row" style="margin-top:10px"><button type="button" class="copy small" id="anaCsv">CSVダウンロード</button></div></div>`;
+  }
+  html += `<div class="card"><div class="ana-h">アカウントの報告状況</div><div id="anaStatus">${anaStatusHtml()}</div></div>`;
+  html += `<div class="card"><div class="ana-h">目標フォロワー数</div><div id="anaGoals">${anaGoalsHtml()}</div></div>`;
+  box.innerHTML = html;
+  // ---- イベント配線 ----
+  box.querySelectorAll('[data-anamode]').forEach(b => b.addEventListener('click', () => { anaSelMode = b.getAttribute('data-anamode'); renderAnalytics(); }));
+  box.querySelectorAll('[data-anacustom]').forEach(cb => cb.addEventListener('change', () => {
+    const set = anaCustomSet();
+    if (cb.checked) set.add(cb.getAttribute('data-anacustom')); else set.delete(cb.getAttribute('data-anacustom'));
+    renderAnalytics();
+  }));
+  box.querySelectorAll('[data-anapreset]').forEach(b => b.addEventListener('click', () => {
+    anaPreset = b.getAttribute('data-anapreset');
+    loadAnalytics();
+  }));
+  const applyBtn = document.getElementById('anaDateApply');
+  if (applyBtn) applyBtn.addEventListener('click', () => {
+    anaFrom = document.getElementById('anaFromIn').value || '';
+    anaTo = document.getElementById('anaToIn').value || '';
+    loadAnalytics(true);
+  });
+  box.querySelectorAll('[data-anaview]').forEach(b => b.addEventListener('click', () => { anaView = b.getAttribute('data-anaview'); renderAnalytics(); }));
+  const fol = document.getElementById('anaFollowing');
+  if (fol) fol.addEventListener('change', () => { anaShowFollowing = fol.checked; renderAnalytics(); });
+  // 凡例（表示ON/OFF）
+  const legend = document.getElementById('anaLegend');
+  if (legend && anaSelMode !== 'total') {
+    const scope = anaSelMode === 'custom' ? anaAccounts().filter(a => anaCustomSet().has(a.slug)) : anaAccounts();
+    legend.innerHTML = scope.map(a => `<button type="button" class="ana-leg${anaHidden[a.slug] ? ' off' : ''}" data-analeg="${a.slug}"><span class="dot" style="background:${anaColor(a.slug)}"></span>${anaEsc(a.name)}</button>`).join('');
+    legend.querySelectorAll('[data-analeg]').forEach(b => b.addEventListener('click', () => {
+      const slug = b.getAttribute('data-analeg');
+      anaHidden[slug] = !anaHidden[slug];
+      renderAnalytics();
+    }));
+  }
+  // ツールチップ
+  const svg = document.getElementById('anaSvg');
+  const tip = document.getElementById('anaTip');
+  const guide = document.getElementById('anaGuide');
+  if (svg && tip && anaGeom) {
+    const onPoint = e => {
+      const rect = svg.getBoundingClientRect();
+      if (!rect.width) return;
+      const px = (e.clientX - rect.left) / rect.width * anaGeom.W;
+      const n = anaGeom.n;
+      let idx = n <= 1 ? 0 : Math.round((px - anaGeom.PL) / anaGeom.iw * (n - 1));
+      idx = Math.max(0, Math.min(n - 1, idx));
+      const date = anaGeom.dates[idx];
+      const gx = anaGeom.PL + (n <= 1 ? anaGeom.iw / 2 : (idx / (n - 1)) * anaGeom.iw);
+      if (guide) { guide.setAttribute('x1', gx); guide.setAttribute('x2', gx); guide.setAttribute('opacity', '0.5'); }
+      let rows = `<b>${date.replace(/-/g, '/')}</b>`;
+      for (const s of anaGeom.seriesList) {
+        const p = s.points.find(pt => pt.date === date);
+        rows += `<br><span style="color:${s.color}">●</span> ${anaEsc(s.name)}：${p ? anaFmtVal(p.value) : '未報告'}`;
+      }
+      tip.innerHTML = rows;
+      tip.style.display = 'block';
+      const wrap = document.getElementById('anaChartWrap');
+      const ww = wrap ? wrap.clientWidth : rect.width;
+      let left = gx / anaGeom.W * ww + 10;
+      if (left > ww - 190) left = Math.max(0, ww - 190);
+      tip.style.left = left + 'px';
+      tip.style.top = '4px';
+    };
+    svg.addEventListener('pointermove', onPoint);
+    svg.addEventListener('pointerdown', onPoint);
+    svg.addEventListener('pointerleave', () => { tip.style.display = 'none'; if (guide) guide.setAttribute('opacity', '0'); });
+  }
+  // CSV
+  const csvBtn = document.getElementById('anaCsv');
+  if (csvBtn) csvBtn.addEventListener('click', () => {
+    const { from: f, to: t } = anaRange();
+    const blob = new Blob(['\ufeff' + anaCsvText()], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `analytics-${f}-${t}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    showToast('CSVをダウンロードしました');
+  });
+  // 目標保存・解除
+  box.querySelectorAll('[data-goal-save]').forEach(b => b.addEventListener('click', async () => {
+    const slug = b.getAttribute('data-goal-save');
+    const input = document.getElementById('goal-in-' + slug);
+    const msg = box.querySelector(`[data-goal-msg="${CSS.escape(slug)}"]`);
+    const v = input ? input.value.trim() : '';
+    if (!/^\d+$/.test(v)) { if (msg) msg.textContent = '0以上の整数を入力してください'; return; }
+    b.disabled = true;
+    try {
+      const { status, json } = await apiJson('/analytics/goal', 'PUT', { tenant: slug, goal_followers: parseInt(v, 10) });
+      if (status === 200 && json) {
+        const a = anaAccounts().find(x => x.slug === slug);
+        if (a) a.goal_followers = json.goal_followers;
+        showToast('目標を保存しました');
+        renderAnalytics();
+      } else {
+        if (msg) msg.textContent = '保存に失敗しました';
+      }
+    } catch (e) {
+      if (msg) msg.textContent = '保存に失敗しました';
+    }
+    b.disabled = false;
+  }));
+  box.querySelectorAll('[data-goal-clear]').forEach(b => b.addEventListener('click', async () => {
+    const slug = b.getAttribute('data-goal-clear');
+    b.disabled = true;
+    try {
+      const { status } = await apiJson('/analytics/goal', 'PUT', { tenant: slug, goal_followers: null });
+      if (status === 200) {
+        const a = anaAccounts().find(x => x.slug === slug);
+        if (a) a.goal_followers = null;
+        showToast('目標を解除しました');
+        renderAnalytics();
+      }
+    } catch (e) { /* noop */ }
+    b.disabled = false;
+  }));
+}
+
+async function loadAnalytics(force) {
+  const box = document.getElementById('analyticsBox');
+  if (!box) return;
+  const { from, to } = anaRange();
+  const key = from + '|' + to;
+  if (!force && anaData && anaDataKey === key && Date.now() - anaDataAt < 60000) { renderAnalytics(); return; }
+  try {
+    const { status, json } = await apiJson('/analytics?from=' + encodeURIComponent(from) + '&to=' + encodeURIComponent(to));
+    if (status !== 200 || !json || !Array.isArray(json.accounts)) throw new Error('analytics load failed');
+    anaData = json;
+    anaDataKey = key;
+    anaDataAt = Date.now();
+  } catch (e) {
+    const b2 = document.getElementById('analyticsBox');
+    if (b2) b2.innerHTML = '<div class="empty">分析データの読み込みに失敗しました。</div>';
+    return;
+  }
+  renderAnalytics();
+}
+</script>
+
 </body>
 </html>
