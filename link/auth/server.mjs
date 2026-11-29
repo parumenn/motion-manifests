@@ -49,6 +49,12 @@ const POSTNOW_WINDOW_MS = 30 * 60 * 1000;
 // realpath-resolved by Node, so it must not be used for this.)
 const SITE_APP_DIR = process.env.SITE_APP_DIR ||
   path.resolve(path.dirname(process.argv[1] || fileURLToPath(import.meta.url)), '..', 'app');
+// Member list for the admin console: item-users holds the member data and
+// only accepts server-to-server calls with the shared INTERNAL_TOKEN
+// (k8s Secrets; never in Git, never exposed to the browser). The admin
+// session is verified here before proxying.
+const ITEM_USERS_API_URL = (process.env.ITEM_USERS_API_URL || 'http://item-users-svc:8080').replace(/\/+$/, '');
+const INTERNAL_TOKEN = process.env.INTERNAL_TOKEN || '';
 const ADMIN_USER_NAME = 'admin@go.parumenn.com';
 
 // ---------- small helpers ----------
@@ -670,6 +676,32 @@ const server = http.createServer(async (req, res) => {
       }
 
       return sendJson(res, 404, { error: 'not_found' });
+    }
+
+    // ---------- 会員一覧 (管理コンソール) ----------
+    // item-users の内部エンドポイントを、内部トークン付きで中継する。
+    if (req.method === 'GET' && p === '/members') {
+      const auth = requireSession(req);
+      if (!auth) return sendJson(res, 401, { error: 'unauthorized' });
+      if (!INTERNAL_TOKEN) return sendJson(res, 503, { error: 'members_not_configured', message: '会員一覧が未設定です' });
+      let upRes;
+      try {
+        upRes = await fetch(`${ITEM_USERS_API_URL}/api/v1/internal/members`, {
+          headers: { 'x-internal-token': INTERNAL_TOKEN },
+        });
+      } catch (e) {
+        console.error('members fetch failed', e && e.message);
+        return sendJson(res, 502, { error: 'members_unreachable', message: '会員情報へ届きませんでした' });
+      }
+      if (upRes.status !== 200) {
+        console.error('members fetch failed', upRes.status);
+        return sendJson(res, 502, { error: 'members_fetch_failed', message: '会員情報の取得に失敗しました' });
+      }
+      const data = await upRes.json().catch(() => null);
+      if (!data || !Array.isArray(data.members)) {
+        return sendJson(res, 502, { error: 'members_fetch_failed', message: '会員情報の取得に失敗しました' });
+      }
+      return sendJson(res, 200, { ok: true, members: data.members });
     }
 
     if (req.method === 'GET' && p === '/passkeys') {

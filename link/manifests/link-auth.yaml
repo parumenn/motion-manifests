@@ -81,6 +81,14 @@ spec:
           value: "kokonyasu,mugi,nemu,soruto,tsuku,siromiya,otel,crache,romu,muse5,muse6,muse7,muse8"
         - name: BRIDGE_API_URL
           value: "https://bridge.parumenn.com"
+        # 会員一覧の中継先 (item-users) と内部トークン (item-users-secret から参照)
+        - name: ITEM_USERS_API_URL
+          value: "http://item-users-svc:8080"
+        - name: INTERNAL_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: item-users-secret
+              key: INTERNAL_TOKEN
         # data.json lookup for post-now / fb-request: always through the
         # git-sync "linkcurrent" symlink so reads follow worktree swaps
         # (a realpath cached at process start goes stale and breaks reads)
