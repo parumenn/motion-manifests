@@ -63,6 +63,14 @@
   .rk { background:#fff; border:1px solid var(--line); border-radius:14px; padding:6px 12px; }
   .rk a { display:flex; align-items:center; gap:10px; padding:9px 0; border-bottom:1px solid var(--line); text-decoration:none; color:var(--ink); }
   .rk a:last-child { border-bottom:none; }
+  .rktabs { display:flex; gap:8px; margin-bottom:10px; flex-wrap:wrap; }
+  .rktabs button { border:2px solid var(--line); background:#fff; color:var(--ink); font-weight:700; font-size:12px; padding:6px 12px; border-radius:999px; cursor:pointer; font-family:inherit; }
+  .rktabs button.on { background:#B07B4F; border-color:#B07B4F; color:#fff; }
+  @media (max-width: 560px) {
+    .mini { flex-wrap:wrap; border-radius:18px; }
+    .mini .brand { width:100%; margin-right:0; }
+    .modal { padding:20px 14px 26px; }
+  }
   .rk .no { font-weight:800; font-size:15px; width:22px; text-align:center; color:#B96A00; flex:none; }
   .rk img { width:44px; height:44px; border-radius:10px; object-fit:cover; flex:none; background:#F3EDE3; }
   .rk .rn { flex:1; min-width:0; font-size:13px; font-weight:700; line-height:1.4; }
@@ -204,6 +212,7 @@
   </div>
   <div class="sec" id="rank-sec" style="display:none">
     <h2>みんなのいいねランキング</h2>
+    <div class="rktabs" id="rktabs"></div>
     <div class="rk" id="ranking"></div>
   </div>
   <footer>テーマ on アイテム<br>各アカウントのInstagramでも毎日アイテムを紹介しています。<br>商品リンクにはアフィリエイトリンクが含まれます。<br><a href="/terms.html" style="color:inherit">利用規約</a>　<a href="/privacy.html" style="color:inherit">プライバシーポリシー</a></footer>
@@ -261,40 +270,51 @@ async function loadTenant(t) {
     }
   }
   if (feedHtml) { feed.innerHTML = feedHtml; document.getElementById('feed-sec').style.display = ''; }
-  // ランキング
-  try {
-    const r = await fetch('/api/v1/ranking', { cache:'no-store' });
-    if (r.ok) {
+  // ランキング（期間切り替え）
+  let rankScope = 'all';
+  const renderRanking = async () => {
+    const tabs = document.getElementById('rktabs');
+    if (tabs) {
+      tabs.innerHTML = [['all', '全期間'], ['weekly', '週間'], ['monthly', '月間']].map(([v, l]) => '<button type="button" data-rscope="' + v + '"' + (rankScope === v ? ' class="on"' : '') + '>' + l + '</button>').join('');
+      tabs.querySelectorAll('[data-rscope]').forEach(b => b.addEventListener('click', () => { rankScope = b.getAttribute('data-rscope'); renderRanking(); }));
+    }
+    try {
+      const r = await fetch('/api/v1/ranking?scope=' + rankScope, { cache:'no-store' });
+      if (!r.ok) return;
       const j = await r.json();
       const items = (j.items || []).slice(0, 10);
-      if (items.length) {
-        const rk = document.getElementById('ranking');
-        rk.innerHTML = items.map((it, i) => {
-          const d = datas[it.tenant];
-          let name = it.product_id, img = '', postId = '';
-          if (d) {
-            const prod = (d.products || []).find(x => x && x.id === it.product_id);
-            if (prod) name = prod.name || name;
-            for (const p of (d.posts || [])) {
-              if (p && Array.isArray(p.product_ids) && p.product_ids.includes(it.product_id)) {
-                postId = p.post_id;
-                const sl = (Array.isArray(p.slides) ? p.slides : []).find(x => x && x.product_id === it.product_id);
-                img = (sl && sl.image) || (Array.isArray(p.images) && p.images[0]) || '';
-                break;
-              }
+      const rk = document.getElementById('ranking');
+      if (!items.length) {
+        rk.innerHTML = '<div style="padding:10px 2px;font-size:13px;opacity:.7">この期間の集計はまだありません</div>';
+        document.getElementById('rank-sec').style.display = '';
+        return;
+      }
+      rk.innerHTML = items.map((it, i) => {
+        const d = datas[it.tenant];
+        let name = it.product_id, img = '', postId = '';
+        if (d) {
+          const prod = (d.products || []).find(x => x && x.id === it.product_id);
+          if (prod) name = prod.name || name;
+          for (const p of (d.posts || [])) {
+            if (p && Array.isArray(p.product_ids) && p.product_ids.includes(it.product_id)) {
+              postId = p.post_id;
+              const sl = (Array.isArray(p.slides) ? p.slides : []).find(x => x && x.product_id === it.product_id);
+              img = (sl && sl.image) || (Array.isArray(p.images) && p.images[0]) || '';
+              break;
             }
           }
-          const tname = (TENANTS.find(t => t.id === it.tenant) || {}).name || it.tenant;
-          const href = '/' + it.tenant + '/' + (postId ? '#post/' + encodeURIComponent(postId) : '');
-          return '<a href="' + href + '"><span class="no">' + (i + 1) + '</span>'
-            + (img ? '<img src="' + esc(absUrl(it.tenant, img)) + '" alt="" loading="lazy">' : '')
-            + '<span class="rn">' + esc(name) + '<br><span style="font-weight:400;font-size:11px;opacity:.6">' + esc(tname) + '</span></span>'
-            + '<span class="rc">♥ ' + it.count + '</span></a>';
-        }).join('');
-        document.getElementById('rank-sec').style.display = '';
-      }
-    }
-  } catch (e) { /* ランキングは無ければ出さない */ }
+        }
+        const tname = (TENANTS.find(t => t.id === it.tenant) || {}).name || it.tenant;
+        const href = '/' + it.tenant + '/' + (postId ? '#post/' + encodeURIComponent(postId) : '');
+        return '<a href="' + href + '"><span class="no">' + (i + 1) + '</span>'
+          + (img ? '<img src="' + esc(absUrl(it.tenant, img)) + '" alt="" loading="lazy">' : '')
+          + '<span class="rn">' + esc(name) + '<br><span style="font-weight:400;font-size:11px;opacity:.6">' + esc(tname) + '</span></span>'
+          + '<span class="rc">♥ ' + it.count + '</span></a>';
+      }).join('');
+      document.getElementById('rank-sec').style.display = '';
+    } catch (e) { /* ランキングは無ければ出さない */ }
+  };
+  await renderRanking();
 })();
 </script>
 
@@ -430,6 +450,7 @@ function lmRender() {
       return `<p>メールアドレスとパスワードでログインします。</p>${emailField}
         <input id="lmPw" type="password" autocomplete="current-password" placeholder="パスワード">
         <button class="pbtn solid" id="lmDo">ログインする</button>
+        ${WA_OK() ? '<button class="pbtn" id="lmPasskey">パスキーでログイン</button>' : ''}
         <div class="lm-links">
           <a href="#" id="lmGoRegister">はじめての方はこちら（新規登録）</a>
           <a href="#" id="lmGoReset">パスワードを忘れた方</a>
@@ -480,6 +501,8 @@ function lmRender() {
   go('lmGoLogin', 'login');
   const doBtn = document.getElementById('lmDo');
   if (doBtn) doBtn.addEventListener('click', lmSubmit);
+  const pkBtn = document.getElementById('lmPasskey');
+  if (pkBtn) pkBtn.addEventListener('click', async () => { lmSetMsg('パスキーを確認しています…'); try { await passkeyLogin(); } catch { lmSetMsg('パスキーでログインできませんでした'); } });
   const firstInput = lmBody.querySelector('input');
   if (firstInput) setTimeout(() => firstInput.focus(), 50);
 }
@@ -571,6 +594,81 @@ async function lmSubmit() {
 }
 
 
+
+// ---------- パスキー（WebAuthn） ----------
+const WA_OK = () => !!(window.PublicKeyCredential && navigator.credentials);
+const b64uToBytes = s => Uint8Array.from(atob(String(s).replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(String(s).length / 4) * 4, '=')), c => c.charCodeAt(0));
+const bytesToB64u = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+async function passkeyLogin() {
+  const { status, json } = await apiRaw('POST', '/api/v1/auth/passkey/login/options', {});
+  if (status !== 200) throw new Error('options');
+  const cred = await navigator.credentials.get({ publicKey: {
+    challenge: b64uToBytes(json.challenge),
+    rpId: json.rpId,
+    allowCredentials: [],
+    userVerification: json.userVerification || 'preferred',
+    timeout: json.timeout,
+  }});
+  const resp = cred.response;
+  const r2 = await apiRaw('POST', '/api/v1/auth/passkey/login/verify', {
+    id: cred.id,
+    guest_likes: guestLikes(),
+    response: {
+      clientDataJSON: bytesToB64u(resp.clientDataJSON),
+      authenticatorData: bytesToB64u(resp.authenticatorData),
+      signature: bytesToB64u(resp.signature),
+      userHandle: resp.userHandle ? bytesToB64u(resp.userHandle) : null,
+    },
+  });
+  if (r2.status !== 200) throw new Error('verify');
+  await onAuthSuccess(r2.json);
+}
+async function passkeyRegister() {
+  const { status, json } = await apiRaw('POST', '/api/v1/auth/passkey/register/options', {});
+  if (status !== 200) throw new Error('options');
+  const cred = await navigator.credentials.create({ publicKey: {
+    challenge: b64uToBytes(json.challenge),
+    rp: json.rp,
+    user: { id: b64uToBytes(json.user.id), name: json.user.name, displayName: json.user.displayName },
+    pubKeyCredParams: json.pubKeyCredParams,
+    excludeCredentials: (json.excludeCredentials || []).map(c => ({ type: 'public-key', id: b64uToBytes(c.id) })),
+    authenticatorSelection: json.authenticatorSelection,
+    attestation: json.attestation,
+    timeout: json.timeout,
+  }});
+  const resp = cred.response;
+  const r2 = await apiRaw('POST', '/api/v1/auth/passkey/register/verify', {
+    id: cred.id,
+    transports: (resp.getTransports ? resp.getTransports() : []),
+    response: {
+      clientDataJSON: bytesToB64u(resp.clientDataJSON),
+      attestationObject: bytesToB64u(resp.attestationObject),
+    },
+  });
+  if (r2.status !== 200) throw new Error('verify');
+  return r2.json;
+}
+async function renderPasskeysPortal() {
+  const area = document.getElementById('smPkList');
+  if (!area) return;
+  if (!WA_OK()) { area.innerHTML = '<p>この端末・ブラウザはパスキーに対応していません</p>'; return; }
+  let list = [];
+  try { const r = await api('GET', '/api/v1/me/passkeys'); list = r.passkeys || []; } catch {}
+  area.innerHTML = list.map((k, i) => `<div style="display:flex;gap:8px;align-items:center;margin-top:6px"><span style="flex:1;font-size:13px">パスキー ${i + 1}（登録：${k.created_at ? new Date(k.created_at).toLocaleDateString('ja-JP') : ''}）</span><button type="button" class="pbtn" style="width:auto;padding:6px 12px;margin:0" data-pkdel="${esc(k.credential_id)}">削除</button></div>`).join('')
+    + '<button type="button" class="pbtn" id="smPkAdd">パスキーを追加</button><div class="msg" id="smPkMsg"></div>';
+  area.querySelectorAll('[data-pkdel]').forEach(b => b.addEventListener('click', async () => {
+    await api('DELETE', '/api/v1/me/passkeys/' + encodeURIComponent(b.getAttribute('data-pkdel'))).catch(() => {});
+    renderPasskeysPortal();
+  }));
+  const add = document.getElementById('smPkAdd');
+  if (add) add.addEventListener('click', async () => {
+    const m = document.getElementById('smPkMsg');
+    m.textContent = '端末の案内に従ってください…';
+    try { await passkeyRegister(); m.textContent = '登録しました'; renderPasskeysPortal(); }
+    catch { m.textContent = '登録できませんでした'; }
+  });
+}
+
 // ---------- ポータル: アカウント状態・設定 ----------
 function renderAcctNav() {
   const li = document.getElementById('navLogin');
@@ -602,6 +700,11 @@ function renderSettings() {
     <div style="margin-top:16px;font-weight:700;font-size:14px">パスワード</div>
     <p>${pwSet ? '設定済みです' : '未設定です'}</p>
     <button class="pbtn" id="smPwReset">パスワードを変更・再設定する</button>
+    <div style="margin-top:16px;font-weight:700;font-size:14px">値下がり通知メール</div>
+    <p>値下がりしたとき、サイト内通知に加えてメールでもお知らせします。</p>
+    <label style="display:flex;gap:8px;align-items:center;margin-top:8px;font-size:14px"><input type="checkbox" id="smEmNotify" ${ME.email_notify ? 'checked' : ''} style="width:auto;margin:0"> メールで受け取る</label>
+    <div style="margin-top:16px;font-weight:700;font-size:14px">パスキー</div>
+    <div id="smPkList"><p>読み込み中…</p></div>
     <div style="margin-top:16px;font-weight:700;font-size:14px">いいね・通知</div>
     <p>いいね一覧と通知は、各アカウントのページの「設定／通知」から見られます。</p>
     <div style="margin-top:16px;font-weight:700;font-size:14px;color:#C0392B">退会する</div>
@@ -611,6 +714,12 @@ function renderSettings() {
     const v = document.getElementById('smDn').value.trim();
     try { const r = await api('PATCH', '/api/v1/me', { display_name: v || null }); ME = r.user || ME; msg.textContent = '保存しました'; } catch { msg.textContent = '保存できませんでした。時間をおいて試してください'; }
   });
+  const smEm = document.getElementById('smEmNotify');
+  if (smEm) smEm.addEventListener('change', async () => {
+    try { const r = await api('PATCH', '/api/v1/me', { email_notify: smEm.checked }); ME = r.user || ME; msg.textContent = '保存しました'; }
+    catch { smEm.checked = !smEm.checked; msg.textContent = '保存できませんでした'; }
+  });
+  renderPasskeysPortal();
   document.getElementById('smPwReset').addEventListener('click', () => { closeSettings(); openLogin('reset'); });
   document.getElementById('smWd').addEventListener('click', () => {
     const area = document.getElementById('smWdArea');

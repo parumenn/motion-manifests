@@ -98,6 +98,20 @@
   .modal .x { float:right; border:none; background:none; font-size:20px; cursor:pointer; color:var(--sage); }
   .modal .lm-links { margin-top:14px; display:flex; flex-direction:column; gap:9px; font-size:13px; }
   .modal .lm-links a { color:var(--sage); font-weight:700; }
+  .soldout { display:inline-block; background:#C0392B; color:#fff; font-weight:700; font-size:11px; padding:2px 8px; border-radius:999px; margin-left:6px; vertical-align:2px; }
+  .buy.soldoutbtn { background:#B9B0A2; text-align:center; }
+  .phist { font-size:11px; opacity:.75; margin-top:2px; }
+  .phist:empty { display:none; }
+  .ranktabs { display:flex; gap:8px; margin:2px 0 12px; flex-wrap:wrap; }
+  .followwrap { margin:12px 0 2px; }
+  @media (max-width: 400px) {
+    .product { flex-wrap:wrap; }
+    .product .buys { flex-direction:row; width:100%; align-items:center; }
+    .product .buys .buy { flex:1; }
+    .field label { max-width:calc(100% - 24px); overflow:hidden; text-overflow:ellipsis; }
+    .deckactions .abtn { font-size:14px; padding:11px 6px; }
+    .modal { padding:20px 14px 26px; }
+  }
 </style>
   <link rel="icon" href="/kokonyasu/favicon.ico" sizes="any">
   <link rel="icon" type="image/png" href="/kokonyasu/favicon.png">
@@ -122,6 +136,9 @@ let DATA = null;
 let ME = null;               // ログインユーザ {email, display_name} or null
 let MYLIKES = new Map();     // "tenant:pid" -> {notify}
 let COUNTS = {};             // product_id -> みんなのいいね数 (このテナント)
+let MYFOLLOWS = new Set();   // フォロー中テナント
+let STOCK = {};              // product_id -> {in_stock, last_price}
+const PHIST = {};            // product_id -> 価格履歴キャッシュ
 const ver = src => (DATA && DATA.assets_version && src && src.startsWith('assets/')) ? src + '?v=' + DATA.assets_version : src;
 const yen = n => '¥' + Number(n || 0).toLocaleString('ja-JP');
 const buyUrl = p => p.affiliate_url || p.item_url;
@@ -169,6 +186,7 @@ function refreshLikeButtons() {
     cp.textContent = on ? '♥ いいね済み（次へ）' : '♡ いいねして次へ';
   }
   renderPrompt();
+  fillPriceHistories();
 }
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-like]');
@@ -190,6 +208,32 @@ async function loadMe() {
   try { const m = await api('GET', '/api/v1/me'); ME = m.user || m; } catch { ME = null; }
   if (ME) {
     try { const rows = await api('GET', '/api/v1/likes'); MYLIKES = new Map(rows.map(x => [x.tenant + ':' + x.product_id, x])); } catch { MYLIKES = new Map(); }
+    await loadFollows();
+  }
+}
+async function loadFollows() {
+  if (!ME) { MYFOLLOWS = new Set(); return; }
+  try { const r = await api('GET', '/api/v1/follows'); MYFOLLOWS = new Set(r.follows || []); } catch { MYFOLLOWS = new Set(); }
+}
+async function loadStock() {
+  try { const r = await api('GET', '/api/v1/stock-status?tenant=' + TENANT); STOCK = r.items || {}; } catch { STOCK = {}; }
+}
+async function fillPriceHistories() {
+  const els = [...document.querySelectorAll('[data-phist]')];
+  for (const el of els) {
+    if (el.dataset.done) continue;
+    el.dataset.done = '1';
+    const pid = el.getAttribute('data-phist');
+    if (!(pid in PHIST)) {
+      try { const h = await api('GET', '/api/v1/price-history?tenant=' + TENANT + '&product_id=' + encodeURIComponent(pid)); PHIST[pid] = h.history || []; }
+      catch { PHIST[pid] = []; }
+    }
+    const hist = PHIST[pid];
+    if (!hist || hist.length < 2) continue;
+    const first = hist[0].price;
+    const last = hist[hist.length - 1].price;
+    const lowest = Math.min(...hist.map(h => h.price));
+    el.textContent = `価格の記録：${yen(first)} → ${yen(last)}（最安 ${yen(lowest)}）`;
   }
 }
 async function loadCounts() {
@@ -221,19 +265,43 @@ function bindAcct() {
 }
 function productRow(p) {
   if (!p) return '';
+  const st = STOCK[p.id];
+  const soldOut = !!(st && st.in_stock === false);
   return `<div class="product">
     <img src="${ver(p.image)}" alt="${esc(p.name || '')}">
     <div class="info">
-      <span class="badge">${esc(p.id)}</span>
+      <span class="badge">${esc(p.id)}</span>${soldOut ? '<span class="soldout">販売終了</span>' : ''}
       <div class="name">${esc(p.name)}</div>
       <div class="price">${yen(p.price)}${p.shop ? `（${esc(p.shop)}）` : ''}</div>
+      <div class="phist" data-phist="${esc(p.id)}"></div>
     </div>
     <div class="buys">
       ${likeBtnHtml(p)}
-      <a class="buy" href="${buyUrl(p)}" target="_blank" rel="noopener sponsored">楽天で見る</a>
+      ${soldOut ? '<span class="buy soldoutbtn">販売終了</span>' : `<a class="buy" href="${buyUrl(p)}" target="_blank" rel="noopener sponsored">楽天で見る</a>`}
       ${p.amazon_url ? `<a class="buy amazon" href="${p.amazon_url}" target="_blank" rel="noopener sponsored">Amazonで見る</a>` : ''}
     </div>
   </div>`;
+}
+
+
+function followAreaHtml() {
+  if (!ME) return '<button class="abtn" id="followBtn">このアカウントをフォロー</button>';
+  const on = MYFOLLOWS.has(TENANT);
+  return `<button class="abtn${on ? ' solid' : ''}" id="followBtn">${on ? 'フォロー中（タップで解除）' : 'このアカウントをフォロー'}</button>`;
+}
+function renderFollow() {
+  const area = document.getElementById('followArea');
+  if (!area) return;
+  area.innerHTML = followAreaHtml();
+  const b = document.getElementById('followBtn');
+  if (b) b.addEventListener('click', async () => {
+    if (!ME) { openLogin(); return; }
+    try {
+      if (MYFOLLOWS.has(TENANT)) { await api('DELETE', '/api/v1/follows/' + TENANT); MYFOLLOWS.delete(TENANT); }
+      else { await api('PUT', '/api/v1/follows', { tenant: TENANT }); MYFOLLOWS.add(TENANT); }
+    } catch {}
+    renderFollow();
+  });
 }
 
 // ---------- ホーム ----------
@@ -247,6 +315,7 @@ function homeView() {
       <div><div class="pid"><a href="https://www.instagram.com/${prof.id}/" target="_blank" rel="noopener">@${esc(prof.id)}</a></div><div class="pname">${esc(prof.name)}</div></div>
     </header>
     <div class="pbio">${esc(prof.bio)}</div>
+    <div class="followwrap" id="followArea"></div>
     ${bannerHtml()}
     <span id="guestPrompt"></span>
     <div class="search">
@@ -265,6 +334,7 @@ function homeView() {
     <footer>リンク先は楽天市場などの販売ページです。<br>価格は投稿時点のものです。最新価格はリンク先でご確認ください。<br>商品リンクにはアフィリエイトリンクが含まれます。<br><a href="/terms.html" style="color:inherit">利用規約</a>　<a href="/privacy.html" style="color:inherit">プライバシーポリシー</a></footer>`;
   renderPrompt();
   bindAcct();
+  renderFollow();
   const q = document.getElementById('q');
   const results = document.getElementById('results');
   q.addEventListener('input', () => {
@@ -272,6 +342,7 @@ function homeView() {
     if (!v) { results.innerHTML = ''; return; }
     const hits = DATA.products.filter(p => p.id.startsWith(v) || (p.name || '').toUpperCase().includes(v));
     results.innerHTML = hits.length ? hits.map(productRow).join('') : '<div class="empty">見つかりませんでした。IDを確認してみてね。</div>';
+    fillPriceHistories();
   });
   q.focus();
 }
@@ -428,6 +499,7 @@ async function likesView() {
     }
     return `<a class="product" href="/${esc(it.tenant)}/" style="text-decoration:none;color:inherit"><div class="info"><span class="badge">${esc(it.product_id)}</span><div class="name">${esc(it.tenant)} の商品（ページで見る）</div></div></a>`;
   }).join('');
+  fillPriceHistories();
   list.querySelectorAll('[data-notify]').forEach(cb => cb.addEventListener('change', async () => {
     await api('PATCH', `/api/v1/likes/${TENANT}/${encodeURIComponent(cb.getAttribute('data-notify'))}`, { notify: cb.checked }).catch(() => {});
   }));
@@ -435,13 +507,18 @@ async function likesView() {
 }
 
 // ---------- ランキング ----------
-async function rankingView() {
-  app.innerHTML = `<a class="back" href="#">← もどる</a><div class="theme">みんなのいいねランキング</div><div class="results" id="rankList"><div class="empty">読み込み中…</div></div>`;
+let rankScope = 'all';
+async function rankingView(scope) {
+  if (scope) rankScope = scope;
+  app.innerHTML = `<a class="back" href="#">← もどる</a><div class="theme">みんなのいいねランキング</div>
+    <div class="ranktabs">${[['all', '全期間'], ['weekly', '週間'], ['monthly', '月間']].map(([v, l]) => `<button class="abtn${rankScope === v ? ' solid' : ''}" data-rscope="${v}">${l}</button>`).join('')}</div>
+    <div class="results" id="rankList"><div class="empty">読み込み中…</div></div>`;
   window.scrollTo(0, 0);
+  app.querySelectorAll('[data-rscope]').forEach(b => b.addEventListener('click', () => rankingView(b.getAttribute('data-rscope'))));
   const list = document.getElementById('rankList');
   let items = [];
-  try { items = (await api('GET', '/api/v1/ranking')).items || []; } catch { items = []; }
-  if (!items.length) { list.innerHTML = '<div class="empty">まだ集計がありません。</div>'; return; }
+  try { items = (await api('GET', '/api/v1/ranking?scope=' + rankScope)).items || []; } catch { items = []; }
+  if (!items.length) { list.innerHTML = '<div class="empty">この期間の集計はまだありません。</div>'; return; }
   list.innerHTML = items.map((it, i) => {
     if (it.tenant === TENANT) {
       const p = productById(it.product_id);
@@ -501,6 +578,7 @@ function lmRender() {
       return `<p>メールアドレスとパスワードでログインします。</p>${emailField}
         <input id="lmPw" type="password" autocomplete="current-password" placeholder="パスワード">
         <button class="abtn solid" id="lmDo">ログインする</button>
+        ${WA_OK() ? '<button class="abtn" id="lmPasskey">パスキーでログイン</button>' : ''}
         <div class="lm-links">
           <a href="#" id="lmGoRegister">はじめての方はこちら（新規登録）</a>
           <a href="#" id="lmGoReset">パスワードを忘れた方</a>
@@ -551,6 +629,8 @@ function lmRender() {
   go('lmGoLogin', 'login');
   const doBtn = document.getElementById('lmDo');
   if (doBtn) doBtn.addEventListener('click', lmSubmit);
+  const pkBtn = document.getElementById('lmPasskey');
+  if (pkBtn) pkBtn.addEventListener('click', async () => { lmSetMsg('パスキーを確認しています…'); try { await passkeyLogin(); } catch { lmSetMsg('パスキーでログインできませんでした'); } });
   const firstInput = lmBody.querySelector('input');
   if (firstInput) setTimeout(() => firstInput.focus(), 50);
 }
@@ -641,6 +721,81 @@ async function lmSubmit() {
   }
 }
 
+
+// ---------- パスキー（WebAuthn） ----------
+const WA_OK = () => !!(window.PublicKeyCredential && navigator.credentials);
+const b64uToBytes = s => Uint8Array.from(atob(String(s).replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(String(s).length / 4) * 4, '=')), c => c.charCodeAt(0));
+const bytesToB64u = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+async function passkeyLogin() {
+  const { status, json } = await apiRaw('POST', '/api/v1/auth/passkey/login/options', {});
+  if (status !== 200) throw new Error('options');
+  const cred = await navigator.credentials.get({ publicKey: {
+    challenge: b64uToBytes(json.challenge),
+    rpId: json.rpId,
+    allowCredentials: [],
+    userVerification: json.userVerification || 'preferred',
+    timeout: json.timeout,
+  }});
+  const resp = cred.response;
+  const r2 = await apiRaw('POST', '/api/v1/auth/passkey/login/verify', {
+    id: cred.id,
+    guest_likes: guestLikes(),
+    response: {
+      clientDataJSON: bytesToB64u(resp.clientDataJSON),
+      authenticatorData: bytesToB64u(resp.authenticatorData),
+      signature: bytesToB64u(resp.signature),
+      userHandle: resp.userHandle ? bytesToB64u(resp.userHandle) : null,
+    },
+  });
+  if (r2.status !== 200) throw new Error('verify');
+  await onAuthSuccess(r2.json);
+}
+async function passkeyRegister() {
+  const { status, json } = await apiRaw('POST', '/api/v1/auth/passkey/register/options', {});
+  if (status !== 200) throw new Error('options');
+  const cred = await navigator.credentials.create({ publicKey: {
+    challenge: b64uToBytes(json.challenge),
+    rp: json.rp,
+    user: { id: b64uToBytes(json.user.id), name: json.user.name, displayName: json.user.displayName },
+    pubKeyCredParams: json.pubKeyCredParams,
+    excludeCredentials: (json.excludeCredentials || []).map(c => ({ type: 'public-key', id: b64uToBytes(c.id) })),
+    authenticatorSelection: json.authenticatorSelection,
+    attestation: json.attestation,
+    timeout: json.timeout,
+  }});
+  const resp = cred.response;
+  const r2 = await apiRaw('POST', '/api/v1/auth/passkey/register/verify', {
+    id: cred.id,
+    transports: (resp.getTransports ? resp.getTransports() : []),
+    response: {
+      clientDataJSON: bytesToB64u(resp.clientDataJSON),
+      attestationObject: bytesToB64u(resp.attestationObject),
+    },
+  });
+  if (r2.status !== 200) throw new Error('verify');
+  return r2.json;
+}
+async function renderPasskeys() {
+  const area = document.getElementById('pkList');
+  if (!area) return;
+  if (!WA_OK()) { area.innerHTML = '<div class="price">この端末・ブラウザはパスキーに対応していません</div>'; return; }
+  let list = [];
+  try { const r = await api('GET', '/api/v1/me/passkeys'); list = r.passkeys || []; } catch {}
+  area.innerHTML = list.map((k, i) => `<div style="display:flex;gap:8px;align-items:center;margin-top:6px"><span style="flex:1;font-size:13px">パスキー ${i + 1}（登録：${k.created_at ? new Date(k.created_at).toLocaleDateString('ja-JP') : ''}）</span><button class="abtn" data-pkdel="${esc(k.credential_id)}">削除</button></div>`).join('')
+    + '<button class="abtn" id="pkAdd" style="margin-top:8px">パスキーを追加</button><div class="price" id="pkMsg"></div>';
+  area.querySelectorAll('[data-pkdel]').forEach(b => b.addEventListener('click', async () => {
+    await api('DELETE', '/api/v1/me/passkeys/' + encodeURIComponent(b.getAttribute('data-pkdel'))).catch(() => {});
+    renderPasskeys();
+  }));
+  const add = document.getElementById('pkAdd');
+  if (add) add.addEventListener('click', async () => {
+    const m = document.getElementById('pkMsg');
+    m.textContent = '端末の案内に従ってください…';
+    try { await passkeyRegister(); m.textContent = '登録しました'; renderPasskeys(); }
+    catch { m.textContent = '登録できませんでした'; }
+  });
+}
+
 // ---------- 設定・退会 ----------
 async function settingsView() {
   if (!ME) { homeView(); openLogin(); return; }
@@ -657,6 +812,8 @@ async function settingsView() {
       <div class="product"><div class="info"><div class="name">パスワード</div>
         <div class="price">${pwSet ? '設定済みです' : '未設定です'}</div></div><div class="buys"><button class="abtn" id="pwResetBtn">変更・再設定する</button></div>
       </div>
+      <div class="product"><div class="info"><div class="name">値下がり通知メール</div><div class="price">値下がりしたとき、サイト内通知に加えてメールでもお知らせします</div></div><div class="buys"><label class="notifyline"><input type="checkbox" id="emNotify" ${ME.email_notify ? 'checked' : ''}> メールで受け取る</label></div></div>
+      <div class="product"><div class="info"><div class="name">パスキー</div><div id="pkList"><div class="price">読み込み中…</div></div></div></div>
       <div class="product"><div class="info"><div class="name">お知らせ</div><div class="price" id="notifLine">読み込み中…</div></div><div class="buys"><a class="abtn" href="#notifications">通知を見る</a></div></div>
       <div class="product"><div class="info"><div class="name" style="color:#C0392B">退会する</div><div class="price">いいね・通知設定・履歴など、アカウントのデータがすべて削除されます。</div><div class="price" id="wdMsg"></div></div><div class="buys" id="wdArea"><button class="abtn" id="withdrawBtn" style="border-color:#C0392B;color:#C0392B">退会</button></div></div>
     </div>
@@ -667,6 +824,12 @@ async function settingsView() {
     const m = document.getElementById('dnMsg');
     try { const r = await api('PATCH', '/api/v1/me', { display_name: v || null }); ME = r.user || ME; m.textContent = '保存しました'; } catch { m.textContent = '保存できませんでした。時間をおいて試してください'; }
   });
+  const emNotify = document.getElementById('emNotify');
+  if (emNotify) emNotify.addEventListener('change', async () => {
+    try { const r = await api('PATCH', '/api/v1/me', { email_notify: emNotify.checked }); ME = r.user || ME; }
+    catch { emNotify.checked = !emNotify.checked; }
+  });
+  renderPasskeys();
   const pwResetBtn = document.getElementById('pwResetBtn');
   if (pwResetBtn) pwResetBtn.addEventListener('click', () => openLogin('reset'));
   try { const c = await api('GET', '/api/v1/notifications/unread-count'); document.getElementById('notifLine').textContent = c.count ? `未読の通知が ${c.count} 件あります` : '未読の通知はありません'; } catch { document.getElementById('notifLine').textContent = ''; }
@@ -697,13 +860,17 @@ async function notificationsView() {
     const pl = n.payload || {};
     const date = n.created_at ? new Date(n.created_at).toLocaleDateString('ja-JP') : '';
     let title = 'お知らせ', detail = '';
+    if (n.type === 'new_post') {
+      title = '新しい投稿があります';
+      detail = pl.theme || '';
+    }
     if (n.type === 'price_drop') {
       title = `${pl.name || n.product_id} が値下がりしました`;
       detail = `¥${Number(pl.old_price || 0).toLocaleString()} → ¥${Number(pl.new_price || 0).toLocaleString()}`;
     }
     let link = '';
     if (n.tenant === TENANT) {
-      const post = (DATA.posts || []).find(p => p && Array.isArray(p.product_ids) && p.product_ids.includes(n.product_id));
+      const post = pl.post_id ? (DATA.posts || []).find(p => p && p.post_id === pl.post_id) : (DATA.posts || []).find(p => p && Array.isArray(p.product_ids) && p.product_ids.includes(n.product_id));
       if (post) link = `<div class="buys"><a class="abtn" href="#post/${encodeURIComponent(post.post_id)}">見にいく</a></div>`;
     } else if (n.tenant) {
       link = `<div class="buys"><a class="abtn" href="/${esc(n.tenant)}/">見にいく</a></div>`;
@@ -732,7 +899,7 @@ function route() {
 
 Promise.all([
   fetch('data.json', { cache: 'no-store' }).then(r => r.json()),
-  loadMe(), loadCounts(),
+  loadMe(), loadCounts(), loadStock(),
 ]).then(([d]) => { DATA = d; route(); refreshLikeButtons(); });
 window.addEventListener('hashchange', route);
 </script>
