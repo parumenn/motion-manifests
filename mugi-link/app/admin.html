@@ -126,8 +126,29 @@ a.btnlink { background:var(--brown); color:#fff; font-weight:700; font-size:12px
 .fbgen-history .hwhen { opacity:.65; font-size:11px;}
 .fbkindsel { font-family:inherit; font-size:12px; font-weight:700; color:var(--brown); border:1px solid var(--line); border-radius:999px; padding:4px 8px; background:#fff; }
 .kindtag { font-size:10.5px; font-weight:800; border-radius:999px; padding:2px 8px; white-space:nowrap; }
-.kindtag.req { background:#efe7dc; color:#7a6552; }
+.kindtag.req { background:#f9e3e3; color:#a33b3b; }
 .kindtag.praise { background:#fbe3ec; color:#b03a63; }
+.kindtag.caution { background:#fdf3d7; color:#8a6d1a; }
+.fbkindsel.kind-request { background:#f9e3e3; border-color:#d9a0a0; color:#a33b3b; }
+.fbkindsel.kind-praise { background:#fbe3ec; border-color:#e3a7bf; color:#b03a63; }
+.fbkindsel.kind-caution { background:#fdf3d7; border-color:#ddc477; color:#8a6d1a; }
+.fbflag { font-size:10.5px; font-weight:800; border-radius:999px; padding:2px 8px; white-space:nowrap; }
+.fbflag.unread { background:#a33b3b; color:#fff; }
+.fbflag.working { background:#fdf3d7; color:#8a6d1a; border:1px solid #ddc477; }
+.fbflag.done { background:#e7eee1; color:#5f7052; }
+.cap { margin-top:10px; border-top:1px dashed var(--line); padding-top:10px; }
+.cap label { font-size:12px; font-weight:700; display:block; margin-bottom:6px; }
+.cap textarea { width:100%; min-height:88px; border:1px solid var(--line); border-radius:10px; padding:9px 10px; font-size:13px; font-family:inherit; color:var(--brown); background:var(--bg); resize:vertical; outline:none; }
+.cap textarea:focus { border-color:var(--sage); }
+.cap .row { display:flex; justify-content:space-between; align-items:center; margin-top:7px; }
+.cap .saved { font-size:11px; opacity:.6; }
+.affb { font-size:10.5px; font-weight:800; border-radius:999px; padding:2px 8px; white-space:nowrap; display:inline-block; }
+.affb.ok { background:#e7eee1; color:#4c6b3c; }
+.affb.none { background:#f9e3e3; color:#a33b3b; }
+.affb.sus { background:#fdf3d7; color:#8a6d1a; }
+.prow .affrow { margin-top:5px; display:flex; gap:6px; flex-wrap:wrap; }
+.prow .affurl { font-size:11px; margin-top:3px; word-break:break-all; line-height:1.5; }
+.prow .affurl a { color:var(--sage); font-weight:700; }
 /* ---- 分析タブ ---- */
 .ana-controls { background:#fff; border:1px solid var(--line); border-radius:14px; padding:12px 14px; margin-bottom:14px;}
 .ana-row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:8px;}
@@ -390,11 +411,24 @@ return `
 <textarea data-fb="${post.post_id}" placeholder="画像の直してほしい点など"></textarea>
 <div class="row">
 <span class="saved" data-saved="${post.post_id}"></span>
-<select class="fbkindsel" data-fbkind="${post.post_id}" aria-label="FBの種別"><option value="request">改修依頼</option><option value="praise">いいね（改修不要）</option></select>
-<button type="button" class="copy small" data-copy="${post.post_id}">このFBをコピー</button>
+<select class="fbkindsel" data-fbkind="${post.post_id}" aria-label="FBの種別"><option value="request">改修依頼</option><option value="praise">いいね（改修不要）</option><option value="caution">留意（修正不要・今後気をつけて）</option></select>
 <button type="button" class="copy small" data-fbsend="${post.post_id}">FBを送信</button>
 <span class="saved" data-fbsent="${post.post_id}"></span>
 <span class="kindtag req" data-fbkindtag="${post.post_id}" hidden></span>
+<span class="fbflag unread" data-fbflag="${post.post_id}" hidden></span>
+</div>
+</div>`;
+}
+
+function capBlockHtml(post) {
+const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+return `
+<div class="cap">
+<label>キャプション（サイトがマスタ：投稿時はこの文が使われます）</label>
+<textarea data-cap="${post.post_id}" placeholder="Instagram投稿のキャプション">${esc(post.caption || '')}</textarea>
+<div class="row">
+<span class="saved" data-capsaved="${post.post_id}"></span>
+<button type="button" class="copy small" data-capsave="${post.post_id}">キャプションを保存</button>
 </div>
 </div>`;
 }
@@ -420,6 +454,7 @@ return `<div class="card${overdueCls}" data-post-id="${post.post_id}">
 <div class="meta">${kind}：${dateLabel} ／ ${post.post_id}</div>
 ${slidesHtml}
 <div class="pids">${(post.product_ids || []).map(id => `<span class="badge">${id}</span>`).join('')}</div>
+${capBlockHtml(post)}
 ${postNowHtml}
 ${igHtml}
 ${fbBlockHtml(post)}
@@ -515,8 +550,26 @@ if (st) st.textContent = '失敗：通信エラー';
 });
 }
 
-const KIND_LABEL = { request: '改修依頼', praise: 'いいね' };
-const kindOfReq = e => (e && e.kind === 'praise') ? 'praise' : 'request';
+const KIND_LABEL = { request: '改修依頼', praise: 'いいね', caution: '留意' };
+const KIND_TAGCLS = { request: 'req', praise: 'praise', caution: 'caution' };
+const kindOfReq = e => (e && (e.kind === 'praise' || e.kind === 'caution')) ? e.kind : 'request';
+const FLAG_LABEL = { unread: '未読', working: '対応中', done: '対応済み' };
+const flagOfReq = e => { if (!e) return null; if (kindOfReq(e) !== 'request') return 'done'; return ['unread', 'working', 'done'].includes(e.flag) ? e.flag : 'unread'; };
+function paintKindSel(sel) {
+if (!sel) return;
+sel.classList.remove('kind-request', 'kind-praise', 'kind-caution');
+sel.classList.add('kind-' + sel.value);
+}
+function paintFbFlag(tid, pid) {
+const el = document.querySelector(`[data-fbflag="${CSS.escape(pid)}"]`);
+if (!el) return;
+const e = fbSentStore[tid] && fbSentStore[tid][pid];
+if (!e) { el.hidden = true; return; }
+const f = flagOfReq(e);
+el.hidden = false;
+el.textContent = FLAG_LABEL[f];
+el.className = 'fbflag ' + f;
+}
 function paintKindTag(tid, pid) {
 const tag = document.querySelector(`[data-fbkindtag="${CSS.escape(pid)}"]`);
 if (!tag) return;
@@ -525,7 +578,42 @@ if (!e) { tag.hidden = true; return; }
 const k = kindOfReq(e);
 tag.hidden = false;
 tag.textContent = KIND_LABEL[k];
-tag.className = 'kindtag ' + (k === 'praise' ? 'praise' : 'req');
+tag.className = 'kindtag ' + KIND_TAGCLS[k];
+}
+
+function wireCaptions(data) {
+const tid = current;
+document.querySelectorAll('textarea[data-cap]').forEach(ta => {
+const pid = ta.getAttribute('data-cap');
+const st = document.querySelector(`[data-capsaved="${CSS.escape(pid)}"]`);
+ta.addEventListener('input', () => { if (st) st.textContent = '未保存'; });
+});
+document.querySelectorAll('button[data-capsave]').forEach(btn => {
+btn.addEventListener('click', async () => {
+const pid = btn.getAttribute('data-capsave');
+const ta = document.querySelector(`textarea[data-cap="${CSS.escape(pid)}"]`);
+const st = document.querySelector(`[data-capsaved="${CSS.escape(pid)}"]`);
+if (!ta) return;
+btn.disabled = true;
+if (st) st.textContent = '保存中…';
+try {
+const { status, json } = await apiJson('/caption/' + tid + '/' + encodeURIComponent(pid), 'PUT', { caption: ta.value });
+if (status === 200) {
+const post = (data.posts || []).find(p => p.post_id === pid);
+if (post) post.caption = ta.value;
+if (st) st.textContent = '保存しました（サイトに反映済み）';
+showToast('キャプションを保存しました');
+} else {
+if (st) st.textContent = '保存に失敗しました';
+showToast('失敗：' + ((json && (json.message || json.error)) || '保存に失敗しました'));
+}
+} catch (e) {
+if (st) st.textContent = '保存に失敗しました';
+showToast('失敗：通信エラー');
+}
+btn.disabled = false;
+});
+});
 }
 
 function wireFb(data, orderedPosts) {
@@ -540,7 +628,9 @@ const savedEl = document.querySelector(`[data-saved="${CSS.escape(pid)}"]`);
 const sel0 = document.querySelector(`[data-fbkind="${CSS.escape(pid)}"]`);
 if (sel0) {
 sel0.value = (fbKindStore[tid] && fbKindStore[tid][pid]) || (fbSentStore[tid] && fbSentStore[tid][pid] ? kindOfReq(fbSentStore[tid][pid]) : 'request');
+paintKindSel(sel0);
 sel0.addEventListener('change', () => {
+paintKindSel(sel0);
 if (!fbKindStore[tid]) fbKindStore[tid] = {};
 fbKindStore[tid][pid] = sel0.value;
 if (savedEl) savedEl.textContent = '保存中…';
@@ -550,6 +640,7 @@ apiJson('/fb/' + tid + '/' + encodeURIComponent(pid), 'PUT', { text: ta.value, k
 });
 }
 paintKindTag(tid, pid);
+paintFbFlag(tid, pid);
 let timer = null;
 ta.addEventListener('input', () => {
 if (!fbStore[tid]) fbStore[tid] = {};
@@ -587,8 +678,9 @@ fbStore[tid][pid] = text;
 const { status, json } = await apiJson('/fb-request/' + tid, 'POST', { post_id: pid, text, kind });
 if (status === 200) {
 if (!fbSentStore[tid]) fbSentStore[tid] = {};
-fbSentStore[tid][pid] = { text, sent_at: json.sent_at, kind };
+fbSentStore[tid][pid] = { text, sent_at: json.sent_at, kind, flag: kind === 'request' ? 'unread' : 'done' };
 paintKindTag(tid, pid);
+paintFbFlag(tid, pid);
 if (sentEl) sentEl.textContent = '送信済み ' + fmtSentAt(json.sent_at);
 showToast('FBを送信しました');
 } else if (status === 409) {
@@ -604,25 +696,6 @@ showToast('失敗：通信エラー');
 refreshTenant(tid);
 btn.disabled = false;
 });
-});
-// 個別コピー
-document.querySelectorAll('button[data-copy]').forEach(btn => {
-btn.addEventListener('click', async () => {
-const pid = btn.getAttribute('data-copy');
-const post = data.posts.find(p => p.post_id === pid);
-if (!post) return;
-if (!fbGet(tid, pid).trim()) { showToast('FBが未入力です'); return; }
-showToast(await copyText(fbText(post))? 'コピーしました': 'コピーに失敗しました');
-});
-});
-// まとめてコピー
-const copyAllBtn = document.getElementById('copyAll');
-if (copyAllBtn) copyAllBtn.addEventListener('click', async () => {
-const lines = orderedPosts
-.filter(p => fbGet(tid, p.post_id).trim())
-.map(fbText);
-if (!lines.length) { showToast('FBが未入力です'); return; }
-showToast(await copyText(lines.join('\n'))? `${lines.length}件コピーしました`: 'コピーに失敗しました');
 });
 }
 
@@ -652,12 +725,12 @@ const box = document.getElementById('fbGenHistory');
 if (!box) return;
 const h = [...(fbGeneralStore[current] || [])].reverse();
 const esc = s => String(s == null? '': s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-box.innerHTML = h.length? '<b>送信履歴</b>' + h.map(e => { const k = kindOfReq(e); return `<div class="hrow"><span class="hwhen">${fmtSentAt(e.sent_at)}</span> <span class="kindtag ${k === 'praise' ? 'praise' : 'req'}">${KIND_LABEL[k]}</span><br>${esc(e.text).slice(0, 160)}</div>`; }).join(''): 'まだ送信履歴はありません。';
+box.innerHTML = h.length? '<b>送信履歴</b>' + h.map(e => { const k = kindOfReq(e); const f = flagOfReq(e); return `<div class="hrow"><span class="hwhen">${fmtSentAt(e.sent_at)}</span> <span class="kindtag ${KIND_TAGCLS[k]}">${KIND_LABEL[k]}</span> <span class="fbflag ${f}">${FLAG_LABEL[f]}</span><br>${esc(e.text).slice(0, 160)}</div>`; }).join(''): 'まだ送信履歴はありません。';
 }
 function wireFbGeneral() {
 const last = document.getElementById('fbGeneralLast');
 if (last) last.textContent = fbGeneralLastText(current);
-if (!fbGeneralLoaded[current]) loadFbGeneral(current);
+loadFbGeneral(current);
 const btn = document.getElementById('fbGeneralBtn');
 if (btn) btn.addEventListener('click', openFbGeneral);
 }
@@ -675,7 +748,7 @@ ov.innerHTML = `<div class="modal-card" role="dialog" aria-modal="true">
 <div class="theme">全体フィードバック</div>
 <div class="meta" id="fbGenDest"></div>
 <textarea class="fbgen-text" id="fbGenText" placeholder="アカウント全体へのフィードバックを書いてください"></textarea>
-<div style="margin-top:10px"><label style="font-size:12px;font-weight:700">種別：</label><select class="fbkindsel" id="fbGenKind"><option value="request">改修依頼</option><option value="praise">いいね（改修不要）</option></select></div>
+<div style="margin-top:10px"><label style="font-size:12px;font-weight:700">種別：</label><select class="fbkindsel kind-request" id="fbGenKind"><option value="request">改修依頼</option><option value="praise">いいね（改修不要）</option><option value="caution">留意（修正不要・今後気をつけて）</option></select></div>
 <div class="fbgen-history" id="fbGenHistory"></div>
 <div class="modal-btns" style="margin-top:14px">
 <button type="button" class="modal-cancel" id="fbGenCancel">キャンセル</button>
@@ -685,11 +758,13 @@ document.body.appendChild(ov);
 ov.addEventListener('click', e => { if (e.target === ov) closeFbGeneral(); });
 ov.querySelector('#fbGenCancel').addEventListener('click', closeFbGeneral);
 ov.querySelector('#fbGenSend').addEventListener('click', sendFbGeneral);
+const gkSel = ov.querySelector('#fbGenKind');
+if (gkSel) gkSel.addEventListener('change', () => paintKindSel(gkSel));
 }
 const tt = TENANTS.find(x => x.id === current);
 ov.querySelector('#fbGenDest').innerHTML = `宛先：<b>${tenantName(current)}</b>${tt && tt.ig? '（@' + tt.ig + '）': ''} ／ 特定の投稿へのFBではありません`;
 renderFbGenHistory();
-if (!fbGeneralLoaded[current]) loadFbGeneral(current);
+loadFbGeneral(current);
 ov.classList.add('show');
 }
 async function sendFbGeneral() {
@@ -704,7 +779,7 @@ const kind = kindSel ? kindSel.value : 'request';
 const { status, json } = await apiJson('/fb-general/' + current, 'POST', { text, kind });
 if (status === 200) {
 if (!fbGeneralStore[current]) fbGeneralStore[current] = [];
-fbGeneralStore[current].push({ text, sent_at: json.sent_at, kind });
+fbGeneralStore[current].push({ text, sent_at: json.sent_at, kind, flag: kind === 'request' ? 'unread' : 'done' });
 const last = document.getElementById('fbGeneralLast');
 if (last) last.textContent = fbGeneralLastText(current);
 if (ta) ta.value = '';
@@ -772,10 +847,21 @@ if (pr.affiliate_url) links.push(`<a href="${pr.affiliate_url}" target="_blank" 
 if (pr.amazon_url) links.push(`<a href="${pr.amazon_url}" target="_blank" rel="noopener">Amazon</a>`);
 if (pr.item_url) links.push(`<a href="${pr.item_url}" target="_blank" rel="noopener">商品ページ</a>`);
 const thumb = pr.image? `<img class="pthumb" src="${imgSrc(tid, data, pr.image)}" alt="" loading="lazy">`: '<div class="pthumbph">画像なし</div>';
+const escU = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const affBadge = (url, isAmz) => {
+if (!url) return '<span class="affb none">アフィリ未発行</span>';
+if (!isAmz && /hb\.afl\.rakuten\.co\.jp|a\.r10\.to/.test(url)) return '<span class="affb ok">アフィリ発行済み（楽天）</span>';
+if (isAmz && /[?&]tag=[^&]+/.test(url)) return '<span class="affb ok">アフィリ発行済み（Amazon）</span>';
+return '<span class="affb sus">直リンク疑い</span>';
+};
+let affHtml = `<div class="affrow">${affBadge(pr.affiliate_url, false)}${pr.amazon_url ? affBadge(pr.amazon_url, true) : ''}</div>`;
+if (pr.affiliate_url) affHtml += `<div class="affurl">楽天アフィリ：<a href="${escU(pr.affiliate_url)}" target="_blank" rel="noopener">${escU(pr.affiliate_url)}</a></div>`;
+if (pr.amazon_url) affHtml += `<div class="affurl">Amazon：<a href="${escU(pr.amazon_url)}" target="_blank" rel="noopener">${escU(pr.amazon_url)}</a></div>`;
 return `<div class="prow">${thumb}<div class="pmain">
 <div class="pname"><span class="idb">${pr.id}</span>${pr.name || ''}</div>
 <div class="pmeta">${meta}</div>
 ${links.length? `<div class="plinks">${links.join('')}</div>`: ''}
+${affHtml}
 </div></div>`;
 }
 
@@ -856,7 +942,6 @@ sumEl.innerHTML = `<div class="summary">
 <span class="num">投稿済み <b>${s.pub}</b> 件</span>
 <span class="num">ストック（未投稿）<b>${s.scheduled.length}</b> 件（うち企画中 <b>${s.idea}</b> 件）</span>
 <span style="flex:1"></span>
-<button type="button" class="copy" id="copyAll">FBをまとめてコピー</button>
 </div>`;
 const tabDefs = [
 { key: 'scheduled', label: `投稿予定（${s.scheduled.length}）` },
@@ -916,6 +1001,7 @@ if (activeTab === 'fb-general') {
 wireFbGeneral();
 } else if (activeTab !== 'products') {
 wirePostNow(data);
+wireCaptions(data);
 const allOrdered = [...[...s.scheduled].sort(byDateAsc), ...[...s.published].sort(byDateDesc)].map(x => x.post);
 if (fbLoaded[current]) wireFb(data, allOrdered);
 else if (!fbRequested[current]) { fbRequested[current] = true; loadFb(current); }

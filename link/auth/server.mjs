@@ -31,6 +31,11 @@ const FB_TENANTS = (process.env.TENANTS || 'kokonyasu,mugi,nemu,soruto,tsuku,sir
   .split(',').map(x => x.trim()).filter(Boolean);
 const FB_POST_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const FB_TEXT_MAX = 4000;
+// FB kinds: request (fix it) / praise (positive, no action) /
+// caution (negative but no fix wanted; keep in mind for the future).
+const FB_KINDS = ['request', 'praise', 'caution'];
+const fbKindOf = v => FB_KINDS.includes(v)? v: 'request';
+const CAPTION_MAX = 4000;
 // Post-now requests (admin console -> the tenant agent's bridge thread).
 // Tenant (public slug) -> bridge thread id mapping comes from env BRIDGE_THREADS (JSON).
 // The common bridge token comes from env BRIDGE_TOKEN (k8s Secret link-auth-secret; never in Git).
@@ -490,10 +495,54 @@ const server = http.createServer(async (req, res) => {
         const s = createSession('passkey', req);
         setSessionCookie(res, s.token, s.expires);
         return sendJson(res, 200, { ok: true });
-      }
+      } // FB flag update relayed by the bridge hub (agent side). The hub
+// authenticates the agent with its own site token and calls this
+// with the common bridge token; no admin session is involved.
+// Only request-kind FBs are flaggable; praise/caution count as
+// done from the start.
+if (p === '/internal/fb-flag') {
+const hdr = req.headers.authorization || '';
+const tok = hdr.startsWith('Bearer ')? hdr.slice(7): '';
+const expected = Buffer.from(BRIDGE_TOKEN || '');
+const given = Buffer.from(tok);
+if (!BRIDGE_TOKEN || given.length!== expected.length ||!crypto.timingSafeEqual(given, expected)) {
+return sendJson(res, 401, { error: 'unauthorized'});
+}
+const tenant = typeof body.tenant === 'string'? body.tenant: '';
+if (!FB_TENANTS.includes(tenant)) return sendJson(res, 404, { error: 'unknown_tenant', message: '対象アカウントが見つかりません'});
+const flag = body.flag;
+if (!['unread', 'working', 'done'].includes(flag)) {
+return sendJson(res, 400, { error: 'bad_flag', message: 'flagが不正です'});
+}
+const applyFlag = entry => {
+if ((entry.kind || 'request')!== 'request') {
+return sendJson(res, 400, { error: 'not_flaggable', message: 'いいね・留意はフラグ操作不要です'});
+}
+entry.flag = flag;
+entry.flag_at = nowIso();
+saveState();
+return sendJson(res, 200, { ok: true, tenant, flag});
+};
+if (body.scope === 'post') {
+const postId = body.post_id;
+if (typeof postId!== 'string' ||!FB_POST_ID_RE.test(postId)) {
+return sendJson(res, 400, { error: 'bad_post_id', message: '投稿IDが不正です'});
+}
+const entry = state.fb_requests && state.fb_requests[tenant] && state.fb_requests[tenant][postId];
+if (!entry) return sendJson(res, 404, { error: 'fb_not_found', message: '対象のFBが見つかりません'});
+return applyFlag(entry);
+}
+if (body.scope === 'general') {
+const hist = (state.fb_general && state.fb_general[tenant]) || [];
+const entry = hist.find(e => e && e.sent_at === body.sent_at);
+if (!entry) return sendJson(res, 404, { error: 'fb_not_found', message: '対象のFBが見つかりません'});
+return applyFlag(entry);
+}
+return sendJson(res, 400, { error: 'bad_scope', message: 'scopeが不正です'});
+}
 
-      // ここから先はセッション必須
-      const auth = requireSession(req);
+// ここから先はセッション必須
+const auth = requireSession(req);
       if (!auth) return sendJson(res, 401, { error: 'unauthorized' });
 
       // Post-now: verify the post is scheduled in the tenant data.json,
@@ -556,7 +605,7 @@ const server = http.createServer(async (req, res) => {
           return sendJson(res, 400, { error: 'bad_post_id', message: '投稿IDが不正です' });
         }
         let text = typeof body.text === 'string' ? body.text : '';
-        const kind = body.kind === 'praise' ? 'praise' : 'request';
+        const kind = fbKindOf(body.kind);
         if (text.length > FB_TEXT_MAX) return sendJson(res, 400, { error: 'text_too_long', message: 'FBが長すぎます' });
         if (!text.trim()) {
           const saved = state.fb && state.fb[tenant] && state.fb[tenant][postId];
@@ -576,6 +625,10 @@ const server = http.createServer(async (req, res) => {
         if (!BRIDGE_TOKEN) return sendJson(res, 503, { error: 'bridge_not_configured', message: 'bridge連携が未設定です' });
         const msg = kind === 'praise'
           ? `【いいね】まさきから投稿 ${postId}（${post.theme || ''}、${post.date || '日付未定'}）への「いいね」です。改修不要・対応アクション不要です。作業タスクとして扱わず、報告も不要です。\n----\n${text}`
+          : kind === 'caution'
+          ? `【留意】まさきから投稿 ${postId}（${post.theme || ''}、${post.date || '日付未定'}）への留意です。修正は不要です。今後の作成で気をつけてください（この場の対応・報告は不要です）。
+----
+${text}`
           : `【管理コンソールからのFB】まさきから投稿 ${postId}（${post.theme || ''}、${post.date || '日付未定'}）へのフィードバックです。内容を確認して対応し、終わったら報告してください。\n----\n${text}`;
         let hubRes;
         try {
@@ -598,7 +651,7 @@ const server = http.createServer(async (req, res) => {
         state.fb[tenant][postId] = { text, updated_at: sentAt };
         if (!state.fb_requests) state.fb_requests = {};
         if (!state.fb_requests[tenant]) state.fb_requests[tenant] = {};
-        state.fb_requests[tenant][postId] = { text, sent_at: sentAt, kind };
+        state.fb_requests[tenant][postId] = { text, sent_at: sentAt, kind, flag: kind === 'request'? 'unread': 'done'};
         if (!state.fb_kinds) state.fb_kinds = {};
         if (!state.fb_kinds[tenant]) state.fb_kinds[tenant] = {};
         state.fb_kinds[tenant][postId] = kind;
@@ -615,7 +668,7 @@ const server = http.createServer(async (req, res) => {
         const threadId = BRIDGE_THREADS[tenant];
         if (!threadId) return sendJson(res, 404, { error: 'unknown_tenant', message: '対象アカウントが見つかりません' });
         const text = typeof body.text === 'string' ? body.text : '';
-        const kind = body.kind === 'praise' ? 'praise' : 'request';
+        const kind = fbKindOf(body.kind);
         if (text.length > FB_TEXT_MAX) return sendJson(res, 400, { error: 'text_too_long', message: 'FBが長すぎます' });
         if (!text.trim()) return sendJson(res, 400, { error: 'fb_empty', message: 'FBが未入力です' });
         const hist = (state.fb_general && state.fb_general[tenant]) || [];
@@ -626,6 +679,10 @@ const server = http.createServer(async (req, res) => {
         if (!BRIDGE_TOKEN) return sendJson(res, 503, { error: 'bridge_not_configured', message: 'bridge連携が未設定です' });
         const msg = kind === 'praise'
           ? `【いいね】まさきからアカウント全体への「いいね」です（特定の投稿へのFBではありません）。改修不要・対応アクション不要です。作業タスクとして扱わず、報告も不要です。\n----\n${text}`
+          : kind === 'caution'
+          ? `【留意】まさきからアカウント全体への留意です（特定の投稿へのFBではありません）。修正は不要です。今後の作成で気をつけてください（この場の対応・報告は不要です）。
+----
+${text}`
           : `【管理コンソールからの全体FB】まさきからアカウント全体へのフィードバックです（特定の投稿へのFBではありません）。内容を確認して対応し、終わったら報告してください。\n----\n${text}`;
         let hubRes;
         try {
@@ -645,7 +702,7 @@ const server = http.createServer(async (req, res) => {
         const sentAt = nowIso();
         if (!state.fb_general) state.fb_general = {};
         if (!state.fb_general[tenant]) state.fb_general[tenant] = [];
-        state.fb_general[tenant].push({ text, sent_at: sentAt, kind });
+        state.fb_general[tenant].push({ text, sent_at: sentAt, kind, flag: kind === 'request'? 'unread': 'done'});
         if (state.fb_general[tenant].length > 50) state.fb_general[tenant] = state.fb_general[tenant].slice(-50);
         saveState();
         return sendJson(res, 200, { ok: true, tenant, sent_at: sentAt, kind });
@@ -882,9 +939,48 @@ const server = http.createServer(async (req, res) => {
       state.passkeys.splice(idx, 1);
       saveState();
       return sendJson(res, 200, { ok: true });
-    }
+    } // ---------- キャプション保存（サイトがマスタ） ----------
+// 管理コンソールで編集したキャプションを、bridge ハブの内部API経由で
+// テナントの data.json（投稿データの正源）へ書き込む。
+if (req.method === 'PUT' && p.startsWith('/caption/')) {
+const auth = requireSession(req);
+if (!auth) return sendJson(res, 401, { error: 'unauthorized'});
+if (!checkOriginHeader(req)) return sendJson(res, 403, { error: 'forbidden_origin'});
+const parts = p.split('/').filter(Boolean).map(decodeURIComponent);
+const tenant = parts[1] || '';
+const postId = parts[2] || '';
+if (!BRIDGE_THREADS[tenant]) return sendJson(res, 404, { error: 'unknown_tenant', message: '対象アカウントが見つかりません'});
+if (!FB_POST_ID_RE.test(postId)) return sendJson(res, 400, { error: 'bad_post_id', message: '投稿IDが不正です'});
+const body = await readBody(req).catch(() => null);
+if (body === null) return sendJson(res, 400, { error: 'bad_json'});
+const caption = body.caption;
+if (typeof caption!== 'string' || caption.length > CAPTION_MAX) {
+return sendJson(res, 400, { error: 'bad_caption', message: 'キャプションが不正です（4000文字まで）'});
+}
+if (!BRIDGE_TOKEN) return sendJson(res, 503, { error: 'bridge_not_configured', message: 'bridge連携が未設定です'});
+let hubRes;
+try {
+hubRes = await fetch(`${BRIDGE_API_URL}/internal/site-caption`, {
+method: 'PUT',
+headers: { 'Authorization': `Bearer ${BRIDGE_TOKEN}`, 'Content-Type': 'application/json'},
+body: JSON.stringify({ tenant, post_id: postId, caption}),
+});
+} catch (e) {
+console.error('caption hub fetch failed', e && e.message);
+return sendJson(res, 502, { error: 'bridge_unreachable', message: '保存先へ届きませんでした'});
+}
+const hj = await hubRes.json().catch(() => null);
+if (hubRes.status!== 200) {
+const code = (hubRes.status === 404 || hubRes.status === 400)? hubRes.status: 502;
+return sendJson(res, code, {
+error: (hj && hj.error) || 'caption_failed',
+message: hubRes.status === 404? '対象の投稿が見つかりません': 'キャプションの保存に失敗しました',
+});
+}
+return sendJson(res, 200, { ok: true, tenant, post_id: postId, caption: hj.caption, changed: hj.changed});
+}
 
-    // ---------- FB (管理ページのフィードバック) ----------
+// ---------- FB (管理ページのフィードバック) ----------
     // 保存先は state.fb[tenant][post_id] = { text, updated_at }。
     // 認証は全テナント共通セッションなので、どの管理ページからでも全テナント分を読み書きできる。
     if (p.startsWith('/fb/')) {
@@ -912,7 +1008,7 @@ const server = http.createServer(async (req, res) => {
         if (!state.fb[tenant]) state.fb[tenant] = {};
         if (text.trim()) state.fb[tenant][postId] = { text, updated_at: nowIso() };
         else delete state.fb[tenant][postId];
-        if (body.kind === 'request' || body.kind === 'praise') {
+        if (FB_KINDS.includes(body.kind)) {
           if (!state.fb_kinds) state.fb_kinds = {};
           if (!state.fb_kinds[tenant]) state.fb_kinds[tenant] = {};
           state.fb_kinds[tenant][postId] = body.kind;
