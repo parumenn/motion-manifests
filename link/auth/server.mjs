@@ -156,7 +156,7 @@ export async function hashPassword(password) {
 }
 
 // ---------- state store ----------
-let state = { passkeys: [], sessions: {}, fb: {}, postnow: {}, fb_requests: {} };
+let state = { passkeys: [], sessions: {}, fb: {}, postnow: {}, fb_requests: {}, fb_general: {} };
 function loadState() {
   try {
     const raw = fs.readFileSync(STATE_FILE, 'utf8');
@@ -168,6 +168,7 @@ function loadState() {
         fb: (parsed.fb && typeof parsed.fb === 'object' && !Array.isArray(parsed.fb)) ? parsed.fb : {},
         postnow: (parsed.postnow && typeof parsed.postnow === 'object' && !Array.isArray(parsed.postnow)) ? parsed.postnow : {},
         fb_requests: (parsed.fb_requests && typeof parsed.fb_requests === 'object' && !Array.isArray(parsed.fb_requests)) ? parsed.fb_requests : {},
+        fb_general: (parsed.fb_general && typeof parsed.fb_general === 'object' && !Array.isArray(parsed.fb_general)) ? parsed.fb_general : {},
       };
     }
   } catch { /* 初回は空で開始 */ }
@@ -598,6 +599,48 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, { ok: true, tenant, post_id: postId, sent_at: sentAt });
       }
 
+      // General FB: feedback for the whole account (not tied to a post),
+      // delivered to the tenant agent's bridge thread as kokonyasu.
+      // History is kept in state.fb_general[tenant] = [{ text, sent_at }].
+      if (p.startsWith('/fb-general/')) {
+        const parts = p.split('/').filter(Boolean).map(decodeURIComponent);
+        const tenant = parts[1] || '';
+        const threadId = BRIDGE_THREADS[tenant];
+        if (!threadId) return sendJson(res, 404, { error: 'unknown_tenant', message: '対象アカウントが見つかりません' });
+        const text = typeof body.text === 'string' ? body.text : '';
+        if (text.length > FB_TEXT_MAX) return sendJson(res, 400, { error: 'text_too_long', message: 'FBが長すぎます' });
+        if (!text.trim()) return sendJson(res, 400, { error: 'fb_empty', message: 'FBが未入力です' });
+        const hist = (state.fb_general && state.fb_general[tenant]) || [];
+        const prev = hist[hist.length - 1];
+        if (prev && prev.text === text && Date.now() - Date.parse(prev.sent_at) < 60 * 1000) {
+          return sendJson(res, 409, { error: 'already_sent', message: '同じ内容を送信済みです（1分以内）', sent_at: prev.sent_at });
+        }
+        if (!BRIDGE_TOKEN) return sendJson(res, 503, { error: 'bridge_not_configured', message: 'bridge連携が未設定です' });
+        const msg = `【管理コンソールからの全体FB】まさきからアカウント全体へのフィードバックです（特定の投稿へのFBではありません）。内容を確認して対応し、終わったら報告してください。\n----\n${text}`;
+        let hubRes;
+        try {
+          hubRes = await fetch(`${BRIDGE_API_URL}/threads/${threadId}/messages`, {
+            method: 'POST',
+            headers: { 'Authorization': `Bearer ${BRIDGE_TOKEN}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ from: 'kokonyasu', text: msg }),
+          });
+        } catch (e) {
+          console.error('fb-general bridge fetch failed', e && e.message);
+          return sendJson(res, 502, { error: 'bridge_unreachable', message: 'bridgeへ届きませんでした' });
+        }
+        if (hubRes.status !== 201) {
+          console.error('fb-general bridge post failed', hubRes.status);
+          return sendJson(res, 502, { error: 'bridge_post_failed', message: 'bridgeへの投稿に失敗しました' });
+        }
+        const sentAt = nowIso();
+        if (!state.fb_general) state.fb_general = {};
+        if (!state.fb_general[tenant]) state.fb_general[tenant] = [];
+        state.fb_general[tenant].push({ text, sent_at: sentAt });
+        if (state.fb_general[tenant].length > 50) state.fb_general[tenant] = state.fb_general[tenant].slice(-50);
+        saveState();
+        return sendJson(res, 200, { ok: true, tenant, sent_at: sentAt });
+      }
+
       if (p === '/me') {
         return sendJson(res, 200, {
           ok: true,
@@ -702,6 +745,17 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 502, { error: 'members_fetch_failed', message: '会員情報の取得に失敗しました' });
       }
       return sendJson(res, 200, { ok: true, members: data.members });
+    }
+
+    // ---------- 全体FBの送信履歴 ----------
+    if (req.method === 'GET' && p.startsWith('/fb-general/')) {
+      const auth = requireSession(req);
+      if (!auth) return sendJson(res, 401, { error: 'unauthorized' });
+      const parts = p.split('/').filter(Boolean).map(decodeURIComponent);
+      const tenant = parts[1] || '';
+      if (!BRIDGE_THREADS[tenant]) return sendJson(res, 404, { error: 'unknown_tenant', message: '対象アカウントが見つかりません' });
+      const history = (state.fb_general && state.fb_general[tenant]) || [];
+      return sendJson(res, 200, { ok: true, tenant, history });
     }
 
     // ---------- 分析 (管理コンソール) ----------
