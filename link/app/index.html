@@ -95,6 +95,15 @@
       </div>
       <span class="go" style="background:#CE5F88">見る</span>
     </a>
+    <a class="card" href="/muse5/">
+      <img src="/muse5/assets/icon-256.jpg" alt="muse5">
+      <div class="info">
+        <div class="name">muse5</div>
+        <div class="ig">Instagram @siromiya_555</div>
+        <div class="theme">おしゃれライト。暗い部屋でこそ映える、光るアイテムだけ。</div>
+      </div>
+      <span class="go" style="background:#7A5C14">見る</span>
+    </a>
   </div>
 
   <div class="sec" id="feed-sec" style="display:none">
@@ -115,6 +124,7 @@ const TENANTS = [
   { id:'nemu', name:'白に生きる' },
   { id:'soruto', name:'そると' },
   { id:'tsuku', name:'つく' },
+  { id:'muse5', name:'muse5' },
 ];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const absUrl = (t, img) => !img ? '' : (/^https?:\/\//.test(img) || img.startsWith('/')) ? img : '/' + t + '/' + img;
