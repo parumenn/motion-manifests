@@ -31,6 +31,16 @@ const FB_TENANTS = (process.env.TENANTS || 'kokonyasu,mugi,nemu,soruto,tsuku,sir
   .split(',').map(x => x.trim()).filter(Boolean);
 const FB_POST_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const FB_TEXT_MAX = 4000;
+// Post-now requests (admin console -> the tenant agent's bridge thread).
+// Tenant (public slug) -> bridge thread id mapping comes from env BRIDGE_THREADS (JSON).
+// The common bridge token comes from env BRIDGE_TOKEN (k8s Secret link-auth-secret; never in Git).
+const BRIDGE_API_URL = (process.env.BRIDGE_API_URL || 'https://bridge.parumenn.com').replace(/\/+$/, '');
+const BRIDGE_TOKEN = process.env.BRIDGE_TOKEN || '';
+const BRIDGE_THREADS = (() => { try { return JSON.parse(process.env.BRIDGE_THREADS || '{}'); } catch { return {}; } })();
+const POSTNOW_WINDOW_MS = 30 * 60 * 1000;
+// data.json lives in the same git-sync tree: link/app next to link/auth
+const SITE_APP_DIR = process.env.SITE_APP_DIR ||
+  path.resolve(path.dirname(fs.realpathSync(fileURLToPath(import.meta.url))), '..', 'app');
 const ADMIN_USER_NAME = 'admin@go.parumenn.com';
 
 // ---------- small helpers ----------
@@ -132,7 +142,7 @@ export async function hashPassword(password) {
 }
 
 // ---------- state store ----------
-let state = { passkeys: [], sessions: {}, fb: {} };
+let state = { passkeys: [], sessions: {}, fb: {}, postnow: {} };
 function loadState() {
   try {
     const raw = fs.readFileSync(STATE_FILE, 'utf8');
@@ -142,6 +152,7 @@ function loadState() {
         passkeys: parsed.passkeys,
         sessions: parsed.sessions,
         fb: (parsed.fb && typeof parsed.fb === 'object' && !Array.isArray(parsed.fb)) ? parsed.fb : {},
+        postnow: (parsed.postnow && typeof parsed.postnow === 'object' && !Array.isArray(parsed.postnow)) ? parsed.postnow : {},
       };
     }
   } catch { /* 初回は空で開始 */ }
@@ -468,6 +479,54 @@ const server = http.createServer(async (req, res) => {
       const auth = requireSession(req);
       if (!auth) return sendJson(res, 401, { error: 'unauthorized' });
 
+      // Post-now: verify the post is scheduled in the tenant data.json,
+      // then post the instruction to the agent's bridge thread as kokonyasu.
+      if (p.startsWith('/post-now/')) {
+        const parts = p.split('/').filter(Boolean).map(decodeURIComponent);
+        const tenant = parts[1] || '';
+        const threadId = BRIDGE_THREADS[tenant];
+        if (!threadId) return sendJson(res, 404, { error: 'unknown_tenant', message: '対象アカウントが見つかりません' });
+        const postId = body.post_id;
+        if (typeof postId !== 'string' || !FB_POST_ID_RE.test(postId)) {
+          return sendJson(res, 400, { error: 'bad_post_id', message: '投稿IDが不正です' });
+        }
+        let post = null;
+        try {
+          const data = JSON.parse(fs.readFileSync(path.join(SITE_APP_DIR, tenant, 'data.json'), 'utf8'));
+          post = (data.posts || []).find(x => x.post_id === postId) || null;
+        } catch { post = null; }
+        if (!post) return sendJson(res, 404, { error: 'post_not_found', message: '投稿が見つかりません' });
+        if (post.status !== 'scheduled') {
+          return sendJson(res, 400, { error: 'not_scheduled', message: '投稿予定（scheduled）の投稿だけリクエストできます' });
+        }
+        const prev = state.postnow && state.postnow[tenant] && state.postnow[tenant][postId];
+        if (prev && Date.now() - Date.parse(prev.requested_at) < POSTNOW_WINDOW_MS) {
+          return sendJson(res, 409, { error: 'already_requested', message: 'この投稿は既にリクエスト済みです（30分以内）', requested_at: prev.requested_at });
+        }
+        if (!BRIDGE_TOKEN) return sendJson(res, 503, { error: 'bridge_not_configured', message: 'bridge連携が未設定です' });
+        const text = `【管理コンソールからの今すぐ投稿リクエスト】まさきが管理画面で「今すぐ投稿」を押した。投稿 ${postId}（${post.theme || ''}、${post.date || '日付未定'}）を、公開前ゲートを確認のうえ通常フローで今すぐ投稿してくれ。完了したらいつも通り3点セットで報告を。`;
+        let hubRes;
+        try {
+          hubRes = await fetch(`${BRIDGE_API_URL}/threads/${threadId}/messages`, {
+            method: 'POST',
+            headers: { 'Authorization': `Bearer ${BRIDGE_TOKEN}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ from: 'kokonyasu', text }),
+          });
+        } catch (e) {
+          console.error('post-now bridge fetch failed', e && e.message);
+          return sendJson(res, 502, { error: 'bridge_unreachable', message: 'bridgeへ届きませんでした' });
+        }
+        if (hubRes.status !== 201) {
+          console.error('post-now bridge post failed', hubRes.status);
+          return sendJson(res, 502, { error: 'bridge_post_failed', message: 'bridgeへの投稿に失敗しました' });
+        }
+        if (!state.postnow) state.postnow = {};
+        if (!state.postnow[tenant]) state.postnow[tenant] = {};
+        state.postnow[tenant][postId] = { requested_at: nowIso() };
+        saveState();
+        return sendJson(res, 200, { ok: true, tenant, post_id: postId });
+      }
+
       if (p === '/me') {
         return sendJson(res, 200, {
           ok: true,
@@ -607,7 +666,7 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-import { pathToFileURL } from 'node:url';
+import { pathToFileURL, fileURLToPath } from 'node:url';
 // git-sync の symlink 経由で起動されると argv[1] と import.meta.url (実パス解決済み) が
 // 一致しないため、realpath で揃えてから比較する
 let isMainModule = false;

@@ -35,6 +35,11 @@ button.copy.small { background:var(--brown); font-size:12px; padding:7px 12px;}
 .pids.badge { display:inline-block; background:var(--brown); color:#fff; font-weight:700; font-size:12px; padding:2px 9px; border-radius:999px; letter-spacing:.08em;}
 .fb { margin-top:10px; border-top:1px dashed var(--line); padding-top:10px;}
 .fb label { font-size:12px; font-weight:700; display:block; margin-bottom:6px;}
+.postnow-row { display:flex; gap:8px; align-items:center; margin-top:10px;}
+button.postnow { background:#c2603e; color:#fff; font-weight:700; font-size:13px; border:none; padding:9px 16px; border-radius:999px; cursor:pointer;}
+button.postnow:active { opacity:.75;}
+button.postnow:disabled { background:#b9ab9c; cursor:default;}
+.pnstatus { font-size:11px; opacity:.75;}
 .fb textarea { width:100%; min-height:64px; border:1px solid var(--line); border-radius:10px; padding:9px 10px; font-size:13px; font-family:inherit; color:var(--brown); background:var(--bg); resize:vertical; outline:none;}
 .fb textarea:focus { border-color:var(--sage);}
 .fb.row { display:flex; justify-content:space-between; align-items:center; margin-top:7px;}
@@ -283,6 +288,11 @@ const kind = info.published? '投稿日': '投稿予定日';
 const slidesHtml = post.images && post.images.length
 ? `<div class="slides">${post.images.map(src => `<img src="${imgSrc(tid, data, src)}" alt="" loading="lazy">`).join('')}</div>`
 : `<div class="placeholder"><span>${post.theme}</span></div>`;
+const postNowHtml = (!info.published && !info.isIdea) ? `
+<div class="postnow-row">
+<button type="button" class="postnow" data-postnow="${post.post_id}">今すぐ投稿</button>
+<span class="pnstatus" data-pnstatus="${post.post_id}"></span>
+</div>` : '';
 const fbHtml = `
 <div class="fb">
 <label>フィードバック（サーバに自動保存）</label>
@@ -299,8 +309,44 @@ return `<div class="card${overdueCls}" data-post-id="${post.post_id}">
 <div class="meta">${kind}：${dateLabel} ／ ${post.post_id}</div>
 ${slidesHtml}
 <div class="pids">${(post.product_ids || []).map(id => `<span class="badge">${id}</span>`).join('')}</div>
+${postNowHtml}
 ${fbHtml}
 </div>`;
+}
+
+function wirePostNow(data) {
+document.querySelectorAll('button[data-postnow]').forEach(btn => {
+btn.addEventListener('click', async () => {
+const pid = btn.getAttribute('data-postnow');
+const post = (data.posts || []).find(p => p.post_id === pid);
+if (!post) return;
+const dateLabel = post.date? post.date.replace(/-/g, '/'): '未定';
+if (!confirm(`「${post.theme}」（${dateLabel}）を今すぐ投稿するよう、担当エージェントにリクエストしますか？`)) return;
+const st = document.querySelector(`[data-pnstatus="${CSS.escape(pid)}"]`);
+btn.disabled = true;
+btn.textContent = '送信中…';
+try {
+const { status, json } = await apiJson('/post-now/' + current, 'POST', { post_id: pid });
+if (status === 200) {
+btn.textContent = 'リクエスト送信済み';
+if (st) st.textContent = '担当エージェントに送信しました';
+showToast('今すぐ投稿リクエストを送信しました');
+} else if (status === 409) {
+btn.textContent = 'リクエスト送信済み';
+if (st) st.textContent = '既にリクエスト済みです（30分以内）';
+} else {
+btn.disabled = false;
+btn.textContent = '今すぐ投稿';
+const msg = (json && json.message) || (json && json.error) || '送信に失敗しました';
+if (st) st.textContent = '失敗：' + msg;
+}
+} catch (e) {
+btn.disabled = false;
+btn.textContent = '今すぐ投稿';
+if (st) st.textContent = '失敗：通信エラー';
+}
+});
+});
 }
 
 function wireFb(data, orderedPosts) {
@@ -506,6 +552,7 @@ if (newCount && countEl) countEl.textContent = newCount.textContent;
 if (activeTab !== 'products') {
 if (fbLoaded[current]) wireFb(data, orderedPosts);
 else loadFb(current);
+wirePostNow(data);
 }
 }
 

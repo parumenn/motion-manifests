@@ -79,6 +79,11 @@ spec:
           value: parumenn.com
         - name: TENANTS
           value: "kokonyasu,mugi,nemu,soruto,tsuku,siromiya,otel,crache,romu,muse5,muse6,muse7,muse8"
+        - name: BRIDGE_API_URL
+          value: "https://bridge.parumenn.com"
+        # post-now: public slug -> bridge thread id (source: hub DB threads, each agent's main channel)
+        - name: BRIDGE_THREADS
+          value: '{"kokonyasu":"th_400ad56b2c74","mugi":"th_87a3aec5c420","nemu":"th_60b11bbdabb1","soruto":"th_aaf045e59f39","tsuku":"th_caa5950d1a8d","siromiya":"th_ea8ed7362e22","otel":"th_897be6350d7e","crache":"th_fe9f37846f25","romu":"th_cb841690da11","muse5":"th_ea8ed7362e22","muse6":"th_897be6350d7e","muse7":"th_fe9f37846f25","muse8":"th_cb841690da11"}'
         - name: ALLOWED_ORIGINS
           value: "https://go.parumenn.com,https://xn--28j2a2bwg7em2vmhs219bu3ub.parumenn.com,https://xn--28j2a2bwg7em2vmho553b4p3b.parumenn.com"
         envFrom:
