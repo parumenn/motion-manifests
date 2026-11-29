@@ -124,6 +124,10 @@ a.btnlink { background:var(--brown); color:#fff; font-weight:700; font-size:12px
 .fbgen-history { font-size:12px; margin-top:12px; border-top:1px dashed var(--line); padding-top:8px; line-height:1.5;}
 .fbgen-history .hrow { padding:5px 0; border-bottom:1px dashed var(--line); word-break:break-all;}
 .fbgen-history .hwhen { opacity:.65; font-size:11px;}
+.fbkindsel { font-family:inherit; font-size:12px; font-weight:700; color:var(--brown); border:1px solid var(--line); border-radius:999px; padding:4px 8px; background:#fff; }
+.kindtag { font-size:10.5px; font-weight:800; border-radius:999px; padding:2px 8px; white-space:nowrap; }
+.kindtag.req { background:#efe7dc; color:#7a6552; }
+.kindtag.praise { background:#fbe3ec; color:#b03a63; }
 /* ---- 分析タブ ---- */
 .ana-controls { background:#fff; border:1px solid var(--line); border-radius:14px; padding:12px 14px; margin-bottom:14px;}
 .ana-row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:8px;}
@@ -325,6 +329,7 @@ return '';
 };
 let fbStore = {};
 let fbSentStore = {};
+let fbKindStore = {};
 let fbLoaded = {};
 let fbRequested = {};
 const fbGet = (tid, postId) => (fbStore[tid] && fbStore[tid][postId]) || '';
@@ -345,6 +350,7 @@ const { status, json } = await apiJson('/fb/' + tid);
 if (status !== 200 || !json || typeof json.fb !== 'object' || !json.fb) throw new Error('fb load failed');
 fbStore[tid] = json.fb;
 fbSentStore[tid] = json.fb_requests || {};
+fbKindStore[tid] = json.fb_kinds || {};
 const s = store[tid];
 if (s && s.data) {
 for (const p of (s.data.posts || [])) {
@@ -384,9 +390,11 @@ return `
 <textarea data-fb="${post.post_id}" placeholder="画像の直してほしい点など"></textarea>
 <div class="row">
 <span class="saved" data-saved="${post.post_id}"></span>
+<select class="fbkindsel" data-fbkind="${post.post_id}" aria-label="FBの種別"><option value="request">改修依頼</option><option value="praise">いいね（改修不要）</option></select>
 <button type="button" class="copy small" data-copy="${post.post_id}">このFBをコピー</button>
 <button type="button" class="copy small" data-fbsend="${post.post_id}">FBを送信</button>
 <span class="saved" data-fbsent="${post.post_id}"></span>
+<span class="kindtag req" data-fbkindtag="${post.post_id}" hidden></span>
 </div>
 </div>`;
 }
@@ -507,6 +515,19 @@ if (st) st.textContent = '失敗：通信エラー';
 });
 }
 
+const KIND_LABEL = { request: '改修依頼', praise: 'いいね' };
+const kindOfReq = e => (e && e.kind === 'praise') ? 'praise' : 'request';
+function paintKindTag(tid, pid) {
+const tag = document.querySelector(`[data-fbkindtag="${CSS.escape(pid)}"]`);
+if (!tag) return;
+const e = fbSentStore[tid] && fbSentStore[tid][pid];
+if (!e) { tag.hidden = true; return; }
+const k = kindOfReq(e);
+tag.hidden = false;
+tag.textContent = KIND_LABEL[k];
+tag.className = 'kindtag ' + (k === 'praise' ? 'praise' : 'req');
+}
+
 function wireFb(data, orderedPosts) {
 const tid = current;
 // FBの復元と自動保存（サーバ保存・全テナント共通）
@@ -516,6 +537,19 @@ ta.value = fbGet(tid, pid);
 const sentEl0 = document.querySelector(`[data-fbsent="${CSS.escape(pid)}"]`);
 if (sentEl0 && fbSentStore[tid] && fbSentStore[tid][pid]) sentEl0.textContent = '送信済み ' + fmtSentAt(fbSentStore[tid][pid].sent_at);
 const savedEl = document.querySelector(`[data-saved="${CSS.escape(pid)}"]`);
+const sel0 = document.querySelector(`[data-fbkind="${CSS.escape(pid)}"]`);
+if (sel0) {
+sel0.value = (fbKindStore[tid] && fbKindStore[tid][pid]) || (fbSentStore[tid] && fbSentStore[tid][pid] ? kindOfReq(fbSentStore[tid][pid]) : 'request');
+sel0.addEventListener('change', () => {
+if (!fbKindStore[tid]) fbKindStore[tid] = {};
+fbKindStore[tid][pid] = sel0.value;
+if (savedEl) savedEl.textContent = '保存中…';
+apiJson('/fb/' + tid + '/' + encodeURIComponent(pid), 'PUT', { text: ta.value, kind: sel0.value })
+.then(({ status }) => { if (savedEl) savedEl.textContent = status === 200? '保存しました': '保存に失敗しました'; })
+.catch(() => { if (savedEl) savedEl.textContent = '保存に失敗しました'; });
+});
+}
+paintKindTag(tid, pid);
 let timer = null;
 ta.addEventListener('input', () => {
 if (!fbStore[tid]) fbStore[tid] = {};
@@ -524,7 +558,8 @@ if (savedEl) savedEl.textContent = '保存中…';
 if (timer) clearTimeout(timer);
 timer = setTimeout(async () => {
 try {
-const { status } = await apiJson('/fb/' + tid + '/' + encodeURIComponent(pid), 'PUT', { text: ta.value });
+const sel1 = document.querySelector(`[data-fbkind="${CSS.escape(pid)}"]`);
+const { status } = await apiJson('/fb/' + tid + '/' + encodeURIComponent(pid), 'PUT', { text: ta.value, kind: sel1 ? sel1.value : 'request' });
 if (savedEl) savedEl.textContent = status === 200? '保存しました': '保存に失敗しました';
 } catch (e) {
 if (savedEl) savedEl.textContent = '保存に失敗しました';
@@ -539,18 +574,21 @@ const pid = btn.getAttribute('data-fbsend');
 const ta2 = document.querySelector(`textarea[data-fb="${CSS.escape(pid)}"]`);
 const sentEl = document.querySelector(`[data-fbsent="${CSS.escape(pid)}"]`);
 const text = ta2 ? ta2.value : fbGet(tid, pid);
+const sel2 = document.querySelector(`[data-fbkind="${CSS.escape(pid)}"]`);
+const kind = sel2 ? sel2.value : 'request';
 if (!text.trim()) { showToast('FBが未入力です'); return; }
 btn.disabled = true;
 try {
 if (text !== fbGet(tid, pid)) {
-await apiJson('/fb/' + tid + '/' + encodeURIComponent(pid), 'PUT', { text });
+await apiJson('/fb/' + tid + '/' + encodeURIComponent(pid), 'PUT', { text, kind });
 if (!fbStore[tid]) fbStore[tid] = {};
 fbStore[tid][pid] = text;
 }
-const { status, json } = await apiJson('/fb-request/' + tid, 'POST', { post_id: pid, text });
+const { status, json } = await apiJson('/fb-request/' + tid, 'POST', { post_id: pid, text, kind });
 if (status === 200) {
 if (!fbSentStore[tid]) fbSentStore[tid] = {};
-fbSentStore[tid][pid] = { text, sent_at: json.sent_at };
+fbSentStore[tid][pid] = { text, sent_at: json.sent_at, kind };
+paintKindTag(tid, pid);
 if (sentEl) sentEl.textContent = '送信済み ' + fmtSentAt(json.sent_at);
 showToast('FBを送信しました');
 } else if (status === 409) {
@@ -594,7 +632,8 @@ let fbGeneralLoaded = {};
 function fbGeneralLastText(tid) {
 const h = fbGeneralStore[tid] || [];
 if (!h.length) return '';
-return '送信済み ' + fmtSentAt(h[h.length - 1].sent_at);
+const lastE = h[h.length - 1];
+return '送信済み ' + fmtSentAt(lastE.sent_at) + '（' + KIND_LABEL[kindOfReq(lastE)] + '）';
 }
 async function loadFbGeneral(tid) {
 try {
@@ -613,7 +652,7 @@ const box = document.getElementById('fbGenHistory');
 if (!box) return;
 const h = [...(fbGeneralStore[current] || [])].reverse();
 const esc = s => String(s == null? '': s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-box.innerHTML = h.length? '<b>送信履歴</b>' + h.map(e => `<div class="hrow"><span class="hwhen">${fmtSentAt(e.sent_at)}</span><br>${esc(e.text).slice(0, 160)}</div>`).join(''): 'まだ送信履歴はありません。';
+box.innerHTML = h.length? '<b>送信履歴</b>' + h.map(e => { const k = kindOfReq(e); return `<div class="hrow"><span class="hwhen">${fmtSentAt(e.sent_at)}</span> <span class="kindtag ${k === 'praise' ? 'praise' : 'req'}">${KIND_LABEL[k]}</span><br>${esc(e.text).slice(0, 160)}</div>`; }).join(''): 'まだ送信履歴はありません。';
 }
 function wireFbGeneral() {
 const last = document.getElementById('fbGeneralLast');
@@ -636,6 +675,7 @@ ov.innerHTML = `<div class="modal-card" role="dialog" aria-modal="true">
 <div class="theme">全体フィードバック</div>
 <div class="meta" id="fbGenDest"></div>
 <textarea class="fbgen-text" id="fbGenText" placeholder="アカウント全体へのフィードバックを書いてください"></textarea>
+<div style="margin-top:10px"><label style="font-size:12px;font-weight:700">種別：</label><select class="fbkindsel" id="fbGenKind"><option value="request">改修依頼</option><option value="praise">いいね（改修不要）</option></select></div>
 <div class="fbgen-history" id="fbGenHistory"></div>
 <div class="modal-btns" style="margin-top:14px">
 <button type="button" class="modal-cancel" id="fbGenCancel">キャンセル</button>
@@ -659,10 +699,12 @@ if (!text.trim()) { showToast('FBが未入力です'); return; }
 const btn = document.getElementById('fbGenSend');
 btn.disabled = true;
 try {
-const { status, json } = await apiJson('/fb-general/' + current, 'POST', { text });
+const kindSel = document.getElementById('fbGenKind');
+const kind = kindSel ? kindSel.value : 'request';
+const { status, json } = await apiJson('/fb-general/' + current, 'POST', { text, kind });
 if (status === 200) {
 if (!fbGeneralStore[current]) fbGeneralStore[current] = [];
-fbGeneralStore[current].push({ text, sent_at: json.sent_at });
+fbGeneralStore[current].push({ text, sent_at: json.sent_at, kind });
 const last = document.getElementById('fbGeneralLast');
 if (last) last.textContent = fbGeneralLastText(current);
 if (ta) ta.value = '';
