@@ -1,1 +1,59 @@
-{"assets_version":"202611290410","posts":[{"post_id":"p1-hotel-night","date":"2026-11-29","theme":"ホテルみたいな夜の仕様","images":[],"product_ids":["H01","H02","H03"],"instagram_url":"","status":"scheduled","slides":[],"id":"p1-hotel-night","caption":"ホテルみたいな夜の仕様。\nお風呂上がりのタオル、部屋に広がる香り、足元のルームシューズ。3つで、家での夜をホテルのように整えます。\n1. ホテルスタイルタオル 2枚セット ¥3,980 https://a.r10.to/hYFaqC\n2. 小型アロマディフューザー ¥2,180 https://a.r10.to/hPlyZk\n3. ルームシューズ ¥2,190 https://a.r10.to/hYDbzP\n#PR"}],"products":[{"id":"H01","name":"ヒオリエ ホテルスタイルタオル バスタオル 2枚セット","price":3980,"item_url":"https://item.rakuten.co.jp/toucher-home/10001162/","affiliate_url":"https://a.r10.to/hYFaqC","image":"","post_id":"p1-hotel-night","shop":"楽天市場"},{"id":"H02","name":"小型アロマディフューザー 水なし","price":2180,"item_url":"https://item.rakuten.co.jp/la-ma/z100744/","affiliate_url":"https://a.r10.to/hPlyZk","image":"","post_id":"p1-hotel-night","shop":"楽天市場"},{"id":"H03","name":"ルームシューズ","price":2190,"item_url":"https://item.rakuten.co.jp/kkhome/jprtz-669225-c/","affiliate_url":"https://a.r10.to/hYDbzP","image":"","post_id":"p1-hotel-night","shop":"楽天市場"}],"profile":{"bio":"おてる｜ホテルライクな暮らしの商品メモ\n家をホテルみたいに整える家具・香り・小物を毎日紹介\n新商品は速報。定番はテーマ別にまとめます\n紹介アイテムは↓こちら↓から！","icon":"assets/icon-256.jpg","id":"otel.666","name":"おてる"}}
+{
+  "assets_version": "202611291315",
+  "posts": [
+    {
+      "post_id": "p1-hotel-night",
+      "date": "2026-11-29",
+      "theme": "ホテルみたいな夜の仕様",
+      "images": [],
+      "product_ids": [
+        "H01",
+        "H02",
+        "H03"
+      ],
+      "instagram_url": "",
+      "status": "scheduled",
+      "slides": [],
+      "id": "p1-hotel-night",
+      "caption": "ホテルみたいな夜の仕様。\nお風呂上がりのタオル、部屋に広がる香り、足元のルームシューズ。3つで、家での夜をホテルのように整えます。\n1. ホテルスタイルタオル 2枚セット ¥3,980 https://a.r10.to/hYFaqC\n2. 小型アロマディフューザー ¥2,180 https://a.r10.to/hPlyZk\n3. ルームシューズ ¥2,190 https://a.r10.to/hYDbzP\n#PR"
+    }
+  ],
+  "products": [
+    {
+      "id": "H01",
+      "name": "ヒオリエ ホテルスタイルタオル バスタオル 2枚セット",
+      "price": 3980,
+      "item_url": "https://item.rakuten.co.jp/toucher-home/10001162/",
+      "affiliate_url": "https://a.r10.to/hYFaqC",
+      "image": "",
+      "post_id": "p1-hotel-night",
+      "shop": "楽天市場"
+    },
+    {
+      "id": "H02",
+      "name": "小型アロマディフューザー 水なし",
+      "price": 2180,
+      "item_url": "https://item.rakuten.co.jp/la-ma/z100744/",
+      "affiliate_url": "https://a.r10.to/hPlyZk",
+      "image": "",
+      "post_id": "p1-hotel-night",
+      "shop": "楽天市場"
+    },
+    {
+      "id": "H03",
+      "name": "ルームシューズ",
+      "price": 2190,
+      "item_url": "https://item.rakuten.co.jp/kkhome/jprtz-669225-c/",
+      "affiliate_url": "https://a.r10.to/hYDbzP",
+      "image": "",
+      "post_id": "p1-hotel-night",
+      "shop": "楽天市場"
+    }
+  ],
+  "profile": {
+    "bio": "お～てる｜ホテルライクな暮らしの商品メモ\n家をホテルみたいに整える家具・香り・小物を毎日紹介\n新商品は速報。定番はテーマ別にまとめます\n紹介アイテムは↓こちら↓から！",
+    "icon": "assets/icon-256.jpg",
+    "id": "otel.666",
+    "name": "お～てる"
+  }
+}
