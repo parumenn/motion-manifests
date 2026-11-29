@@ -385,8 +385,8 @@ const lmCloseBtn = document.getElementById('lmClose');
 let lmState = { step: 'login', email: '', setupToken: '', forced: false };
 function lmSetMsg(t) { lmMsg.textContent = t || ''; }
 function openLogin(mode) {
-  const stepMap = { login: 'login', register: 'registerEmail', reset: 'resetEmail', migrate: 'migrateEmail', setpw: 'setPw' };
-  lmState = { step: stepMap[mode] || 'login', email: (ME && ME.email) || '', setupToken: '', forced: mode === 'setpw' };
+  const stepMap = { login: 'login', register: 'registerEmail', reset: 'resetEmail' };
+  lmState = { step: stepMap[mode] || 'login', email: (ME && ME.email) || '', setupToken: '', forced: false };
   lmSetMsg('');
   modal.classList.add('open');
   lmRender();
@@ -397,13 +397,6 @@ modal.addEventListener('click', e => { if (e.target === modal) closeLogin(); });
 async function onAuthSuccess(res) {
   if (res && res.migrated) setGuestLikes([]);
   await loadMe();
-  if (ME && ME.password_set === false) {
-    lmState = { step: 'setPw', email: ME.email, setupToken: '', forced: true };
-    lmSetMsg('ログインしました。続けてパスワードを設定してください（必須）');
-    modal.classList.add('open');
-    lmRender();
-    return;
-  }
   lmState.forced = false;
   modal.classList.remove('open');
   renderAcctNav();
@@ -435,7 +428,6 @@ function lmRender() {
         <div class="lm-links">
           <a href="#" id="lmGoRegister">はじめての方はこちら（新規登録）</a>
           <a href="#" id="lmGoReset">パスワードを忘れた方</a>
-          <a href="#" id="lmGoMigrate">パスワード未設定の方（旧方式でログイン）</a>
         </div>`;
     },
     loginCode: () => {
@@ -459,22 +451,6 @@ function lmRender() {
       return `<p>メール確認できました。ログイン用のパスワードを設定してください。</p>${lmPwFieldsHtml('lm')}
         <button class="pbtn solid" id="lmDo">登録を完了する</button>`;
     },
-    migrateEmail: () => {
-      lmTitle.textContent = '旧方式でログイン';
-      return `<p>パスワード未設定のアカウント用です。メールアドレスに6桁のログインコードを送ります。ログイン後にパスワード設定が必要です。</p>${emailField}
-        <button class="pbtn solid" id="lmDo">コードを送る</button>
-        <div class="lm-links"><a href="#" id="lmGoLogin">パスワードでログインする方はこちら</a></div>`;
-    },
-    migrateCode: () => {
-      lmTitle.textContent = '確認コード入力';
-      return `<p>${esc(s.email)} に送った6桁コードを入力してください（10分以内）。</p>${lmCodeFieldHtml()}
-        <button class="pbtn solid" id="lmDo">ログインする</button>`;
-    },
-    setPw: () => {
-      lmTitle.textContent = 'パスワードを設定してください';
-      return `<p>このアカウントはパスワード未設定です。安全のため、パスワードを設定してください。</p>${lmPwFieldsHtml('lm')}
-        <button class="pbtn solid" id="lmDo">パスワードを設定する</button>`;
-    },
     resetEmail: () => {
       lmTitle.textContent = 'パスワードをリセット';
       return `<p>登録メールアドレスに6桁の確認コードを送ります。</p>${emailField}
@@ -496,7 +472,6 @@ function lmRender() {
   const go = (id, step) => { const el = document.getElementById(id); if (el) el.addEventListener('click', e => { e.preventDefault(); lmState.step = step; lmSetMsg(''); lmRender(); }); };
   go('lmGoRegister', 'registerEmail');
   go('lmGoReset', 'resetEmail');
-  go('lmGoMigrate', 'migrateEmail');
   go('lmGoLogin', 'login');
   const doBtn = document.getElementById('lmDo');
   if (doBtn) doBtn.addEventListener('click', lmSubmit);
@@ -517,7 +492,7 @@ async function lmSubmit() {
       const { status, json } = await apiRaw('POST', '/api/v1/auth/login', { email, password, guest_likes: guestLikes() });
       if (status === 200) { await onAuthSuccess(json); return; }
       if (json.code_required || json.error === 'email_code_required') { s.step = 'loginCode'; lmSetMsg(''); lmRender(); return; }
-      if (json.error === 'password_not_set') { s.step = 'migrateEmail'; lmRender(); lmSetMsg('このアカウントはパスワード未設定です。メールコードでログインして、パスワードを設定してください'); return; }
+      if (json.error === 'password_not_set') { s.step = 'resetEmail'; lmRender(); lmSetMsg('このアカウントはパスワード未設定です。パスワード再設定から設定してください'); return; }
       if (json.error === 'Invalid email or password') { lmSetMsg('メールアドレスまたはパスワードが違います'); return; }
       lmSetMsg('ログインできませんでした。時間をおいて試してください');
       return;
@@ -537,7 +512,7 @@ async function lmSubmit() {
       const { status, json } = await apiRaw('POST', '/api/v1/auth/register/request', { email });
       if (status === 200) { s.step = 'registerCode'; lmRender(); lmSetMsg('コードを送りました。メールを確認してね'); return; }
       if (json.error === 'already_registered') { s.step = 'login'; lmRender(); lmSetMsg('このメールアドレスは登録済みです。ログインしてください'); return; }
-      if (json.error === 'account_exists_password_not_set') { s.step = 'migrateEmail'; lmRender(); lmSetMsg('このメールアドレスはパスワード未設定のアカウントです。コードでログインして設定してください'); return; }
+      if (json.error === 'account_exists_password_not_set') { s.step = 'resetEmail'; lmRender(); lmSetMsg('このメールアドレスはパスワード未設定のアカウントです。パスワード再設定から設定してください'); return; }
       if (status === 429) { lmSetMsg('送信回数が多すぎます。しばらく待ってから試してください'); return; }
       if (status === 503) { lmSetMsg('登録は準備中です。もう少し待ってね'); return; }
       lmSetMsg('送信できませんでした。メールアドレスを確認してください');
@@ -557,34 +532,6 @@ async function lmSubmit() {
       const { status, json } = await apiRaw('POST', '/api/v1/auth/register/set-password', { setup_token: s.setupToken, password: pw });
       if (status === 200) { await onAuthSuccess(json); return; }
       lmSetMsg('設定できませんでした。最初からやり直してください');
-      return;
-    }
-    if (step === 'migrateEmail') {
-      const email = lmEmailVal();
-      if (!email) { lmSetMsg('メールアドレスを入れてね'); return; }
-      s.email = email;
-      const { status } = await apiRaw('POST', '/api/v1/auth/email/request', { email });
-      if (status === 200) { s.step = 'migrateCode'; lmRender(); lmSetMsg('コードを送りました。メールを確認してね'); return; }
-      if (status === 503) { lmSetMsg('ログインは準備中です。もう少し待ってね'); return; }
-      lmSetMsg('送信できませんでした。少し待って試してね');
-      return;
-    }
-    if (step === 'migrateCode') {
-      const code = document.getElementById('lmCode').value.trim();
-      if (!code) { lmSetMsg('コードを入れてね'); return; }
-      const { status, json } = await apiRaw('POST', '/api/v1/auth/email/verify', { email: s.email, code, guest_likes: guestLikes() });
-      if (status === 200) { await onAuthSuccess(json); return; }
-      if (status === 403 && json.error === 'password_login_required') { s.step = 'login'; lmRender(); lmSetMsg('このアカウントはパスワードログインが必要です'); return; }
-      lmSetMsg('コードが違うか、期限切れです');
-      return;
-    }
-    if (step === 'setPw') {
-      const pw = lmReadPw('lm');
-      if (!pw) return;
-      const { status, json } = await apiRaw('POST', '/api/v1/auth/password/set', { password: pw });
-      if (status === 200) { ME = json.user || ME; if (ME) ME.password_set = true; lmState.forced = false; modal.classList.remove('open'); renderAcctNav(); return; }
-      if (json.error === 'Password already set') { await loadMe(); lmState.forced = false; modal.classList.remove('open'); renderAcctNav(); return; }
-      lmSetMsg('設定できませんでした。時間をおいて試してください');
       return;
     }
     if (step === 'resetEmail') {
@@ -628,8 +575,6 @@ function renderAcctNav() {
   li.style.display = ME ? 'none' : '';
   st.style.display = ME ? '' : 'none';
   lo.style.display = ME ? '' : 'none';
-  if (ME && ME.password_set === false) st.textContent = '設定（パスワード未設定）';
-  else st.textContent = '設定';
 }
 const smModal = document.getElementById('settingsModal');
 function openSettings() {
@@ -650,12 +595,8 @@ function renderSettings() {
     <div style="margin-top:14px;font-weight:700;font-size:14px">表示名</div>
     <div style="display:flex;gap:8px"><input id="smDn" type="text" value="${esc(ME.display_name || '')}" placeholder="表示名（任意）" style="flex:1"><button class="pbtn" id="smDnSave" style="width:auto;margin-top:12px;padding:13px 16px">保存</button></div>
     <div style="margin-top:16px;font-weight:700;font-size:14px">パスワード</div>
-    ${pwSet
-      ? '<p>設定済みです</p><button class="pbtn" id="smPwReset">パスワードを変更する</button>'
-      : `<p style="color:#C0392B;font-weight:700">未設定です。安全のため設定してください</p>
-         <input id="smPw" type="password" autocomplete="new-password" placeholder="パスワード（8文字以上）">
-         <input id="smPw2" type="password" autocomplete="new-password" placeholder="パスワード（確認）">
-         <button class="pbtn solid" id="smPwSet">パスワードを設定する</button>`}
+    <p>${pwSet ? '設定済みです' : '未設定です'}</p>
+    <button class="pbtn" id="smPwReset">パスワードを変更・再設定する</button>
     <div style="margin-top:16px;font-weight:700;font-size:14px">いいね・通知</div>
     <p>いいね一覧と通知は、各アカウントのページの「設定／通知」から見られます。</p>
     <div style="margin-top:16px;font-weight:700;font-size:14px;color:#C0392B">退会する</div>
@@ -665,20 +606,7 @@ function renderSettings() {
     const v = document.getElementById('smDn').value.trim();
     try { const r = await api('PATCH', '/api/v1/me', { display_name: v || null }); ME = r.user || ME; msg.textContent = '保存しました'; } catch { msg.textContent = '保存できませんでした。時間をおいて試してください'; }
   });
-  const rst = document.getElementById('smPwReset');
-  if (rst) rst.addEventListener('click', () => { closeSettings(); openLogin('reset'); });
-  const setb = document.getElementById('smPwSet');
-  if (setb) setb.addEventListener('click', async () => {
-    const pw = document.getElementById('smPw').value;
-    const pw2 = document.getElementById('smPw2').value;
-    if (pw.length < 8) { msg.textContent = 'パスワードは8文字以上にしてください'; return; }
-    if (pw !== pw2) { msg.textContent = 'パスワード（確認）が一致しません'; return; }
-    try {
-      const { status, json } = await apiRaw('POST', '/api/v1/auth/password/set', { password: pw });
-      if (status === 200 || json.error === 'Password already set') { await loadMe(); renderSettings(); renderAcctNav(); msg.textContent = 'パスワードを設定しました'; return; }
-      msg.textContent = '設定できませんでした。時間をおいて試してください';
-    } catch { msg.textContent = '設定できませんでした。時間をおいて試してください'; }
-  });
+  document.getElementById('smPwReset').addEventListener('click', () => { closeSettings(); openLogin('reset'); });
   document.getElementById('smWd').addEventListener('click', () => {
     const area = document.getElementById('smWdArea');
     area.innerHTML = '<button class="pbtn" id="smWdYes" style="border-color:#C0392B;background:#C0392B;color:#fff">本当に退会する</button><button class="pbtn" id="smWdNo">やめる</button>';
