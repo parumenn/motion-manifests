@@ -10,6 +10,13 @@ spec:
   - host: xn--28j2a2bwg7em2vmho553b4p3b.parumenn.com
     http:
       paths:
+      - path: /api
+        pathType: Prefix
+        backend:
+          service:
+            name: item-users-svc
+            port:
+              number: 8080
       - path: /
         pathType: Prefix
         backend:
