@@ -42,6 +42,30 @@ data:
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
       }
+      # 管理画面（統合版 admin）は go ルート相対パス（/<slug>/...）を使うため、
+      # slug で始まるパスは /mugi 接頭を付けず go の同一パスへ寄せる（2026-11-29 修正）。
+      # data.json は go 側に CORS が無いため 301 でなく同一オリジンで中継する。
+      location ~ "^/(kokonyasu|mugi|nemu|soruto|tsuku|siromiya|otel|crache|romu)/assets/" {
+        return 301 https://go.parumenn.com$request_uri;
+      }
+      location ~ "^/(kokonyasu|mugi|nemu|soruto|tsuku|siromiya|otel|crache|romu)/data\.json$" {
+        proxy_pass http://link-svc.default.svc.cluster.local:80;
+        proxy_http_version 1.1;
+        proxy_set_header Host go.parumenn.com;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+      }
+      location ~ "^/(kokonyasu|mugi|nemu|soruto|tsuku|siromiya|otel|crache|romu)(/(?!auth-api/).*)?$" {
+        return 301 https://go.parumenn.com$request_uri;
+      }
+      # テナント版 admin-common.js は /mugi/auth-api/ を使うため link-auth へ中継（/auth-api/ と同じ）
+      location /mugi/auth-api/ {
+        proxy_pass http://link-auth-svc.default.svc.cluster.local:8080/;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+      }
       # 統合ホスト化（2026-11-25）: 旧サブドメインは go.parumenn.com/mugi/ へ恒久リダイレクト
       location / {
         return 301 https://go.parumenn.com/mugi$request_uri;
@@ -72,7 +96,7 @@ spec:
       annotations:
         # ConfigMap(default.conf) の sha256。conf は subPath マウントのため、変更時は
         # 必ずこの値も更新して Pod をロールさせること（link-app の 2026-11-29 教訓）。
-        checksum/mugi-link-nginx-conf: "37a70e99ef6f003abab58f51c4531b48d00f2cb744052bb0589880f4ce180565"
+        checksum/mugi-link-nginx-conf: "4eb9f536795afd5374f0d5d8380b01e9faa92d96d08b10f205c8b57100025834"
     spec:
       containers:
       - name: git-sync
