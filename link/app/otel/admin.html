@@ -240,8 +240,17 @@ if (v) return v;
 return '';
 };
 let fbStore = {};
+let fbSentStore = {};
 let fbLoaded = {};
 const fbGet = (tid, postId) => (fbStore[tid] && fbStore[tid][postId]) || '';
+const fmtSentAt = iso => {
+if (!iso) return '';
+const d = new Date(iso);
+if (isNaN(d)) return '';
+const hh = String(d.getHours()).padStart(2, '0');
+const mm = String(d.getMinutes()).padStart(2, '0');
+return `${d.getMonth() + 1}月${d.getDate()}日 ${hh}:${mm}`;
+};
 const fbText = post => `${post.post_id}（${post.theme}）：${fbGet(current, post.post_id).trim()}`;
 async function loadFb(tid) {
 if (fbLoaded[tid]) return;
@@ -250,6 +259,7 @@ try {
 const { status, json } = await apiJson('/fb/' + tid);
 if (status !== 200 || !json || typeof json.fb !== 'object' || !json.fb) throw new Error('fb load failed');
 fbStore[tid] = json.fb;
+fbSentStore[tid] = json.fb_requests || {};
 const s = store[tid];
 if (s && s.data) {
 for (const p of (s.data.posts || [])) {
@@ -300,6 +310,8 @@ const fbHtml = `
 <div class="row">
 <span class="saved" data-saved="${post.post_id}"></span>
 <button type="button" class="copy small" data-copy="${post.post_id}">このFBをコピー</button>
+<button type="button" class="copy small" data-fbsend="${post.post_id}">FBを送信</button>
+<span class="saved" data-fbsent="${post.post_id}"></span>
 </div>
 </div>`;
 const overdueCls = (!info.published && info.diff!== null && info.diff < 0)? ' overdue': '';
@@ -355,6 +367,8 @@ const tid = current;
 document.querySelectorAll('textarea[data-fb]').forEach(ta => {
 const pid = ta.getAttribute('data-fb');
 ta.value = fbGet(tid, pid);
+const sentEl0 = document.querySelector(`[data-fbsent="${CSS.escape(pid)}"]`);
+if (sentEl0 && fbSentStore[tid] && fbSentStore[tid][pid]) sentEl0.textContent = '送信済み ' + fmtSentAt(fbSentStore[tid][pid].sent_at);
 const savedEl = document.querySelector(`[data-saved="${CSS.escape(pid)}"]`);
 let timer = null;
 ta.addEventListener('input', () => {
@@ -370,6 +384,40 @@ if (savedEl) savedEl.textContent = status === 200? '保存しました': '保存
 if (savedEl) savedEl.textContent = '保存に失敗しました';
 }
 }, 600);
+});
+});
+// FB送信（現在の入力で送信。未保存なら保存も兼ねる）
+document.querySelectorAll('button[data-fbsend]').forEach(btn => {
+btn.addEventListener('click', async () => {
+const pid = btn.getAttribute('data-fbsend');
+const ta2 = document.querySelector(`textarea[data-fb="${CSS.escape(pid)}"]`);
+const sentEl = document.querySelector(`[data-fbsent="${CSS.escape(pid)}"]`);
+const text = ta2 ? ta2.value : fbGet(tid, pid);
+if (!text.trim()) { showToast('FBが未入力です'); return; }
+btn.disabled = true;
+try {
+if (text !== fbGet(tid, pid)) {
+await apiJson('/fb/' + tid + '/' + encodeURIComponent(pid), 'PUT', { text });
+if (!fbStore[tid]) fbStore[tid] = {};
+fbStore[tid][pid] = text;
+}
+const { status, json } = await apiJson('/fb-request/' + tid, 'POST', { post_id: pid, text });
+if (status === 200) {
+if (!fbSentStore[tid]) fbSentStore[tid] = {};
+fbSentStore[tid][pid] = { text, sent_at: json.sent_at };
+if (sentEl) sentEl.textContent = '送信済み ' + fmtSentAt(json.sent_at);
+showToast('FBを送信しました');
+} else if (status === 409) {
+if (sentEl) sentEl.textContent = '送信済み（連送防止中）';
+showToast('同じ内容を送信済みです');
+} else {
+const msg = (json && json.message) || (json && json.error) || '送信に失敗しました';
+showToast('失敗：' + msg);
+}
+} catch (e) {
+showToast('失敗：通信エラー');
+}
+btn.disabled = false;
 });
 });
 // 個別コピー
