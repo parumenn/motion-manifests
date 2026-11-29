@@ -28,7 +28,7 @@
   .pbio { font-size:13px; line-height:1.5; margin-top:10px; white-space:pre-line; }
   .acctbar { display:flex; gap:8px; align-items:center; justify-content:flex-end; margin:2px 0 10px; flex-wrap:wrap; }
   .acctbar .who { font-size:12px; opacity:.8; margin-right:auto; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:46%; }
-  .abtn { display:inline-block; border:2px solid var(--sage); color:var(--brown); background:#fff; font-weight:700; font-size:13px; text-decoration:none; padding:7px 13px; border-radius:999px; cursor:pointer; font-family:inherit; }
+  .abtn { display:inline-block; border:2px solid var(--sage); color:var(--brown); background:#fff; font-weight:700; font-size:13px; text-decoration:none; padding:9px 14px; border-radius:999px; cursor:pointer; font-family:inherit; }
   .abtn.solid { background:var(--sage); color:#fff; }
   .banner { background:#FFF4E5; border:1px solid #F0D9AE; border-radius:12px; padding:10px 12px; font-size:13px; line-height:1.55; margin:12px 0 2px; }
   .banner b { color:#B96A00; }
@@ -50,7 +50,7 @@
   .product .name { font-size:14px; font-weight:700; margin-top:4px; }
   .product .price { font-size:13px; margin-top:2px; }
   .buys { display:flex; flex-direction:column; gap:6px; align-items:stretch; } .buy.amazon { background:#DE8A16; text-align:center; } .buy { display:inline-block; background:var(--sage); color:#fff; font-weight:700; font-size:14px; text-decoration:none; padding:10px 14px; border-radius:999px; white-space:nowrap; text-align:center; }
-  .likebtn { border:2px solid var(--line); background:#fff; color:var(--sage); font-size:15px; font-weight:700; border-radius:999px; padding:7px 10px; cursor:pointer; font-family:inherit; line-height:1; }
+  .likebtn { border:2px solid var(--line); background:#fff; color:var(--sage); font-size:15px; font-weight:700; border-radius:999px; padding:9px 12px; cursor:pointer; font-family:inherit; line-height:1; }
   .likebtn.on { border-color:var(--pink); color:var(--pink); background:#FDEDF3; }
   .likebtn .cnt { font-size:12px; margin-left:3px; }
   h2.section { font-size:15px; margin:26px 2px 10px; }
@@ -89,13 +89,13 @@
   footer { margin-top:36px; font-size:11px; opacity:.6; text-align:center; line-height:1.6; }
   .modal-bg { position:fixed; inset:0; background:rgba(60,50,40,.45); display:none; align-items:flex-end; justify-content:center; z-index:50; }
   .modal-bg.open { display:flex; }
-  .modal { background:#fff; width:100%; max-width:480px; border-radius:18px 18px 0 0; padding:22px 18px 30px; }
+  .modal { background:#fff; width:100%; max-width:480px; border-radius:18px 18px 0 0; padding:22px 18px 30px; max-height:88vh; overflow-y:auto; -webkit-overflow-scrolling:touch; }
   .modal h3 { font-size:17px; margin-bottom:8px; }
   .modal p { font-size:13px; line-height:1.6; opacity:.85; }
   .modal input { width:100%; padding:13px 14px; font-size:16px; border:2px solid var(--sage); border-radius:12px; outline:none; margin-top:12px; font-family:inherit; }
   .modal .abtn { width:100%; text-align:center; margin-top:12px; padding:13px; font-size:15px; }
   .modal .msg { font-size:13px; margin-top:10px; min-height:18px; }
-  .modal .x { float:right; border:none; background:none; font-size:20px; cursor:pointer; color:var(--sage); }
+  .modal .x { float:right; border:none; background:none; font-size:20px; cursor:pointer; color:var(--sage); padding:6px 10px; margin:-6px -10px 0 0; }
   .modal .lm-links { margin-top:14px; display:flex; flex-direction:column; gap:9px; font-size:13px; }
   .modal .lm-links a { color:var(--sage); font-weight:700; }
   .soldout { display:inline-block; background:#C0392B; color:#fff; font-weight:700; font-size:11px; padding:2px 8px; border-radius:999px; margin-left:6px; vertical-align:2px; }
