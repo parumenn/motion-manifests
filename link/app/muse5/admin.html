@@ -221,8 +221,48 @@ const v = data && data.assets_version && src.startsWith('assets/') ? '?v=' + dat
 return tenantBase(tid) + '/' + src + v;
 }
 
-const fbKey = postId => 'adminfb:muse5:' + postId;
-const fbText = post => `${post.post_id}（${post.theme}）：${(localStorage.getItem(fbKey(post.post_id)) || '').trim()}`;
+const FB_LEGACY_TENANT = 'kokonyasu';
+const fbLocalKeys = (tid, postId) => {
+const keys = ['adminfb:' + tid + ':' + postId];
+if (tid === FB_LEGACY_TENANT) keys.push('adminfb:' + postId);
+return keys;
+};
+const fbLocalGet = (tid, postId) => {
+for (const k of fbLocalKeys(tid, postId)) {
+const v = localStorage.getItem(k);
+if (v) return v;
+}
+return '';
+};
+let fbStore = {};
+let fbLoaded = {};
+const fbGet = (tid, postId) => (fbStore[tid] && fbStore[tid][postId]) || '';
+const fbText = post => `${post.post_id}（${post.theme}）：${fbGet(current, post.post_id).trim()}`;
+async function loadFb(tid) {
+if (fbLoaded[tid]) return;
+fbLoaded[tid] = true;
+try {
+const { status, json } = await apiJson('/fb/' + tid);
+if (status !== 200 || !json || typeof json.fb !== 'object' || !json.fb) throw new Error('fb load failed');
+fbStore[tid] = json.fb;
+const s = store[tid];
+if (s && s.data) {
+for (const p of (s.data.posts || [])) {
+if (!fbGet(tid, p.post_id).trim()) {
+const local = fbLocalGet(tid, p.post_id);
+if (local.trim()) {
+fbStore[tid][p.post_id] = local;
+apiJson('/fb/' + tid + '/' + encodeURIComponent(p.post_id), 'PUT', { text: local }).catch(() => {});
+}
+}
+}
+}
+} catch (e) {
+fbLoaded[tid] = false;
+if (!fbStore[tid]) fbStore[tid] = {};
+}
+if (tid === current) renderMain();
+}
 
 function computeItems(data) {
 const today = todayLocal();
@@ -243,15 +283,15 @@ const kind = info.published? '投稿日': '投稿予定日';
 const slidesHtml = post.images && post.images.length
 ? `<div class="slides">${post.images.map(src => `<img src="${imgSrc(tid, data, src)}" alt="" loading="lazy">`).join('')}</div>`
 : `<div class="placeholder"><span>${post.theme}</span></div>`;
-const fbHtml = isOwn? `
+const fbHtml = `
 <div class="fb">
-<label>フィードバック（この端末に自動保存）</label>
+<label>フィードバック（サーバに自動保存）</label>
 <textarea data-fb="${post.post_id}" placeholder="画像の直してほしい点など"></textarea>
 <div class="row">
 <span class="saved" data-saved="${post.post_id}"></span>
 <button type="button" class="copy small" data-copy="${post.post_id}">このFBをコピー</button>
 </div>
-</div>`: '';
+</div>`;
 const overdueCls = (!info.published && info.diff!== null && info.diff < 0)? ' overdue': '';
 return `<div class="card${overdueCls}" data-post-id="${post.post_id}">
 <span class="cbadge ${info.badge.cls}">${info.badge.text}</span>
@@ -264,14 +304,26 @@ ${fbHtml}
 }
 
 function wireFb(data, orderedPosts) {
-// FBの復元と自動保存
+const tid = current;
+// FBの復元と自動保存（サーバ保存・全テナント共通）
 document.querySelectorAll('textarea[data-fb]').forEach(ta => {
 const pid = ta.getAttribute('data-fb');
-ta.value = localStorage.getItem(fbKey(pid)) || '';
+ta.value = fbGet(tid, pid);
 const savedEl = document.querySelector(`[data-saved="${CSS.escape(pid)}"]`);
+let timer = null;
 ta.addEventListener('input', () => {
-localStorage.setItem(fbKey(pid), ta.value);
-if (savedEl) savedEl.textContent = '保存しました';
+if (!fbStore[tid]) fbStore[tid] = {};
+fbStore[tid][pid] = ta.value;
+if (savedEl) savedEl.textContent = '保存中…';
+if (timer) clearTimeout(timer);
+timer = setTimeout(async () => {
+try {
+const { status } = await apiJson('/fb/' + tid + '/' + encodeURIComponent(pid), 'PUT', { text: ta.value });
+if (savedEl) savedEl.textContent = status === 200? '保存しました': '保存に失敗しました';
+} catch (e) {
+if (savedEl) savedEl.textContent = '保存に失敗しました';
+}
+}, 600);
 });
 });
 // 個別コピー
@@ -280,7 +332,7 @@ btn.addEventListener('click', async () => {
 const pid = btn.getAttribute('data-copy');
 const post = data.posts.find(p => p.post_id === pid);
 if (!post) return;
-if (!(localStorage.getItem(fbKey(pid)) || '').trim()) { showToast('FBが未入力です'); return;}
+if (!fbGet(tid, pid).trim()) { showToast('FBが未入力です'); return; }
 showToast(await copyText(fbText(post))? 'コピーしました': 'コピーに失敗しました');
 });
 });
@@ -288,9 +340,9 @@ showToast(await copyText(fbText(post))? 'コピーしました': 'コピーに�
 const copyAllBtn = document.getElementById('copyAll');
 if (copyAllBtn) copyAllBtn.addEventListener('click', async () => {
 const lines = orderedPosts
-.filter(p => (localStorage.getItem(fbKey(p.post_id)) || '').trim())
+.filter(p => fbGet(tid, p.post_id).trim())
 .map(fbText);
-if (!lines.length) { showToast('FBが未入力です'); return;}
+if (!lines.length) { showToast('FBが未入力です'); return; }
 showToast(await copyText(lines.join('\n'))? `${lines.length}件コピーしました`: 'コピーに失敗しました');
 });
 }
@@ -393,12 +445,12 @@ contentEl.innerHTML = '<div class="empty">data.json の読み込みに失敗し�
 return;
 }
 const data = s.data;
-const extNote = isOwn? '': `<div class="extnote"><span>FBの入力・コピーは、このアカウント自身の管理ページでのみ使えます（この画面は閲覧用）。</span><a class="btnlink" href="${adminPageUrl(current)}">${tenantName(current)}の管理ページを開く</a></div>`;
+const extNote = '';
 sumEl.innerHTML = `<div class="summary">
 <span class="num">投稿済み <b>${s.pub}</b> 件</span>
 <span class="num">ストック（未投稿）<b>${s.scheduled.length}</b> 件（うち企画中 <b>${s.idea}</b> 件）</span>
 <span style="flex:1"></span>
-${isOwn? '<button type="button" class="copy" id="copyAll">FBをまとめてコピー</button>': ''}
+<button type="button" class="copy" id="copyAll">FBをまとめてコピー</button>
 </div>`;
 const tabDefs = [
 { key: 'scheduled', label: `投稿予定（${s.scheduled.length}）` },
@@ -451,7 +503,10 @@ if (newCount && countEl) countEl.textContent = newCount.textContent;
 });
 }
 }
-if (isOwn && activeTab !== 'products') wireFb(data, orderedPosts);
+if (activeTab !== 'products') {
+if (fbLoaded[current]) wireFb(data, orderedPosts);
+else loadFb(current);
+}
 }
 
 function renderAll() {
@@ -482,7 +537,7 @@ app.innerHTML = `
 <div id="summaryBar"></div>
 <div class="tabs" id="tabsBar"></div>
 <div id="content"><div class="empty">読み込み中…</div></div>
-<footer>FBはこの端末のブラウザに保存されます。別の端末では共有されません。</footer>`;
+<footer>FBはサーバに保存されます。どの端末からでも同じ内容が見られます。</footer>`;
 renderAll();
 TENANTS.forEach(t => loadTenant(t.id));
 fetch('https://bridge.parumenn.com/status.json', { cache: 'no-store' })
