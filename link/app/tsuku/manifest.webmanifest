@@ -1,0 +1,21 @@
+{
+  "name": "つく｜テーマ on アイテム",
+  "short_name": "つく",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#FFF7FA",
+  "theme_color": "#FFF7FA",
+  "icons": [
+    {
+      "src": "icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

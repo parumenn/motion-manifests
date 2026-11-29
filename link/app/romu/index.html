@@ -8,6 +8,11 @@
 <meta property="og:title" content="ろむ｜アイテム検索はこちら">
 <meta property="og:description" content="Instagramで紹介したアイテムを商品IDで検索できるページ。気になる商品を♡すると、値下がりしたときに通知でお知らせします。">
 <meta property="og:type" content="website">
+<link rel="manifest" href="/romu/manifest.webmanifest">
+<meta name="theme-color" content="#FDFDFD">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <style>
   :root { --brown:#2B2B2B; --sage:#3A3A3A; --line:#E5E5E5; --bg:#FDFDFD; --pink:#E5638C; }
   * { box-sizing:border-box; margin:0; padding:0; }
@@ -730,6 +735,41 @@ Promise.all([
   loadMe(), loadCounts(),
 ]).then(([d]) => { DATA = d; route(); refreshLikeButtons(); });
 window.addEventListener('hashchange', route);
+</script>
+
+<script>
+// ---------- PWA インストール検知 ----------
+// スタンドアロン起動 / appinstalled を検知したらローカルに保持し、
+// ログイン中なら item-users へ申告する（サーバ側では初回検知のみ記録される）。
+(function () {
+  var SIG_KEY = 'iu_pwa_signal_v1';
+  function isStandalone() {
+    try {
+      return (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
+        window.navigator.standalone === true;
+    } catch (e) { return false; }
+  }
+  function markSignal() { try { localStorage.setItem(SIG_KEY, '1'); } catch (e) {} }
+  function hasSignal() { try { return localStorage.getItem(SIG_KEY) === '1'; } catch (e) { return false; } }
+  var reported = false;
+  function tryReport() {
+    if (reported || !hasSignal()) return;
+    if (typeof ME === 'undefined' || !ME || typeof api !== 'function') return;
+    reported = true;
+    api('POST', '/api/v1/me/pwa-installed', {}).catch(function () { reported = false; });
+  }
+  if (isStandalone()) markSignal();
+  window.addEventListener('appinstalled', function () { markSignal(); tryReport(); });
+  if (typeof loadMe === 'function') {
+    var origLoadMe = loadMe;
+    loadMe = function () {
+      var r = origLoadMe.apply(this, arguments);
+      return Promise.resolve(r).then(function () { tryReport(); });
+    };
+  }
+  window.addEventListener('load', function () { setTimeout(tryReport, 600); });
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) tryReport(); });
+})();
 </script>
 </body>
 </html>

@@ -78,6 +78,9 @@ footer { margin-top:30px; font-size:11px; opacity:.6; text-align:center; line-he
 .tabs { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px;}
 .tab { background:#fff; border:1px solid var(--line); color:var(--brown); font-family:inherit; font-size:13px; font-weight:700; padding:8px 16px; border-radius:999px; cursor:pointer;}
 .tab.active { background:var(--sage); color:#fff; border-color:var(--sage);}
+.membertable { width:100%; border-collapse:collapse; background:#fff; border:1px solid var(--line); border-radius:12px; font-size:13px; }
+.membertable th, .membertable td { padding:8px 10px; border-bottom:1px solid var(--line); text-align:left; white-space:nowrap; }
+.membertable th { background:var(--bg); font-weight:800; }
 .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(320px,1fr)); gap:16px; align-items:start;}
 .grid .card { margin-bottom:0;}
 @media (max-width:480px) { .grid { grid-template-columns:1fr; } }
@@ -570,6 +573,33 @@ return `<input type="search" class="prodsearch" id="prodSearch" placeholder="商
 <div class="empty">商品 ${list.length} / ${prods.length} 件</div>`;
 }
 
+
+// ---------- 会員一覧（全アカウント共通） ----------
+let membersCache = null;
+async function loadMembers() {
+const box = document.getElementById('membersBox');
+if (!box) return;
+if (membersCache) { box.innerHTML = membersHtml(membersCache); return; }
+try {
+const { status, json } = await apiJson('/members');
+if (status !== 200 || !json || !Array.isArray(json.members)) throw new Error('members load failed');
+membersCache = json.members;
+const b2 = document.getElementById('membersBox');
+if (b2) b2.innerHTML = membersHtml(membersCache);
+} catch (e) {
+const b3 = document.getElementById('membersBox');
+if (b3) b3.innerHTML = '<div class="empty">会員情報の読み込みに失敗しました。</div>';
+}
+}
+function membersHtml(list) {
+if (!list.length) return '<div class="empty">会員はまだいません。</div>';
+const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const fmt = t => { if (!t) return ''; const d = new Date(t); if (isNaN(d)) return ''; const p = n => String(n).padStart(2, '0'); return d.getFullYear() + '/' + p(d.getMonth() + 1) + '/' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()); };
+const rows = list.map(m => '<tr><td>' + esc(m.email) + '</td><td>' + fmt(m.created_at) + '</td><td>' + (m.pwa_installed_at ? 'あり（' + fmt(m.pwa_installed_at) + '）' : 'なし') + '</td><td>' + String(m.likes) + '</td></tr>').join('');
+return '<div class="empty" style="text-align:left">会員 ' + list.length + ' 人（全アカウント共通）</div>' +
+'<div style="overflow-x:auto"><table class="membertable"><thead><tr><th>メールアドレス</th><th>登録日</th><th>PWAインストール検知</th><th>いいね</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+}
+
 function renderMain() {
 const titleEl = document.getElementById('acctTitle');
 const sumEl = document.getElementById('summaryBar');
@@ -608,7 +638,8 @@ sumEl.innerHTML = `<div class="summary">
 const tabDefs = [
 { key: 'scheduled', label: `投稿予定（${s.scheduled.length}）` },
 { key: 'published', label: `投稿済み（${s.pub}）` },
-{ key: 'products', label: `商品（${(data.products || []).length}）` }
+{ key: 'products', label: `商品（${(data.products || []).length}）` },
+{ key: 'members', label: '会員' }
 ];
 tabsEl.innerHTML = tabDefs.map(t => `<button type="button" class="tab${t.key === activeTab? ' active': ''}" data-tab="${t.key}">${t.label}</button>`).join('');
 tabsEl.querySelectorAll('[data-tab]').forEach(b => b.addEventListener('click', () => {
@@ -630,10 +661,13 @@ if (!over.length && !rest.length) html += '<div class="empty">投稿予定はあ
 const pub = [...s.published].sort(byDateDesc);
 orderedPosts = pub.map(x => x.post);
 html += pub.length? `<div class="grid">${pub.map(x => cardHtml(x.post, x.info, current, data, isOwn)).join('')}</div>`: '<div class="empty">投稿済みはありません。</div>';
+} else if (activeTab === 'members') {
+html += '<div id="membersBox"><div class="empty">会員情報を読み込み中…</div></div>';
 } else {
 html += renderProducts(s);
 }
 contentEl.innerHTML = html;
+if (activeTab === 'members') loadMembers();
 if (activeTab === 'products') {
 const input = document.getElementById('prodSearch');
 if (input) {
@@ -656,7 +690,7 @@ if (newCount && countEl) countEl.textContent = newCount.textContent;
 });
 }
 }
-if (activeTab !== 'products') {
+if (activeTab !== 'products' && activeTab !== 'members') {
 if (fbLoaded[current]) wireFb(data, orderedPosts);
 else loadFb(current);
 wirePostNow(data);

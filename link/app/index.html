@@ -8,6 +8,11 @@
 <meta property="og:title" content="テーマ on アイテム｜テーマ別アイテム紹介まとめ">
 <meta property="og:description" content="いろんなテーマでInstagramで商品紹介をしているアカウントたちのまとめサイト。気になる商品を♡すると、値下がりしたときに通知でお知らせします。">
 <meta property="og:type" content="website">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#FFFBF3">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <style>
   :root { --ink:#5B4636; --line:#EADFD2; --bg:#FFFBF3; }
   * { box-sizing:border-box; margin:0; padding:0; }
@@ -623,6 +628,41 @@ document.getElementById('navLogin').addEventListener('click', () => openLogin())
 document.getElementById('navSettings').addEventListener('click', openSettings);
 document.getElementById('navLogout').addEventListener('click', async () => { await api('POST', '/api/v1/auth/logout').catch(() => {}); ME = null; renderAcctNav(); });
 loadMe().then(renderAcctNav);
+</script>
+
+<script>
+// ---------- PWA インストール検知 ----------
+// スタンドアロン起動 / appinstalled を検知したらローカルに保持し、
+// ログイン中なら item-users へ申告する（サーバ側では初回検知のみ記録される）。
+(function () {
+  var SIG_KEY = 'iu_pwa_signal_v1';
+  function isStandalone() {
+    try {
+      return (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
+        window.navigator.standalone === true;
+    } catch (e) { return false; }
+  }
+  function markSignal() { try { localStorage.setItem(SIG_KEY, '1'); } catch (e) {} }
+  function hasSignal() { try { return localStorage.getItem(SIG_KEY) === '1'; } catch (e) { return false; } }
+  var reported = false;
+  function tryReport() {
+    if (reported || !hasSignal()) return;
+    if (typeof ME === 'undefined' || !ME || typeof api !== 'function') return;
+    reported = true;
+    api('POST', '/api/v1/me/pwa-installed', {}).catch(function () { reported = false; });
+  }
+  if (isStandalone()) markSignal();
+  window.addEventListener('appinstalled', function () { markSignal(); tryReport(); });
+  if (typeof loadMe === 'function') {
+    var origLoadMe = loadMe;
+    loadMe = function () {
+      var r = origLoadMe.apply(this, arguments);
+      return Promise.resolve(r).then(function () { tryReport(); });
+    };
+  }
+  window.addEventListener('load', function () { setTimeout(tryReport, 600); });
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) tryReport(); });
+})();
 </script>
 </body>
 </html>
