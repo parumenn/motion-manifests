@@ -71,7 +71,9 @@
     .sec-head { margin-top:34px; }
     .sec-head h2, .sec h2 { font-size:20px; }
     .sec { margin-top:40px; }
-    .cards { gap:16px; margin-left:-32px; margin-right:-32px; padding:2px 32px 12px; }
+    .cards { gap:16px; margin-left:-32px; margin-right:-32px; padding:2px 56px 12px; }
+    .rail-btn.prev { left:-16px; }
+    .rail-btn.next { right:-16px; }
     .card { flex-basis:340px; padding:18px; gap:11px; }
     .card img { width:80px; height:80px; }
     .card .name { font-size:18px; }
@@ -283,26 +285,38 @@ async function loadTenant(t) {
     setTimeout(() => { wheelLock = false; }, 350);
   }, { passive: false });
   // PC: drag to scroll (mouse only; touch keeps native swipe)
+  // NOTE: do NOT setPointerCapture on pointerdown — with capture active the
+  // browser retargets the click to the rail itself and card links never fire.
+  // Capture only after the pointer has clearly started dragging.
   rail.querySelectorAll('a, img').forEach(el => { el.draggable = false; });
-  let down = false, startX = 0, startL = 0, moved = false;
+  let down = false, startX = 0, startL = 0, moved = false, suppressUntil = 0;
   rail.addEventListener('pointerdown', (e) => {
     if (e.pointerType !== 'mouse') return;
     down = true; moved = false; startX = e.clientX; startL = rail.scrollLeft;
-    try { rail.setPointerCapture(e.pointerId); } catch (err) {}
   });
   rail.addEventListener('pointermove', (e) => {
     if (!down) return;
+    if (e.buttons === 0) { endDrag(); return; }
     const dx = e.clientX - startX;
-    if (Math.abs(dx) > 6) { moved = true; rail.classList.add('dragging'); }
+    if (!moved && Math.abs(dx) > 8) {
+      moved = true;
+      rail.classList.add('dragging');
+      try { rail.setPointerCapture(e.pointerId); } catch (err) {}
+    }
     if (moved) rail.scrollLeft = startL - dx;
   });
-  const endDrag = () => { down = false; rail.classList.remove('dragging'); };
+  const endDrag = () => {
+    // Suppress only the click fired right after a real drag (time-boxed, so a
+    // lost click can never leave a stale flag that eats the next real click).
+    if (down && moved) suppressUntil = Date.now() + 250;
+    down = false; moved = false;
+    rail.classList.remove('dragging');
+  };
   rail.addEventListener('pointerup', endDrag);
   rail.addEventListener('pointercancel', endDrag);
   rail.addEventListener('pointerleave', endDrag);
-  // Suppress the card link click that follows a real drag
   rail.addEventListener('click', (e) => {
-    if (moved) { e.preventDefault(); e.stopPropagation(); moved = false; }
+    if (Date.now() < suppressUntil) { e.preventDefault(); e.stopPropagation(); }
   }, true);
   upd();
 })();
