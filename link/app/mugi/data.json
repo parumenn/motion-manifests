@@ -53,7 +53,20 @@
       "theme": "年末大掃除：キッチンの油汚れ",
       "status": "scheduled",
       "caption": "年末の大掃除\nキッチンの油汚れは気になりますよね\nスプレーして拭くだけの3つです\n\nアズマジック 油汚れ洗剤｜968円（送料別）\nシュッとして拭くだけで油汚れすっきり\n換気扇やコンロまわりにも使えます\n\n茂木和哉 キッチンのなまはげ 油汚れ用｜1,380円（送料別）\nこびりついた油汚れにスプレーするだけ\n放置して拭き取るだけです\n\nコジット お掃除ちぎロール｜990円（送料別）\nちぎって拭いて捨てるだけの使い捨て\n水まわりや油汚れの拭き取りに\n\n商品の詳細情報はプロフィールの「アイテム検索はこちら」でID検索！\n\n#年末大掃除 #キッチン掃除 #油汚れ #家事ラク #時短家事 #暮らしを整える #買ってよかったもの\n#PR\n",
-      "post_id": "2026-11-29-oil-stains"
+      "post_id": "2026-11-29-oil-stains",
+      "images": [
+        "assets/posts/2026-11-29-oil-stains/slide1-top.jpg",
+        "assets/posts/2026-11-29-oil-stains/slide2-I01.jpg",
+        "assets/posts/2026-11-29-oil-stains/slide3-I02.jpg",
+        "assets/posts/2026-11-29-oil-stains/slide4-I03.jpg",
+        "assets/posts/2026-11-29-oil-stains/slide5-middle.jpg",
+        "assets/posts/2026-11-29-oil-stains/slide6-final.jpg"
+      ],
+      "product_ids": [
+        "I01",
+        "I02",
+        "I03"
+      ]
     },
     {
       "theme": "冬の乾燥・加湿",
@@ -61,8 +74,19 @@
       "caption": "冬の乾燥\n地味に気になりますよね\n測る・洗う・入れるでラクにする3つです\n\nリズム 温湿度計 COMFOMETER Portable（ダークグレー）｜2,480円\n乾燥の目安がひと目で分かる\n置くだけで部屋の湿度をチェック\n\nUYEKI 加湿器お手入れセット｜1,980円\n除菌と洗浄がセットで手入れが完結\nタンクを清潔に保てます\n\nさよならザッキーン 2個入｜1,780円（送料別）\nタンクに入れるだけで約1か月除菌\n掃除の頻度を減らせます\n\n商品の詳細情報はプロフィールの「アイテム検索はこちら」でID検索！\n\n#冬の乾燥対策 #加湿器 #家事ラク #時短家事 #暮らしを整える #買ってよかったもの\n#PR\n",
       "post_id": "2026-11-28-dryness",
       "instagram_url": "https://www.instagram.com/p/DgSbGt0iW1d/",
-      "images": [],
-      "product_ids": []
+      "images": [
+        "assets/posts/2026-11-28-dryness/slide1-top.jpg",
+        "assets/posts/2026-11-28-dryness/slide2-E01.jpg",
+        "assets/posts/2026-11-28-dryness/slide3-E02.jpg",
+        "assets/posts/2026-11-28-dryness/slide4-E03.jpg",
+        "assets/posts/2026-11-28-dryness/slide5-middle.jpg",
+        "assets/posts/2026-11-28-dryness/slide6-final.jpg"
+      ],
+      "product_ids": [
+        "E01",
+        "E02",
+        "E03"
+      ]
     }
   ],
   "products": [
@@ -102,7 +126,9 @@
       "price": 2480,
       "item_url": "https://item.rakuten.co.jp/rhythm-official/9yya67rh/",
       "affiliate_url": "https://hb.afl.rakuten.co.jp/ichiba/5a1139aa.1de0c906.5a1139ab.bca4ba6a/?pc=https%3A%2F%2Fitem.rakuten.co.jp%2Frhythm-official%2F9yya67rh%2F&link_type=text&ut=eyJwYWdlIjoiaXRlbSIsInR5cGUiOiJ0ZXh0Iiwic2l6ZSI6IjI0MHgyNDAiLCJuYW0iOjEsIm5hbXAiOiJyaWdodCIsImNvbSI6MSwiY29tcCI6ImRvd24iLCJwcmljZSI6MCwiYm9yIjoxLCJjb2wiOjEsImJidG4iOjEsInByb2QiOjAsImFtcCI6ZmFsc2V9",
-      "id": "E01"
+      "id": "E01",
+      "shop": "リズム公式ストア楽天市場店",
+      "image": "assets/posts/2026-11-28-dryness/slide2-E01.jpg"
     },
     {
       "post_id": "2026-11-28-dryness",
@@ -110,7 +136,9 @@
       "price": 1980,
       "item_url": "https://item.rakuten.co.jp/uyeki/s0793/",
       "affiliate_url": "https://hb.afl.rakuten.co.jp/ichiba/5a1132b2.a48f9581.5a1132b3.e383b21b/?pc=https%3A%2F%2Fitem.rakuten.co.jp%2Fuyeki%2Fs0793%2F&link_type=text&ut=eyJwYWdlIjoiaXRlbSIsInR5cGUiOiJ0ZXh0Iiwic2l6ZSI6IjI0MHgyNDAiLCJuYW0iOjEsIm5hbXAiOiJyaWdodCIsImNvbSI6MSwiY29tcCI6ImRvd24iLCJwcmljZSI6MCwiYm9yIjoxLCJjb2wiOjEsImJidG4iOjEsInByb2QiOjAsImFtcCI6ZmFsc2V9",
-      "id": "E02"
+      "id": "E02",
+      "shop": "UYEKI（ウエキ）公式_楽天市場店",
+      "image": "assets/posts/2026-11-28-dryness/slide3-E02.jpg"
     },
     {
       "post_id": "2026-11-28-dryness",
@@ -118,7 +146,9 @@
       "price": 1780,
       "item_url": "https://item.rakuten.co.jp/faiz-japan/20250918-9844755-65-458026773195/",
       "affiliate_url": "https://hb.afl.rakuten.co.jp/ichiba/5a113421.17e2672a.5a113422.8944cf2c/?pc=https%3A%2F%2Fitem.rakuten.co.jp%2Ffaiz-japan%2F20250918-9844755-65-458026773195%2F&link_type=text&ut=eyJwYWdlIjoiaXRlbSIsInR5cGUiOiJ0ZXh0Iiwic2l6ZSI6IjI0MHgyNDAiLCJuYW0iOjEsIm5hbXAiOiJyaWdodCIsImNvbSI6MSwiY29tcCI6ImRvd24iLCJwcmljZSI6MCwiYm9yIjoxLCJjb2wiOjEsImJidG4iOjEsInByb2QiOjAsImFtcCI6ZmFsc2V9",
-      "id": "E03"
+      "id": "E03",
+      "shop": "ワクワク！スタイルマルシェ",
+      "image": "assets/posts/2026-11-28-dryness/slide4-E03.jpg"
     },
     {
       "post_id": "2026-11-29-oil-stains",
@@ -126,7 +156,9 @@
       "price": 968,
       "item_url": "https://item.rakuten.co.jp/rakuten24/e531318h/",
       "affiliate_url": "https://hb.afl.rakuten.co.jp/ichiba/5a115749.3be44a64.5a11574a.10fc42cc/?pc=https%3A%2F%2Fitem.rakuten.co.jp%2Frakuten24%2Fe531318h%2F&link_type=text&ut=eyJwYWdlIjoiaXRlbSIsInR5cGUiOiJ0ZXh0Iiwic2l6ZSI6IjI0MHgyNDAiLCJuYW0iOjEsIm5hbXAiOiJyaWdodCIsImNvbSI6MSwiY29tcCI6ImRvd24iLCJwcmljZSI6MCwiYm9yIjoxLCJjb2wiOjEsImJidG4iOjEsInByb2QiOjAsImFtcCI6ZmFsc2V9",
-      "id": "I01"
+      "id": "I01",
+      "shop": "楽天24",
+      "image": "assets/posts/2026-11-29-oil-stains/slide2-I01.jpg"
     },
     {
       "post_id": "2026-11-29-oil-stains",
@@ -134,7 +166,9 @@
       "price": 1380,
       "item_url": "https://item.rakuten.co.jp/livingut/290783/",
       "affiliate_url": "https://hb.afl.rakuten.co.jp/ichiba/5a1158ea.6247974d.5a1158eb.bd881f1f/?pc=https%3A%2F%2Fitem.rakuten.co.jp%2Flivingut%2F290783%2F&link_type=text&ut=eyJwYWdlIjoiaXRlbSIsInR5cGUiOiJ0ZXh0Iiwic2l6ZSI6IjI0MHgyNDAiLCJuYW0iOjEsIm5hbXAiOiJyaWdodCIsImNvbSI6MSwiY29tcCI6ImRvd24iLCJwcmljZSI6MCwiYm9yIjoxLCJjb2wiOjEsImJidG4iOjEsInByb2QiOjAsImFtcCI6ZmFsc2V9",
-      "id": "I02"
+      "id": "I02",
+      "shop": "リビングート　楽天市場店",
+      "image": "assets/posts/2026-11-29-oil-stains/slide3-I02.jpg"
     },
     {
       "post_id": "2026-11-29-oil-stains",
@@ -142,7 +176,9 @@
       "price": 990,
       "item_url": "https://item.rakuten.co.jp/cogit/092729/",
       "affiliate_url": "https://hb.afl.rakuten.co.jp/ichiba/5a1159fe.099fde09.5a1159ff.bb7e7ace/?pc=https%3A%2F%2Fitem.rakuten.co.jp%2Fcogit%2F092729%2F&link_type=text&ut=eyJwYWdlIjoiaXRlbSIsInR5cGUiOiJ0ZXh0Iiwic2l6ZSI6IjI0MHgyNDAiLCJuYW0iOjEsIm5hbXAiOiJyaWdodCIsImNvbSI6MSwiY29tcCI6ImRvd24iLCJwcmljZSI6MCwiYm9yIjoxLCJjb2wiOjEsImJidG4iOjEsInByb2QiOjAsImFtcCI6ZmFsc2V9",
-      "id": "I03"
+      "id": "I03",
+      "shop": "アイデア.com コジット公式ストア",
+      "image": "assets/posts/2026-11-29-oil-stains/slide4-I03.jpg"
     }
   ],
   "profile": {
