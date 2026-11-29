@@ -326,6 +326,7 @@ return '';
 let fbStore = {};
 let fbSentStore = {};
 let fbLoaded = {};
+let fbRequested = {};
 const fbGet = (tid, postId) => (fbStore[tid] && fbStore[tid][postId]) || '';
 const fmtSentAt = iso => {
 if (!iso) return '';
@@ -413,16 +414,6 @@ ${slidesHtml}
 <div class="pids">${(post.product_ids || []).map(id => `<span class="badge">${id}</span>`).join('')}</div>
 ${postNowHtml}
 ${igHtml}
-</div>`;
-}
-
-function fbCardHtml(post, info) {
-const dateLabel = post.date? post.date.replace(/-/g, '/'): '未定';
-const kind = info.published? '投稿日': '投稿予定日';
-return `<div class="card" data-post-id="${post.post_id}">
-<span class="cbadge ${info.badge.cls}">${info.badge.text}</span>
-<div class="theme">${post.theme}</div>
-<div class="meta">${kind}：${dateLabel} ／ ${post.post_id}</div>
 ${fbBlockHtml(post)}
 </div>`;
 }
@@ -822,12 +813,14 @@ const extNote = '';
 sumEl.innerHTML = `<div class="summary">
 <span class="num">投稿済み <b>${s.pub}</b> 件</span>
 <span class="num">ストック（未投稿）<b>${s.scheduled.length}</b> 件（うち企画中 <b>${s.idea}</b> 件）</span>
+<span style="flex:1"></span>
+<button type="button" class="copy" id="copyAll">FBをまとめてコピー</button>
 </div>`;
 const tabDefs = [
 { key: 'scheduled', label: `投稿予定（${s.scheduled.length}）` },
 { key: 'published', label: `投稿済み（${s.pub}）` },
 { key: 'products', label: `商品（${(data.products || []).length}）` },
-{ key: 'feedback', label: 'フィードバック' }
+{ key: 'fb-general', label: '全体FB' }
 ];
 tabsEl.innerHTML = tabDefs.map(t => `<button type="button" class="tab${t.key === activeTab? ' active': ''}" data-tab="${t.key}">${t.label}</button>`).join('');
 tabsEl.querySelectorAll('[data-tab]').forEach(b => b.addEventListener('click', () => {
@@ -849,13 +842,8 @@ if (!over.length && !rest.length) html += '<div class="empty">投稿予定はあ
 const pub = [...s.published].sort(byDateDesc);
 orderedPosts = pub.map(x => x.post);
 html += pub.length? `<div class="grid">${pub.map(x => cardHtml(x.post, x.info, current, data, isOwn)).join('')}</div>`: '<div class="empty">投稿済みはありません。</div>';
-} else if (activeTab === 'feedback') {
-const schedAsc = [...s.scheduled].sort(byDateAsc);
-const pubDesc = [...s.published].sort(byDateDesc);
-orderedPosts = [...schedAsc, ...pubDesc].map(x => x.post);
+} else if (activeTab === 'fb-general') {
 html += fbGeneralCardHtml();
-html += `<div class="summary"><span class="num">投稿別フィードバック</span><span style="flex:1"></span><button type="button" class="copy" id="copyAll">FBをまとめてコピー</button></div>`;
-html += orderedPosts.length? [...schedAsc, ...pubDesc].map(x => fbCardHtml(x.post, x.info)).join(''): '<div class="empty">投稿がありません。</div>';
 } else {
 html += renderProducts(s);
 }
@@ -882,11 +870,14 @@ if (newCount && countEl) countEl.textContent = newCount.textContent;
 });
 }
 }
-if (activeTab === 'feedback') {
-if (fbLoaded[current]) { wireFb(data, orderedPosts); wireFbGeneral(); }
-else loadFb(current);
+if (activeTab === 'fb-general') {
+wireFbGeneral();
 } else if (activeTab !== 'products') {
 wirePostNow(data);
+const allOrdered = [...[...s.scheduled].sort(byDateAsc), ...[...s.published].sort(byDateDesc)].map(x => x.post);
+if (fbLoaded[current]) wireFb(data, allOrdered);
+else if (!fbRequested[current]) { fbRequested[current] = true; loadFb(current); }
+else wireFb(data, allOrdered);
 }
 }
 
