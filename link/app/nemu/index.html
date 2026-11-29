@@ -193,7 +193,7 @@ function acctBarHtml() {
   return `<div class="acctbar"><span class="who">ゲストとして閲覧中</span><a class="abtn" href="#likes">♥ いいね一覧</a><a class="abtn" href="#ranking">ランキング</a><button class="abtn solid" id="loginBtn">ログイン</button></div>`;
 }
 function bannerHtml() {
-  return `<div class="banner">気になる商品を <b>♡</b> しておくと、<b>値下がり</b>したとき・<b>再入荷</b>したときに通知でお知らせします。</div>`;
+  return `<div class="banner">気になる商品を <b>♡</b> しておくと、<b>値下がり</b>したときに通知でお知らせします。</div>`;
 }
 function promptHtml() {
   if (ME || !guestLikes().length) return '';
@@ -415,7 +415,7 @@ async function likesView() {
   list.innerHTML = items.map(it => {
     if (it.tenant === TENANT) {
       const p = productById(it.product_id);
-      if (p) return `<div>${productRow(p)}${ME ? `<label class="notifyline"><input type="checkbox" data-notify="${esc(it.product_id)}" ${it.notify ? 'checked' : ''}> 値下がり・再入荷を通知する</label>` : ''}</div>`;
+      if (p) return `<div>${productRow(p)}${ME ? `<label class="notifyline"><input type="checkbox" data-notify="${esc(it.product_id)}" ${it.notify ? 'checked' : ''}> 値下がりを通知する</label>` : ''}</div>`;
     }
     return `<div class="product"><div class="info"><span class="badge">${esc(it.product_id)}</span><div class="name">${esc(it.tenant)} の商品</div></div><div class="buys">${''}</div></div>`;
   }).join('');
@@ -523,8 +523,6 @@ async function notificationsView() {
     if (n.type === 'price_drop') {
       title = `${pl.name || n.product_id} が値下がりしました`;
       detail = `¥${Number(pl.old_price || 0).toLocaleString()} → ¥${Number(pl.new_price || 0).toLocaleString()}`;
-    } else if (n.type === 'restock') {
-      title = `${pl.name || n.product_id} が再入荷しました`;
     }
     let link = '';
     if (n.tenant === TENANT) {
