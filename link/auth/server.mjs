@@ -38,9 +38,17 @@ const BRIDGE_API_URL = (process.env.BRIDGE_API_URL || 'https://bridge.parumenn.c
 const BRIDGE_TOKEN = process.env.BRIDGE_TOKEN || '';
 const BRIDGE_THREADS = (() => { try { return JSON.parse(process.env.BRIDGE_THREADS || '{}'); } catch { return {}; } })();
 const POSTNOW_WINDOW_MS = 30 * 60 * 1000;
-// data.json lives in the same git-sync tree: link/app next to link/auth
+// data.json lives in the same git-sync tree: link/app next to link/auth.
+// NOTE: never cache a realpath-resolved path here. git-sync swaps the
+// worktree behind the "linkcurrent" symlink on every commit and deletes
+// the old worktree, so a startup-cached realpath soon points at a deleted
+// directory and every data.json read fails (post_not_found for all
+// tenants). process.argv[1] keeps the path as invoked
+// (/git/linkcurrent/link/auth/server.mjs), so resolving against it makes
+// each read follow the current symlink. (import.meta.url is
+// realpath-resolved by Node, so it must not be used for this.)
 const SITE_APP_DIR = process.env.SITE_APP_DIR ||
-  path.resolve(path.dirname(fs.realpathSync(fileURLToPath(import.meta.url))), '..', 'app');
+  path.resolve(path.dirname(process.argv[1] || fileURLToPath(import.meta.url)), '..', 'app');
 const ADMIN_USER_NAME = 'admin@go.parumenn.com';
 
 // ---------- small helpers ----------
