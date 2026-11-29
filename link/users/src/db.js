@@ -48,6 +48,12 @@ CREATE TABLE IF NOT EXISTS password_setup_tokens(
   used_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now());
 CREATE INDEX IF NOT EXISTS idx_password_setup_tokens_user ON password_setup_tokens(user_id);
+CREATE TABLE IF NOT EXISTS auth_failures(
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  email citext NOT NULL,
+  kind text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now());
+CREATE INDEX IF NOT EXISTS idx_auth_failures_email ON auth_failures(email, kind, created_at DESC);
 CREATE TABLE IF NOT EXISTS passkeys(
   credential_id text PRIMARY KEY,
   user_id uuid NOT NULL REFERENCES users(id),
@@ -92,6 +98,31 @@ CREATE TABLE IF NOT EXISTS view_history(
   user_id uuid NOT NULL REFERENCES users(id),
   tenant text NOT NULL, product_id text NOT NULL,
   viewed_at timestamptz NOT NULL DEFAULT now());
+ALTER TABLE users ADD COLUMN IF NOT EXISTS email_notify boolean NOT NULL DEFAULT false;
+CREATE TABLE IF NOT EXISTS price_history(
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant text NOT NULL, product_id text NOT NULL,
+  price int NOT NULL,
+  checked_at timestamptz NOT NULL DEFAULT now());
+CREATE INDEX IF NOT EXISTS idx_price_history_product ON price_history(tenant, product_id, checked_at DESC);
+CREATE TABLE IF NOT EXISTS follows(
+  user_id uuid NOT NULL REFERENCES users(id),
+  tenant text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY(user_id, tenant));
+CREATE INDEX IF NOT EXISTS idx_follows_tenant ON follows(tenant);
+CREATE TABLE IF NOT EXISTS known_posts(
+  tenant text NOT NULL, post_id text NOT NULL,
+  first_seen_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY(tenant, post_id));
+CREATE TABLE IF NOT EXISTS webauthn_challenges(
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id uuid REFERENCES users(id),
+  challenge_hash text NOT NULL,
+  purpose text NOT NULL,
+  expires_at timestamptz NOT NULL,
+  used_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now());
 `;
 
 async function migrate(pool) {

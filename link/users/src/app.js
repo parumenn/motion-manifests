@@ -41,6 +41,105 @@ function validatePassword(password) {
   return null;
 }
 
+// ---- WebAuthn helpers (passkeys) ----
+const RP_ID = 'parumenn.com';
+const b64url = (buf) => Buffer.from(buf).toString('base64url');
+const b64urlToBuf = (s) => Buffer.from(String(s || ''), 'base64url');
+
+// Minimal CBOR decoder: enough for attestation objects and COSE keys
+// (unsigned/signed ints, byte/text strings, arrays, maps, booleans/null).
+function cborDecode(buf, offset = 0) {
+  const first = buf[offset];
+  const major = first >> 5;
+  const ai = first & 0x1f;
+  if (major === 7) {
+    if (ai === 20) return [false, offset + 1];
+    if (ai === 21) return [true, offset + 1];
+    if (ai === 22) return [null, offset + 1];
+    if (ai === 23) return [undefined, offset + 1];
+    throw new Error('unsupported cbor simple value');
+  }
+  let len;
+  let pos = offset + 1;
+  if (ai < 24) len = ai;
+  else if (ai === 24) { len = buf[pos]; pos += 1; }
+  else if (ai === 25) { len = buf.readUInt16BE(pos); pos += 2; }
+  else if (ai === 26) { len = buf.readUInt32BE(pos); pos += 4; }
+  else if (ai === 27) { len = Number(buf.readBigUInt64BE(pos)); pos += 8; }
+  else throw new Error('unsupported cbor additional info');
+  switch (major) {
+    case 0: return [len, pos];
+    case 1: return [-1 - len, pos];
+    case 2: return [buf.subarray(pos, pos + len), pos + len];
+    case 3: return [buf.toString('utf8', pos, pos + len), pos + len];
+    case 4: {
+      const arr = [];
+      let p = pos;
+      for (let i = 0; i < len; i++) { const [v, np] = cborDecode(buf, p); arr.push(v); p = np; }
+      return [arr, p];
+    }
+    case 5: {
+      const map = new Map();
+      let p = pos;
+      for (let i = 0; i < len; i++) {
+        const [k, np1] = cborDecode(buf, p);
+        const [v, np2] = cborDecode(buf, np1);
+        map.set(k, v);
+        p = np2;
+      }
+      return [map, p];
+    }
+    default: throw new Error('unsupported cbor major type');
+  }
+}
+
+function parseAuthData(buf) {
+  if (!buf || buf.length < 37) return null;
+  const rpIdHash = buf.subarray(0, 32);
+  const flags = buf[32];
+  const signCount = buf.readUInt32BE(33);
+  let offset = 37;
+  let credentialId = null;
+  let coseKey = null;
+  if (flags & 0x40) { // attested credential data present
+    offset += 16; // AAGUID
+    if (buf.length < offset + 2) return null;
+    const credLen = buf.readUInt16BE(offset);
+    offset += 2;
+    credentialId = buf.subarray(offset, offset + credLen);
+    offset += credLen;
+    const [key] = cborDecode(buf, offset);
+    coseKey = key;
+  }
+  return { rpIdHash, flags, signCount, credentialId, coseKey };
+}
+
+function coseToJwk(cose) {
+  if (!cose || typeof cose.get !== 'function') return null;
+  const kty = cose.get(1);
+  if (kty === 2) { // EC2 -> ES256 (P-256)
+    const x = cose.get(-2);
+    const y = cose.get(-3);
+    if (!x || !y) return null;
+    return { kty: 'EC', crv: 'P-256', x: b64url(x), y: b64url(y) };
+  }
+  if (kty === 3) { // RSA -> RS256
+    const n = cose.get(-1);
+    const e = cose.get(-2);
+    if (!n || !e) return null;
+    return { kty: 'RSA', n: b64url(n), e: b64url(e) };
+  }
+  return null;
+}
+
+function verifyAssertionSignature(jwk, data, signature) {
+  const key = crypto.createPublicKey({ key: jwk, format: 'jwk' });
+  if (jwk.kty === 'EC') {
+    return crypto.verify('sha256', data, { key, dsaEncoding: 'der' }, signature);
+  }
+  return crypto.verify('sha256', data, key, signature);
+}
+
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const SESSION_MAX_AGE = 30 * 24 * 60 * 60; // 30 days, in seconds
 const DEVICE_MAX_AGE = 365 * 24 * 60 * 60; // 1 year, in seconds
@@ -122,7 +221,7 @@ function createApp({ pool, mailer }) {
 
       // X-Item-Client validation for mutating endpoints (except specific auth ones)
       const isMutating = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method);
-      const isAuthExempt = pathname.startsWith('/api/v1/auth/');
+      const isAuthExempt = pathname.startsWith('/api/v1/auth/') || pathname.startsWith('/api/v1/internal/');
       if (isMutating && !isAuthExempt) {
         if (req.headers['x-item-client'] !== '1') {
           return sendJson(res, 403, { error: 'Forbidden' });
@@ -244,6 +343,43 @@ function createApp({ pool, mailer }) {
         return 'ok';
       };
 
+      // Failed-auth tracking for login throttling, kept per email in the DB
+      // (same per-email counting style as the email-code issuance limit).
+      // Two independent counters: 'password' (wrong password on /auth/login)
+      // locks at 10 failures in 15 minutes; 'code' (wrong email code on any
+      // verify endpoint) locks at 20 failures in 15 minutes. Underneath,
+      // the per-code attempt cap (5) and the code-issuance cap (5/hour per
+      // email) stay in force.
+      const AUTH_LOCK_WINDOW_MIN = 15;
+      const AUTH_LOCK_THRESHOLDS = { password: 10, code: 20 };
+      const countAuthFailures = async (email, kind) => {
+        const { rows } = await pool.query(
+          `SELECT COUNT(*)::int AS count FROM auth_failures
+           WHERE email = $1 AND kind = $2 AND created_at > NOW() - INTERVAL '${AUTH_LOCK_WINDOW_MIN} minutes'`,
+          [email, kind]
+        );
+        return rows[0].count;
+      };
+      const isAuthLocked = async (email, kind) => {
+        if (!email) return false;
+        return (await countAuthFailures(email, kind)) >= AUTH_LOCK_THRESHOLDS[kind];
+      };
+      const recordAuthFailure = async (email, kind) => {
+        if (!email) return;
+        await pool.query(
+          `DELETE FROM auth_failures WHERE email = $1 AND kind = $2 AND created_at <= NOW() - INTERVAL '1 hour'`,
+          [email, kind]
+        );
+        await pool.query(
+          `INSERT INTO auth_failures (email, kind, created_at) VALUES ($1, $2, NOW())`,
+          [email, kind]
+        );
+      };
+      const clearAuthFailures = async (email, kind) => {
+        if (!email) return;
+        await pool.query(`DELETE FROM auth_failures WHERE email = $1 AND kind = $2`, [email, kind]);
+      };
+
       // One-time token that authorises setting a password (registration / reset).
       const issueSetupToken = async (userId, purpose) => {
         const token = crypto.randomBytes(32).toString('base64url');
@@ -285,7 +421,15 @@ function createApp({ pool, mailer }) {
              RETURNING 1`,
             [userId, item.tenant, item.product_id, canonicalId]
           );
-          if (insertLike.rows.length > 0) migratedCount++;
+          if (insertLike.rows.length > 0) {
+            migratedCount++;
+            await pool.query(
+              `INSERT INTO price_watches (tenant, product_id, canonical_id)
+               VALUES ($1, $2, $3)
+               ON CONFLICT DO NOTHING`,
+              [item.tenant, item.product_id, canonicalId]
+            );
+          }
         }
         return migratedCount;
       };
@@ -310,7 +454,7 @@ function createApp({ pool, mailer }) {
         const query = `
           SELECT s.id AS session_id, s.token_hash, s.user_id, s.expires_at,
                  u.id, u.email, u.display_name, u.password_hash, u.created_at, u.deleted_at,
-                 u.pwa_installed_at
+                 u.pwa_installed_at, u.email_notify
           FROM sessions s
           JOIN users u ON s.user_id = u.id
           WHERE s.token_hash = $1
@@ -332,6 +476,7 @@ function createApp({ pool, mailer }) {
             password_hash: row.password_hash,
             created_at: row.created_at,
             pwa_installed_at: row.pwa_installed_at,
+            email_notify: row.email_notify,
           },
         };
       };
@@ -376,9 +521,10 @@ function createApp({ pool, mailer }) {
         if (!email || !code) {
           return sendJson(res, 400, { error: 'Missing email or code' });
         }
+        if (await isAuthLocked(email, 'code')) return sendJson(res, 429, { error: 'Too many attempts' });
         const result = await verifyEmailCode(email, code, 'register');
         if (result === 'max_attempts') return sendJson(res, 400, { error: 'Max attempts exceeded' });
-        if (result !== 'ok') return sendJson(res, 400, { error: 'Invalid or expired code' });
+        if (result !== 'ok') { await recordAuthFailure(email, 'code'); return sendJson(res, 400, { error: 'Invalid or expired code' }); }
 
         let user = await findUserByEmail(email);
         if (user && user.deleted_at) {
@@ -426,6 +572,9 @@ function createApp({ pool, mailer }) {
         if (!email || !password) {
           return sendJson(res, 400, { error: 'Missing email or password' });
         }
+        if (await isAuthLocked(email, 'password')) {
+          return sendJson(res, 429, { error: 'Too many attempts' });
+        }
         const user = await findUserByEmail(email);
         if (!user || user.deleted_at) {
           return sendJson(res, 401, { error: 'Invalid email or password' });
@@ -434,8 +583,10 @@ function createApp({ pool, mailer }) {
           return sendJson(res, 401, { error: 'password_not_set', password_set: false });
         }
         if (!verifyPassword(password, user.password_hash)) {
+          await recordAuthFailure(email, 'password');
           return sendJson(res, 401, { error: 'Invalid email or password' });
         }
+        await clearAuthFailures(email, 'password');
 
         const deviceUserId = await trustedDeviceUserId();
         if (deviceUserId === user.id) {
@@ -466,9 +617,10 @@ function createApp({ pool, mailer }) {
         if (!user || user.deleted_at || !user.password_hash) {
           return sendJson(res, 400, { error: 'Invalid or expired code' });
         }
+        if (await isAuthLocked(email, 'code')) return sendJson(res, 429, { error: 'Too many attempts' });
         const result = await verifyEmailCode(email, code, 'login_challenge');
         if (result === 'max_attempts') return sendJson(res, 400, { error: 'Max attempts exceeded' });
-        if (result !== 'ok') return sendJson(res, 400, { error: 'Invalid or expired code' });
+        if (result !== 'ok') { await recordAuthFailure(email, 'code'); return sendJson(res, 400, { error: 'Invalid or expired code' }); }
 
         await pool.query(`UPDATE users SET last_login_at = NOW() WHERE id = $1`, [user.id]);
         const migrated = await migrateGuestLikes(user.id, guestLikes);
@@ -522,9 +674,10 @@ function createApp({ pool, mailer }) {
         if (!user || user.deleted_at) {
           return sendJson(res, 400, { error: 'Invalid or expired code' });
         }
+        if (await isAuthLocked(email, 'code')) return sendJson(res, 429, { error: 'Too many attempts' });
         const result = await verifyEmailCode(email, code, 'password_reset');
         if (result === 'max_attempts') return sendJson(res, 400, { error: 'Max attempts exceeded' });
-        if (result !== 'ok') return sendJson(res, 400, { error: 'Invalid or expired code' });
+        if (result !== 'ok') { await recordAuthFailure(email, 'code'); return sendJson(res, 400, { error: 'Invalid or expired code' }); }
         const setupToken = await issueSetupToken(user.id, 'password_reset');
         return sendJson(res, 200, { ok: true, setup_token: setupToken });
       }
@@ -563,9 +716,10 @@ function createApp({ pool, mailer }) {
           return sendJson(res, 400, { error: 'Missing email or code' });
         }
 
+        if (await isAuthLocked(email, 'code')) return sendJson(res, 429, { error: 'Too many attempts' });
         const result = await verifyEmailCode(email, code, 'login');
         if (result === 'max_attempts') return sendJson(res, 400, { error: 'Max attempts exceeded' });
-        if (result !== 'ok') return sendJson(res, 400, { error: 'Invalid or expired code' });
+        if (result !== 'ok') { await recordAuthFailure(email, 'code'); return sendJson(res, 400, { error: 'Invalid or expired code' }); }
 
         // Find or create user
         let user = await findUserByEmail(email);
@@ -621,6 +775,7 @@ function createApp({ pool, mailer }) {
             password_set: Boolean(auth.user.password_hash),
             pwa_installed: Boolean(auth.user.pwa_installed_at),
             pwa_installed_at: auth.user.pwa_installed_at,
+            email_notify: Boolean(auth.user.email_notify),
           },
         });
       }
@@ -656,11 +811,24 @@ function createApp({ pool, mailer }) {
         if (!auth) return sendJson(res, 401, { error: 'Unauthorized' });
 
         const body = await readJsonBody(req);
-        const displayName = body.display_name !== undefined ? body.display_name : null;
-
+        const sets = [];
+        const params = [];
+        if (body.display_name !== undefined) {
+          params.push(body.display_name);
+          sets.push(`display_name = $${params.length}`);
+        }
+        if (body.email_notify !== undefined) {
+          params.push(Boolean(body.email_notify));
+          sets.push(`email_notify = $${params.length}`);
+        }
+        if (sets.length === 0) {
+          return sendJson(res, 400, { error: 'Nothing to update' });
+        }
+        params.push(auth.user.id);
         const updateRes = await pool.query(
-          `UPDATE users SET display_name = $1 WHERE id = $2 RETURNING id, email, display_name, created_at`,
-          [displayName, auth.user.id]
+          `UPDATE users SET ${sets.join(', ')} WHERE id = $${params.length}
+           RETURNING id, email, display_name, created_at, email_notify`,
+          params
         );
 
         return sendJson(res, 200, { user: updateRes.rows[0] });
@@ -679,6 +847,8 @@ function createApp({ pool, mailer }) {
         await pool.query(`DELETE FROM sessions WHERE user_id = $1`, [userId]);
         await pool.query(`DELETE FROM trusted_devices WHERE user_id = $1`, [userId]);
         await pool.query(`DELETE FROM password_setup_tokens WHERE user_id = $1`, [userId]);
+        await pool.query(`DELETE FROM follows WHERE user_id = $1`, [userId]);
+        await pool.query(`DELETE FROM webauthn_challenges WHERE user_id = $1`, [userId]);
 
         const deletedEmail = `deleted-${userId}@deleted.invalid`;
         await pool.query(
@@ -788,7 +958,11 @@ function createApp({ pool, mailer }) {
       // 12. GET /api/v1/ranking
       if (method === 'GET' && pathname === '/api/v1/ranking') {
         const scope = urlObj.searchParams.get('scope');
-        const filter = scope === 'weekly' ? `WHERE created_at > NOW() - INTERVAL '7 days'` : '';
+        const filter = scope === 'weekly'
+          ? `WHERE created_at > NOW() - INTERVAL '7 days'`
+          : scope === 'monthly'
+            ? `WHERE created_at > NOW() - INTERVAL '30 days'`
+            : '';
 
         const sql = `
           WITH scoped_likes AS (
@@ -888,6 +1062,485 @@ function createApp({ pool, mailer }) {
           return sendJson(res, 404, { error: 'Notification not found' });
         }
         return sendJson(res, 200, { ok: true });
+      }
+
+      // ---- WebAuthn (passkey) helpers ----
+      const issueChallenge = async (userId, purpose) => {
+        const challenge = b64url(crypto.randomBytes(32));
+        await pool.query(
+          `INSERT INTO webauthn_challenges (user_id, challenge_hash, purpose, expires_at, created_at)
+           VALUES ($1, $2, $3, NOW() + INTERVAL '5 minutes', NOW())`,
+          [userId, sha256(challenge), purpose]
+        );
+        return challenge;
+      };
+      // Consume a challenge by its plaintext value; returns the row or null.
+      const consumeChallenge = async (challenge, purpose) => {
+        if (!challenge) return null;
+        const { rows } = await pool.query(
+          `SELECT id, user_id FROM webauthn_challenges
+           WHERE challenge_hash = $1 AND purpose = $2 AND used_at IS NULL AND expires_at > NOW()`,
+          [sha256(challenge), purpose]
+        );
+        if (rows.length === 0) return null;
+        await pool.query(`UPDATE webauthn_challenges SET used_at = NOW() WHERE id = $1`, [rows[0].id]);
+        return rows[0];
+      };
+      const parseClientData = (clientDataBuf) => {
+        try {
+          return JSON.parse(clientDataBuf.toString('utf8'));
+        } catch {
+          return null;
+        }
+      };
+      const clientDataOk = (cd, expectedType) => {
+        if (!cd || cd.type !== expectedType || typeof cd.origin !== 'string') return false;
+        let origin;
+        try {
+          origin = new URL(cd.origin);
+        } catch {
+          return false;
+        }
+        if (origin.protocol !== 'https:' && process.env.NODE_ENV === 'production') return false;
+        return origin.hostname === RP_ID || origin.hostname.endsWith('.' + RP_ID);
+      };
+      const rpIdHashOk = (authData) => {
+        const expected = crypto.createHash('sha256').update(RP_ID).digest();
+        return authData && authData.rpIdHash.length === expected.length &&
+          crypto.timingSafeEqual(authData.rpIdHash, expected);
+      };
+
+      // 16a. POST /api/v1/auth/passkey/register/options — begin passkey registration.
+      if (method === 'POST' && pathname === '/api/v1/auth/passkey/register/options') {
+        const auth = await authenticate();
+        if (!auth) return sendJson(res, 401, { error: 'Unauthorized' });
+        const challenge = await issueChallenge(auth.user.id, 'passkey_register');
+        const { rows: existing } = await pool.query(
+          `SELECT credential_id FROM passkeys WHERE user_id = $1`,
+          [auth.user.id]
+        );
+        return sendJson(res, 200, {
+          challenge,
+          rp: { id: RP_ID, name: 'テーマ on アイテム' },
+          user: {
+            id: b64url(Buffer.from(auth.user.id, 'utf8')),
+            name: auth.user.email,
+            displayName: auth.user.display_name || auth.user.email,
+          },
+          pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+          excludeCredentials: existing.map((r) => ({ type: 'public-key', id: r.credential_id })),
+          authenticatorSelection: { residentKey: 'preferred', userVerification: 'preferred' },
+          attestation: 'none',
+          timeout: 300000,
+        });
+      }
+
+      // 16b. POST /api/v1/auth/passkey/register/verify — finish registration.
+      if (method === 'POST' && pathname === '/api/v1/auth/passkey/register/verify') {
+        const auth = await authenticate();
+        if (!auth) return sendJson(res, 401, { error: 'Unauthorized' });
+        const body = await readJsonBody(req);
+        const resp = body.response || {};
+        const clientDataBuf = b64urlToBuf(resp.clientDataJSON);
+        const cd = parseClientData(clientDataBuf);
+        if (!clientDataOk(cd, 'webauthn.create')) {
+          return sendJson(res, 400, { error: 'Invalid client data' });
+        }
+        const challengeRow = await consumeChallenge(cd.challenge, 'passkey_register');
+        if (!challengeRow || challengeRow.user_id !== auth.user.id) {
+          return sendJson(res, 400, { error: 'Invalid or expired challenge' });
+        }
+        let attObj;
+        try {
+          const [parsed] = cborDecode(b64urlToBuf(resp.attestationObject));
+          attObj = parsed;
+        } catch {
+          return sendJson(res, 400, { error: 'Invalid attestation object' });
+        }
+        if (!attObj || attObj.get('fmt') !== 'none') {
+          return sendJson(res, 400, { error: 'Unsupported attestation format' });
+        }
+        const authData = parseAuthData(attObj.get('authData'));
+        if (!authData || !rpIdHashOk(authData) || !(authData.flags & 0x01) || !authData.credentialId) {
+          return sendJson(res, 400, { error: 'Invalid authenticator data' });
+        }
+        const jwk = coseToJwk(authData.coseKey);
+        if (!jwk) return sendJson(res, 400, { error: 'Unsupported public key algorithm' });
+        const credentialId = b64url(authData.credentialId);
+        if (body.id && body.id !== credentialId) {
+          return sendJson(res, 400, { error: 'Credential id mismatch' });
+        }
+        const transports = Array.isArray(body.transports) ? body.transports.join(',') : null;
+        const insertRes = await pool.query(
+          `INSERT INTO passkeys (credential_id, user_id, public_key, counter, transports, created_at)
+           VALUES ($1, $2, $3, $4, $5, NOW())
+           ON CONFLICT (credential_id) DO NOTHING
+           RETURNING credential_id`,
+          [credentialId, auth.user.id, JSON.stringify(jwk), authData.signCount, transports]
+        );
+        if (insertRes.rows.length === 0) {
+          return sendJson(res, 409, { error: 'Passkey already registered' });
+        }
+        return sendJson(res, 200, { ok: true, credential_id: credentialId });
+      }
+
+      // 16c. GET /api/v1/me/passkeys — list the user's passkeys (no key material).
+      if (method === 'GET' && pathname === '/api/v1/me/passkeys') {
+        const auth = await authenticate();
+        if (!auth) return sendJson(res, 401, { error: 'Unauthorized' });
+        const { rows } = await pool.query(
+          `SELECT credential_id, transports, created_at, last_used_at FROM passkeys
+           WHERE user_id = $1 ORDER BY created_at ASC`,
+          [auth.user.id]
+        );
+        return sendJson(res, 200, { passkeys: rows });
+      }
+
+      // 16d. DELETE /api/v1/me/passkeys/:credential_id
+      const deletePasskeyMatch = pathname.match(/^\/api\/v1\/me\/passkeys\/(.+)$/);
+      if (method === 'DELETE' && deletePasskeyMatch) {
+        const auth = await authenticate();
+        if (!auth) return sendJson(res, 401, { error: 'Unauthorized' });
+        const credentialId = decodeURIComponent(deletePasskeyMatch[1]);
+        await pool.query(
+          `DELETE FROM passkeys WHERE credential_id = $1 AND user_id = $2`,
+          [credentialId, auth.user.id]
+        );
+        return sendJson(res, 200, { ok: true });
+      }
+
+      // 16e. POST /api/v1/auth/passkey/login/options — begin passkey login
+      // (discoverable credentials: the user is identified by the assertion).
+      if (method === 'POST' && pathname === '/api/v1/auth/passkey/login/options') {
+        const challenge = await issueChallenge(null, 'passkey_login');
+        return sendJson(res, 200, {
+          challenge,
+          rpId: RP_ID,
+          allowCredentials: [],
+          userVerification: 'preferred',
+          timeout: 300000,
+        });
+      }
+
+      // 16f. POST /api/v1/auth/passkey/login/verify — verify the assertion,
+      // issue a session and trust the device (a passkey is strong auth).
+      if (method === 'POST' && pathname === '/api/v1/auth/passkey/login/verify') {
+        const { body, guestLikes } = await readEmailAndCode();
+        const resp = body.response || {};
+        const credentialId = typeof body.id === 'string' ? body.id : '';
+        const { rows: pkRows } = await pool.query(
+          `SELECT credential_id, user_id, public_key, counter FROM passkeys WHERE credential_id = $1`,
+          [credentialId]
+        );
+        if (pkRows.length === 0) {
+          return sendJson(res, 401, { error: 'Passkey not found' });
+        }
+        const passkey = pkRows[0];
+        const clientDataBuf = b64urlToBuf(resp.clientDataJSON);
+        const cd = parseClientData(clientDataBuf);
+        if (!clientDataOk(cd, 'webauthn.get')) {
+          return sendJson(res, 400, { error: 'Invalid client data' });
+        }
+        const challengeRow = await consumeChallenge(cd.challenge, 'passkey_login');
+        if (!challengeRow) {
+          return sendJson(res, 400, { error: 'Invalid or expired challenge' });
+        }
+        const authData = parseAuthData(b64urlToBuf(resp.authenticatorData));
+        if (!authData || !rpIdHashOk(authData) || !(authData.flags & 0x01)) {
+          return sendJson(res, 400, { error: 'Invalid authenticator data' });
+        }
+        let jwk;
+        try {
+          jwk = JSON.parse(passkey.public_key);
+        } catch {
+          return sendJson(res, 500, { error: 'internal' });
+        }
+        const signed = Buffer.concat([
+          b64urlToBuf(resp.authenticatorData),
+          crypto.createHash('sha256').update(clientDataBuf).digest(),
+        ]);
+        let verified = false;
+        try {
+          verified = verifyAssertionSignature(jwk, signed, b64urlToBuf(resp.signature));
+        } catch {
+          verified = false;
+        }
+        if (!verified) {
+          return sendJson(res, 401, { error: 'Invalid signature' });
+        }
+        if (authData.signCount > 0 && Number(passkey.counter) > 0 && authData.signCount <= Number(passkey.counter)) {
+          return sendJson(res, 401, { error: 'Invalid signature counter' });
+        }
+        const { rows: userRows } = await pool.query(
+          `SELECT id, email, display_name, password_hash FROM users WHERE id = $1 AND deleted_at IS NULL`,
+          [passkey.user_id]
+        );
+        if (userRows.length === 0) {
+          return sendJson(res, 401, { error: 'Passkey not found' });
+        }
+        const user = userRows[0];
+        await pool.query(
+          `UPDATE passkeys SET counter = $1, last_used_at = NOW() WHERE credential_id = $2`,
+          [authData.signCount, credentialId]
+        );
+        await pool.query(`UPDATE users SET last_login_at = NOW() WHERE id = $1`, [user.id]);
+        const migrated = await migrateGuestLikes(user.id, guestLikes);
+        const cookies = await issueSessionAndDevice(user.id);
+        return sendJson(
+          res, 200,
+          { user: publicUser(user), trusted_device: true, migrated },
+          { 'Set-Cookie': cookies }
+        );
+      }
+
+      // 17. Follows (theme accounts)
+      const KNOWN_TENANTS = ['kokonyasu', 'mugi', 'nemu', 'soruto', 'tsuku', 'siromiya', 'otel', 'crache', 'romu'];
+      if (method === 'GET' && pathname === '/api/v1/follows') {
+        const auth = await authenticate();
+        if (!auth) return sendJson(res, 401, { error: 'Unauthorized' });
+        const { rows } = await pool.query(
+          `SELECT tenant, created_at FROM follows WHERE user_id = $1 ORDER BY created_at ASC`,
+          [auth.user.id]
+        );
+        return sendJson(res, 200, { follows: rows.map((r) => r.tenant) });
+      }
+      if (method === 'PUT' && pathname === '/api/v1/follows') {
+        const auth = await authenticate();
+        if (!auth) return sendJson(res, 401, { error: 'Unauthorized' });
+        const body = await readJsonBody(req);
+        const tenant = typeof body.tenant === 'string' ? body.tenant : '';
+        if (!KNOWN_TENANTS.includes(tenant)) {
+          return sendJson(res, 400, { error: 'Unknown tenant' });
+        }
+        await pool.query(
+          `INSERT INTO follows (user_id, tenant, created_at) VALUES ($1, $2, NOW())
+           ON CONFLICT (user_id, tenant) DO NOTHING`,
+          [auth.user.id, tenant]
+        );
+        return sendJson(res, 200, { ok: true, tenant });
+      }
+      const deleteFollowMatch = pathname.match(/^\/api\/v1\/follows\/([^/]+)$/);
+      if (method === 'DELETE' && deleteFollowMatch) {
+        const auth = await authenticate();
+        if (!auth) return sendJson(res, 401, { error: 'Unauthorized' });
+        const tenant = decodeURIComponent(deleteFollowMatch[1]);
+        await pool.query(
+          `DELETE FROM follows WHERE user_id = $1 AND tenant = $2`,
+          [auth.user.id, tenant]
+        );
+        return sendJson(res, 200, { ok: true });
+      }
+
+      // 18. GET /api/v1/price-history?tenant=&product_id= (public price data)
+      if (method === 'GET' && pathname === '/api/v1/price-history') {
+        const tenant = urlObj.searchParams.get('tenant');
+        const productId = urlObj.searchParams.get('product_id');
+        if (!tenant || !productId) {
+          return sendJson(res, 400, { error: 'Missing tenant or product_id' });
+        }
+        const { rows } = await pool.query(
+          `SELECT price, checked_at FROM price_history
+           WHERE tenant = $1 AND product_id = $2
+           ORDER BY checked_at DESC LIMIT 90`,
+          [tenant, productId]
+        );
+        const watchRes = await pool.query(
+          `SELECT last_price, in_stock, last_checked_at FROM price_watches WHERE tenant = $1 AND product_id = $2`,
+          [tenant, productId]
+        );
+        const history = rows.map((r) => ({ price: r.price, checked_at: r.checked_at })).reverse();
+        const prices = history.map((h) => h.price);
+        return sendJson(res, 200, {
+          tenant,
+          product_id: productId,
+          history,
+          lowest: prices.length ? Math.min(...prices) : null,
+          in_stock: watchRes.rows[0] ? watchRes.rows[0].in_stock : null,
+          last_checked_at: watchRes.rows[0] ? watchRes.rows[0].last_checked_at : null,
+        });
+      }
+
+      // 19. GET /api/v1/stock-status?tenant= (public, bulk for product cards)
+      if (method === 'GET' && pathname === '/api/v1/stock-status') {
+        const tenant = urlObj.searchParams.get('tenant');
+        if (!tenant) {
+          return sendJson(res, 400, { error: 'Missing tenant query parameter' });
+        }
+        const { rows } = await pool.query(
+          `SELECT product_id, last_price, in_stock, last_checked_at FROM price_watches WHERE tenant = $1`,
+          [tenant]
+        );
+        const items = {};
+        for (const r of rows) {
+          items[r.product_id] = { in_stock: r.in_stock, last_price: r.last_price, last_checked_at: r.last_checked_at };
+        }
+        return sendJson(res, 200, { items });
+      }
+
+      // 20. POST /api/v1/internal/price-check — daily batch (CronJob).
+      // Restores the price-drop check that the password-auth rewrite dropped,
+      // extended with: price history recording, sold-out detection (only a
+      // definitive signal: the item page is gone, HTTP 404/410), price-drop
+      // email for users who opted in, and new-post notifications for
+      // followers of each theme account.
+      if (method === 'POST' && pathname === '/api/v1/internal/price-check') {
+        const token = process.env.INTERNAL_TOKEN;
+        if (!token || !hashEqual(req.headers['x-internal-token'] || '', token)) {
+          return sendJson(res, 403, { error: 'Forbidden' });
+        }
+        const { rows: watches } = await pool.query(
+          'SELECT tenant, product_id, baseline_price, last_price FROM price_watches'
+        );
+        const { rows: followRows } = await pool.query('SELECT tenant, user_id FROM follows');
+        const followersByTenant = {};
+        for (const f of followRows) {
+          (followersByTenant[f.tenant] = followersByTenant[f.tenant] || []).push(f.user_id);
+        }
+        const watchesByTenant = {};
+        for (const w of watches) {
+          (watchesByTenant[w.tenant] = watchesByTenant[w.tenant] || []).push(w);
+        }
+        const tenants = new Set([...Object.keys(watchesByTenant), ...Object.keys(followersByTenant)]);
+        let checked = 0, baselined = 0, notified = 0, emails = 0, newPosts = 0, stockOut = 0;
+        for (const tenant of tenants) {
+          let data = null;
+          try {
+            const r = await fetch('https://go.parumenn.com/' + tenant + '/data.json', {
+              headers: { 'User-Agent': 'item-users-pricecheck/1.0' },
+            });
+            if (r.ok) data = await r.json();
+          } catch (e) { /* skip tenant on fetch failure */ }
+          if (!data) continue;
+          const priceMap = new Map();
+          for (const p of (data.products || [])) {
+            if (p && p.id && typeof p.price === 'number') priceMap.set(p.id, p);
+          }
+
+          // --- new published posts -> notify followers ---
+          const published = (data.posts || []).filter((p) => p && p.post_id && p.status === 'published');
+          if (published.length > 0) {
+            const { rows: known } = await pool.query(
+              'SELECT post_id FROM known_posts WHERE tenant = $1',
+              [tenant]
+            );
+            const knownSet = new Set(known.map((k) => k.post_id));
+            if (knownSet.size === 0) {
+              // First sight of this tenant: baseline only, never notify.
+              for (const post of published) {
+                await pool.query(
+                  'INSERT INTO known_posts (tenant, post_id) VALUES ($1, $2) ON CONFLICT DO NOTHING',
+                  [tenant, post.post_id]
+                );
+              }
+            } else {
+              for (const post of published) {
+                if (knownSet.has(post.post_id)) continue;
+                await pool.query(
+                  'INSERT INTO known_posts (tenant, post_id) VALUES ($1, $2) ON CONFLICT DO NOTHING',
+                  [tenant, post.post_id]
+                );
+                newPosts++;
+                for (const followerId of (followersByTenant[tenant] || [])) {
+                  await pool.query(
+                    `INSERT INTO notifications (user_id, type, tenant, product_id, payload)
+                     VALUES ($1, 'new_post', $2, NULL, $3)`,
+                    [followerId, tenant, JSON.stringify({ post_id: post.post_id, theme: post.theme || '' })]
+                  );
+                  notified++;
+                }
+              }
+            }
+          }
+
+          // --- price watches: history, drops, stock ---
+          for (const w of (watchesByTenant[tenant] || [])) {
+            const prod = priceMap.get(w.product_id);
+            if (!prod) continue;
+            checked++;
+            const cur = prod.price;
+
+            const histRes = await pool.query(
+              `SELECT price FROM price_history WHERE tenant = $1 AND product_id = $2 ORDER BY checked_at DESC LIMIT 1`,
+              [tenant, w.product_id]
+            );
+            if (histRes.rows.length === 0 || histRes.rows[0].price !== cur) {
+              await pool.query(
+                'INSERT INTO price_history (tenant, product_id, price) VALUES ($1, $2, $3)',
+                [tenant, w.product_id, cur]
+              );
+            }
+
+            // Sold-out detection: only a gone item page (404/410) counts as
+            // a definitive signal; anything else leaves the state untouched.
+            let inStock = null;
+            if (prod.item_url) {
+              try {
+                const ir = await fetch(prod.item_url, {
+                  headers: { 'User-Agent': 'Mozilla/5.0 (compatible; item-users-stockcheck/1.0)' },
+                  redirect: 'follow',
+                });
+                if (ir.status === 404 || ir.status === 410) inStock = false;
+                else if (ir.status === 200) inStock = true;
+                // Drain the body so the connection can close cleanly.
+                await ir.text().catch(() => '');
+              } catch (e) { /* network error: leave state unchanged */ }
+            }
+            if (inStock === false) stockOut++;
+            const stockSql = inStock === null ? '' : ', in_stock = $4';
+            const stockParams = inStock === null ? [] : [inStock];
+
+            if (w.baseline_price == null) {
+              await pool.query(
+                `UPDATE price_watches SET baseline_price=$1, last_price=$1, last_checked_at=NOW() ${stockSql} WHERE tenant=$2 AND product_id=$3`,
+                [cur, tenant, w.product_id, ...stockParams]
+              );
+              baselined++;
+              continue;
+            }
+            const drop = w.baseline_price - cur;
+            if (cur < w.baseline_price && drop >= 100 && drop / w.baseline_price >= 0.05) {
+              const { rows: likers } = await pool.query(
+                `SELECT l.user_id, u.email, u.email_notify FROM likes l JOIN users u ON u.id = l.user_id
+                 WHERE l.tenant=$1 AND l.product_id=$2 AND l.notify = true AND u.deleted_at IS NULL`,
+                [tenant, w.product_id]
+              );
+              for (const liker of likers) {
+                const dup = await pool.query(
+                  `SELECT 1 FROM notifications WHERE user_id=$1 AND type='price_drop' AND tenant=$2 AND product_id=$3 AND payload->>'new_price' = $4 LIMIT 1`,
+                  [liker.user_id, tenant, w.product_id, String(cur)]
+                );
+                if (dup.rows.length) continue;
+                await pool.query(
+                  `INSERT INTO notifications (user_id, type, tenant, product_id, payload) VALUES ($1,'price_drop',$2,$3,$4)`,
+                  [liker.user_id, tenant, w.product_id, JSON.stringify({ name: prod.name || w.product_id, old_price: w.baseline_price, new_price: cur })]
+                );
+                notified++;
+                if (liker.email_notify && typeof mailer.sendPriceDrop === 'function') {
+                  try {
+                    await mailer.sendPriceDrop(liker.email, {
+                      name: prod.name || w.product_id,
+                      oldPrice: w.baseline_price,
+                      newPrice: cur,
+                      tenant,
+                      productId: w.product_id,
+                    });
+                    emails++;
+                  } catch (e) { /* mail failure must not fail the batch */ }
+                }
+              }
+              await pool.query(
+                `UPDATE price_watches SET baseline_price=$1, last_price=$1, last_checked_at=NOW(), last_notified_at=NOW() ${stockSql} WHERE tenant=$2 AND product_id=$3`,
+                [cur, tenant, w.product_id, ...stockParams]
+              );
+            } else {
+              await pool.query(
+                `UPDATE price_watches SET last_price=$1, last_checked_at=NOW() ${stockSql} WHERE tenant=$2 AND product_id=$3`,
+                [cur, tenant, w.product_id, ...stockParams]
+              );
+            }
+          }
+        }
+        return sendJson(res, 200, { ok: true, watches: watches.length, checked, baselined, notified, emails, new_posts: newPosts, stock_out: stockOut });
       }
 
       // 15. GET /api/v1/internal/members
