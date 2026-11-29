@@ -31,6 +31,8 @@
   .rail-btn.next { right:-4px; }
   .rail-btn.off { opacity:.3; pointer-events:none; }
   .cards.dragging { cursor:grabbing; scroll-snap-type:none; }
+  .cards a, .cards img { -webkit-user-drag:none; user-select:none; -webkit-user-select:none; }
+  .cards { touch-action:pan-y; }
   .cards { cursor:grab; }
   @media (hover:none) { .rail-btn { display:none; } }
   .card img { width:64px; height:64px; border-radius:50%; object-fit:cover; flex:none; }
@@ -238,18 +240,26 @@ async function loadTenant(t) {
   rail.addEventListener('scroll', upd, { passive: true });
   window.addEventListener('resize', upd);
   // PC: mouse wheel (vertical) -> horizontal scroll while hovering the rail
+  let wheelLock = false;
   rail.addEventListener('wheel', (e) => {
-    if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
-      const max = rail.scrollWidth - rail.clientWidth;
-      const to = Math.max(0, Math.min(max, rail.scrollLeft + e.deltaY));
-      if (to !== rail.scrollLeft) { rail.scrollLeft = to; e.preventDefault(); }
-    }
+    if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+    const max = rail.scrollWidth - rail.clientWidth;
+    const dir = e.deltaY > 0 ? 1 : -1;
+    const can = dir > 0 ? rail.scrollLeft < max - 4 : rail.scrollLeft > 4;
+    if (!can) return; // at an end: let the page scroll vertically
+    e.preventDefault();
+    if (wheelLock) return;
+    wheelLock = true;
+    rail.scrollBy({ left: dir * step(), behavior: 'smooth' });
+    setTimeout(() => { wheelLock = false; }, 350);
   }, { passive: false });
   // PC: drag to scroll (mouse only; touch keeps native swipe)
+  rail.querySelectorAll('a, img').forEach(el => { el.draggable = false; });
   let down = false, startX = 0, startL = 0, moved = false;
   rail.addEventListener('pointerdown', (e) => {
     if (e.pointerType !== 'mouse') return;
     down = true; moved = false; startX = e.clientX; startL = rail.scrollLeft;
+    try { rail.setPointerCapture(e.pointerId); } catch (err) {}
   });
   rail.addEventListener('pointermove', (e) => {
     if (!down) return;
