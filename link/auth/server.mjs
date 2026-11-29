@@ -704,6 +704,102 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, members: data.members });
     }
 
+    // ---------- 分析 (管理コンソール) ----------
+    // 系列・目標・最終報告日時は bridge ハブの内部エンドポイントから、
+    // 期間内のサイト♡数は item-users の内部エンドポイントから取得し、
+    // slug をキーにマージして返す。どちらもサーバ間通信のみで、
+    // ブラウザにトークンは渡らない。
+    if (req.method === 'GET' && p === '/analytics') {
+      const auth = requireSession(req);
+      if (!auth) return sendJson(res, 401, { error: 'unauthorized' });
+      if (!BRIDGE_TOKEN) return sendJson(res, 503, { error: 'analytics_not_configured', message: '分析が未設定です' });
+      const qs = new URLSearchParams();
+      for (const k of ['from', 'to']) {
+        const v = url.searchParams.get(k);
+        if (v && /^\d{4}-\d{2}-\d{2}$/.test(v)) qs.set(k, v);
+      }
+      let hubRes;
+      try {
+        hubRes = await fetch(`${BRIDGE_API_URL}/internal/analytics?${qs.toString()}`, {
+          headers: { 'Authorization': `Bearer ${BRIDGE_TOKEN}` },
+        });
+      } catch (e) {
+        console.error('analytics hub fetch failed', e && e.message);
+        return sendJson(res, 502, { error: 'analytics_unreachable', message: '分析データへ届きませんでした' });
+      }
+      if (hubRes.status !== 200) {
+        console.error('analytics hub fetch failed', hubRes.status);
+        return sendJson(res, 502, { error: 'analytics_fetch_failed', message: '分析データの取得に失敗しました' });
+      }
+      const hub = await hubRes.json().catch(() => null);
+      if (!hub || !Array.isArray(hub.accounts)) {
+        return sendJson(res, 502, { error: 'analytics_fetch_failed', message: '分析データの取得に失敗しました' });
+      }
+      // サイト♡数（item-users が正源）。失敗しても分析自体は返す。
+      let likesBySlug = null;
+      let likesDaily = null;
+      if (INTERNAL_TOKEN) {
+        try {
+          const lq = new URLSearchParams();
+          if (hub.from) lq.set('from', hub.from);
+          if (hub.to) lq.set('to', hub.to);
+          const lRes = await fetch(`${ITEM_USERS_API_URL}/api/v1/internal/likes-summary?${lq.toString()}`, {
+            headers: { 'x-internal-token': INTERNAL_TOKEN },
+          });
+          if (lRes.status === 200) {
+            const lj = await lRes.json().catch(() => null);
+            if (lj && lj.likes) { likesBySlug = lj.likes; likesDaily = lj.daily || []; }
+          } else {
+            console.error('likes-summary fetch failed', lRes.status);
+          }
+        } catch (e) {
+          console.error('likes-summary fetch failed', e && e.message);
+        }
+      }
+      for (const a of hub.accounts) {
+        a.likes_in_period = likesBySlug ? (likesBySlug[a.slug] || 0) : null;
+      }
+      return sendJson(res, 200, {
+        ok: true, from: hub.from, to: hub.to, generated_at: hub.generated_at,
+        accounts: hub.accounts, likes_daily: likesDaily,
+      });
+    }
+
+    // 目標フォロワー数の設定（ハブへ中継）
+    if (req.method === 'PUT' && p === '/analytics/goal') {
+      const auth = requireSession(req);
+      if (!auth) return sendJson(res, 401, { error: 'unauthorized' });
+      if (!checkOriginHeader(req)) return sendJson(res, 403, { error: 'forbidden_origin' });
+      if (!BRIDGE_TOKEN) return sendJson(res, 503, { error: 'analytics_not_configured', message: '分析が未設定です' });
+      const body = await readBody(req).catch(() => null);
+      if (body === null) return sendJson(res, 400, { error: 'bad_json' });
+      const tenant = typeof body.tenant === 'string' ? body.tenant : '';
+      const goal = body.goal_followers;
+      if (!tenant) return sendJson(res, 400, { error: 'bad_tenant', message: 'アカウントが不正です' });
+      if (!(goal === null || (Number.isInteger(goal) && goal >= 0))) {
+        return sendJson(res, 400, { error: 'bad_goal', message: '目標は0以上の整数か、空（未設定）で指定してください' });
+      }
+      let hubRes;
+      try {
+        hubRes = await fetch(`${BRIDGE_API_URL}/internal/analytics/goal`, {
+          method: 'PUT',
+          headers: { 'Authorization': `Bearer ${BRIDGE_TOKEN}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ tenant, goal_followers: goal }),
+        });
+      } catch (e) {
+        console.error('analytics goal fetch failed', e && e.message);
+        return sendJson(res, 502, { error: 'analytics_unreachable', message: '分析データへ届きませんでした' });
+      }
+      const hj = await hubRes.json().catch(() => null);
+      if (hubRes.status !== 200) {
+        return sendJson(res, hubRes.status === 404 ? 404 : 502, {
+          error: (hj && hj.error) || 'goal_failed',
+          message: hubRes.status === 404 ? '対象アカウントが見つかりません' : '目標の保存に失敗しました',
+        });
+      }
+      return sendJson(res, 200, { ok: true, tenant: hj.tenant, slug: hj.slug, goal_followers: hj.goal_followers });
+    }
+
     if (req.method === 'GET' && p === '/passkeys') {
       const auth = requireSession(req);
       if (!auth) return sendJson(res, 401, { error: 'unauthorized' });

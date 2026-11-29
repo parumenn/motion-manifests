@@ -1543,6 +1543,42 @@ function createApp({ pool, mailer }) {
         return sendJson(res, 200, { ok: true, watches: watches.length, checked, baselined, notified, emails, new_posts: newPosts, stock_out: stockOut });
       }
 
+      // 16. GET /api/v1/internal/likes-summary?from=YYYY-MM-DD&to=YYYY-MM-DD
+      // Site-heart counts for the admin console analytics tab. Internal
+      // token only (same scheme as /api/v1/internal/members). Attribution:
+      // likes.tenant is recorded at like time and holds the public slug of
+      // the tenant page the like was made on, so counts group by it
+      // directly (product_id alone is NOT unique across tenants). Period
+      // boundaries are JST calendar days.
+      if (method === 'GET' && pathname === '/api/v1/internal/likes-summary') {
+        const internalToken = process.env.INTERNAL_TOKEN;
+        if (!internalToken || !hashEqual(req.headers['x-internal-token'] || '', internalToken)) {
+          return sendJson(res, 403, { error: 'Forbidden' });
+        }
+        const dateRe = /^\d{4}-\d{2}-\d{2}$/;
+        const from = urlObj.searchParams.get('from') || '2026-11-29';
+        const to = urlObj.searchParams.get('to') ||
+          new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
+        if (!dateRe.test(from) || !dateRe.test(to)) {
+          return sendJson(res, 400, { error: 'from/to must be YYYY-MM-DD' });
+        }
+        const range = `created_at >= ($1::date AT TIME ZONE 'Asia/Tokyo')
+                       AND created_at < (($2::date + 1) AT TIME ZONE 'Asia/Tokyo')`;
+        const totals = await pool.query(
+          `SELECT tenant, COUNT(*)::int AS count FROM likes WHERE ${range} GROUP BY tenant`,
+          [from, to]
+        );
+        const daily = await pool.query(
+          `SELECT to_char((created_at AT TIME ZONE 'Asia/Tokyo')::date, 'YYYY-MM-DD') AS date,
+                  tenant, COUNT(*)::int AS count
+           FROM likes WHERE ${range} GROUP BY 1, 2 ORDER BY 1`,
+          [from, to]
+        );
+        const likes = {};
+        for (const r of totals.rows) likes[r.tenant] = r.count;
+        return sendJson(res, 200, { ok: true, from, to, likes, daily: daily.rows });
+      }
+
       // 15. GET /api/v1/internal/members
       // Admin-console member list. Server-to-server only: the caller must
       // present the shared INTERNAL_TOKEN (same scheme as the internal
