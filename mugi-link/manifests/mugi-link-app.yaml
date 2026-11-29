@@ -67,6 +67,10 @@ spec:
     metadata:
       labels:
         app: mugi-link-app
+      annotations:
+        # ConfigMap(default.conf) の sha256。conf は subPath マウントのため、変更時は
+        # 必ずこの値も更新して Pod をロールさせること（link-app の 2026-11-29 教訓）。
+        checksum/mugi-link-nginx-conf: "c208a57fdb7bb1db76a201ea5197e55015b4bee780504037bf57af155c99c037"
     spec:
       containers:
       - name: git-sync
