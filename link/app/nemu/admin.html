@@ -46,6 +46,14 @@ button.postnow:disabled { background:#b9ab9c; cursor:default;}
 .fb.saved { font-size:11px; opacity:.6;}
 .toast { position:fixed; left:50%; bottom:22px; transform:translateX(-50%) translateY(20px); background:var(--brown); color:#fff; font-size:13px; font-weight:700; padding:10px 18px; border-radius:999px; opacity:0; pointer-events:none; transition:opacity.25s ease, transform.25s ease; z-index:50;}
 .toast.show { opacity:1; transform:translateX(-50%) translateY(0);}
+.modal-overlay { position:fixed; inset:0; background:rgba(60,45,35,.45); display:none; align-items:center; justify-content:center; padding:20px; z-index:60;}
+.modal-overlay.show { display:flex;}
+.modal-card { background:#fff; border:1px solid var(--line); border-radius:16px; padding:20px 18px; width:100%; max-width:420px; box-shadow:0 10px 30px rgba(91,70,54,.18);}
+.modal-msg { font-size:14px; line-height:1.6; margin-bottom:16px;}
+.modal-btns { display:flex; gap:8px; justify-content:flex-end;}
+button.modal-cancel { background:#fff; color:var(--brown); font-family:inherit; font-weight:700; font-size:13px; border:1px solid var(--line); padding:9px 16px; border-radius:999px; cursor:pointer;}
+.acctlinks { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px;}
+.iglink { margin-top:8px;}
 .empty { font-size:13px; opacity:.7; padding:8px 4px;}
   .rowbtns { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:8px; }
   .rowbtns input { flex:1; min-width:140px; padding:9px 10px; border:1px solid var(--line); border-radius:10px; font-size:13px; font-family:inherit; color:var(--brown); background:var(--bg); outline:none; }
@@ -194,15 +202,15 @@ return { published, isIdea, diff, badge, dateObj: d};
 // ---- 全アカウント統合ビュー ----
 const SELF_ID = 'nemu';
 const TENANTS = [
-{ id: 'kokonyasu', name: 'ここにゃす' },
-{ id: 'mugi', name: 'むぎ' },
-{ id: 'nemu', name: 'ねむ' },
-{ id: 'soruto', name: 'そると' },
-{ id: 'tsuku', name: 'つく' },
-{ id: 'siromiya', name: 'しろみや' },
-{ id: 'otel', name: 'お～てる' },
-{ id: 'crache', name: 'ほーむどあ' },
-{ id: 'romu', name: 'ろむ' }
+{ id: 'kokonyasu', name: 'ここにゃす', ig: 'coco.nyas' },
+{ id: 'mugi', name: 'むぎ', ig: 'mugi.outi' },
+{ id: 'nemu', name: 'ねむ', ig: 'soruto_0011' },
+{ id: 'soruto', name: 'そると', ig: 'soruto.dog' },
+{ id: 'tsuku', name: 'つく', ig: 'yuki.pink_919' },
+{ id: 'siromiya', name: 'しろみや', ig: 'siromiya_555' },
+{ id: 'otel', name: 'お～てる', ig: 'otel.666' },
+{ id: 'crache', name: 'ほーむどあ', ig: 'crache_777' },
+{ id: 'romu', name: 'ろむ', ig: 'romu.8888' }
 ];
 const dataUrl = id => '/' + id + '/data.json';
 const tenantBase = id => '/' + id;
@@ -298,6 +306,8 @@ const kind = info.published? '投稿日': '投稿予定日';
 const slidesHtml = post.images && post.images.length
 ? `<div class="slides">${post.images.map(src => `<img src="${imgSrc(tid, data, src)}" alt="" loading="lazy">`).join('')}</div>`
 : `<div class="placeholder"><span>${post.theme}</span></div>`;
+const igHtml = (info.published && post.instagram_url) ? `
+<div class="iglink"><a class="btnlink" href="${post.instagram_url}" target="_blank" rel="noopener">Instagramで見る</a></div>` : '';
 const postNowHtml = (!info.published && !info.isIdea) ? `
 <div class="postnow-row">
 <button type="button" class="postnow" data-postnow="${post.post_id}">今すぐ投稿</button>
@@ -322,8 +332,35 @@ return `<div class="card${overdueCls}" data-post-id="${post.post_id}">
 ${slidesHtml}
 <div class="pids">${(post.product_ids || []).map(id => `<span class="badge">${id}</span>`).join('')}</div>
 ${postNowHtml}
+${igHtml}
 ${fbHtml}
 </div>`;
+}
+
+let confirmResolve = null;
+function closeConfirmDialog(val) {
+const ov = document.getElementById('confirmModal');
+if (ov) ov.classList.remove('show');
+if (confirmResolve) { const r = confirmResolve; confirmResolve = null; r(val); }
+}
+function showConfirmDialog(message) {
+return new Promise(resolve => {
+let ov = document.getElementById('confirmModal');
+if (!ov) {
+ov = document.createElement('div');
+ov.id = 'confirmModal';
+ov.className = 'modal-overlay';
+ov.innerHTML = `<div class="modal-card" role="dialog" aria-modal="true"><div class="modal-msg"></div><div class="modal-btns"><button type="button" class="modal-cancel">キャンセル</button><button type="button" class="postnow modal-ok">リクエストを送る</button></div></div>`;
+document.body.appendChild(ov);
+ov.addEventListener('click', e => { if (e.target === ov) closeConfirmDialog(false); });
+ov.querySelector('.modal-cancel').addEventListener('click', () => closeConfirmDialog(false));
+ov.querySelector('.modal-ok').addEventListener('click', () => closeConfirmDialog(true));
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && confirmResolve) closeConfirmDialog(false); });
+}
+ov.querySelector('.modal-msg').textContent = message;
+confirmResolve = resolve;
+ov.classList.add('show');
+});
 }
 
 function wirePostNow(data) {
@@ -333,7 +370,7 @@ const pid = btn.getAttribute('data-postnow');
 const post = (data.posts || []).find(p => p.post_id === pid);
 if (!post) return;
 const dateLabel = post.date? post.date.replace(/-/g, '/'): '未定';
-if (!confirm(`「${post.theme}」（${dateLabel}）を今すぐ投稿するよう、担当エージェントにリクエストしますか？`)) return;
+if (!(await showConfirmDialog(`「${post.theme}」（${dateLabel}）を今すぐ投稿するよう、担当エージェントにリクエストしますか？`))) return;
 const st = document.querySelector(`[data-pnstatus="${CSS.escape(pid)}"]`);
 btn.disabled = true;
 btn.textContent = '送信中…';
@@ -525,6 +562,11 @@ if (!titleEl) return;
 const s = store[current];
 const isOwn = current === SELF_ID;
 titleEl.textContent = `${tenantName(current)}管理ページ`;
+const linksEl = document.getElementById('acctLinks');
+if (linksEl) {
+const tt = TENANTS.find(x => x.id === current);
+linksEl.innerHTML = `<a class="btnlink" href="${tenantBase(current)}/" target="_blank" rel="noopener">公開ページを見る</a>` + (tt && tt.ig? `<a class="btnlink" href="https://www.instagram.com/${tt.ig}/" target="_blank" rel="noopener">Instagramプロフィール</a>`: '');
+}
 renderDash();
 if (!s) {
 sumEl.innerHTML = '';
@@ -629,6 +671,7 @@ app.innerHTML = `
 <div id="dashInfo"></div>
 <h1 id="acctTitle">管理ページ</h1>
 <div class="sub">投稿ストックの確認と画像フィードバック用（このページは公開ページからリンクされていません）</div>
+<div class="acctlinks" id="acctLinks"></div>
 <div id="summaryBar"></div>
 <div class="tabs" id="tabsBar"></div>
 <div id="content"><div class="empty">読み込み中…</div></div>
