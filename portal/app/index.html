@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>parumenn.com｜個人で作って運用するWebサービスとアイテム紹介</title>
+<meta name="description" content="parumenn.comは、メモアプリ「Motion」、ボード「MyBoard」、テーマ別アイテム紹介「テーマ on アイテム」など、個人で開発・運用しているWebサービスのポータルサイトです。自宅Kubernetesでの運用の記録も公開しています。">
+<link rel="canonical" href="https://parumenn.com/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="parumenn.com">
+<meta property="og:title" content="parumenn.com｜個人で作って運用するWebサービスとアイテム紹介">
+<meta property="og:description" content="メモアプリ「Motion」、ボード「MyBoard」、テーマ別アイテム紹介「テーマ on アイテム」のポータルサイト。自宅Kubernetesでの個人サービス運用の記録も公開しています。">
+<meta property="og:url" content="https://parumenn.com/">
+<meta name="twitter:card" content="summary">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<style>
+  :root { --ink:#5B4636; --line:#EADFD2; --bg:#FFFBF3; --accent:#B07B4F; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { font-family:"Hiragino Maru Gothic ProN","Hiragino Sans","Noto Sans JP",sans-serif; background:var(--bg); color:var(--ink); line-height:1.7; }
+  a { color:var(--accent); }
+  .wrap { max-width:760px; margin:0 auto; padding:0 16px 48px; }
+  header.site { border-bottom:1px solid var(--line); background:#fff; }
+  .site-inner { max-width:760px; margin:0 auto; padding:14px 16px; display:flex; flex-wrap:wrap; align-items:center; gap:10px 18px; }
+  .logo { font-size:20px; font-weight:800; letter-spacing:.03em; color:var(--ink); text-decoration:none; }
+  nav.main { display:flex; flex-wrap:wrap; gap:6px 14px; font-size:13px; }
+  nav.main a { color:var(--ink); text-decoration:none; opacity:.85; }
+  nav.main a:hover { text-decoration:underline; opacity:1; }
+  .hero { text-align:center; padding:40px 0 8px; }
+  .hero h1 { font-size:27px; font-weight:800; letter-spacing:.04em; line-height:1.4; }
+  .hero p { font-size:14px; margin-top:12px; opacity:.88; }
+  .sec { margin-top:36px; }
+  .sec h2 { font-size:18px; font-weight:800; margin-bottom:12px; }
+  .sec p { font-size:14px; }
+  .cards { display:flex; flex-direction:column; gap:12px; margin-top:6px; }
+  .card { display:flex; gap:14px; align-items:center; background:#fff; border:1px solid var(--line); border-radius:16px; padding:16px; text-decoration:none; color:var(--ink); }
+  .card .info { flex:1; min-width:0; }
+  .card .name { font-size:16px; font-weight:800; }
+  .card .host { font-size:12px; opacity:.65; margin-top:1px; }
+  .card .desc { font-size:13px; line-height:1.6; margin-top:5px; }
+  .go { flex:none; color:#fff; background:var(--accent); font-weight:700; font-size:13px; padding:9px 13px; border-radius:999px; white-space:nowrap; }
+  .article-list { background:#fff; border:1px solid var(--line); border-radius:14px; padding:6px 14px; }
+  .article-list a { display:block; padding:11px 0; border-bottom:1px solid var(--line); text-decoration:none; color:var(--ink); }
+  .article-list a:last-child { border-bottom:none; }
+  .article-list .date { font-size:11px; opacity:.6; }
+  .article-list .ttl { font-size:14px; font-weight:700; line-height:1.5; }
+  footer.site { margin-top:44px; border-top:1px solid var(--line); padding-top:18px; font-size:12px; text-align:center; line-height:1.9; opacity:.85; }
+  footer.site nav { display:flex; flex-wrap:wrap; justify-content:center; gap:4px 14px; margin-bottom:8px; }
+  footer.site a { color:var(--ink); text-decoration:none; }
+  footer.site a:hover { text-decoration:underline; }
+  @media (max-width:560px) { .hero h1 { font-size:23px; } .card { padding:14px; } }
+</style>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebSite",
+      "name": "parumenn.com",
+      "url": "https://parumenn.com/",
+      "inLanguage": "ja",
+      "description": "個人で開発・運用しているWebサービス（Motion、MyBoard、テーマ on アイテム）のポータルサイト",
+      "publisher": { "@type": "Organization", "name": "parumenn.com", "url": "https://parumenn.com/" }
+    },
+    {
+      "@type": "Organization",
+      "name": "parumenn.com",
+      "url": "https://parumenn.com/",
+      "description": "ここにゃす（ここにゃす）の個人プロジェクト群。Webサービスの開発・運用と、テーマ別アイテム紹介を行っています。",
+      "sameAs": [ "https://www.instagram.com/coco.nyas/" ]
+    }
+  ]
+}
+</script>
+</head>
+<body>
+<header class="site">
+  <div class="site-inner">
+    <a class="logo" href="/">parumenn.com</a>
+    <nav class="main">
+      <a href="/">トップ</a>
+      <a href="/#services">サービス</a>
+      <a href="/articles/home-kubernetes.html">記事</a>
+      <a href="/about.html">運営者について</a>
+      <a href="/privacy.html">プライバシーポリシー</a>
+      <a href="/terms.html">利用規約</a>
+      <a href="/contact.html">お問い合わせ</a>
+    </nav>
+  </div>
+</header>
+<div class="wrap">
+  <section class="hero">
+    <h1>個人で作って、運用して、<br>育てているWebサービス</h1>
+    <p>parumenn.com は、ここにゃす（ここにゃす）が個人で開発・運用している<br>Webサービスと、テーマ別アイテム紹介のポータルサイトです。</p>
+  </section>
+
+  <section class="sec" id="services">
+    <h2>サービス</h2>
+    <div class="cards">
+      <a class="card" href="https://motion.parumenn.com/">
+        <div class="info">
+          <div class="name">Motion</div>
+          <div class="host">motion.parumenn.com</div>
+          <div class="desc">自分用に作ったメモサービス。アイデアや調べものを書き留めて、あとから検索して使えるようにしています。自宅のKubernetesクラスタ上で動いています。</div>
+        </div>
+        <span class="go">開く</span>
+      </a>
+      <a class="card" href="https://board.parumenn.com/">
+        <div class="info">
+          <div class="name">MyBoard</div>
+          <div class="host">board.parumenn.com</div>
+          <div class="desc">進捗やステータスをカードで並べて眺められるボード。日々のタスクやプロジェクトの「いまどうなっているか」をひと目で確認するために使っています。</div>
+        </div>
+        <span class="go">開く</span>
+      </a>
+      <a class="card" href="https://go.parumenn.com/">
+        <div class="info">
+          <div class="name">テーマ on アイテム</div>
+          <div class="host">go.parumenn.com</div>
+          <div class="desc">「在宅ワーク」「白だけ」「ピンクだけ」「犬との暮らし」など、テーマごとにInstagramで商品紹介をしているアカウントたちのまとめサイト。気になるテーマからアイテムを探せます。</div>
+        </div>
+        <span class="go">見る</span>
+      </a>
+    </div>
+  </section>
+
+  <section class="sec">
+    <h2>記事・記録</h2>
+    <p>サービスの運用の裏側や、使っている仕組みについての記録です。</p>
+    <div class="article-list" style="margin-top:12px;">
+      <a href="/articles/home-kubernetes.html">
+        <span class="date">2026年11月30日</span>
+        <span class="ttl">自宅Kubernetesで個人サービスを運用する話</span>
+      </a>
+    </div>
+  </section>
+
+  <section class="sec">
+    <h2>運営について</h2>
+    <p>このサイトと各サービスは、個人プロジェクトとして運営しています。運営者の情報や活動内容は <a href="/about.html">運営者について</a> にまとめています。お問い合わせは <a href="/contact.html">お問い合わせページ</a> からお願いします。</p>
+  </section>
+
+  <footer class="site">
+    <nav>
+      <a href="/">トップ</a>
+      <a href="/#services">サービス</a>
+      <a href="/about.html">運営者について</a>
+      <a href="/privacy.html">プライバシーポリシー</a>
+      <a href="/terms.html">利用規約</a>
+      <a href="/contact.html">お問い合わせ</a>
+    </nav>
+    <div>parumenn.com — 個人で開発・運用しているWebサービスのポータルです。</div>
+    <div>© 2026 parumenn.com</div>
+  </footer>
+</div>
+</body>
+</html>

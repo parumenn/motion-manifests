@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>自宅Kubernetesで個人サービスを運用する話｜parumenn.com</title>
+<meta name="description" content="メモアプリMotionやMyBoardなど、個人のWebサービスを自宅のベアメタルKubernetesクラスタで運用している話。GitHub CI/CDとArgoCDによるGitOps、Cloudflare Tunnelでの公開、PrometheusとGrafanaでの監視について書いています。">
+<link rel="canonical" href="https://parumenn.com/articles/home-kubernetes.html">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="parumenn.com">
+<meta property="og:title" content="自宅Kubernetesで個人サービスを運用する話">
+<meta property="og:description" content="個人のWebサービスを自宅のベアメタルKubernetesで運用する話。GitOps、Cloudflare Tunnel、Prometheus/Grafana監視について。">
+<meta property="og:url" content="https://parumenn.com/articles/home-kubernetes.html">
+<meta property="article:published_time" content="2026-11-30">
+<meta name="twitter:card" content="summary">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<style>
+  :root { --ink:#5B4636; --line:#EADFD2; --bg:#FFFBF3; --accent:#B07B4F; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { font-family:"Hiragino Maru Gothic ProN","Hiragino Sans","Noto Sans JP",sans-serif; background:var(--bg); color:var(--ink); line-height:1.9; }
+  a { color:var(--accent); }
+  .wrap { max-width:720px; margin:0 auto; padding:0 16px 48px; }
+  header.site { border-bottom:1px solid var(--line); background:#fff; }
+  .site-inner { max-width:760px; margin:0 auto; padding:14px 16px; display:flex; flex-wrap:wrap; align-items:center; gap:10px 18px; }
+  .logo { font-size:20px; font-weight:800; letter-spacing:.03em; color:var(--ink); text-decoration:none; }
+  nav.main { display:flex; flex-wrap:wrap; gap:6px 14px; font-size:13px; }
+  nav.main a { color:var(--ink); text-decoration:none; opacity:.85; }
+  nav.main a:hover { text-decoration:underline; opacity:1; }
+  .crumb { font-size:12px; opacity:.65; margin:18px 0 6px; }
+  h1 { font-size:24px; font-weight:800; line-height:1.5; margin-bottom:8px; }
+  .date { font-size:12px; opacity:.65; margin-bottom:16px; }
+  article h2 { font-size:18px; font-weight:800; margin:30px 0 10px; }
+  article p { font-size:15px; margin-bottom:12px; }
+  article ul { padding-left:20px; font-size:15px; margin-bottom:12px; }
+  .note { background:#FFF4E5; border:1px solid #F0D9AE; border-radius:12px; padding:12px 14px; font-size:13px; margin:16px 0; }
+  footer.site { margin-top:44px; border-top:1px solid var(--line); padding-top:18px; font-size:12px; text-align:center; line-height:1.9; opacity:.85; }
+  footer.site nav { display:flex; flex-wrap:wrap; justify-content:center; gap:4px 14px; margin-bottom:8px; }
+  footer.site a { color:var(--ink); text-decoration:none; }
+  footer.site a:hover { text-decoration:underline; }
+</style>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "Article",
+  "headline": "自宅Kubernetesで個人サービスを運用する話",
+  "datePublished": "2026-11-30",
+  "dateModified": "2026-11-30",
+  "inLanguage": "ja",
+  "author": { "@type": "Organization", "name": "parumenn.com", "url": "https://parumenn.com/about.html" },
+  "publisher": { "@type": "Organization", "name": "parumenn.com", "url": "https://parumenn.com/" },
+  "mainEntityOfPage": "https://parumenn.com/articles/home-kubernetes.html"
+}
+</script>
+</head>
+<body>
+<header class="site">
+  <div class="site-inner">
+    <a class="logo" href="/">parumenn.com</a>
+    <nav class="main">
+      <a href="/">トップ</a>
+      <a href="/#services">サービス</a>
+      <a href="/articles/home-kubernetes.html">記事</a>
+      <a href="/about.html">運営者について</a>
+      <a href="/privacy.html">プライバシーポリシー</a>
+      <a href="/terms.html">利用規約</a>
+      <a href="/contact.html">お問い合わせ</a>
+    </nav>
+  </div>
+</header>
+<div class="wrap">
+  <div class="crumb"><a href="/">トップ</a> ＞ 記事 ＞ 自宅Kubernetesで個人サービスを運用する話</div>
+  <article>
+    <h1>自宅Kubernetesで個人サービスを運用する話</h1>
+    <p class="date">2026年11月30日 公開</p>
+
+    <p>parumenn.com のサービス（メモアプリの <a href="https://motion.parumenn.com/">Motion</a>、ステータスボードの <a href="https://board.parumenn.com/">MyBoard</a>、アイテム紹介の <a href="https://go.parumenn.com/">テーマ on アイテム</a>）は、クラウドのレンタルサーバではなく、自宅にあるサーバ上のベアメタルKubernetesクラスタで動いています。仕事でもインフラ系の技術に触れることが多く、「自分のサービスでなら自由に試せる」というのが一番の理由です。この記事では、その運用の全体像をまとめます。</p>
+
+    <h2>構成の全体像</h2>
+    <ul>
+      <li><strong>実行基盤</strong>: 自宅サーバ上のベアメタルKubernetes</li>
+      <li><strong>データ</strong>: PostgreSQL（Motionのメモデータなど）</li>
+      <li><strong>デプロイ</strong>: GitHubのCI/CDでコンテナイメージをビルドし、ArgoCDでクラスタへ同期するGitOps方式</li>
+      <li><strong>公開</strong>: Cloudflare Tunnel経由で各サブドメインを公開し、自宅の回線へ直接ポートを開けない</li>
+      <li><strong>監視</strong>: Prometheusでメトリクスを集め、Grafanaで可視化</li>
+    </ul>
+
+    <h2>GitOpsに寄せてよかったこと</h2>
+    <p>クラスタの「あるべき姿」は、すべてGitリポジトリ（マニフェスト）側に宣言して、ArgoCDに同期させる形に統一しています。サーバへ直接コマンドを打ってリソースを作ることはしません。理由は単純で、「Gitに無いものは再現できない」からです。何か壊れても、Gitの状態に戻せば復旧できるという安心感は、個人運用では特に効きます。</p>
+    <p>静的サイトの配信でも同じ考え方で、リンクサイトはGitからファイルを定期取得するgit-syncとnginxの組み合わせで配信しています。ファイルをpushすれば数分で本番に反映されるので、コンテンツ更新にサーバ作業が要りません。</p>
+
+    <h2>監視はPrometheusとGrafana</h2>
+    <p>個人の自宅環境に有料の監視基盤は身の丈に合わないので、メトリクスの収集はPrometheus、ダッシュボードはGrafanaという構成にしています。仕事でログ分析基盤に触れる機会が多いこともあり、「自分のサービスでも同じように状態を見られるようにしたい」という学習目的も兼ねています。サイトが落ちたときに「Podは生きているか」「入口（Ingress/Tunnel）で落ちているか」を切り分けられるだけでも、復旧までの時間はだいぶ変わります。</p>
+
+    <div class="note">実際に、公開入口の設定ミスで特定のパスだけ404になってしまったことがありました。Podやサービス自体は正常だったため、監視と切り分けの手順が無ければ原因にたどり着くまでもっと時間がかかっていたと思います。</div>
+
+    <h2>個人運用で気をつけていること</h2>
+    <ul>
+      <li>リポジトリやコンテナイメージを安易に公開設定にしない（サプライチェーン対策）</li>
+      <li>重たいビルド作業は、サービスが同居しているホストでは行わない（メモリ枯渇で全体が止まる事故を経験したため）</li>
+      <li>証明書やHTTPSまわりはCloudflareと自動更新の仕組みに寄せ、手作業を減らす</li>
+    </ul>
+
+    <h2>まとめ</h2>
+    <p>自宅Kubernetesは、クラウドに比べれば手間はかかります。ただ「作って終わり」ではなく「運用し続ける」経験が得られることと、仕事の技術検証の場にもなることが、続けている理由です。今後も、運用の中で学んだことをこのサイトの記事として少しずつ残していきます。</p>
+  </article>
+
+  <footer class="site">
+    <nav>
+      <a href="/">トップ</a>
+      <a href="/#services">サービス</a>
+      <a href="/about.html">運営者について</a>
+      <a href="/privacy.html">プライバシーポリシー</a>
+      <a href="/terms.html">利用規約</a>
+      <a href="/contact.html">お問い合わせ</a>
+    </nav>
+    <div>© 2026 parumenn.com</div>
+  </footer>
+</div>
+</body>
+</html>

@@ -1,0 +1,6 @@
+# parumenn.com robots.txt
+# 公開ページはすべてクロールを許可します。
+User-agent: *
+Allow: /
+
+Sitemap: https://parumenn.com/sitemap.xml
