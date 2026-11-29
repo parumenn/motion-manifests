@@ -380,14 +380,30 @@ if (status === 200) {
 btn.textContent = 'リクエスト送信済み';
 if (st) st.textContent = '担当エージェントに送信しました';
 showToast('今すぐ投稿リクエストを送信しました');
+setTimeout(() => refreshTenant(current), 1500);
 } else if (status === 409) {
 btn.textContent = 'リクエスト送信済み';
 if (st) st.textContent = '既にリクエスト済みです（30分以内）';
+setTimeout(() => refreshTenant(current), 1500);
+} else if (json && json.error === 'not_scheduled') {
+btn.disabled = false;
+btn.textContent = '今すぐ投稿';
+await refreshTenant(current);
+const fresh = (store[current] && store[current].data && (store[current].data.posts || []).find(p => p.post_id === pid)) || post;
+if (fresh && fresh.status === 'published') {
+showToast('すでに投稿済みです');
+const st2 = document.querySelector(`[data-pnstatus="${CSS.escape(pid)}"]`);
+if (st2) st2.textContent = 'すでに投稿済みです';
+} else {
+const st2 = document.querySelector(`[data-pnstatus="${CSS.escape(pid)}"]`);
+if (st2) st2.textContent = '失敗：投稿予定の投稿だけリクエストできます';
+}
 } else {
 btn.disabled = false;
 btn.textContent = '今すぐ投稿';
 const msg = (json && json.message) || (json && json.error) || '送信に失敗しました';
 if (st) st.textContent = '失敗：' + msg;
+refreshTenant(current);
 }
 } catch (e) {
 btn.disabled = false;
@@ -454,6 +470,7 @@ showToast('失敗：' + msg);
 } catch (e) {
 showToast('失敗：通信エラー');
 }
+refreshTenant(tid);
 btn.disabled = false;
 });
 });
@@ -665,6 +682,27 @@ store[id] = { error: true };
 renderSwitcher();
 if (id === current) renderMain();
 }
+
+async function refreshTenant(id) {
+try {
+const r = await fetch(dataUrl(id), { cache: 'no-store' });
+if (!r.ok) throw new Error('fetch failed');
+const d = await r.json();
+store[id] = Object.assign({ data: d }, computeItems(d));
+if (id === SELF_ID) window.ADMIN_DATA = d;
+} catch (e) { /* keep stale data on refresh failure */ }
+renderSwitcher();
+if (id === current) renderMain();
+}
+let lastFocusRefresh = 0;
+function refreshOnReturn() {
+const now = Date.now();
+if (now - lastFocusRefresh < 5000) return;
+lastFocusRefresh = now;
+refreshTenant(current);
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshOnReturn(); });
+window.addEventListener('focus', refreshOnReturn);
 
 app.innerHTML = `
 <div class="accounts" id="acctBar"></div>
