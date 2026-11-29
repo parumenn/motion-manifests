@@ -46,8 +46,10 @@ data:
       location / {
         return 301 https://go.parumenn.com/mugi$request_uri;
       }
+      # 画像の実体は統合ホスト (link/app/mugi/assets) 側にあるため go へ寄せる。
+      # ローカル配信だと管理画面のスライドが 404 になる (2026-11-29 修正)。
       location /assets/ {
-        expires 1h;
+        return 301 https://go.parumenn.com/mugi$request_uri;
       }
     }
 ---
@@ -70,7 +72,7 @@ spec:
       annotations:
         # ConfigMap(default.conf) の sha256。conf は subPath マウントのため、変更時は
         # 必ずこの値も更新して Pod をロールさせること（link-app の 2026-11-29 教訓）。
-        checksum/mugi-link-nginx-conf: "c208a57fdb7bb1db76a201ea5197e55015b4bee780504037bf57af155c99c037"
+        checksum/mugi-link-nginx-conf: "37a70e99ef6f003abab58f51c4531b48d00f2cb744052bb0589880f4ce180565"
     spec:
       containers:
       - name: git-sync
