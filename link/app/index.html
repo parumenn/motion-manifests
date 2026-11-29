@@ -60,6 +60,35 @@
   .rk .rc { font-size:12px; color:#C2506E; font-weight:700; flex:none; }
   .empty-note { font-size:12px; opacity:.6; padding:8px 2px; }
   footer { margin-top:36px; font-size:11px; opacity:.6; text-align:center; line-height:1.6; }
+  /* ===== PC（広い画面）: 横幅を活かす。モバイル表示は上記ベースのまま不変 ===== */
+  @media (min-width:768px) {
+    .wrap { max-width:1160px; padding:36px 32px 64px; }
+    .site-logo { height:72px; }
+    .sub { font-size:14px; }
+    .mini { padding:8px 10px; }
+    .mini .brand { font-size:13px; }
+    .mini a { font-size:13px; padding:7px 14px; }
+    .sec-head { margin-top:34px; }
+    .sec-head h2, .sec h2 { font-size:20px; }
+    .sec { margin-top:40px; }
+    .cards { gap:16px; margin-left:-32px; margin-right:-32px; padding:2px 32px 12px; }
+    .card { flex-basis:340px; padding:18px; gap:11px; }
+    .card img { width:80px; height:80px; }
+    .card .name { font-size:18px; }
+    .card .ig { font-size:13px; }
+    .card .theme { font-size:14px; }
+    .go { font-size:14px; padding:10px 16px; }
+    .feed { grid-template-columns:repeat(3,1fr); gap:16px; }
+    .fcard .ft { padding:10px 12px; }
+    .fcard .ttl { font-size:14px; }
+    .rk { display:grid; grid-template-columns:1fr 1fr; gap:0 28px; padding:6px 16px; }
+    .rk .rn { font-size:14px; }
+    footer { margin-top:48px; }
+  }
+  @media (min-width:1024px) {
+    .feed { grid-template-columns:repeat(4,1fr); }
+    .card { flex-basis:360px; }
+  }
 </style>
   <link rel="icon" href="/favicon.ico" sizes="any">
   <link rel="icon" type="image/png" href="/favicon.png">
