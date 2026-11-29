@@ -168,19 +168,19 @@ data:
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
       }
-      # muse5（統合テナント /muse5/）の短縮リンクと管理ページ認証
-      location ~ "^/muse5/r/([A-Z][0-9]{2})$" {
-        return 302 /muse5/#r/$1;
+      # しろみや（統合テナント /siromiya/）の短縮リンクと管理ページ認証
+      location ~ "^/siromiya/r/([A-Z][0-9]{2})$" {
+        return 302 /siromiya/#r/$1;
       }
-      location = /muse5/admin.html {
-        auth_request /__auth_muse5/check;
-        error_page 401 = @muse5_admin_login_redirect;
+      location = /siromiya/admin.html {
+        auth_request /__auth_siromiya/check;
+        error_page 401 = @siromiya_admin_login_redirect;
         try_files $uri =404;
       }
-      location @muse5_admin_login_redirect {
-        return 302 https://$host/muse5/admin-login.html?next=$request_uri;
+      location @siromiya_admin_login_redirect {
+        return 302 https://$host/siromiya/admin-login.html?next=$request_uri;
       }
-      location = /__auth_muse5/check {
+      location = /__auth_siromiya/check {
         internal;
         proxy_pass http://link-auth-svc.default.svc.cluster.local:8080/check;
         proxy_http_version 1.1;
@@ -189,27 +189,27 @@ data:
         proxy_set_header Cookie $http_cookie;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
       }
-      # muse5 admin auth API goes to the common link-auth backend (unified 2026-11-29)
-      location /muse5/auth-api/ {
+      # しろみや admin auth API goes to the common link-auth backend (unified 2026-11-29)
+      location /siromiya/auth-api/ {
         proxy_pass http://link-auth-svc.default.svc.cluster.local:8080/;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
       }
-      # muse7（統合テナント /muse7/）の短縮リンクと管理ページ認証
-      location ~ "^/muse7/r/([A-Z][0-9]{2})$" {
-        return 302 /muse7/#r/$1;
+      # ほーむどあ（統合テナント /crache/）の短縮リンクと管理ページ認証
+      location ~ "^/crache/r/([A-Z][0-9]{2})$" {
+        return 302 /crache/#r/$1;
       }
-      location = /muse7/admin.html {
-        auth_request /__auth_muse7/check;
-        error_page 401 = @muse7_admin_login_redirect;
+      location = /crache/admin.html {
+        auth_request /__auth_crache/check;
+        error_page 401 = @crache_admin_login_redirect;
         try_files $uri =404;
       }
-      location @muse7_admin_login_redirect {
-        return 302 https://$host/muse7/admin-login.html?next=$request_uri;
+      location @crache_admin_login_redirect {
+        return 302 https://$host/crache/admin-login.html?next=$request_uri;
       }
-      location = /__auth_muse7/check {
+      location = /__auth_crache/check {
         internal;
         proxy_pass http://link-auth-svc.default.svc.cluster.local:8080/check;
         proxy_http_version 1.1;
@@ -218,27 +218,27 @@ data:
         proxy_set_header Cookie $http_cookie;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
       }
-      # muse7 admin auth API goes to the common link-auth backend (unified 2026-11-29)
-      location /muse7/auth-api/ {
+      # ほーむどあ admin auth API goes to the common link-auth backend (unified 2026-11-29)
+      location /crache/auth-api/ {
         proxy_pass http://link-auth-svc.default.svc.cluster.local:8080/;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
       }
-      # muse6（統合テナント /muse6/）の短縮リンクと管理ページ認証
-      location ~ "^/muse6/r/([A-Z][0-9]{2})$" {
-        return 302 /muse6/#r/$1;
+      # お～てる（統合テナント /otel/）の短縮リンクと管理ページ認証
+      location ~ "^/otel/r/([A-Z][0-9]{2})$" {
+        return 302 /otel/#r/$1;
       }
-      location = /muse6/admin.html {
-        auth_request /__auth_muse6/check;
-        error_page 401 = @muse6_admin_login_redirect;
+      location = /otel/admin.html {
+        auth_request /__auth_otel/check;
+        error_page 401 = @otel_admin_login_redirect;
         try_files $uri =404;
       }
-      location @muse6_admin_login_redirect {
-        return 302 https://$host/muse6/admin-login.html?next=$request_uri;
+      location @otel_admin_login_redirect {
+        return 302 https://$host/otel/admin-login.html?next=$request_uri;
       }
-      location = /__auth_muse6/check {
+      location = /__auth_otel/check {
         internal;
         proxy_pass http://link-auth-svc.default.svc.cluster.local:8080/check;
         proxy_http_version 1.1;
@@ -247,27 +247,27 @@ data:
         proxy_set_header Cookie $http_cookie;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
       }
-      # muse6 admin auth API goes to the common link-auth backend (unified 2026-11-29)
-      location /muse6/auth-api/ {
+      # お～てる admin auth API goes to the common link-auth backend (unified 2026-11-29)
+      location /otel/auth-api/ {
         proxy_pass http://link-auth-svc.default.svc.cluster.local:8080/;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
       }
-      # ろむ（統合テナント /muse8/）の短縮リンクと管理ページ認証
-      location ~ "^/muse8/r/([A-Z][0-9]{2})$" {
-        return 302 /muse8/#r/$1;
+      # ろむ（統合テナント /romu/）の短縮リンクと管理ページ認証
+      location ~ "^/romu/r/([A-Z][0-9]{2})$" {
+        return 302 /romu/#r/$1;
       }
-      location = /muse8/admin.html {
-        auth_request /__auth_muse8/check;
-        error_page 401 = @muse8_admin_login_redirect;
+      location = /romu/admin.html {
+        auth_request /__auth_romu/check;
+        error_page 401 = @romu_admin_login_redirect;
         try_files $uri =404;
       }
-      location @muse8_admin_login_redirect {
-        return 302 https://$host/muse8/admin-login.html?next=$request_uri;
+      location @romu_admin_login_redirect {
+        return 302 https://$host/romu/admin-login.html?next=$request_uri;
       }
-      location = /__auth_muse8/check {
+      location = /__auth_romu/check {
         internal;
         proxy_pass http://link-auth-svc.default.svc.cluster.local:8080/check;
         proxy_http_version 1.1;
@@ -277,12 +277,40 @@ data:
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
       }
       # ろむ admin auth API goes to the common link-auth backend (unified 2026-11-29)
-      location /muse8/auth-api/ {
+      location /romu/auth-api/ {
         proxy_pass http://link-auth-svc.default.svc.cluster.local:8080/;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
+      }
+      # 旧パス /muse5/ は新パス /siromiya/ へ恒久リダイレクト（2026-11-29 公開パス改名）
+      location = /muse5 {
+        return 301 /siromiya/;
+      }
+      location ~ "^/muse5/(.*)$" {
+        return 301 /siromiya/;
+      }
+      # 旧パス /muse6/ は新パス /otel/ へ恒久リダイレクト（2026-11-29 公開パス改名）
+      location = /muse6 {
+        return 301 /otel/;
+      }
+      location ~ "^/muse6/(.*)$" {
+        return 301 /otel/;
+      }
+      # 旧パス /muse7/ は新パス /crache/ へ恒久リダイレクト（2026-11-29 公開パス改名）
+      location = /muse7 {
+        return 301 /crache/;
+      }
+      location ~ "^/muse7/(.*)$" {
+        return 301 /crache/;
+      }
+      # 旧パス /muse8/ は新パス /romu/ へ恒久リダイレクト（2026-11-29 公開パス改名）
+      location = /muse8 {
+        return 301 /romu/;
+      }
+      location ~ "^/muse8/(.*)$" {
+        return 301 /romu/;
       }
       # 管理ページは認証必須 (link-auth の /check に auth_request)
       location = /admin.html {
@@ -337,7 +365,7 @@ spec:
         app: link-app
       annotations:
         # ConfigMap(default.conf) の sha256。conf 変更時は必ず更新し Pod をロールさせる。
-        checksum/link-nginx-conf: "d224024cfe391988eccf7a697e11158b18c515f552c45e4ae0b490ce244ed2e4"
+        checksum/link-nginx-conf: "e9311971b8eca3c281252061e829fc8cb9fd37233f17ac247e6b048cec71d0c6"
     spec:
       containers:
       - name: git-sync

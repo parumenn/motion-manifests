@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>muse6管理ページ</title>
+<title>crache管理ページ</title>
 <style>
 :root { --brown:#5B4636; --sage:#7A8F6E; --line:#e5ded6; --bg:#fffdf9;}
 * { box-sizing:border-box; margin:0; padding:0;}
@@ -187,17 +187,17 @@ return { published, isIdea, diff, badge, dateObj: d};
 }
 
 // ---- 全アカウント統合ビュー ----
-const SELF_ID = 'muse6';
+const SELF_ID = 'crache';
 const TENANTS = [
 { id: 'kokonyasu', name: 'ここにゃす' },
 { id: 'mugi', name: 'むぎ' },
 { id: 'nemu', name: 'ねむ' },
 { id: 'soruto', name: 'そると' },
 { id: 'tsuku', name: 'つく' },
-{ id: 'muse5', name: 'しろみや' },
-{ id: 'muse6', name: 'お～てる' },
-{ id: 'muse7', name: 'ほーむどあ' },
-{ id: 'muse8', name: 'ろむ' }
+{ id: 'siromiya', name: 'しろみや' },
+{ id: 'otel', name: 'お～てる' },
+{ id: 'crache', name: 'ほーむどあ' },
+{ id: 'romu', name: 'ろむ' }
 ];
 const dataUrl = id => '/' + id + '/data.json';
 const tenantBase = id => '/' + id;
@@ -544,12 +544,12 @@ fetch('https://bridge.parumenn.com/status.json', { cache: 'no-store' })
 .then(r => r.json())
 .then(d => {
 dashAgents = {};
-(d.agents || []).forEach(a => { dashAgents[a.agent_id] = a; });
+(d.agents || []).forEach(a => { dashAgents[a.slug || a.agent_id] = a; });
 renderDash();
 })
 .catch(() => { /* 取得できない場合は運用状態を表示しない */ });
 </script>
-<script src="admin-common.js?v=20261129-muse61"></script>
+<script src="admin-common.js?v=20261129-crache1"></script>
 <script>
 // ---- 管理者メニュー（認証・パスキー管理） ----
 const authInfo = document.getElementById('authInfo');
@@ -605,7 +605,7 @@ async function loadPasskeys() {
 async function loadAuthInfo() {
   const { status, json } = await apiJson('/me', 'POST', {});
   if (status !== 200) {
-    authInfo.innerHTML = 'セッションが確認できません。<a href="/muse6/admin-login.html">ログイン画面へ</a>';
+    authInfo.innerHTML = 'セッションが確認できません。<a href="/crache/admin-login.html">ログイン画面へ</a>';
     return;
   }
   authInfo.textContent = `ログイン中（方式：${json.auth_method === 'passkey' ? 'パスキー' : 'パスワード'}）`;
@@ -670,7 +670,7 @@ async function doDeletePasskey(credentialId) {
 document.getElementById('pkAdd').addEventListener('click', () => withStepUp(doRegisterPasskey));
 document.getElementById('logoutBtn').addEventListener('click', async () => {
   await apiJson('/logout', 'POST', {});
-  location.href = '/muse6/admin-login.html';
+  location.href = '/crache/admin-login.html';
 });
 document.getElementById('stepupPwBtn').addEventListener('click', async () => {
   const pw = document.getElementById('stepupPw').value;

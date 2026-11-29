@@ -194,10 +194,10 @@ const TENANTS = [
 { id: 'nemu', name: 'ねむ' },
 { id: 'soruto', name: 'そると' },
 { id: 'tsuku', name: 'つく' },
-{ id: 'muse5', name: 'しろみや' },
-{ id: 'muse6', name: 'お～てる' },
-{ id: 'muse7', name: 'ほーむどあ' },
-{ id: 'muse8', name: 'ろむ' }
+{ id: 'siromiya', name: 'しろみや' },
+{ id: 'otel', name: 'お～てる' },
+{ id: 'crache', name: 'ほーむどあ' },
+{ id: 'romu', name: 'ろむ' }
 ];
 const dataUrl = id => '/' + id + '/data.json';
 const tenantBase = id => '/' + id;
@@ -544,7 +544,7 @@ fetch('https://bridge.parumenn.com/status.json', { cache: 'no-store' })
 .then(r => r.json())
 .then(d => {
 dashAgents = {};
-(d.agents || []).forEach(a => { dashAgents[a.agent_id] = a; });
+(d.agents || []).forEach(a => { dashAgents[a.slug || a.agent_id] = a; });
 renderDash();
 })
 .catch(() => { /* 取得できない場合は運用状態を表示しない */ });

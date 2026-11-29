@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>管理ページログイン｜muse5</title>
+<title>管理ページログイン｜otel</title>
 <style>
   :root { --brown:#5B4636; --sage:#7A8F6E; --line:#e5ded6; --bg:#fffdf9; }
   * { box-sizing:border-box; margin:0; padding:0; }
@@ -24,13 +24,13 @@
   .msg.error { color:#a33b3b; }
   .msg.notice { color:var(--brown); background:#f6efe6; border:1px solid var(--line); border-radius:10px; padding:10px 12px; }
 </style>
-  <link rel="icon" href="/muse5/favicon.ico" sizes="any">
-  <link rel="icon" type="image/png" href="/muse5/favicon.png">
-  <link rel="apple-touch-icon" href="/muse5/apple-touch-icon.png">
+  <link rel="icon" href="/otel/favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" href="/otel/favicon.png">
+  <link rel="apple-touch-icon" href="/otel/apple-touch-icon.png">
 </head>
 <body>
 <div class="wrap">
-  <h1>muse5管理ページ</h1>
+  <h1>otel管理ページ</h1>
   <div class="sub">管理者ログイン</div>
   <div class="card">
     <form id="pwForm">
@@ -43,14 +43,14 @@
     <div class="msg" id="msg"></div>
   </div>
 </div>
-<script src="admin-common.js?v=20261129-muse51"></script>
+<script src="admin-common.js?v=20261129-otel1"></script>
 <script>
 const msgEl = document.getElementById('msg');
 const pwInput = document.getElementById('pw');
 const pwBtn = document.getElementById('pwBtn');
 const pkBtn = document.getElementById('pkBtn');
 const params = new URLSearchParams(location.search);
-const next = params.get('next') && params.get('next').startsWith('/') ? params.get('next') : '/muse5/admin.html';
+const next = params.get('next') && params.get('next').startsWith('/') ? params.get('next') : '/otel/admin.html';
 
 function showMsg(text, cls) {
   msgEl.textContent = text;
