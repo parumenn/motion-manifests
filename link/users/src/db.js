@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS sessions(
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
 ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash text;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS password_set_at timestamptz;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS pwa_installed_at timestamptz;
 CREATE TABLE IF NOT EXISTS trusted_devices(
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id uuid NOT NULL REFERENCES users(id),

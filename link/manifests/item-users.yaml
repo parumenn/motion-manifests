@@ -112,7 +112,7 @@ spec:
         app: item-users
       annotations:
         # src を差し替えたらこの値を更新して Pod をロールさせる（値は link/users/src/app.js の sha256 先頭16桁）
-        item-users/src-sha256: "5d34b9f66c699f6b"
+        item-users/src-sha256: "75728abd6845a143"
     spec:
       containers:
       - name: git-sync

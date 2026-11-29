@@ -309,7 +309,8 @@ function createApp({ pool, mailer }) {
         const tokenHash = sha256(token);
         const query = `
           SELECT s.id AS session_id, s.token_hash, s.user_id, s.expires_at,
-                 u.id, u.email, u.display_name, u.password_hash, u.created_at, u.deleted_at
+                 u.id, u.email, u.display_name, u.password_hash, u.created_at, u.deleted_at,
+                 u.pwa_installed_at
           FROM sessions s
           JOIN users u ON s.user_id = u.id
           WHERE s.token_hash = $1
@@ -330,6 +331,7 @@ function createApp({ pool, mailer }) {
             display_name: row.display_name,
             password_hash: row.password_hash,
             created_at: row.created_at,
+            pwa_installed_at: row.pwa_installed_at,
           },
         };
       };
@@ -617,8 +619,35 @@ function createApp({ pool, mailer }) {
             display_name: auth.user.display_name,
             created_at: auth.user.created_at,
             password_set: Boolean(auth.user.password_hash),
+            pwa_installed: Boolean(auth.user.pwa_installed_at),
+            pwa_installed_at: auth.user.pwa_installed_at,
           },
         });
+      }
+
+      // 5b. POST /api/v1/me/pwa-installed
+      // Client-side PWA signals (appinstalled event / standalone launch) are
+      // reported here by the front-end. The FIRST detection wins: later
+      // reports never overwrite pwa_installed_at.
+      if (method === 'POST' && pathname === '/api/v1/me/pwa-installed') {
+        const auth = await authenticate();
+        if (!auth) return sendJson(res, 401, { error: 'Unauthorized' });
+
+        const updateRes = await pool.query(
+          `UPDATE users SET pwa_installed_at = NOW()
+           WHERE id = $1 AND pwa_installed_at IS NULL
+           RETURNING pwa_installed_at`,
+          [auth.user.id]
+        );
+        let installedAt = updateRes.rows[0]?.pwa_installed_at || auth.user.pwa_installed_at;
+        if (!installedAt) {
+          const { rows } = await pool.query(
+            `SELECT pwa_installed_at FROM users WHERE id = $1`,
+            [auth.user.id]
+          );
+          installedAt = rows[0]?.pwa_installed_at || null;
+        }
+        return sendJson(res, 200, { ok: true, pwa_installed_at: installedAt });
       }
 
       // 6. PATCH /api/v1/me
@@ -653,7 +682,7 @@ function createApp({ pool, mailer }) {
 
         const deletedEmail = `deleted-${userId}@deleted.invalid`;
         await pool.query(
-          `UPDATE users SET deleted_at = NOW(), email = $1, display_name = NULL, password_hash = NULL, password_set_at = NULL WHERE id = $2`,
+          `UPDATE users SET deleted_at = NOW(), email = $1, display_name = NULL, password_hash = NULL, password_set_at = NULL, pwa_installed_at = NULL WHERE id = $2`,
           [deletedEmail, userId]
         );
 
@@ -859,6 +888,36 @@ function createApp({ pool, mailer }) {
           return sendJson(res, 404, { error: 'Notification not found' });
         }
         return sendJson(res, 200, { ok: true });
+      }
+
+      // 15. GET /api/v1/internal/members
+      // Admin-console member list. Server-to-server only: the caller must
+      // present the shared INTERNAL_TOKEN (same scheme as the internal
+      // price-check endpoint). The admin front-end never sees the token;
+      // link-auth proxies the request with its admin session checked first.
+      if (method === 'GET' && pathname === '/api/v1/internal/members') {
+        const internalToken = process.env.INTERNAL_TOKEN;
+        if (!internalToken || !hashEqual(req.headers['x-internal-token'] || '', internalToken)) {
+          return sendJson(res, 403, { error: 'Forbidden' });
+        }
+        const { rows } = await pool.query(
+          `SELECT u.email, u.created_at, u.pwa_installed_at,
+                  COUNT(l.user_id)::int AS likes
+           FROM users u
+           LEFT JOIN likes l ON l.user_id = u.id
+           WHERE u.deleted_at IS NULL
+           GROUP BY u.email, u.created_at, u.pwa_installed_at
+           ORDER BY u.created_at DESC
+           LIMIT 1000`
+        );
+        return sendJson(res, 200, {
+          members: rows.map((r) => ({
+            email: r.email,
+            created_at: r.created_at,
+            pwa_installed_at: r.pwa_installed_at,
+            likes: r.likes,
+          })),
+        });
       }
 
       // 404 Not Found
