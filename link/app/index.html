@@ -25,6 +25,14 @@
   .card .chead .info { flex:1; min-width:0; }
   .card .theme { font-size:13px; line-height:1.6; }
   .sec, #themes { scroll-margin-top:64px; }
+  .rail-wrap { position:relative; }
+  .rail-btn { position:absolute; top:50%; transform:translateY(-60%); z-index:5; width:38px; height:38px; border-radius:50%; border:1px solid var(--line); background:rgba(255,255,255,.95); color:var(--ink); font-size:20px; font-weight:800; line-height:1; cursor:pointer; box-shadow:0 3px 10px rgba(91,70,54,.18); display:flex; align-items:center; justify-content:center; padding:0; }
+  .rail-btn.prev { left:-4px; }
+  .rail-btn.next { right:-4px; }
+  .rail-btn.off { opacity:.3; pointer-events:none; }
+  .cards.dragging { cursor:grabbing; scroll-snap-type:none; }
+  .cards { cursor:grab; }
+  @media (hover:none) { .rail-btn { display:none; } }
   .card img { width:64px; height:64px; border-radius:50%; object-fit:cover; flex:none; }
   .card .info { flex:1; min-width:0; }
   .card .name { font-size:16px; font-weight:800; }
@@ -68,8 +76,10 @@
   <p class="sub">いろんなテーマに沿って、Instagramで商品紹介をしている<br>アカウントたちのまとめサイトです。<br>気になるテーマから、アイテムを探してみてください。</p>
   <div style="background:#FFF4E5;border:1px solid #F0D9AE;border-radius:12px;padding:12px 14px;font-size:13px;line-height:1.6;margin-top:16px;">気になる商品を <b style="color:#B96A00">♡</b> しておくと、<b>値下がり</b>したときに通知でお知らせします。各アカウントのページで、メールだけでアカウントを作れます。</div>
   <div id="themes">
-    <div class="sec-head"><h2>テーマから探す</h2><span class="hint">横にスクロールできます →</span></div>
-  <div class="cards">
+    <div class="sec-head"><h2>テーマから探す</h2><span class="hint">スワイプ／ドラッグ／ホイールで横に動きます →</span></div>
+  <div class="rail-wrap">
+    <button class="rail-btn prev off" id="railPrev" type="button" aria-label="前のアカウントへ">‹</button>
+  <div class="cards" id="rail">
     <a class="card" href="/kokonyasu/">
       <div class="chead"><img src="/kokonyasu/assets/icon-256.jpg?v=20261129" alt="ここにゃす">
       <div class="info"><div class="name">ここにゃす</div><div class="ig">Instagram @coco.nyas</div></div>
@@ -124,6 +134,8 @@
       <span class="go" style="background:#4A7C59">見る</span></div>
       <div class="theme">緑のある暮らし。お家に緑を取り入れる、やすらぎのアイテムだけ。</div>
     </a>
+  </div>
+    <button class="rail-btn next" id="railNext" type="button" aria-label="次のアカウントへ">›</button>
   </div>
   </div>
 
@@ -207,6 +219,53 @@ async function loadTenant(t) {
       }
     }
   } catch (e) { /* ランキングは無ければ出さない */ }
+})();
+</script>
+
+<script>
+(() => {
+  const rail = document.getElementById('rail');
+  const prev = document.getElementById('railPrev');
+  const next = document.getElementById('railNext');
+  if (!rail || !prev || !next) return;
+  const step = () => Math.min(rail.clientWidth * 0.85, 320);
+  const upd = () => {
+    prev.classList.toggle('off', rail.scrollLeft <= 4);
+    next.classList.toggle('off', rail.scrollLeft >= rail.scrollWidth - rail.clientWidth - 4);
+  };
+  prev.addEventListener('click', () => rail.scrollBy({ left: -step(), behavior: 'smooth' }));
+  next.addEventListener('click', () => rail.scrollBy({ left: step(), behavior: 'smooth' }));
+  rail.addEventListener('scroll', upd, { passive: true });
+  window.addEventListener('resize', upd);
+  // PC: mouse wheel (vertical) -> horizontal scroll while hovering the rail
+  rail.addEventListener('wheel', (e) => {
+    if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+      const max = rail.scrollWidth - rail.clientWidth;
+      const to = Math.max(0, Math.min(max, rail.scrollLeft + e.deltaY));
+      if (to !== rail.scrollLeft) { rail.scrollLeft = to; e.preventDefault(); }
+    }
+  }, { passive: false });
+  // PC: drag to scroll (mouse only; touch keeps native swipe)
+  let down = false, startX = 0, startL = 0, moved = false;
+  rail.addEventListener('pointerdown', (e) => {
+    if (e.pointerType !== 'mouse') return;
+    down = true; moved = false; startX = e.clientX; startL = rail.scrollLeft;
+  });
+  rail.addEventListener('pointermove', (e) => {
+    if (!down) return;
+    const dx = e.clientX - startX;
+    if (Math.abs(dx) > 6) { moved = true; rail.classList.add('dragging'); }
+    if (moved) rail.scrollLeft = startL - dx;
+  });
+  const endDrag = () => { down = false; rail.classList.remove('dragging'); };
+  rail.addEventListener('pointerup', endDrag);
+  rail.addEventListener('pointercancel', endDrag);
+  rail.addEventListener('pointerleave', endDrag);
+  // Suppress the card link click that follows a real drag
+  rail.addEventListener('click', (e) => {
+    if (moved) { e.preventDefault(); e.stopPropagation(); moved = false; }
+  }, true);
+  upd();
 })();
 </script>
 </body>
