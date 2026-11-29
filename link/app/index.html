@@ -385,6 +385,52 @@ async function loadTenant(t) {
 })();
 </script>
 <script>
+// ---------- テーマレール：フォロワー数順（降順） ----------
+// bridge の /status.json（各エージェントが1日1回自己申告する followers）を
+// 取得し、「テーマから探す」のカードをフォロワー数降順に並べ替える。
+// 未申告（null）のカードは現在の相対順序を保ったまま後方へ（安定ソート）。
+// 取得に失敗した場合は現在の並びのまま表示する（フォールバック）。
+// 取得は非同期で、ページ表示をブロックしない。
+(() => {
+  const rail = document.getElementById('rail');
+  if (!rail) return;
+  const cards = Array.from(rail.querySelectorAll('a.card'));
+  if (cards.length < 2) return;
+  const slugOf = (a) => {
+    try { return new URL(a.getAttribute('href'), location.href).pathname.replace(/\//g, ''); }
+    catch (e) { return ''; }
+  };
+  const ctrl = ('AbortController' in window) ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), 5000) : null;
+  fetch('https://bridge.parumenn.com/status.json', { cache: 'no-store', signal: ctrl ? ctrl.signal : undefined })
+    .then(r => { if (!r.ok) throw new Error('status ' + r.status); return r.json(); })
+    .then(data => {
+      if (timer) clearTimeout(timer);
+      const map = {};
+      (data.agents || []).forEach(a => {
+        if (a && a.slug) map[a.slug] = (typeof a.followers === 'number') ? a.followers : null;
+      });
+      const deco = cards.map((el, i) => {
+        const s = slugOf(el);
+        return { el, i, f: (s in map) ? map[s] : null };
+      });
+      deco.sort((x, y) => {
+        if (x.f === null && y.f === null) return x.i - y.i;
+        if (x.f === null) return 1;
+        if (y.f === null) return -1;
+        if (y.f !== x.f) return y.f - x.f;
+        return x.i - y.i;
+      });
+      const frag = document.createDocumentFragment();
+      deco.forEach(d => frag.appendChild(d.el));
+      rail.appendChild(frag);
+      rail.scrollLeft = 0;
+      rail.dispatchEvent(new Event('scroll'));
+    })
+    .catch(() => { if (timer) clearTimeout(timer); /* フォールバック：現在の並びのまま */ });
+})();
+</script>
+<script>
 // ---------- アカウント（ポータル） ----------
 let ME = null;
 async function apiRaw(method, path, body) {
