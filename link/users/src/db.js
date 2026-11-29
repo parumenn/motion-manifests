@@ -28,6 +28,25 @@ CREATE TABLE IF NOT EXISTS sessions(
   expires_at timestamptz NOT NULL,
   user_agent text);
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash text;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS password_set_at timestamptz;
+CREATE TABLE IF NOT EXISTS trusted_devices(
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id uuid NOT NULL REFERENCES users(id),
+  token_hash text UNIQUE NOT NULL,
+  user_agent text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  last_used_at timestamptz);
+CREATE INDEX IF NOT EXISTS idx_trusted_devices_user ON trusted_devices(user_id);
+CREATE TABLE IF NOT EXISTS password_setup_tokens(
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id uuid NOT NULL REFERENCES users(id),
+  token_hash text UNIQUE NOT NULL,
+  purpose text NOT NULL,
+  expires_at timestamptz NOT NULL,
+  used_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now());
+CREATE INDEX IF NOT EXISTS idx_password_setup_tokens_user ON password_setup_tokens(user_id);
 CREATE TABLE IF NOT EXISTS passkeys(
   credential_id text PRIMARY KEY,
   user_id uuid NOT NULL REFERENCES users(id),

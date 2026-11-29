@@ -16,6 +16,35 @@ function hashEqual(a, b) {
   return crypto.timingSafeEqual(ba, bb);
 }
 
+// Password hashing: Node built-in scrypt, format "scrypt$<salt hex>$<hash hex>"
+function hashPassword(password) {
+  const salt = crypto.randomBytes(16);
+  const hash = crypto.scryptSync(password, salt, 64);
+  return `scrypt$${salt.toString('hex')}$${hash.toString('hex')}`;
+}
+
+function verifyPassword(password, stored) {
+  if (!stored || typeof stored !== 'string') return false;
+  const parts = stored.split('$');
+  if (parts.length !== 3 || parts[0] !== 'scrypt') return false;
+  const salt = Buffer.from(parts[1], 'hex');
+  const expected = Buffer.from(parts[2], 'hex');
+  if (expected.length === 0) return false;
+  const actual = crypto.scryptSync(password, salt, expected.length);
+  return crypto.timingSafeEqual(actual, expected);
+}
+
+function validatePassword(password) {
+  if (typeof password !== 'string') return 'Password is required';
+  if (password.length < 8) return 'Password must be at least 8 characters';
+  if (password.length > 128) return 'Password must be at most 128 characters';
+  return null;
+}
+
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const SESSION_MAX_AGE = 30 * 24 * 60 * 60; // 30 days, in seconds
+const DEVICE_MAX_AGE = 365 * 24 * 60 * 60; // 1 year, in seconds
+
 function parseCookies(cookieHeader) {
   const list = {};
   if (!cookieHeader) return list;
@@ -93,20 +122,182 @@ function createApp({ pool, mailer }) {
 
       // X-Item-Client validation for mutating endpoints (except specific auth ones)
       const isMutating = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method);
-      const isAuthExempt = pathname === '/api/v1/auth/email/request' || pathname === '/api/v1/auth/email/verify' || pathname === '/api/v1/internal/price-check';
+      const isAuthExempt = pathname.startsWith('/api/v1/auth/');
       if (isMutating && !isAuthExempt) {
         if (req.headers['x-item-client'] !== '1') {
           return sendJson(res, 403, { error: 'Forbidden' });
         }
       }
 
-      // Helper to build session cookie header
-      const buildCookieHeader = (token, maxAgeSeconds) => {
-        let cookie = `iu_session=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAgeSeconds}`;
+      // Helper to build a cookie header (session / trusted-device)
+      const buildNamedCookieHeader = (name, token, maxAgeSeconds) => {
+        let cookie = `${name}=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAgeSeconds}`;
         if (process.env.COOKIE_SECURE === '1') {
           cookie += '; Secure';
         }
         return cookie;
+      };
+      const buildCookieHeader = (token, maxAgeSeconds) => buildNamedCookieHeader('iu_session', token, maxAgeSeconds);
+      const buildDeviceCookieHeader = (token, maxAgeSeconds) => buildNamedCookieHeader('iu_device', token, maxAgeSeconds);
+
+      const publicUser = (user) => ({
+        id: user.id,
+        email: user.email,
+        display_name: user.display_name,
+        password_set: Boolean(user.password_hash),
+      });
+
+      const findUserByEmail = async (email) => {
+        const { rows } = await pool.query(
+          `SELECT id, email, display_name, password_hash, created_at, deleted_at FROM users WHERE email = $1`,
+          [email]
+        );
+        return rows[0] || null;
+      };
+
+      // Issue a session for the user; returns the plaintext session token.
+      const issueSession = async (userId) => {
+        const sessionToken = crypto.randomBytes(32).toString('base64url');
+        const sessionExpiresAt = new Date(Date.now() + SESSION_MAX_AGE * 1000);
+        await pool.query(
+          `INSERT INTO sessions (token_hash, user_id, created_at, expires_at, user_agent)
+           VALUES ($1, $2, NOW(), $3, $4)`,
+          [sha256(sessionToken), userId, sessionExpiresAt, req.headers['user-agent'] || null]
+        );
+        return sessionToken;
+      };
+
+      // Mark this device as trusted for the user; returns the plaintext device token.
+      const issueTrustedDevice = async (userId) => {
+        const deviceToken = crypto.randomBytes(32).toString('base64url');
+        await pool.query(
+          `INSERT INTO trusted_devices (token_hash, user_id, user_agent, created_at, last_used_at)
+           VALUES ($1, $2, $3, NOW(), NOW())`,
+          [sha256(deviceToken), userId, req.headers['user-agent'] || null]
+        );
+        return deviceToken;
+      };
+
+      // Issue session + trusted-device cookies (login/registration success).
+      const issueSessionAndDevice = async (userId) => {
+        const sessionToken = await issueSession(userId);
+        const deviceToken = await issueTrustedDevice(userId);
+        return [buildCookieHeader(sessionToken, SESSION_MAX_AGE), buildDeviceCookieHeader(deviceToken, DEVICE_MAX_AGE)];
+      };
+
+      // Resolve the iu_device cookie to a user id, or null when this device is not trusted.
+      const trustedDeviceUserId = async () => {
+        const cookies = parseCookies(req.headers.cookie);
+        const token = cookies.iu_device;
+        if (!token) return null;
+        const { rows } = await pool.query(
+          `SELECT td.id, td.user_id FROM trusted_devices td
+           JOIN users u ON td.user_id = u.id
+           WHERE td.token_hash = $1 AND u.deleted_at IS NULL`,
+          [sha256(token)]
+        );
+        if (rows.length === 0) return null;
+        await pool.query(`UPDATE trusted_devices SET last_used_at = NOW() WHERE id = $1`, [rows[0].id]);
+        return rows[0].user_id;
+      };
+
+      // Send a 6-digit email code for the given purpose.
+      // Returns 'ok' or 'rate_limited'. Rate limit: 5 codes per email per hour (all purposes).
+      const issueEmailCode = async (email, purpose) => {
+        const countRes = await pool.query(
+          `SELECT COUNT(*) FROM email_codes WHERE email = $1 AND created_at > NOW() - INTERVAL '1 hour'`,
+          [email]
+        );
+        if (parseInt(countRes.rows[0].count, 10) >= 5) return 'rate_limited';
+        await pool.query(
+          `UPDATE email_codes SET used_at = NOW() WHERE email = $1 AND purpose = $2 AND used_at IS NULL`,
+          [email, purpose]
+        );
+        const code = String(crypto.randomInt(100000, 1000000));
+        const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
+        await pool.query(
+          `INSERT INTO email_codes (email, code_hash, purpose, expires_at, attempts, created_at)
+           VALUES ($1, $2, $3, $4, 0, NOW())`,
+          [email, sha256(code), purpose, expiresAt]
+        );
+        await mailer.sendCode(email, code);
+        return 'ok';
+      };
+
+      // Verify a 6-digit code for (email, purpose). On success the code is consumed.
+      // Returns 'ok' | 'invalid' | 'max_attempts'.
+      const verifyEmailCode = async (email, code, purpose) => {
+        const { rows } = await pool.query(
+          `SELECT id, code_hash, attempts FROM email_codes
+           WHERE email = $1 AND purpose = $2 AND used_at IS NULL AND expires_at > NOW()
+           ORDER BY created_at DESC LIMIT 1`,
+          [email, purpose]
+        );
+        if (rows.length === 0) return 'invalid';
+        const record = rows[0];
+        if (record.attempts >= 5) return 'max_attempts';
+        if (!hashEqual(sha256(code), record.code_hash)) {
+          await pool.query(`UPDATE email_codes SET attempts = attempts + 1 WHERE id = $1`, [record.id]);
+          return 'invalid';
+        }
+        await pool.query(`UPDATE email_codes SET used_at = NOW() WHERE id = $1`, [record.id]);
+        return 'ok';
+      };
+
+      // One-time token that authorises setting a password (registration / reset).
+      const issueSetupToken = async (userId, purpose) => {
+        const token = crypto.randomBytes(32).toString('base64url');
+        const expiresAt = new Date(Date.now() + 30 * 60 * 1000);
+        await pool.query(
+          `INSERT INTO password_setup_tokens (user_id, token_hash, purpose, expires_at, created_at)
+           VALUES ($1, $2, $3, $4, NOW())`,
+          [userId, sha256(token), purpose, expiresAt]
+        );
+        return token;
+      };
+
+      // Validate + consume a setup token. Returns the token row or null.
+      const consumeSetupToken = async (token, purpose) => {
+        if (!token) return null;
+        const { rows } = await pool.query(
+          `SELECT id, user_id FROM password_setup_tokens
+           WHERE token_hash = $1 AND purpose = $2 AND used_at IS NULL AND expires_at > NOW()`,
+          [sha256(token), purpose]
+        );
+        if (rows.length === 0) return null;
+        await pool.query(`UPDATE password_setup_tokens SET used_at = NOW() WHERE id = $1`, [rows[0].id]);
+        return rows[0];
+      };
+
+      const migrateGuestLikes = async (userId, guestLikes) => {
+        let migratedCount = 0;
+        for (const item of guestLikes || []) {
+          if (!item.tenant || !item.product_id) continue;
+          const refRes = await pool.query(
+            `SELECT canonical_id FROM product_refs WHERE tenant = $1 AND product_id = $2`,
+            [item.tenant, item.product_id]
+          );
+          const canonicalId = refRes.rows[0]?.canonical_id || null;
+          const insertLike = await pool.query(
+            `INSERT INTO likes (user_id, tenant, product_id, canonical_id, notify, created_at)
+             VALUES ($1, $2, $3, $4, false, NOW())
+             ON CONFLICT (user_id, tenant, product_id) DO NOTHING
+             RETURNING 1`,
+            [userId, item.tenant, item.product_id, canonicalId]
+          );
+          if (insertLike.rows.length > 0) migratedCount++;
+        }
+        return migratedCount;
+      };
+
+      const readEmailAndCode = async () => {
+        const body = await readJsonBody(req);
+        return {
+          body,
+          email: typeof body.email === 'string' ? body.email.trim() : '',
+          code: typeof body.code === 'string' ? body.code.trim() : '',
+          guestLikes: Array.isArray(body.guest_likes) ? body.guest_likes : [],
+        };
       };
 
       // Helper for authenticating via iu_session cookie
@@ -118,7 +309,7 @@ function createApp({ pool, mailer }) {
         const tokenHash = sha256(token);
         const query = `
           SELECT s.id AS session_id, s.token_hash, s.user_id, s.expires_at,
-                 u.id, u.email, u.display_name, u.created_at, u.deleted_at
+                 u.id, u.email, u.display_name, u.password_hash, u.created_at, u.deleted_at
           FROM sessions s
           JOIN users u ON s.user_id = u.id
           WHERE s.token_hash = $1
@@ -137,165 +328,270 @@ function createApp({ pool, mailer }) {
             id: row.id,
             email: row.email,
             display_name: row.display_name,
+            password_hash: row.password_hash,
             created_at: row.created_at,
           },
         };
       };
 
       // 2. POST /api/v1/auth/email/request
+      // Legacy / migration code login (for users who have not set a password yet).
       if (method === 'POST' && pathname === '/api/v1/auth/email/request') {
         const body = await readJsonBody(req);
         const email = typeof body.email === 'string' ? body.email.trim() : '';
-        const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-        if (!email || !emailRegex.test(email)) {
+        if (!email || !EMAIL_REGEX.test(email)) {
           return sendJson(res, 400, { error: 'Invalid email' });
         }
-
-        // Login mail is paused until the service sender address is ready
-        if (process.env.MAIL_DISABLED === '1') {
-          return sendJson(res, 503, { error: 'login_paused' });
-        }
-
-        // Rate limit: 5 requests in last 1 hour
-        const countRes = await pool.query(
-          `SELECT COUNT(*) FROM email_codes WHERE email = $1 AND created_at > NOW() - INTERVAL '1 hour'`,
-          [email]
-        );
-        if (parseInt(countRes.rows[0].count, 10) >= 5) {
+        if ((await issueEmailCode(email, 'login')) === 'rate_limited') {
           return sendJson(res, 429, { error: 'Too many requests' });
         }
-
-        // Invalidate unused previous codes
-        await pool.query(
-          `UPDATE email_codes SET used_at = NOW() WHERE email = $1 AND used_at IS NULL`,
-          [email]
-        );
-
-        // Generate 6 digit code
-        const code = String(crypto.randomInt(100000, 1000000));
-        const codeHash = sha256(code);
-        const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
-
-        await pool.query(
-          `INSERT INTO email_codes (email, code_hash, purpose, expires_at, attempts, created_at)
-           VALUES ($1, $2, 'login', $3, 0, NOW())`,
-          [email, codeHash, expiresAt]
-        );
-
-        await mailer.sendCode(email, code);
         return sendJson(res, 200, { ok: true });
       }
 
-      // 3. POST /api/v1/auth/email/verify
-      if (method === 'POST' && pathname === '/api/v1/auth/email/verify') {
+      // 2b. POST /api/v1/auth/register/request — step 1 of registration: send code.
+      if (method === 'POST' && pathname === '/api/v1/auth/register/request') {
         const body = await readJsonBody(req);
         const email = typeof body.email === 'string' ? body.email.trim() : '';
-        const code = typeof body.code === 'string' ? body.code.trim() : '';
-        const guestLikes = Array.isArray(body.guest_likes) ? body.guest_likes : [];
+        if (!email || !EMAIL_REGEX.test(email)) {
+          return sendJson(res, 400, { error: 'Invalid email' });
+        }
+        const existing = await findUserByEmail(email);
+        if (existing && !existing.deleted_at) {
+          if (existing.password_hash) {
+            return sendJson(res, 409, { error: 'already_registered', password_set: true });
+          }
+          return sendJson(res, 409, { error: 'account_exists_password_not_set', password_set: false });
+        }
+        if ((await issueEmailCode(email, 'register')) === 'rate_limited') {
+          return sendJson(res, 429, { error: 'Too many requests' });
+        }
+        return sendJson(res, 200, { ok: true });
+      }
 
+      // 2c. POST /api/v1/auth/register/verify — step 2: verify code, return a setup token.
+      if (method === 'POST' && pathname === '/api/v1/auth/register/verify') {
+        const { email, code } = await readEmailAndCode();
+        if (!email || !code) {
+          return sendJson(res, 400, { error: 'Missing email or code' });
+        }
+        const result = await verifyEmailCode(email, code, 'register');
+        if (result === 'max_attempts') return sendJson(res, 400, { error: 'Max attempts exceeded' });
+        if (result !== 'ok') return sendJson(res, 400, { error: 'Invalid or expired code' });
+
+        let user = await findUserByEmail(email);
+        if (user && user.deleted_at) {
+          return sendJson(res, 403, { error: 'Account deleted' });
+        }
+        if (user && user.password_hash) {
+          return sendJson(res, 409, { error: 'already_registered', password_set: true });
+        }
+        if (!user) {
+          const insertRes = await pool.query(
+            `INSERT INTO users (email, created_at) VALUES ($1, NOW()) RETURNING id, email, display_name, password_hash`,
+            [email]
+          );
+          user = insertRes.rows[0];
+        }
+        const setupToken = await issueSetupToken(user.id, 'register');
+        return sendJson(res, 200, { ok: true, setup_token: setupToken });
+      }
+
+      // 2d. POST /api/v1/auth/register/set-password — step 3: set password, log in, trust device.
+      if (method === 'POST' && pathname === '/api/v1/auth/register/set-password') {
+        const body = await readJsonBody(req);
+        const pwError = validatePassword(body.password);
+        if (pwError) return sendJson(res, 400, { error: pwError });
+        const tokenRow = await consumeSetupToken(typeof body.setup_token === 'string' ? body.setup_token : '', 'register');
+        if (!tokenRow) return sendJson(res, 400, { error: 'Invalid or expired setup token' });
+
+        const updateRes = await pool.query(
+          `UPDATE users SET password_hash = $1, password_set_at = NOW(), last_login_at = NOW()
+           WHERE id = $2 AND deleted_at IS NULL
+           RETURNING id, email, display_name, password_hash`,
+          [hashPassword(body.password), tokenRow.user_id]
+        );
+        if (updateRes.rows.length === 0) return sendJson(res, 403, { error: 'Account deleted' });
+        const user = updateRes.rows[0];
+        const cookies = await issueSessionAndDevice(user.id);
+        return sendJson(res, 200, { user: publicUser(user) }, { 'Set-Cookie': cookies });
+      }
+
+      // 2e. POST /api/v1/auth/login — email + password.
+      // Trusted device: session issued directly. New device: email-code challenge.
+      if (method === 'POST' && pathname === '/api/v1/auth/login') {
+        const { body, email, guestLikes } = await readEmailAndCode();
+        const password = typeof body.password === 'string' ? body.password : '';
+        if (!email || !password) {
+          return sendJson(res, 400, { error: 'Missing email or password' });
+        }
+        const user = await findUserByEmail(email);
+        if (!user || user.deleted_at) {
+          return sendJson(res, 401, { error: 'Invalid email or password' });
+        }
+        if (!user.password_hash) {
+          return sendJson(res, 401, { error: 'password_not_set', password_set: false });
+        }
+        if (!verifyPassword(password, user.password_hash)) {
+          return sendJson(res, 401, { error: 'Invalid email or password' });
+        }
+
+        const deviceUserId = await trustedDeviceUserId();
+        if (deviceUserId === user.id) {
+          const sessionToken = await issueSession(user.id);
+          await pool.query(`UPDATE users SET last_login_at = NOW() WHERE id = $1`, [user.id]);
+          const migrated = await migrateGuestLikes(user.id, guestLikes);
+          return sendJson(
+            res, 200,
+            { user: publicUser(user), trusted_device: true, migrated },
+            { 'Set-Cookie': buildCookieHeader(sessionToken, SESSION_MAX_AGE) }
+          );
+        }
+
+        // Untrusted device: require an email code before issuing a session.
+        if ((await issueEmailCode(email, 'login_challenge')) === 'rate_limited') {
+          return sendJson(res, 429, { error: 'Too many requests', code_required: true });
+        }
+        return sendJson(res, 401, { error: 'email_code_required', code_required: true, challenge: 'email_code' });
+      }
+
+      // 2f. POST /api/v1/auth/login/verify-code — complete the untrusted-device challenge.
+      if (method === 'POST' && pathname === '/api/v1/auth/login/verify-code') {
+        const { email, code, guestLikes } = await readEmailAndCode();
+        if (!email || !code) {
+          return sendJson(res, 400, { error: 'Missing email or code' });
+        }
+        const user = await findUserByEmail(email);
+        if (!user || user.deleted_at || !user.password_hash) {
+          return sendJson(res, 400, { error: 'Invalid or expired code' });
+        }
+        const result = await verifyEmailCode(email, code, 'login_challenge');
+        if (result === 'max_attempts') return sendJson(res, 400, { error: 'Max attempts exceeded' });
+        if (result !== 'ok') return sendJson(res, 400, { error: 'Invalid or expired code' });
+
+        await pool.query(`UPDATE users SET last_login_at = NOW() WHERE id = $1`, [user.id]);
+        const migrated = await migrateGuestLikes(user.id, guestLikes);
+        const cookies = await issueSessionAndDevice(user.id);
+        return sendJson(res, 200, { user: publicUser(user), trusted_device: true, migrated }, { 'Set-Cookie': cookies });
+      }
+
+      // 2g. POST /api/v1/auth/password/set — initial password setup for a logged-in
+      // legacy user (code login). Blocked once a password exists.
+      if (method === 'POST' && pathname === '/api/v1/auth/password/set') {
+        const auth = await authenticate();
+        if (!auth) return sendJson(res, 401, { error: 'Unauthorized' });
+        if (auth.user.password_hash) {
+          return sendJson(res, 400, { error: 'Password already set', password_set: true });
+        }
+        const body = await readJsonBody(req);
+        const pwError = validatePassword(body.password);
+        if (pwError) return sendJson(res, 400, { error: pwError });
+        const updateRes = await pool.query(
+          `UPDATE users SET password_hash = $1, password_set_at = NOW()
+           WHERE id = $2 RETURNING id, email, display_name, password_hash`,
+          [hashPassword(body.password), auth.user.id]
+        );
+        return sendJson(res, 200, { user: publicUser(updateRes.rows[0]) });
+      }
+
+      // 2h. POST /api/v1/auth/password/reset/request — send a reset code.
+      // Always 200 for well-formed emails, to avoid account enumeration.
+      if (method === 'POST' && pathname === '/api/v1/auth/password/reset/request') {
+        const body = await readJsonBody(req);
+        const email = typeof body.email === 'string' ? body.email.trim() : '';
+        if (!email || !EMAIL_REGEX.test(email)) {
+          return sendJson(res, 400, { error: 'Invalid email' });
+        }
+        const user = await findUserByEmail(email);
+        if (user && !user.deleted_at) {
+          if ((await issueEmailCode(email, 'password_reset')) === 'rate_limited') {
+            return sendJson(res, 429, { error: 'Too many requests' });
+          }
+        }
+        return sendJson(res, 200, { ok: true });
+      }
+
+      // 2i. POST /api/v1/auth/password/reset/verify — verify reset code, return a setup token.
+      if (method === 'POST' && pathname === '/api/v1/auth/password/reset/verify') {
+        const { email, code } = await readEmailAndCode();
+        if (!email || !code) {
+          return sendJson(res, 400, { error: 'Missing email or code' });
+        }
+        const user = await findUserByEmail(email);
+        if (!user || user.deleted_at) {
+          return sendJson(res, 400, { error: 'Invalid or expired code' });
+        }
+        const result = await verifyEmailCode(email, code, 'password_reset');
+        if (result === 'max_attempts') return sendJson(res, 400, { error: 'Max attempts exceeded' });
+        if (result !== 'ok') return sendJson(res, 400, { error: 'Invalid or expired code' });
+        const setupToken = await issueSetupToken(user.id, 'password_reset');
+        return sendJson(res, 200, { ok: true, setup_token: setupToken });
+      }
+
+      // 2j. POST /api/v1/auth/password/reset/set-password — set a new password.
+      // Invalidates all existing sessions and trusted devices for the user.
+      if (method === 'POST' && pathname === '/api/v1/auth/password/reset/set-password') {
+        const body = await readJsonBody(req);
+        const pwError = validatePassword(body.password);
+        if (pwError) return sendJson(res, 400, { error: pwError });
+        const tokenRow = await consumeSetupToken(typeof body.setup_token === 'string' ? body.setup_token : '', 'password_reset');
+        if (!tokenRow) return sendJson(res, 400, { error: 'Invalid or expired setup token' });
+
+        const updateRes = await pool.query(
+          `UPDATE users SET password_hash = $1, password_set_at = NOW(), last_login_at = NOW()
+           WHERE id = $2 AND deleted_at IS NULL
+           RETURNING id, email, display_name, password_hash`,
+          [hashPassword(body.password), tokenRow.user_id]
+        );
+        if (updateRes.rows.length === 0) return sendJson(res, 403, { error: 'Account deleted' });
+        const user = updateRes.rows[0];
+        await pool.query(`DELETE FROM sessions WHERE user_id = $1`, [user.id]);
+        await pool.query(`DELETE FROM trusted_devices WHERE user_id = $1`, [user.id]);
+        const cookies = await issueSessionAndDevice(user.id);
+        return sendJson(res, 200, { user: publicUser(user) }, { 'Set-Cookie': cookies });
+      }
+
+      // 3. POST /api/v1/auth/email/verify
+      // Legacy / migration code login. Only for users without a password:
+      // users who already set a password must use /auth/login (+ challenge).
+      // The response carries password_set so the client can force the
+      // initial password setup until it is done.
+      if (method === 'POST' && pathname === '/api/v1/auth/email/verify') {
+        const { email, code, guestLikes } = await readEmailAndCode();
         if (!email || !code) {
           return sendJson(res, 400, { error: 'Missing email or code' });
         }
 
-        const codeRows = await pool.query(
-          `SELECT id, code_hash, attempts, expires_at
-           FROM email_codes
-           WHERE email = $1 AND used_at IS NULL AND expires_at > NOW()
-           ORDER BY created_at DESC
-           LIMIT 1`,
-          [email]
-        );
-
-        if (codeRows.rows.length === 0) {
-          return sendJson(res, 400, { error: 'Invalid or expired code' });
-        }
-
-        const codeRecord = codeRows.rows[0];
-        if (codeRecord.attempts >= 5) {
-          return sendJson(res, 400, { error: 'Max attempts exceeded' });
-        }
-
-        const inputHash = sha256(code);
-        if (!hashEqual(inputHash, codeRecord.code_hash)) {
-          await pool.query(`UPDATE email_codes SET attempts = attempts + 1 WHERE id = $1`, [codeRecord.id]);
-          return sendJson(res, 400, { error: 'Invalid code' });
-        }
-
-        // Code matched
-        await pool.query(`UPDATE email_codes SET used_at = NOW() WHERE id = $1`, [codeRecord.id]);
+        const result = await verifyEmailCode(email, code, 'login');
+        if (result === 'max_attempts') return sendJson(res, 400, { error: 'Max attempts exceeded' });
+        if (result !== 'ok') return sendJson(res, 400, { error: 'Invalid or expired code' });
 
         // Find or create user
-        let user;
-        const userRes = await pool.query(`SELECT id, email, display_name, deleted_at FROM users WHERE email = $1`, [email]);
-        if (userRes.rows.length > 0) {
-          user = userRes.rows[0];
+        let user = await findUserByEmail(email);
+        if (user) {
           if (user.deleted_at) {
             return sendJson(res, 403, { error: 'Account deleted' });
+          }
+          if (user.password_hash) {
+            return sendJson(res, 403, { error: 'password_login_required', password_set: true });
           }
           await pool.query(`UPDATE users SET last_login_at = NOW() WHERE id = $1`, [user.id]);
         } else {
           const insertRes = await pool.query(
             `INSERT INTO users (email, created_at, last_login_at)
              VALUES ($1, NOW(), NOW())
-             RETURNING id, email, display_name`,
+             RETURNING id, email, display_name, password_hash`,
             [email]
           );
           user = insertRes.rows[0];
         }
 
-        // Issue session
-        const sessionToken = crypto.randomBytes(32).toString('base64url');
-        const sessionTokenHash = sha256(sessionToken);
-        const sessionExpiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
-        const userAgent = req.headers['user-agent'] || null;
-
-        await pool.query(
-          `INSERT INTO sessions (token_hash, user_id, created_at, expires_at, user_agent)
-           VALUES ($1, $2, NOW(), $3, $4)`,
-          [sessionTokenHash, user.id, sessionExpiresAt, userAgent]
-        );
-
-        // Guest likes migration
-        let migratedCount = 0;
-        for (const item of guestLikes) {
-          if (!item.tenant || !item.product_id) continue;
-          const refRes = await pool.query(
-            `SELECT canonical_id FROM product_refs WHERE tenant = $1 AND product_id = $2`,
-            [item.tenant, item.product_id]
-          );
-          const canonicalId = refRes.rows[0]?.canonical_id || null;
-
-          const insertLike = await pool.query(
-            `INSERT INTO likes (user_id, tenant, product_id, canonical_id, notify, created_at)
-             VALUES ($1, $2, $3, $4, false, NOW())
-             ON CONFLICT (user_id, tenant, product_id) DO NOTHING
-             RETURNING 1`,
-            [user.id, item.tenant, item.product_id, canonicalId]
-          );
-          if (insertLike.rows.length > 0) {
-            migratedCount++;
-            await pool.query(
-              `INSERT INTO price_watches (tenant, product_id, canonical_id)
-               VALUES ($1, $2, $3)
-               ON CONFLICT DO NOTHING`,
-              [item.tenant, item.product_id, canonicalId]
-            );
-          }
-        }
-
-        const cookieHeader = buildCookieHeader(sessionToken, 30 * 24 * 60 * 60);
+        const migratedCount = await migrateGuestLikes(user.id, guestLikes);
+        const cookies = await issueSessionAndDevice(user.id);
         return sendJson(
           res,
           200,
-          {
-            user: {
-              id: user.id,
-              email: user.email,
-              display_name: user.display_name,
-            },
-            migrated: migratedCount,
-          },
-          { 'Set-Cookie': cookieHeader }
+          { user: publicUser(user), migrated: migratedCount },
+          { 'Set-Cookie': cookies }
         );
       }
 
@@ -320,6 +616,7 @@ function createApp({ pool, mailer }) {
             email: auth.user.email,
             display_name: auth.user.display_name,
             created_at: auth.user.created_at,
+            password_set: Boolean(auth.user.password_hash),
           },
         });
       }
@@ -351,92 +648,20 @@ function createApp({ pool, mailer }) {
         await pool.query(`DELETE FROM notifications WHERE user_id = $1`, [userId]);
         await pool.query(`DELETE FROM passkeys WHERE user_id = $1`, [userId]);
         await pool.query(`DELETE FROM sessions WHERE user_id = $1`, [userId]);
+        await pool.query(`DELETE FROM trusted_devices WHERE user_id = $1`, [userId]);
+        await pool.query(`DELETE FROM password_setup_tokens WHERE user_id = $1`, [userId]);
 
         const deletedEmail = `deleted-${userId}@deleted.invalid`;
         await pool.query(
-          `UPDATE users SET deleted_at = NOW(), email = $1, display_name = NULL WHERE id = $2`,
+          `UPDATE users SET deleted_at = NOW(), email = $1, display_name = NULL, password_hash = NULL, password_set_at = NULL WHERE id = $2`,
           [deletedEmail, userId]
         );
 
-        const cookieHeader = buildCookieHeader('', 0);
-        return sendJson(res, 200, { ok: true }, { 'Set-Cookie': cookieHeader });
+        const clearCookies = [buildCookieHeader('', 0), buildDeviceCookieHeader('', 0)];
+        return sendJson(res, 200, { ok: true }, { 'Set-Cookie': clearCookies });
       }
 
       // 8. GET /api/v1/likes
-      // Internal: price-drop check batch (invoked daily by CronJob)
-      if (method === 'POST' && pathname === '/api/v1/internal/price-check') {
-        const token = process.env.INTERNAL_TOKEN;
-        if (!token || !hashEqual(req.headers['x-internal-token'] || '', token)) {
-          return sendJson(res, 403, { error: 'Forbidden' });
-        }
-        const { rows: watches } = await pool.query(
-          'SELECT tenant, product_id, baseline_price, last_price FROM price_watches'
-        );
-        const byTenant = {};
-        for (const w of watches) {
-          (byTenant[w.tenant] = byTenant[w.tenant] || []).push(w);
-        }
-        let checked = 0, baselined = 0, notified = 0;
-        for (const [tenant, list] of Object.entries(byTenant)) {
-          let data = null;
-          try {
-            const r = await fetch('https://go.parumenn.com/' + tenant + '/data.json', {
-              headers: { 'User-Agent': 'item-users-pricecheck/1.0' },
-            });
-            if (r.ok) data = await r.json();
-          } catch (e) { /* skip tenant on fetch failure */ }
-          if (!data) continue;
-          const priceMap = new Map();
-          for (const p of (data.products || [])) {
-            if (p && p.id && typeof p.price === 'number') priceMap.set(p.id, p);
-          }
-          for (const w of list) {
-            const prod = priceMap.get(w.product_id);
-            if (!prod) continue;
-            checked++;
-            const cur = prod.price;
-            if (w.baseline_price == null) {
-              await pool.query(
-                'UPDATE price_watches SET baseline_price=$1, last_price=$1, last_checked_at=NOW() WHERE tenant=$2 AND product_id=$3',
-                [cur, tenant, w.product_id]
-              );
-              baselined++;
-              continue;
-            }
-            const drop = w.baseline_price - cur;
-            if (cur < w.baseline_price && drop >= 100 && drop / w.baseline_price >= 0.05) {
-              const { rows: likers } = await pool.query(
-                `SELECT l.user_id FROM likes l JOIN users u ON u.id = l.user_id
-                 WHERE l.tenant=$1 AND l.product_id=$2 AND l.notify = true AND u.deleted_at IS NULL`,
-                [tenant, w.product_id]
-              );
-              for (const liker of likers) {
-                const dup = await pool.query(
-                  `SELECT 1 FROM notifications WHERE user_id=$1 AND type='price_drop' AND tenant=$2 AND product_id=$3 AND payload->>'new_price' = $4 LIMIT 1`,
-                  [liker.user_id, tenant, w.product_id, String(cur)]
-                );
-                if (dup.rows.length) continue;
-                await pool.query(
-                  `INSERT INTO notifications (user_id, type, tenant, product_id, payload) VALUES ($1,'price_drop',$2,$3,$4)`,
-                  [liker.user_id, tenant, w.product_id, JSON.stringify({ name: prod.name || w.product_id, old_price: w.baseline_price, new_price: cur })]
-                );
-                notified++;
-              }
-              await pool.query(
-                'UPDATE price_watches SET baseline_price=$1, last_price=$1, last_checked_at=NOW(), last_notified_at=NOW() WHERE tenant=$2 AND product_id=$3',
-                [cur, tenant, w.product_id]
-              );
-            } else {
-              await pool.query(
-                'UPDATE price_watches SET last_price=$1, last_checked_at=NOW() WHERE tenant=$2 AND product_id=$3',
-                [cur, tenant, w.product_id]
-              );
-            }
-          }
-        }
-        return sendJson(res, 200, { ok: true, watches: watches.length, checked, baselined, notified });
-      }
-
       if (method === 'GET' && pathname === '/api/v1/likes') {
         const auth = await authenticate();
         if (!auth) return sendJson(res, 401, { error: 'Unauthorized' });
