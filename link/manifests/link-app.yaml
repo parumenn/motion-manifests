@@ -1,4 +1,7 @@
 # ここにゃす リンクサイト（go.parumenn.com）
+# 注意: この nginx conf は Deployment へ subPath マウントされるため、conf を変更したら
+# 下記 Deployment の checksum/link-nginx-conf アノテーションも新しい conf の sha256 に
+# 更新すること（更新しないと Pod が旧 conf のまま動き続ける。2026-11-29 muse5-8 ゲート未反映の教訓）。
 # サイト実ファイルは motion-manifests リポジトリの link/app/ に置き、
 # git-sync サイドカーが定期取得して nginx が配信する。
 apiVersion: v1
@@ -332,6 +335,9 @@ spec:
     metadata:
       labels:
         app: link-app
+      annotations:
+        # ConfigMap(default.conf) の sha256。conf 変更時は必ず更新し Pod をロールさせる。
+        checksum/link-nginx-conf: "d224024cfe391988eccf7a697e11158b18c515f552c45e4ae0b490ce244ed2e4"
     spec:
       containers:
       - name: git-sync
