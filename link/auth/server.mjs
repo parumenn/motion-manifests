@@ -26,7 +26,11 @@ const SESSION_TTL_MS = 30 * 24 * 3600 * 1000;
 const SESSION_IDLE_MS = 7 * 24 * 3600 * 1000;
 const STEP_UP_WINDOW_MS = 5 * 60 * 1000;
 const CHALLENGE_TTL_MS = 10 * 60 * 1000;
-const ADMIN_USER_ID = Buffer.from('link-admin', 'utf8');
+const ADMIN_USER_ID = Buffer.from('link-admin', 'utf8');// FB (管理ページのフィードバック) を保存できるテナント。状態は state.fb[tenant][post_id] に集約する
+const FB_TENANTS = (process.env.TENANTS || 'kokonyasu,mugi,nemu,soruto,tsuku,muse5,muse6,muse7,muse8')
+  .split(',').map(x => x.trim()).filter(Boolean);
+const FB_POST_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+const FB_TEXT_MAX = 4000;
 const ADMIN_USER_NAME = 'admin@go.parumenn.com';
 
 // ---------- small helpers ----------
@@ -128,12 +132,18 @@ export async function hashPassword(password) {
 }
 
 // ---------- state store ----------
-let state = { passkeys: [], sessions: {} };
+let state = { passkeys: [], sessions: {}, fb: {} };
 function loadState() {
   try {
     const raw = fs.readFileSync(STATE_FILE, 'utf8');
     const parsed = JSON.parse(raw);
-    if (parsed && Array.isArray(parsed.passkeys) && parsed.sessions) state = parsed;
+    if (parsed && Array.isArray(parsed.passkeys) && parsed.sessions) {
+      state = {
+        passkeys: parsed.passkeys,
+        sessions: parsed.sessions,
+        fb: (parsed.fb && typeof parsed.fb === 'object' && !Array.isArray(parsed.fb)) ? parsed.fb : {},
+      };
+    }
   } catch { /* 初回は空で開始 */ }
 }
 function saveState() {
@@ -556,6 +566,38 @@ const server = http.createServer(async (req, res) => {
       state.passkeys.splice(idx, 1);
       saveState();
       return sendJson(res, 200, { ok: true });
+    }
+
+    // ---------- FB (管理ページのフィードバック) ----------
+    // 保存先は state.fb[tenant][post_id] = { text, updated_at }。
+    // 認証は全テナント共通セッションなので、どの管理ページからでも全テナント分を読み書きできる。
+    if (p.startsWith('/fb/')) {
+      const auth = requireSession(req);
+      if (!auth) return sendJson(res, 401, { error: 'unauthorized' });
+      const parts = p.split('/').filter(Boolean).map(decodeURIComponent);
+      const tenant = parts[1] || '';
+      if (!FB_TENANTS.includes(tenant)) return sendJson(res, 404, { error: 'unknown_tenant' });
+      if (req.method === 'GET' && parts.length === 2) {
+        const entries = state.fb[tenant] || {};
+        const fb = {};
+        for (const [pid, v] of Object.entries(entries)) fb[pid] = (v && v.text) || '';
+        return sendJson(res, 200, { ok: true, tenant, fb });
+      }
+      if (req.method === 'PUT' && parts.length === 3) {
+        if (!checkOriginHeader(req)) return sendJson(res, 403, { error: 'forbidden_origin' });
+        const postId = parts[2];
+        if (!FB_POST_ID_RE.test(postId)) return sendJson(res, 400, { error: 'bad_post_id' });
+        const body = await readBody(req).catch(() => null);
+        if (body === null) return sendJson(res, 400, { error: 'bad_json' });
+        const text = typeof body.text === 'string' ? body.text : '';
+        if (text.length > FB_TEXT_MAX) return sendJson(res, 400, { error: 'text_too_long' });
+        if (!state.fb[tenant]) state.fb[tenant] = {};
+        if (text.trim()) state.fb[tenant][postId] = { text, updated_at: nowIso() };
+        else delete state.fb[tenant][postId];
+        saveState();
+        return sendJson(res, 200, { ok: true });
+      }
+      return sendJson(res, 404, { error: 'not_found' });
     }
 
     return sendJson(res, 404, { error: 'not_found' });

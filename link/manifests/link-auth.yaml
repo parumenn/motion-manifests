@@ -77,6 +77,8 @@ spec:
           value: /data
         - name: RP_ID
           value: parumenn.com
+        - name: TENANTS
+          value: "kokonyasu,mugi,nemu,soruto,tsuku,muse5,muse6,muse7,muse8"
         - name: ALLOWED_ORIGINS
           value: "https://go.parumenn.com,https://xn--28j2a2bwg7em2vmhs219bu3ub.parumenn.com,https://xn--28j2a2bwg7em2vmho553b4p3b.parumenn.com"
         envFrom:
