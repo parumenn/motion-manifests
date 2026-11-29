@@ -11,8 +11,17 @@
   .wrap { max-width:480px; margin:0 auto; padding:28px 14px 48px; }
   h1 { font-size:24px; font-weight:800; letter-spacing:.04em; text-align:center; }
   .sub { font-size:13px; line-height:1.7; text-align:center; margin-top:10px; opacity:.85; }
-  .cards { margin-top:26px; display:flex; flex-direction:column; gap:12px; }
-  .card { display:flex; gap:14px; align-items:center; background:#fff; border:1px solid var(--line); border-radius:16px; padding:14px; text-decoration:none; color:var(--ink); }
+  .mini { position:sticky; top:8px; z-index:20; display:flex; align-items:center; gap:6px; background:rgba(255,251,243,.92); backdrop-filter:blur(8px); border:1px solid var(--line); border-radius:999px; padding:6px 8px; box-shadow:0 4px 14px rgba(91,70,54,.08); }
+  .mini .brand { font-size:12px; font-weight:800; letter-spacing:.02em; margin-right:auto; padding-left:6px; white-space:nowrap; }
+  .mini a { font-size:12px; font-weight:700; color:var(--ink); text-decoration:none; background:#fff; border:1px solid var(--line); padding:6px 10px; border-radius:999px; white-space:nowrap; }
+  .mini a:active { background:#FFF4E5; }
+  .sec-head { display:flex; align-items:baseline; gap:8px; margin-top:24px; }
+  .sec-head h2 { font-size:17px; font-weight:800; }
+  .sec-head .hint { font-size:11px; opacity:.55; }
+  .cards { margin-top:12px; display:flex; flex-direction:row; gap:12px; overflow-x:auto; scroll-snap-type:x mandatory; -webkit-overflow-scrolling:touch; scrollbar-width:none; margin-left:-14px; margin-right:-14px; padding:2px 14px 10px; }
+  .cards::-webkit-scrollbar { display:none; }
+  .card { flex:0 0 272px; max-width:82vw; scroll-snap-align:start; display:flex; gap:12px; align-items:center; background:#fff; border:1px solid var(--line); border-radius:16px; padding:14px; text-decoration:none; color:var(--ink); box-shadow:0 2px 8px rgba(91,70,54,.05); }
+  .sec, #themes { scroll-margin-top:64px; }
   .card img { width:64px; height:64px; border-radius:50%; object-fit:cover; flex:none; }
   .card .info { flex:1; min-width:0; }
   .card .name { font-size:16px; font-weight:800; }
@@ -45,13 +54,21 @@
 </head>
 <body>
 <div class="wrap">
+  <nav class="mini" aria-label="ページ内ナビ">
+    <span class="brand">テーマ on アイテム</span>
+    <a href="#themes">テーマ</a>
+    <a href="#feed-sec">新着</a>
+    <a href="#rank-sec">ランキング</a>
+  </nav>
   <!-- サイトロゴ: 差し替えは /logo.png を置き換えるだけ（全ページ共通で参照） -->
   <h1><img class="site-logo" src="/logo.png?v=2" alt="テーマ on アイテム"></h1>
   <p class="sub">いろんなテーマに沿って、Instagramで商品紹介をしている<br>アカウントたちのまとめサイトです。<br>気になるテーマから、アイテムを探してみてください。</p>
   <div style="background:#FFF4E5;border:1px solid #F0D9AE;border-radius:12px;padding:12px 14px;font-size:13px;line-height:1.6;margin-top:16px;">気になる商品を <b style="color:#B96A00">♡</b> しておくと、<b>値下がり</b>したときに通知でお知らせします。各アカウントのページで、メールだけでアカウントを作れます。</div>
+  <div id="themes">
+    <div class="sec-head"><h2>テーマから探す</h2><span class="hint">横にスクロールできます →</span></div>
   <div class="cards">
     <a class="card" href="/kokonyasu/">
-      <img src="/kokonyasu/assets/icon-256.jpg?v=20261129" alt="ここにゃす">
+      <img src="/kokonyasu/assets/icon-256.jpg" alt="ここにゃす">
       <div class="info">
         <div class="name">ここにゃす</div>
         <div class="ig">Instagram @coco.nyas</div>
@@ -60,7 +77,7 @@
       <span class="go" style="background:#B07B4F">見る</span>
     </a>
     <a class="card" href="/mugi/">
-      <img src="/mugi/assets/icon-256.jpg?v=20261129" alt="むぎ">
+      <img src="/mugi/assets/icon-256.jpg" alt="むぎ">
       <div class="info">
         <div class="name">むぎ</div>
         <div class="ig">Instagram @mugi.outi</div>
@@ -69,7 +86,7 @@
       <span class="go" style="background:#BC6A86">見る</span>
     </a>
     <a class="card" href="/nemu/">
-      <img src="/nemu/assets/icon-256.jpg?v=20261129" alt="白に生きる">
+      <img src="/nemu/assets/icon-256.jpg" alt="白に生きる">
       <div class="info">
         <div class="name">白に生きる</div>
         <div class="ig">Instagram @soruto_0011</div>
@@ -78,7 +95,7 @@
       <span class="go" style="background:#3A3A3A">見る</span>
     </a>
     <a class="card" href="/soruto/">
-      <img src="/soruto/assets/icon-256.jpg?v=20261129" alt="そると">
+      <img src="/soruto/assets/icon-256.jpg" alt="そると">
       <div class="info">
         <div class="name">そると</div>
         <div class="ig">Instagram @soruto.dog</div>
@@ -87,7 +104,7 @@
       <span class="go" style="background:#C96A28">見る</span>
     </a>
     <a class="card" href="/tsuku/">
-      <img src="/tsuku/assets/icon-256.jpg?v=20261129" alt="つく">
+      <img src="/tsuku/assets/icon-256.jpg" alt="つく">
       <div class="info">
         <div class="name">つく</div>
         <div class="ig">Instagram @yuki.pink_919</div>
@@ -96,7 +113,7 @@
       <span class="go" style="background:#CE5F88">見る</span>
     </a>
     <a class="card" href="/muse5/">
-      <img src="/muse5/assets/icon-256.jpg?v=20261129" alt="muse5">
+      <img src="/muse5/assets/icon-256.jpg" alt="muse5">
       <div class="info">
         <div class="name">しろみや</div>
         <div class="ig">Instagram @siromiya_555</div>
@@ -105,7 +122,7 @@
       <span class="go" style="background:#7A5C14">見る</span>
     </a>
     <a class="card" href="/muse6/">
-      <img src="/muse6/assets/icon-256.jpg?v=20261129" alt="muse6">
+      <img src="/muse6/assets/icon-256.jpg" alt="muse6">
       <div class="info">
         <div class="name">お～てる</div>
         <div class="ig">Instagram @otel.666</div>
@@ -114,7 +131,7 @@
       <span class="go" style="background:#315659">見る</span>
     </a>
     <a class="card" href="/muse7/">
-      <img src="/muse7/assets/icon-256.jpg?v=20261129" alt="muse7">
+      <img src="/muse7/assets/icon-256.jpg" alt="muse7">
       <div class="info">
         <div class="name">ほーむどあ</div>
         <div class="ig">Instagram @crache_777</div>
@@ -122,6 +139,7 @@
       </div>
       <span class="go" style="background:#8A4B1F">見る</span>
     </a>
+  </div>
   </div>
 
   <div class="sec" id="feed-sec" style="display:none">
