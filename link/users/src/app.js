@@ -1562,8 +1562,10 @@ function createApp({ pool, mailer }) {
         if (!dateRe.test(from) || !dateRe.test(to)) {
           return sendJson(res, 400, { error: 'from/to must be YYYY-MM-DD' });
         }
-        const range = `created_at >= ($1::date AT TIME ZONE 'Asia/Tokyo')
-                       AND created_at < (($2::date + 1) AT TIME ZONE 'Asia/Tokyo')`;
+        // Compare in JST calendar-date space: (timestamptz AT TIME ZONE)
+        // yields the Tokyo wall time, whose ::date is the JST day.
+        const range = `(created_at AT TIME ZONE 'Asia/Tokyo')::date >= $1::date
+                       AND (created_at AT TIME ZONE 'Asia/Tokyo')::date <= $2::date`;
         const totals = await pool.query(
           `SELECT tenant, COUNT(*)::int AS count FROM likes WHERE ${range} GROUP BY tenant`,
           [from, to]
