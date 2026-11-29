@@ -546,6 +546,7 @@ function openLogin(mode) {
 }
 function closeLogin() { if (lmState.forced) return; modal.classList.remove('open'); }
 lmCloseBtn.addEventListener('click', closeLogin);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && modal.classList.contains('open')) closeLogin(); });
 modal.addEventListener('click', e => { if (e.target === modal) closeLogin(); });
 async function onAuthSuccess(res) {
   if (res && res.migrated) setGuestLikes([]);

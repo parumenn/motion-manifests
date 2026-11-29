@@ -734,6 +734,11 @@ function openSettings() {
 function closeSettings() { smModal.classList.remove('open'); }
 document.getElementById('smClose').addEventListener('click', closeSettings);
 smModal.addEventListener('click', e => { if (e.target === smModal) closeSettings(); });
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  if (smModal.classList.contains('open')) closeSettings();
+  else if (modal.classList.contains('open')) closeLogin();
+});
 function renderSettings() {
   const body = document.getElementById('smBody');
   const msg = document.getElementById('smMsg');
