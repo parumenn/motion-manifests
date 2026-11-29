@@ -104,6 +104,15 @@
       </div>
       <span class="go" style="background:#7A5C14">見る</span>
     </a>
+    <a class="card" href="/muse7/">
+      <img src="/muse7/assets/icon-256.jpg" alt="muse7">
+      <div class="info">
+        <div class="name">muse7</div>
+        <div class="ig">Instagram @crache_777</div>
+        <div class="theme">おうちキャンプ・アウトドア。家にいながらキャンプ気分を味わえるギアだけ。</div>
+      </div>
+      <span class="go" style="background:#8A4B1F">見る</span>
+    </a>
   </div>
 
   <div class="sec" id="feed-sec" style="display:none">
@@ -125,6 +134,7 @@ const TENANTS = [
   { id:'soruto', name:'そると' },
   { id:'tsuku', name:'つく' },
   { id:'muse5', name:'muse5' },
+  { id:'muse7', name:'muse7' },
 ];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const absUrl = (t, img) => !img ? '' : (/^https?:\/\//.test(img) || img.startsWith('/')) ? img : '/' + t + '/' + img;
