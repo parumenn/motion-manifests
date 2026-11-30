@@ -1317,7 +1317,18 @@ function createApp({ pool, mailer }) {
         if (!auth) return sendJson(res, 401, { error: 'Unauthorized' });
         const body = await readJsonBody(req);
         const tenant = typeof body.tenant === 'string' ? body.tenant : '';
-        if (!KNOWN_TENANTS.includes(tenant)) {
+        // Followable accounts: the legacy tenants plus every active
+        // platform poster (self-registered posters included — the
+        // hardcoded list alone silently broke follow on their pages).
+        let known = KNOWN_TENANTS.includes(tenant);
+        if (!known && tenant) {
+          const { rows } = await pool.query(
+            `SELECT 1 FROM posters WHERE slug = $1 AND status = 'active'`,
+            [tenant]
+          );
+          known = rows.length > 0;
+        }
+        if (!known) {
           return sendJson(res, 400, { error: 'Unknown tenant' });
         }
         await pool.query(
