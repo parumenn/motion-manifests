@@ -54,7 +54,7 @@ data:
       }
       # ねむ（統合テナント /nemu/）の短縮リンクと管理ページ認証
       location ~ "^/nemu/r/([A-Z][0-9]{2})$" {
-        return 302 /nemu/#r/$1;
+        return 302 /nemu/out/$1;
       }
       location = /nemu/admin.html {
         auth_request /__auth_nemu/check;
@@ -458,6 +458,20 @@ data:
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_intercept_errors on;
       }
+      # nemu (display switch): tenant top page served by the platform SSR
+      # (PLATFORM_PUBLIC_SLUGS on item-users). Rollback: delete this block
+      # and restore the /nemu/r/ redirect target to /nemu/#r/$1, then
+      # update the checksum annotation.
+      location = /nemu/ {
+        rewrite ^ /api/v1/platform/pub/nemu break;
+        proxy_pass http://item-users-svc.default.svc.cluster.local:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header Cookie $http_cookie;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_intercept_errors on;
+      }
       location / {
         try_files $uri $uri/ @poster;
       }
@@ -504,7 +518,7 @@ spec:
         app: link-app
       annotations:
         # ConfigMap(default.conf) の sha256。conf 変更時は必ず更新し Pod をロールさせる。
-        checksum/link-nginx-conf: "ae22a02ca1c0ff1ef22d3bfd45777c5dec43fb6dedb064a47e62196aa04ae695"
+        checksum/link-nginx-conf: "d7665571bb7d028c63944d71b553c66a2c0ddaba1dbaf33f27ceeba94192d534"
     spec:
       containers:
       - name: git-sync
