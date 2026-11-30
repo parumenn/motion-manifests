@@ -228,7 +228,7 @@ data:
       }
       # お～てる（統合テナント /otel/）の短縮リンクと管理ページ認証
       location ~ "^/otel/r/([A-Z][0-9]{2})$" {
-        return 302 /otel/#r/$1;
+        return 302 /otel/out/$1;
       }
       location = /otel/admin.html {
         auth_request /__auth_otel/check;
@@ -402,6 +402,20 @@ data:
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_intercept_errors on;
       }
+      # otel (display switch): tenant top page served by the platform SSR
+      # (PLATFORM_PUBLIC_SLUGS on item-users). Rollback: delete this block
+      # and restore the /otel/r/ redirect target to /otel/#r/$1, then
+      # update the checksum annotation.
+      location = /otel/ {
+        rewrite ^ /api/v1/platform/pub/otel break;
+        proxy_pass http://item-users-svc.default.svc.cluster.local:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header Cookie $http_cookie;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_intercept_errors on;
+      }
       location / {
         try_files $uri $uri/ @poster;
       }
@@ -448,7 +462,7 @@ spec:
         app: link-app
       annotations:
         # ConfigMap(default.conf) の sha256。conf 変更時は必ず更新し Pod をロールさせる。
-        checksum/link-nginx-conf: "b08848478067fc6e63b0e77bf5969301dee6da74143d3ebba5c7d0df9da2fc04"
+        checksum/link-nginx-conf: "0b3f7e6937fc7beb30674e4eec0e33c7d82c44de5157d7ad4c3ec3be1c09fcb8"
     spec:
       containers:
       - name: git-sync
