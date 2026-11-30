@@ -4,6 +4,9 @@ function createMailer() {
   if (process.env.NODE_ENV === 'production' && !process.env.SMTP_USER) {
     throw new Error('SMTP_USER is required in production (log mailer is dev-only)');
   }
+  if (process.env.NODE_ENV === 'production' && process.env.MAIL_MODE === 'log') {
+    throw new Error('MAIL_MODE=log is forbidden in production (would print auth codes to logs)');
+  }
   if (process.env.MAIL_MODE === 'log' || !process.env.SMTP_USER) {
     return {
       async sendCode(email, code) {

@@ -162,6 +162,12 @@ function sendJson(res, statusCode, data, headers = {}) {
   res.writeHead(statusCode, {
     'Content-Type': 'application/json; charset=utf-8',
     'Content-Length': Buffer.byteLength(body),
+    // Security headers (A0): no MIME sniffing, no referrer leakage, and
+    // API/auth responses are never stored by caches. Callers can override
+    // any of these by passing the same header name in `headers`.
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    'Cache-Control': 'no-store',
     ...headers,
   });
   res.end(body);
