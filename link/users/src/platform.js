@@ -12,6 +12,10 @@
 // - API keys are stored as HMAC-peppered SHA-256 hashes (same sha256()
 //   helper as sessions/codes); the plaintext is returned exactly once.
 const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
+const { createRedirectSafety } = require('./redirect-safety');
+const { processImage } = require('./image-pipeline');
 
 const PLATFORM_SCHEMA = `
 CREATE TABLE IF NOT EXISTS posters(
@@ -133,6 +137,14 @@ CREATE TABLE IF NOT EXISTS reports(
   status text NOT NULL DEFAULT 'open',
   created_at timestamptz NOT NULL DEFAULT now(),
   resolved_at timestamptz);
+-- Phase 1 second round: redirect safety verdict per product, report
+-- resolution metadata. Idempotent ALTERs; existing rows keep defaults.
+ALTER TABLE poster_products ADD COLUMN IF NOT EXISTS redirect_mode text NOT NULL DEFAULT 'interstitial';
+ALTER TABLE poster_products ADD COLUMN IF NOT EXISTS redirect_reasons jsonb NOT NULL DEFAULT '[]';
+ALTER TABLE poster_products ADD COLUMN IF NOT EXISTS redirect_checked_at timestamptz;
+CREATE INDEX IF NOT EXISTS idx_poster_products_status ON poster_products(status);
+ALTER TABLE reports ADD COLUMN IF NOT EXISTS resolved_by text;
+ALTER TABLE reports ADD COLUMN IF NOT EXISTS resolution text;
 `;
 
 async function migratePlatform(pool) {
@@ -215,6 +227,163 @@ function createPlatformHandler({ pool, sha256, sendJson, readJsonBody }) {
     } catch { /* audit must never break the main flow */ }
   }
 
+  // ---- Phase 1 second round: redirect safety / images / moderation ----
+
+  // Redirect safety (案B hybrid + Safe Browsing / URLhaus). The URLhaus
+  // cache lives on the persistent volume in production (URLHAUS_CACHE_FILE).
+  const safety = createRedirectSafety({
+    urlhausCacheFile: process.env.URLHAUS_CACHE_FILE
+      || path.join(process.cwd(), 'data', 'urlhaus-cache.json'),
+  });
+
+  const uploadDir = () => process.env.PLATFORM_UPLOAD_DIR || '/data/uploads';
+  const imageFilePath = (posterId, imageId) => path.join(uploadDir(), posterId, `${imageId}.webp`);
+
+  function clientIp(req) {
+    const xff = req.headers['x-forwarded-for'];
+    if (typeof xff === 'string' && xff.trim()) return xff.split(',')[0].trim();
+    return (req.socket && req.socket.remoteAddress) || 'unknown';
+  }
+
+  // Raw body reader for image uploads (readJsonBody is JSON-only, 64KB cap).
+  function readRawBody(req, maxBytes) {
+    return new Promise((resolve, reject) => {
+      let size = 0;
+      const chunks = [];
+      req.on('data', (chunk) => {
+        size += chunk.length;
+        if (size > maxBytes) {
+          const err = new Error('Body too large');
+          err.statusCode = 413;
+          reject(err);
+          req.destroy();
+          return;
+        }
+        chunks.push(chunk);
+      });
+      req.on('end', () => resolve(Buffer.concat(chunks)));
+      req.on('error', (err) => reject(err));
+    });
+  }
+
+  // Internal/admin calls ride on the existing admin scheme: link-auth checks
+  // the admin session first, then proxies with the shared INTERNAL_TOKEN
+  // (same as /api/v1/internal/members). Compared in constant time.
+  function internalTokenOk(req) {
+    const expected = process.env.INTERNAL_TOKEN || '';
+    const given = req.headers['x-internal-token'] || '';
+    if (!expected || !given) return false;
+    const a = crypto.createHash('sha256').update(String(given)).digest();
+    const b = crypto.createHash('sha256').update(String(expected)).digest();
+    return crypto.timingSafeEqual(a, b);
+  }
+
+  // Cloudflare Turnstile server-side verification for poster creation.
+  // When TURNSTILE_SECRET_KEY is not configured the check is skipped and
+  // current behaviour is preserved. NOTE: the widget/front-end integration
+  // is Phase 2 UI work; the API accepts `turnstile_token` in the JSON body.
+  async function verifyTurnstile(token, remoteIp) {
+    const secret = process.env.TURNSTILE_SECRET_KEY;
+    if (!secret) return { ok: true, skipped: true };
+    if (!token || typeof token !== 'string') return { ok: false, error: 'turnstile_token_required' };
+    try {
+      const params = new URLSearchParams({ secret, response: token });
+      if (remoteIp) params.set('remoteip', remoteIp);
+      const r = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
+        method: 'POST',
+        body: params,
+      });
+      const j = await r.json();
+      if (j && j.success) return { ok: true };
+      return { ok: false, error: 'turnstile_failed', codes: (j && j['error-codes']) || [] };
+    } catch {
+      return { ok: false, error: 'turnstile_unreachable' };
+    }
+  }
+
+  // Check both URLs of a product at registration time.
+  // Returns { blocked: {field, reasons, threats} } or { mode, reasons } where
+  // mode is the worst (most conservative) verdict across the URLs.
+  async function checkProductUrls(itemUrl, affiliateUrl) {
+    const targets = [];
+    if (itemUrl) targets.push(['item_url', itemUrl]);
+    if (affiliateUrl) targets.push(['affiliate_url', affiliateUrl]);
+    // Worst verdict wins: direct only when every URL is direct.
+    let mode = targets.length > 0 ? 'direct' : 'interstitial';
+    const reasons = [];
+    for (const [field, u] of targets) {
+      const r = await safety.checkUrl(u, { phase: 'register' });
+      for (const reason of r.reasons) reasons.push(`${field}:${reason}`);
+      if (r.action === 'block') {
+        return { blocked: { field, reasons: r.reasons, threats: r.threats } };
+      }
+      if (r.mode !== 'direct') mode = 'interstitial';
+    }
+    return { mode, reasons };
+  }
+
+  // Periodic re-check: refresh the URLhaus feed, re-judge every active
+  // product, auto-unpublish (hide) products whose links turned dangerous,
+  // hide published/scheduled posts linked to them, and audit everything.
+  async function runLinkRecheck() {
+    let urlhaus;
+    try {
+      urlhaus = await safety.refreshUrlhaus();
+    } catch (e) {
+      urlhaus = { ok: false, error: String((e && e.message) || e) };
+    }
+    const { rows } = await pool.query(
+      `SELECT * FROM poster_products WHERE status = 'active' ORDER BY created_at LIMIT 1000`
+    );
+    let unpublished = 0;
+    let modeUpdated = 0;
+    for (const prod of rows) {
+      const urls = [prod.item_url, prod.affiliate_url].filter(Boolean);
+      const results = [];
+      for (const u of urls) results.push(await safety.checkUrl(u, { phase: 'recheck' }));
+      const bad = results.find((r) => r.action === 'unpublish');
+      if (bad) {
+        await pool.query(
+          `UPDATE poster_products SET status = 'hidden', redirect_mode = 'blocked',
+             redirect_reasons = $1, redirect_checked_at = NOW(), updated_at = NOW() WHERE id = $2`,
+          [JSON.stringify(bad.reasons), prod.id]
+        );
+        const hiddenPosts = await pool.query(
+          `UPDATE poster_posts SET status = 'hidden', updated_at = NOW()
+           WHERE poster_id = $1 AND status IN ('published', 'scheduled')
+             AND id IN (SELECT post_id FROM poster_post_products WHERE product_id = $2)
+           RETURNING id`,
+          [prod.poster_id, prod.id]
+        );
+        await pool.query(
+          `INSERT INTO moderation_queue (poster_id, target_type, target_id, reason, source)
+           VALUES ($1, 'product', $2, $3, 'auto')`,
+          [prod.poster_id, prod.id, `link_recheck: ${bad.threats.map((t) => `${t.source}:${t.detail}`).join('; ')}`]
+        );
+        await audit(null, prod.poster_id, 'product.auto_unpublish', 'product', prod.id, {
+          threats: bad.threats, reasons: bad.reasons,
+          posts_hidden: hiddenPosts.rows.map((r) => r.id),
+        });
+        unpublished++;
+        continue;
+      }
+      let mode = 'direct';
+      const reasons = [];
+      for (const r of results) {
+        reasons.push(...r.reasons);
+        if (r.mode !== 'direct') mode = 'interstitial';
+      }
+      if (results.length === 0) mode = prod.redirect_mode || 'interstitial';
+      if (mode !== prod.redirect_mode) modeUpdated++;
+      await pool.query(
+        `UPDATE poster_products SET redirect_mode = $1, redirect_reasons = $2, redirect_checked_at = NOW()
+         WHERE id = $3`,
+        [mode, JSON.stringify(reasons), prod.id]
+      );
+    }
+    return { scanned: rows.length, unpublished, mode_updated: modeUpdated, urlhaus };
+  }
+
   const publicPoster = (p) => ({
     id: p.id, slug: p.slug, display_name: p.display_name, bio: p.bio,
     icon_url: p.icon_url, sns_links: p.sns_links, theme: p.theme,
@@ -228,6 +397,8 @@ function createPlatformHandler({ pool, sha256, sendJson, readJsonBody }) {
     shop: p.shop, item_url: p.item_url, affiliate_url: p.affiliate_url,
     image_url: p.image_url, asin: p.asin, jan: p.jan,
     canonical_id: p.canonical_id, status: p.status,
+    redirect_mode: p.redirect_mode || 'interstitial',
+    redirect_checked_at: p.redirect_checked_at || null,
     created_at: p.created_at, updated_at: p.updated_at,
   });
 
@@ -375,10 +546,194 @@ function createPlatformHandler({ pool, sha256, sendJson, readJsonBody }) {
     return null;
   }
 
+  // Public report intake rate limit: 10 reports per IP per hour.
+  const reportHits = new Map();
+  function reportRateOk(ip) {
+    const now = Date.now();
+    const arr = (reportHits.get(ip) || []).filter((t) => now - t < 3600000);
+    if (arr.length >= 10) { reportHits.set(ip, arr); return false; }
+    arr.push(now);
+    reportHits.set(ip, arr);
+    return true;
+  }
+
   async function handle(req, res, ctx) {
     if (!enabled()) return false;
     const { method, pathname, authenticate } = ctx;
     const P = '/api/v1/platform';
+
+    // ---- Internal batch + admin operations (INTERNAL_TOKEN) ----
+    // Admin operations are proxied by link-auth after its admin-session
+    // check, exactly like /api/v1/internal/members; the batch CronJob calls
+    // the internal route directly with the same token.
+    if (pathname.startsWith(`${P}/internal/`) || pathname.startsWith(`${P}/admin/`)) {
+      if (!internalTokenOk(req)) { sendJson(res, 403, { error: 'Forbidden' }); return true; }
+
+      if (method === 'POST' && pathname === `${P}/internal/link-recheck`) {
+        const result = await runLinkRecheck();
+        await audit(null, null, 'link_recheck.run', null, null, result);
+        return sendJson(res, 200, { ok: true, ...result }), true;
+      }
+      if (method === 'POST' && pathname === `${P}/internal/urlhaus-refresh`) {
+        try {
+          const r = await safety.refreshUrlhaus();
+          return sendJson(res, 200, { ok: true, ...r }), true;
+        } catch (e) {
+          return sendJson(res, 502, { error: 'urlhaus_refresh_failed', detail: String((e && e.message) || e) }), true;
+        }
+      }
+      if (method === 'GET' && pathname === `${P}/admin/moderation-queue`) {
+        const status = ctx.urlObj.searchParams.get('status') || 'open';
+        const { rows } = await pool.query(
+          `SELECT * FROM moderation_queue WHERE status = $1 ORDER BY created_at DESC LIMIT 200`,
+          [status]
+        );
+        return sendJson(res, 200, { queue: rows }), true;
+      }
+      if (method === 'GET' && pathname === `${P}/admin/reports`) {
+        const status = ctx.urlObj.searchParams.get('status') || 'open';
+        const { rows } = await pool.query(
+          `SELECT * FROM reports WHERE status = $1 ORDER BY created_at DESC LIMIT 200`,
+          [status]
+        );
+        return sendJson(res, 200, { reports: rows }), true;
+      }
+      const reportResolve = pathname.match(new RegExp(`^${P}/admin/reports/([0-9a-f-]{36})/resolve$`));
+      if (method === 'POST' && reportResolve) {
+        const body = await readJsonBody(req);
+        const status = body.status === 'dismissed' ? 'dismissed' : 'resolved';
+        const resolution = optStr(body.resolution, 2000);
+        if (resolution === undefined) { sendJson(res, 400, { error: 'Invalid resolution' }); return true; }
+        const { rows, rowCount } = await pool.query(
+          `UPDATE reports SET status = $1, resolved_at = NOW(), resolved_by = 'admin', resolution = $2
+           WHERE id = $3 RETURNING *`,
+          [status, resolution, reportResolve[1]]
+        );
+        if (rowCount === 0) { sendJson(res, 404, { error: 'Report not found' }); return true; }
+        await pool.query(
+          `UPDATE moderation_queue SET status = 'actioned', resolved_at = NOW(), resolved_by = 'admin', resolution = $1
+           WHERE target_type = $2 AND target_id = $3 AND status = 'open'`,
+          [resolution || status, rows[0].target_type, rows[0].target_id]
+        );
+        await audit(null, rows[0].poster_id, 'report.resolve', 'report', rows[0].id, { status });
+        return sendJson(res, 200, { report: rows[0] }), true;
+      }
+      const adminPost = pathname.match(new RegExp(`^${P}/admin/posts/([0-9a-f-]{36})/(hide|unhide)$`));
+      if (method === 'POST' && adminPost) {
+        const target = adminPost[2] === 'hide' ? 'hidden' : 'published';
+        const { rows, rowCount } = await pool.query(
+          `UPDATE poster_posts SET status = $1, updated_at = NOW() WHERE id = $2 AND status <> 'deleted' RETURNING *`,
+          [target, adminPost[1]]
+        );
+        if (rowCount === 0) { sendJson(res, 404, { error: 'Post not found' }); return true; }
+        await pool.query(
+          `UPDATE moderation_queue SET status = 'actioned', resolved_at = NOW(), resolved_by = 'admin', resolution = $1
+           WHERE target_type = 'post' AND target_id = $2 AND status = 'open'`,
+          [`admin_${adminPost[2]}`, adminPost[1]]
+        );
+        await audit(null, rows[0].poster_id, `post.admin_${adminPost[2]}`, 'post', rows[0].id, null);
+        return sendJson(res, 200, { post: { id: rows[0].id, status: rows[0].status } }), true;
+      }
+      const adminProduct = pathname.match(new RegExp(`^${P}/admin/products/([0-9a-f-]{36})/(hide|unhide)$`));
+      if (method === 'POST' && adminProduct) {
+        const target = adminProduct[2] === 'hide' ? 'hidden' : 'active';
+        const { rows, rowCount } = await pool.query(
+          `UPDATE poster_products SET status = $1, updated_at = NOW() WHERE id = $2 AND status <> 'deleted' RETURNING *`,
+          [target, adminProduct[1]]
+        );
+        if (rowCount === 0) { sendJson(res, 404, { error: 'Product not found' }); return true; }
+        await pool.query(
+          `UPDATE moderation_queue SET status = 'actioned', resolved_at = NOW(), resolved_by = 'admin', resolution = $1
+           WHERE target_type = 'product' AND target_id = $2 AND status = 'open'`,
+          [`admin_${adminProduct[2]}`, adminProduct[1]]
+        );
+        await audit(null, rows[0].poster_id, `product.admin_${adminProduct[2]}`, 'product', rows[0].id, null);
+        return sendJson(res, 200, { product: { id: rows[0].id, status: rows[0].status } }), true;
+      }
+      const adminPoster = pathname.match(new RegExp(`^${P}/admin/posters/([0-9a-f-]{36})/(suspend|unsuspend)$`));
+      if (method === 'POST' && adminPoster) {
+        const posterRow = await pool.query(`SELECT * FROM posters WHERE id = $1`, [adminPoster[1]]);
+        if (posterRow.rows.length === 0) { sendJson(res, 404, { error: 'Poster not found' }); return true; }
+        if (adminPoster[2] === 'suspend') {
+          // BAN: suspend the poster and hide every visible post. Products
+          // stay as-is; writes are blocked because requireWritable() demands
+          // status='active', and Phase 2 public display must filter on
+          // poster status as well.
+          await pool.query(`UPDATE posters SET status = 'suspended', updated_at = NOW() WHERE id = $1`, [adminPoster[1]]);
+          const hidden = await pool.query(
+            `UPDATE poster_posts SET status = 'hidden', updated_at = NOW()
+             WHERE poster_id = $1 AND status IN ('published', 'scheduled', 'draft', 'idea') RETURNING id`,
+            [adminPoster[1]]
+          );
+          await audit(null, adminPoster[1], 'poster.suspend', 'poster', adminPoster[1], {
+            posts_hidden: hidden.rows.map((r) => r.id),
+          });
+          return sendJson(res, 200, { poster: { id: adminPoster[1], status: 'suspended' }, posts_hidden: hidden.rows.length }), true;
+        }
+        // Unsuspend: posts stay hidden on purpose; the admin unhides them
+        // one by one after review.
+        await pool.query(`UPDATE posters SET status = 'active', updated_at = NOW() WHERE id = $1`, [adminPoster[1]]);
+        await audit(null, adminPoster[1], 'poster.unsuspend', 'poster', adminPoster[1], null);
+        return sendJson(res, 200, { poster: { id: adminPoster[1], status: 'active' } }), true;
+      }
+      return false; // unknown internal/admin path -> app.js 404
+    }
+
+    // ---- Public image file delivery ----
+    const imgFileMatch = pathname.match(new RegExp(`^${P}/images/([0-9a-f-]{36})/file$`));
+    if (method === 'GET' && imgFileMatch) {
+      const { rows } = await pool.query(`SELECT * FROM poster_images WHERE id = $1`, [imgFileMatch[1]]);
+      if (rows.length === 0) { sendJson(res, 404, { error: 'Image not found' }); return true; }
+      const file = imageFilePath(rows[0].poster_id, rows[0].id);
+      let stat;
+      try { stat = await fs.promises.stat(file); } catch { sendJson(res, 404, { error: 'Image not found' }); return true; }
+      res.writeHead(200, {
+        'Content-Type': rows[0].content_type || 'image/webp',
+        'Content-Length': stat.size,
+        'X-Content-Type-Options': 'nosniff',
+        'Cache-Control': 'public, max-age=31536000, immutable',
+      });
+      fs.createReadStream(file).pipe(res);
+      return true;
+    }
+
+    // ---- Public report intake (no auth; IP rate limited) ----
+    if (method === 'POST' && pathname === `${P}/reports`) {
+      if (!reportRateOk(clientIp(req))) { sendJson(res, 429, { error: 'Too many requests' }); return true; }
+      const body = await readJsonBody(req);
+      if (!['product', 'post', 'poster'].includes(body.target_type)) {
+        sendJson(res, 400, { error: 'Invalid target_type' });
+        return true;
+      }
+      if (typeof body.target_id !== 'string' || !UUID_RE.test(body.target_id)) {
+        sendJson(res, 400, { error: 'Invalid target_id' });
+        return true;
+      }
+      const reason = optStr(body.reason, 2000);
+      if (!reason) { sendJson(res, 400, { error: 'Invalid reason' }); return true; }
+      let posterId = null;
+      if (body.target_type === 'poster') {
+        const r = await pool.query(`SELECT id FROM posters WHERE id = $1`, [body.target_id]);
+        if (r.rows.length) posterId = r.rows[0].id;
+      } else if (body.target_type === 'product') {
+        const r = await pool.query(`SELECT poster_id FROM poster_products WHERE id = $1`, [body.target_id]);
+        if (r.rows.length) posterId = r.rows[0].poster_id;
+      } else {
+        const r = await pool.query(`SELECT poster_id FROM poster_posts WHERE id = $1`, [body.target_id]);
+        if (r.rows.length) posterId = r.rows[0].poster_id;
+      }
+      if (!posterId) { sendJson(res, 404, { error: 'Target not found' }); return true; }
+      const ins = await pool.query(
+        `INSERT INTO reports (poster_id, target_type, target_id, reason) VALUES ($1, $2, $3, $4) RETURNING id`,
+        [posterId, body.target_type, body.target_id, reason]
+      );
+      await pool.query(
+        `INSERT INTO moderation_queue (poster_id, target_type, target_id, reason, source)
+         VALUES ($1, $2, $3, $4, 'report')`,
+        [posterId, body.target_type, body.target_id, reason]
+      );
+      return sendJson(res, 201, { report: { id: ins.rows[0].id, status: 'open' } }), true;
+    }
 
     const auth = await resolveAuth(req, authenticate);
     if (!auth) { sendJson(res, 401, { error: 'Unauthorized' }); return true; }
@@ -415,6 +770,10 @@ function createPlatformHandler({ pool, sha256, sendJson, readJsonBody }) {
       const displayName = optStr(body.display_name, 100);
       if (!displayName) { sendJson(res, 400, { error: 'Invalid display_name' }); return true; }
       if (body.terms_agreed !== true) { sendJson(res, 400, { error: 'Terms agreement required' }); return true; }
+      // Turnstile (skipped entirely when TURNSTILE_SECRET_KEY is unset;
+      // front-end widget integration is Phase 2 UI work).
+      const ts = await verifyTurnstile(body.turnstile_token, clientIp(req));
+      if (!ts.ok) { sendJson(res, 400, { error: ts.error }); return true; }
       const bio = optStr(body.bio, 2000); if (bio === undefined) { sendJson(res, 400, { error: 'Invalid bio' }); return true; }
       const iconUrl = optUrl(body.icon_url); if (iconUrl === undefined) { sendJson(res, 400, { error: 'Invalid icon_url' }); return true; }
       const theme = optStr(body.theme, 100); if (theme === undefined) { sendJson(res, 400, { error: 'Invalid theme' }); return true; }
@@ -510,6 +869,91 @@ function createPlatformHandler({ pool, sha256, sendJson, readJsonBody }) {
       return sendJson(res, 200, { ok: true }), true;
     }
 
+    // ---- Images ----
+    // Upload: raw image bytes as the request body (Content-Type declares
+    // the format; the pipeline verifies magic bytes, re-encodes to WebP
+    // with metadata stripped, and the result is stored on the persistent
+    // volume). Quota is charged on the stored (re-encoded) size.
+    if (pathname === `${P}/images` && method === 'POST') {
+      if (!requireWritable()) return true;
+      const buf = await readRawBody(req, 6 * 1024 * 1024);
+      const out = await processImage(buf, { declaredMime: req.headers['content-type'] });
+      if (!out.ok) { sendJson(res, 400, { error: out.error }); return true; }
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const q = await client.query(`SELECT * FROM poster_quotas WHERE poster_id = $1 FOR UPDATE`, [poster.id]);
+        if (q.rows.length && Number(q.rows[0].storage_bytes_used) + out.meta.size > Number(q.rows[0].storage_bytes_limit)) {
+          await client.query('ROLLBACK');
+          sendJson(res, 403, { error: 'Storage quota exceeded' });
+          return true;
+        }
+        const ins = await client.query(
+          `INSERT INTO poster_images (poster_id, url, bytes, width, height, content_type)
+           VALUES ($1, '', $2, $3, $4, 'image/webp') RETURNING *`,
+          [poster.id, out.meta.size, out.meta.width, out.meta.height]
+        );
+        const image = ins.rows[0];
+        const file = imageFilePath(poster.id, image.id);
+        await fs.promises.mkdir(path.dirname(file), { recursive: true });
+        await fs.promises.writeFile(file, out.buffer);
+        const url = `${P}/images/${image.id}/file`;
+        await client.query(`UPDATE poster_images SET url = $1 WHERE id = $2`, [url, image.id]);
+        await client.query(
+          `UPDATE poster_quotas SET storage_bytes_used = storage_bytes_used + $1, updated_at = NOW() WHERE poster_id = $2`,
+          [out.meta.size, poster.id]
+        );
+        await client.query('COMMIT');
+        await audit(auth.userId, poster.id, 'image.upload', 'image', image.id, {
+          bytes: out.meta.size, original_format: out.meta.originalFormat,
+        });
+        return sendJson(res, 201, {
+          image: {
+            id: image.id, url, bytes: out.meta.size,
+            width: out.meta.width, height: out.meta.height, content_type: 'image/webp',
+          },
+        }), true;
+      } catch (e) {
+        await client.query('ROLLBACK');
+        throw e;
+      } finally { client.release(); }
+    }
+    if (pathname === `${P}/me/images` && method === 'GET') {
+      if (!requirePoster()) return true;
+      const { rows } = await pool.query(
+        `SELECT id, url, bytes, width, height, content_type, created_at FROM poster_images
+         WHERE poster_id = $1 ORDER BY created_at DESC LIMIT 500`,
+        [poster.id]
+      );
+      return sendJson(res, 200, { images: rows }), true;
+    }
+    const imgMatch = pathname.match(new RegExp(`^${P}/images/([0-9a-f-]{36})$`));
+    if (imgMatch && method === 'DELETE') {
+      if (!requirePoster()) return true;
+      const { rows } = await pool.query(
+        `SELECT * FROM poster_images WHERE id = $1 AND poster_id = $2`,
+        [imgMatch[1], poster.id]
+      );
+      if (rows.length === 0) { sendJson(res, 404, { error: 'Image not found' }); return true; }
+      const image = rows[0];
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        await client.query(`DELETE FROM poster_images WHERE id = $1`, [image.id]);
+        await client.query(
+          `UPDATE poster_quotas SET storage_bytes_used = GREATEST(0, storage_bytes_used - $1), updated_at = NOW() WHERE poster_id = $2`,
+          [image.bytes || 0, poster.id]
+        );
+        await client.query('COMMIT');
+      } catch (e) {
+        await client.query('ROLLBACK');
+        throw e;
+      } finally { client.release(); }
+      await fs.promises.unlink(imageFilePath(poster.id, image.id)).catch(() => {});
+      await audit(auth.userId, poster.id, 'image.delete', 'image', image.id, null);
+      return sendJson(res, 200, { ok: true }), true;
+    }
+
     // ---- Products ----
     if (pathname === `${P}/products` && method === 'GET') {
       if (!requirePoster()) return true;
@@ -559,11 +1003,22 @@ function createPlatformHandler({ pool, sha256, sendJson, readJsonBody }) {
         }
         code = `${letter}${String(max + 1).padStart(2, '0')}`;
       }
+      // Redirect safety at registration: dangerous URLs are refused with a
+      // reason code; warn-level URLs are stored with redirect_mode so the
+      // public redirect layer can route them through the interstitial page.
+      const urlCheck = await checkProductUrls(itemUrl, affiliateUrl);
+      if (urlCheck.blocked) {
+        sendJson(res, 400, {
+          error: 'url_blocked', field: urlCheck.blocked.field,
+          reasons: urlCheck.blocked.reasons, threats: urlCheck.blocked.threats,
+        });
+        return true;
+      }
       try {
         const { rows } = await pool.query(
-          `INSERT INTO poster_products (poster_id, product_code, name, price, shop, item_url, affiliate_url, image_url, asin, jan)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *`,
-          [poster.id, code, name, price, shop, itemUrl, affiliateUrl, imageUrl, extractAsin(itemUrl), jan]
+          `INSERT INTO poster_products (poster_id, product_code, name, price, shop, item_url, affiliate_url, image_url, asin, jan, redirect_mode, redirect_reasons, redirect_checked_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NOW()) RETURNING *`,
+          [poster.id, code, name, price, shop, itemUrl, affiliateUrl, imageUrl, extractAsin(itemUrl), jan, urlCheck.mode, JSON.stringify(urlCheck.reasons)]
         );
         const product = rows[0];
         await linkCanonical(poster, product);
@@ -606,6 +1061,21 @@ function createPlatformHandler({ pool, sha256, sendJson, readJsonBody }) {
       if (body.status !== undefined) {
         if (!['active', 'hidden'].includes(body.status)) { sendJson(res, 400, { error: 'Invalid status' }); return true; }
         set('status', body.status);
+      }
+      if (body.item_url !== undefined || body.affiliate_url !== undefined) {
+        const effItem = body.item_url !== undefined ? optUrl(body.item_url) : product.item_url;
+        const effAff = body.affiliate_url !== undefined ? optUrl(body.affiliate_url) : product.affiliate_url;
+        const urlCheck = await checkProductUrls(effItem, effAff);
+        if (urlCheck.blocked) {
+          sendJson(res, 400, {
+            error: 'url_blocked', field: urlCheck.blocked.field,
+            reasons: urlCheck.blocked.reasons, threats: urlCheck.blocked.threats,
+          });
+          return true;
+        }
+        set('redirect_mode', urlCheck.mode);
+        set('redirect_reasons', JSON.stringify(urlCheck.reasons));
+        fields.push('redirect_checked_at = NOW()');
       }
       if (fields.length === 0) { sendJson(res, 400, { error: 'Nothing to update' }); return true; }
       values.push(product.id);
