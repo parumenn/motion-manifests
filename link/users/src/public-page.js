@@ -3,7 +3,10 @@
 // - Every user-controlled value is HTML-escaped before it reaches the page.
 //   There is no client-side rendering of user data at all (the page's
 //   scripts only wire the report form — copying server-generated UUIDs
-//   from data attributes into form fields — the like/follow toggles,
+//   from data attributes into form fields — the post ⋮ menus (open/close
+//   only; their report item reuses the same report wiring), the deck's
+//   one-time intro wiggle (transforms and static chip labels only), the
+//   like/follow toggles,
 //   which read server-generated product codes from data attributes and
 //   talk to the existing item-users APIs, the swipe deck, which only
 //   rearranges server-rendered cards and forwards its like action to the
@@ -154,8 +157,16 @@ const PAGE_CSS = `
   .profile .bio { font-size: 14px; line-height: 1.7; opacity: .85; }
   .sns { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-top: 10px; }
   .sns a { font-size: 12px; border: 1px solid var(--line2); border-radius: 999px; padding: 5px 12px; color: inherit; text-decoration: none; background: #fff; }
-  article.post { background: #fff; border: 1px solid var(--line); border-radius: 16px; padding: 18px; margin-top: 22px; }
-  article.post h2 { font-size: 18px; margin: 0 0 4px; }
+  article.post { background: #fff; border: 1px solid var(--line); border-radius: 16px; padding: 18px; margin-top: 22px; position: relative; }
+  article.post h2 { font-size: 18px; margin: 0 0 4px; padding-right: 40px; }
+  .postmenu { position: absolute; top: 10px; right: 10px; z-index: 6; }
+  .postmenu-btn { width: 40px; height: 40px; border-radius: 50%; border: none; background: none; color: inherit; font-size: 20px; line-height: 1; cursor: pointer; opacity: .6; }
+  .postmenu-btn:hover { background: var(--soft); opacity: 1; }
+  .postmenu-list { position: absolute; top: 44px; right: 0; background: #fff; border: 1px solid var(--line2); border-radius: 12px; box-shadow: 0 12px 28px rgba(61, 44, 41, .18); min-width: 176px; padding: 6px; }
+  .postmenu-list[hidden] { display: none; }
+  .postmenu-item { display: block; width: 100%; text-align: left; background: none; border: none; font: inherit; font-size: 13.5px; padding: 11px 12px; border-radius: 8px; cursor: pointer; color: inherit; white-space: nowrap; }
+  .postmenu-item:hover { background: var(--soft); }
+  .page-report { text-align: center; margin-top: 30px; }
   article.post .date { font-size: 12px; opacity: .6; margin-bottom: 10px; }
   article.post .body { font-size: 14px; line-height: 1.8; margin: 10px 0; }
   .slides { display: flex; gap: 8px; overflow-x: auto; scroll-snap-type: x mandatory; padding-bottom: 6px; }
@@ -169,7 +180,7 @@ const PAGE_CSS = `
   .product .meta { font-size: 12px; opacity: .7; margin-top: 2px; }
   .buy { display: inline-block; background: var(--accent); color: #fff !important; text-decoration: none; font-size: 13px; font-weight: 700; border-radius: 999px; padding: 9px 16px; white-space: nowrap; }
   .buys { display: flex; flex-direction: column; gap: 6px; align-items: stretch; flex: 0 0 166px; width: 166px; }
-  .buys .buy, .buys .likebtn { width: 100%; box-sizing: border-box; min-height: 44px; display: flex; align-items: center; justify-content: center; text-align: center; padding: 8px 6px; font-size: 12.5px; }
+  .buys .buy { width: 100%; box-sizing: border-box; min-height: 44px; display: flex; align-items: center; justify-content: center; text-align: center; padding: 8px 6px; font-size: 12.5px; }
   .buy.amazon { background: #DE8A16; }
   .report-link { font-size: 11.5px; opacity: .55; background: none; border: none; cursor: pointer; padding: 7px 4px; color: inherit; text-decoration: underline; }
   .empty { text-align: center; opacity: .6; font-size: 14px; padding: 30px 0; }
@@ -183,9 +194,12 @@ const PAGE_CSS = `
   .out-card { background: #fff; border: 1px solid var(--line); border-radius: 16px; padding: 24px 18px; margin-top: 26px; text-align: center; }
   .out-card .dest { font-size: 18px; font-weight: 700; word-break: break-all; margin: 10px 0; }
   .badge { display: inline-block; background: var(--ink); color: #fff; font-size: 11px; font-weight: 700; border-radius: 6px; padding: 2px 7px; vertical-align: 2px; }
-  .likebtn { background: #fff; border: 1px solid var(--line2); color: var(--pink); font-size: 15px; border-radius: 999px; padding: 7px 14px; cursor: pointer; white-space: nowrap; }
-  .likebtn .cnt { font-size: 12px; margin-left: 4px; }
-  .likebtn.on { background: #FDEDF3; border-color: var(--pink); }
+  .likebtn { background: none; border: none; color: #B4A89C; font-size: 22px; line-height: 1; min-width: 44px; height: 44px; padding: 0 8px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; border-radius: 999px; white-space: nowrap; flex: 0 0 auto; }
+  .likebtn .cnt { font-size: 11.5px; margin-left: 2px; }
+  .likebtn.on { background: #FDEDF3; color: var(--pink); }
+  .product .namerow { display: flex; align-items: flex-start; gap: 6px; }
+  .product .namerow .name { flex: 1; min-width: 0; }
+  .product .namerow .likebtn { margin-top: -11px; margin-right: -6px; }
   .search { background: #fff; border: 1px solid var(--line); border-radius: 16px; padding: 18px; margin-top: 22px; }
   .search-title { font-weight: 700; font-size: 16px; margin-bottom: 12px; }
   .search-row { display: flex; gap: 8px; }
@@ -224,6 +238,12 @@ const PAGE_CSS = `
   .swipehint { position: absolute; top: 44px; z-index: 3; pointer-events: none; opacity: 0; font-weight: 800; font-size: 21px; letter-spacing: .02em; padding: 13px 22px; border-radius: 999px; color: #fff; border: 3px solid #fff; text-shadow: 0 1px 3px rgba(61, 44, 41, .4); box-shadow: 0 10px 26px rgba(61, 44, 41, .45); will-change: opacity, transform; }
   .swipehint.like { left: 14px; background: var(--pink); transform: rotate(-8deg) scale(.85); }
   .swipehint.next { right: 14px; background: var(--ink); transform: rotate(8deg) scale(.85); }
+  .deckintro { position: absolute; left: 12px; right: 12px; bottom: 14px; z-index: 4; display: flex; justify-content: space-between; pointer-events: none; opacity: 0; transition: opacity .3s ease; }
+  .deckintro.show { opacity: 1; }
+  .deckintro.nextonly .di-like { display: none; }
+  .di-chip { background: rgba(255, 255, 255, .94); color: var(--ink); font-size: 13.5px; font-weight: 800; padding: 9px 15px; border-radius: 999px; box-shadow: 0 8px 20px rgba(61, 44, 41, .3); transition: background .25s ease, color .25s ease, transform .25s ease; }
+  .di-chip.hot-like { background: var(--pink); color: #fff; transform: scale(1.07); }
+  .di-chip.hot-next { background: var(--ink); color: #fff; transform: scale(1.07); }
   .deckmeta { display: flex; justify-content: space-between; align-items: center; margin: 10px 4px 0; font-size: 13px; font-weight: 700; opacity: .95; }
   .deckactions { display: flex; gap: 10px; margin-top: 14px; }
   .deckactions .abtn { flex: 1; display: flex; align-items: center; justify-content: center; min-height: 56px; text-align: center; padding: 14px 12px; font-size: 17px; font-weight: 800; border-width: 2px; text-shadow: 0 1px 2px rgba(61, 44, 41, .25); box-shadow: 0 8px 20px rgba(61, 44, 41, .22); }
@@ -276,7 +296,7 @@ const PAGE_CSS = `
   @media (max-width: 560px) {
     .product { flex-wrap: wrap; }
     .buys { order: 3; flex: 1 1 100%; width: auto; flex-direction: row; margin-top: 4px; }
-    .buys .buy, .buys .likebtn { flex: 1 1 0; width: auto; }
+    .buys .buy { flex: 1 1 0; width: auto; }
   }
 `;
 
@@ -414,10 +434,9 @@ function createPublicPages({ pool }) {
         .map((a) => `<span id="prod-${esc(a)}" class="alias-anchor" aria-hidden="true"></span>`).join('');
       return `<div class="product" id="prod-${esc(pr.product_code)}">${aliasAnchors}
 ${img ? `<img src="${img}" alt="" loading="lazy">` : ''}
-<div class="info"><div class="name"><span class="badge">${esc(pr.product_code)}</span>${soldOut ? '<span class="soldout">販売終了</span>' : ''} ${esc(pr.name)}</div>${meta ? `<div class="meta">${meta}</div>` : ''}</div>
-<div class="buys">${likeBtn}${buttons.join('')}</div>
-</div>
-<div><button type="button" class="report-link" data-report-type="product" data-report-id="${esc(pr.id)}">この商品を通報</button></div>`;
+<div class="info"><div class="namerow"><div class="name"><span class="badge">${esc(pr.product_code)}</span>${soldOut ? '<span class="soldout">販売終了</span>' : ''} ${esc(pr.name)}</div>${likeBtn}</div>${meta ? `<div class="meta">${meta}</div>` : ''}</div>
+<div class="buys">${buttons.join('')}</div>
+</div>`;
     };
 
     // Product search (parity with the tenant SPA): product_code prefix or
@@ -514,6 +533,7 @@ ${img ? `<img src="${img}" alt="" loading="lazy">` : ''}
       }
 
       postHtml.push(`<article class="post" id="post/${esc(post.post_key)}">
+<div class="postmenu"><button type="button" class="postmenu-btn" data-postmenu aria-label="投稿のメニュー" aria-haspopup="true" aria-expanded="false">⋮</button><div class="postmenu-list" hidden><button type="button" class="postmenu-item" data-report-type="post" data-report-id="${esc(post.id)}">この投稿を通報</button></div></div>
 ${post.theme ? `<h2>${esc(post.theme)}</h2>` : ''}
 <div class="date">${esc(formatDate(post.date))}</div>
 ${slideImgs.length ? `<div class="slides">${slideImgs.join('')}</div>` : ''}
@@ -521,7 +541,6 @@ ${deckStart >= 0 ? `<button type="button" class="deck-open" data-deck-open="${de
 ${post.body ? `<div class="body">${escMultiline(post.body)}</div>` : ''}
 ${productHtml ? `<div class="products">${productHtml}</div>` : ''}
 <div class="post-tools"><a href="#post/${esc(post.post_key)}" data-permalink="${esc(post.post_key)}">この投稿へのリンク</a><button type="button" class="copy-link" data-copy-post="${esc(post.post_key)}">リンクをコピー</button></div>
-<div style="margin-top:8px"><button type="button" class="report-link" data-report-type="post" data-report-id="${esc(post.id)}">この投稿を通報</button></div>
 </article>`);
     }
 
@@ -539,6 +558,7 @@ ${productHtml ? `<div class="products">${productHtml}</div>` : ''}
 <div class="deck" id="deckStage">
 ${deckCardsHtml}
 <div class="dcard endcard" id="deckEnd" hidden><div>ここまで見てくれてありがとう！</div><button type="button" class="abtn" id="deckEndLikes" style="width:100%;text-align:center">♥ いいね一覧を見る</button><a class="abtn" href="/#rank-sec" style="width:100%;text-align:center;text-decoration:none">みんなのランキング</a><button type="button" class="abtn" id="deckEndClose">閉じる</button><a class="abtn" href="/">トップページへ</a></div>
+<div class="deckintro" id="deckIntro" aria-hidden="true"><span class="di-chip di-next" id="diNext">← 次へ</span><span class="di-chip di-like" id="diLike">いいね →</span></div>
 </div>
 <div class="swipehint like" id="deckHintLike">♥ いいね</div>
 <div class="swipehint next" id="deckHintNext">次へ →</div>
@@ -592,7 +612,6 @@ ${icon ? `<img class="icon" src="${esc(icon)}" alt="">` : ''}
 ${igUrl ? `<div class="ighandle"><a href="${esc(igUrl)}" target="_blank" rel="${REL}">@${esc(igHandle)}</a></div>` : ''}
 ${poster.bio ? `<div class="bio">${escMultiline(poster.bio)}</div>` : ''}
 ${snsHtml ? `<div class="sns">${snsHtml}</div>` : ''}
-<div style="margin-top:10px"><button type="button" class="report-link" data-report-type="poster" data-report-id="${esc(poster.id)}">このページを通報</button></div>
 </div>
 <div class="followwrap"><button type="button" class="abtn" id="followBtn">このアカウントをフォロー</button></div>
 <div class="banner">気になる商品を <b>♡</b> しておくと、<b>値下がり</b>したときに通知でお知らせします。</div>
@@ -608,6 +627,7 @@ ${gridHtml}
 ${postHtml.length ? postHtml.join('\n') : '<div class="empty">まだ投稿がありません</div>'}
 ${storeHtml}
 ${deckHtml}
+<div class="page-report"><button type="button" class="report-link" data-report-type="poster" data-report-id="${esc(poster.id)}">このページを通報</button></div>
 <div class="modal-bg" id="loginModal">
 <div class="modal">
 <button type="button" class="x" id="lmClose" aria-label="閉じる">×</button>
@@ -660,6 +680,28 @@ ${deckHtml}
       if (r.ok) { reason.value = ''; }
     }).catch(function () { msg.textContent = '送信できませんでした。時間をおいて試してください'; });
   });
+  // Post ⋮ menus: the button toggles its list; any other tap (or
+  // Escape) closes all lists. Choosing the report item inside a list
+  // still reaches the delegated report handler above.
+  function closeMenus() {
+    document.querySelectorAll('.postmenu-list').forEach(function (l) { l.hidden = true; });
+    document.querySelectorAll('[data-postmenu]').forEach(function (b) { b.setAttribute('aria-expanded', 'false'); });
+  }
+  document.addEventListener('click', function (e) {
+    var mb = e.target && e.target.closest ? e.target.closest('[data-postmenu]') : null;
+    if (mb) {
+      var wrap = mb.parentNode;
+      var list = wrap ? wrap.querySelector('.postmenu-list') : null;
+      if (!list) return;
+      var willOpen = list.hidden;
+      closeMenus();
+      list.hidden = !willOpen;
+      mb.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+      return;
+    }
+    closeMenus();
+  });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeMenus(); });
 })();
 </script>
 <script>
@@ -1291,6 +1333,65 @@ ${deckHtml}
   var nextBtn = document.getElementById('deckNextBtn');
   var hintLike = document.getElementById('deckHintLike');
   var hintNext = document.getElementById('deckHintNext');
+  var introEl = document.getElementById('deckIntro');
+  var diLike = document.getElementById('diLike');
+  var diNext = document.getElementById('diNext');
+  var introTimers = [];
+  var introPlayed = false;
+  var reduceMotion = false;
+  try { reduceMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) { /* ignore */ }
+  function clearIntro() {
+    introTimers.forEach(function (t) { clearTimeout(t); });
+    introTimers = [];
+    if (introEl) introEl.classList.remove('show');
+    if (diLike) diLike.classList.remove('hot-like');
+    if (diNext) diNext.classList.remove('hot-next');
+  }
+  // One short guided wiggle the first time the deck opens: the front
+  // card leans right (いいね) then left (次へ) while the matching edge
+  // chip and the usual drag hint light up in sync, so both swipe
+  // directions read at a glance. It plays once per page load, and any
+  // touch cancels it immediately. With reduced motion the chips are
+  // shown statically instead of moving the card.
+  function playIntro() {
+    if (introPlayed || !introEl || idx >= cards.length) return;
+    introPlayed = true;
+    var front = cards[idx];
+    var isSlide = front.getAttribute('data-dtype') === 'slide';
+    introEl.classList.toggle('nextonly', !isSlide);
+    introEl.classList.add('show');
+    if (reduceMotion || !isSlide) {
+      introTimers.push(setTimeout(clearIntro, 1500));
+      return;
+    }
+    front.style.animation = 'none';
+    function at(ms, fn) { introTimers.push(setTimeout(fn, ms)); }
+    at(420, function () {
+      if (cards[idx] !== front) return;
+      front.style.transition = 'transform .42s ease';
+      front.style.transform = 'translateX(36px) rotate(2.4deg)';
+      hintLike.style.opacity = 0.95;
+      if (diLike) diLike.classList.add('hot-like');
+    });
+    at(980, function () {
+      if (cards[idx] !== front) return;
+      front.style.transform = 'translateX(-36px) rotate(-2.4deg)';
+      hintLike.style.opacity = 0;
+      hintNext.style.opacity = 0.95;
+      if (diLike) diLike.classList.remove('hot-like');
+      if (diNext) diNext.classList.add('hot-next');
+    });
+    at(1540, function () {
+      if (cards[idx] !== front) return;
+      front.style.transform = '';
+      hintNext.style.opacity = 0;
+      if (diNext) diNext.classList.remove('hot-next');
+    });
+    at(1900, function () {
+      front.style.transition = '';
+      clearIntro();
+    });
+  }
   var totalSlides = 0;
   cards.forEach(function (c) { if (c.getAttribute('data-dtype') === 'slide') totalSlides++; });
   var idx = 0, busy = false, seen = 0, isOpen = false;
@@ -1358,6 +1459,7 @@ ${deckHtml}
   }
   function advance(like) {
     if (busy || idx >= cards.length) return;
+    clearIntro();
     resetHints();
     var item = cards[idx];
     var isSlide = item.getAttribute('data-dtype') === 'slide';
@@ -1377,6 +1479,13 @@ ${deckHtml}
   var sx = null, dx = 0;
   stage.addEventListener('pointerdown', function (e) {
     if (idx >= cards.length) return;
+    clearIntro();
+    if (!busy) {
+      var f = cards[idx];
+      f.style.transform = '';
+      f.style.transition = '';
+      resetHints();
+    }
     sx = e.clientX; dx = 0;
     cards[idx].style.animation = 'none';
   });
@@ -1420,8 +1529,10 @@ ${deckHtml}
     overlay.hidden = false;
     document.body.style.overflow = 'hidden';
     render();
+    playIntro();
   }
   function closeDeck() {
+    clearIntro();
     isOpen = false;
     overlay.hidden = true;
     document.body.style.overflow = document.querySelector('.modal-bg.open') ? 'hidden' : '';
