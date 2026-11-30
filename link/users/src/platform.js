@@ -1,11 +1,13 @@
 // Platform API (Phase 1) — poster profiles, API keys, products, posts.
 //
-// Gated behind PLATFORM_API_ENABLED=1: when the flag is off, handle()
-// returns false for everything and app.js falls through to its normal
-// 404, so the surface is invisible in production until launch. Single
-// exception (display-switch staging): SSR public pages for slugs listed
-// in PLATFORM_PUBLIC_SLUGS, plus the report intake those pages need, are
-// served while the flag is off. See publicSlugs() / handle().
+// The authenticated API is gated behind PLATFORM_API_ENABLED=1: when the
+// flag is off, handle() returns false for it and app.js falls through to
+// its normal 404. Public poster pages are governed separately: a poster
+// with status='active' is public (its /<slug>/ page renders), which is
+// what makes newly registered posters appear automatically after launch.
+// While the flag was off during the display-switch staging, the
+// PLATFORM_PUBLIC_SLUGS allowlist additionally opened individual tenant
+// pages; it remains as a staging override. See publicSlugs() / handle().
 //
 // Design notes (see Phase1詳細設計.md):
 // - New tables only; existing item-users tables are never altered.
@@ -195,11 +197,36 @@ const RESERVED_SLUGS = new Set([
 const POST_STATUSES = new Set(['draft', 'published', 'scheduled', 'idea', 'hidden']);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+// Slug rules (the slug becomes the public URL path go.parumenn.com/<slug>,
+// so the accepted set is deliberately the URL-safe subset also stated in
+// the poster terms, Article 3): 3-30 chars of [a-z0-9-], no leading or
+// trailing hyphen, no consecutive hyphens. slugValidation() returns a
+// machine-readable reason so clients can explain exactly what is wrong.
+const SLUG_REASON_MESSAGES = {
+  empty: 'ユーザー名を入力してください',
+  too_short: 'ユーザー名は3文字以上で入力してください',
+  too_long: 'ユーザー名は30文字以内で入力してください',
+  bad_chars: 'ユーザー名に使えるのは半角英小文字・数字・ハイフンだけです（日本語・全角文字・記号・スペースは使えません）',
+  leading_hyphen: 'ユーザー名の先頭にハイフンは使えません',
+  trailing_hyphen: 'ユーザー名の末尾にハイフンは使えません',
+  consecutive_hyphens: 'ハイフンを2つ以上続けることはできません',
+  reserved: 'このユーザー名は予約されているため使えません',
+  taken: 'このユーザー名はすでに使われています',
+};
+
+function slugValidation(slug) {
+  if (typeof slug !== 'string' || slug.length === 0) return { ok: false, reason: 'empty' };
+  if (slug.length < 3) return { ok: false, reason: 'too_short' };
+  if (slug.length > 30) return { ok: false, reason: 'too_long' };
+  if (!/^[a-z0-9-]+$/.test(slug)) return { ok: false, reason: 'bad_chars' };
+  if (slug.startsWith('-')) return { ok: false, reason: 'leading_hyphen' };
+  if (slug.endsWith('-')) return { ok: false, reason: 'trailing_hyphen' };
+  if (slug.includes('--')) return { ok: false, reason: 'consecutive_hyphens' };
+  return { ok: true };
+}
+
 function isValidSlugFormat(slug) {
-  return typeof slug === 'string'
-    && slug.length >= 3 && slug.length <= 30
-    && /^[a-z0-9-]+$/.test(slug)
-    && !slug.startsWith('-') && !slug.endsWith('-');
+  return slugValidation(slug).ok;
 }
 
 function isValidSlug(slug) {
@@ -224,6 +251,19 @@ function optUrl(v) {
   return s;
 }
 
+// Poster icons set from the console are uploaded images, whose stored URL
+// is the site-relative delivery path /api/v1/platform/images/<id>/file.
+// Accept exactly that shape in addition to absolute http(s) URLs; the
+// caller verifies the referenced image belongs to the poster.
+const UPLOADED_IMAGE_URL_RE = /^\/api\/v1\/platform\/images\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/file$/;
+
+function optIconUrl(v) {
+  const s = optStr(v, 2048);
+  if (s === undefined || s === null) return s;
+  if (UPLOADED_IMAGE_URL_RE.test(s)) return s;
+  return optUrl(s);
+}
+
 function extractAsin(url) {
   if (!url) return null;
   const m = String(url).match(/\/(?:dp|gp\/product|product)\/([A-Z0-9]{10})(?:[/?#]|$)/i)
@@ -234,14 +274,23 @@ function extractAsin(url) {
 function createPlatformHandler({ pool, sha256, sendJson, readJsonBody }) {
   const enabled = () => process.env.PLATFORM_API_ENABLED === '1';
 
-  // Public-page allowlist (display-switch staging): while the platform API
-  // flag is off, the SSR public pages (and the report intake they need)
-  // are served only for slugs listed in PLATFORM_PUBLIC_SLUGS. Everything
-  // else in this handler stays flag-gated exactly as before.
+  // Public-page gating: a poster is public when its status is 'active'
+  // (renderPoster enforces the same rule), so newly registered posters
+  // appear at /<slug>/ automatically after launch. The
+  // PLATFORM_PUBLIC_SLUGS allowlist is the display-switch staging
+  // override that opened individual tenant pages while the API flag was
+  // off; it is kept as an additional way to open a page, not a requirement.
   const publicSlugs = () => new Set(
     String(process.env.PLATFORM_PUBLIC_SLUGS || '')
       .split(',').map((s) => s.trim().toLowerCase()).filter(Boolean)
   );
+
+  async function posterIsPublic(slug) {
+    const { rows } = await pool.query(
+      `SELECT 1 FROM posters WHERE slug = $1 AND status = 'active'`, [slug]
+    );
+    return rows.length > 0;
+  }
 
   // Simple in-memory write rate limit (single-replica deployment):
   // 60 writes per user per minute.
@@ -832,10 +881,12 @@ function createPlatformHandler({ pool, sha256, sendJson, readJsonBody }) {
     // ---- Public poster pages (Phase 2, SSR; no auth) ----
     // nginx rewrites go.parumenn.com/<slug>/ and /<slug>/out/<code> to
     // these paths. Only active posters / visible posts & products render
-    // (see public-page.js). Served when the platform flag is on, or when
-    // the slug is on the PLATFORM_PUBLIC_SLUGS allowlist (display switch).
+    // (see public-page.js). Served when the poster is active (the normal
+    // post-launch rule), when the platform flag is on, or when the slug
+    // is on the PLATFORM_PUBLIC_SLUGS allowlist (display-switch staging).
     const pubMatch = pathname.match(new RegExp(`^${P}/pub/([a-z0-9][a-z0-9-]{1,28}[a-z0-9])(?:/out/([A-Za-z0-9]{1,8})(/amazon)?)?$`));
-    if (method === 'GET' && pubMatch && (enabled() || publicSlugs().has(pubMatch[1]))) {
+    if (method === 'GET' && pubMatch
+      && (enabled() || publicSlugs().has(pubMatch[1]) || await posterIsPublic(pubMatch[1]))) {
       const page = pubMatch[2]
         ? await publicPages.renderOut(pubMatch[1], pubMatch[2], pubMatch[3] ? 'amazon' : 'affiliate')
         : await publicPages.renderPoster(pubMatch[1], { q: urlObj ? urlObj.searchParams.get('q') : null });
@@ -950,14 +1001,30 @@ function createPlatformHandler({ pool, sha256, sendJson, readJsonBody }) {
       if (poster) { sendJson(res, 409, { error: 'Poster already exists' }); return true; }
       const body = await readJsonBody(req);
       const slug = typeof body.slug === 'string' ? body.slug.trim().toLowerCase() : '';
-      if (!isValidSlug(slug)) { sendJson(res, 400, { error: 'Invalid slug' }); return true; }
+      const sv = slugValidation(slug);
+      if (!sv.ok) {
+        sendJson(res, 400, { error: 'invalid_slug', reason: sv.reason, message: SLUG_REASON_MESSAGES[sv.reason] });
+        return true;
+      }
+      if (RESERVED_SLUGS.has(slug)) {
+        sendJson(res, 400, { error: 'invalid_slug', reason: 'reserved', message: SLUG_REASON_MESSAGES.reserved });
+        return true;
+      }
       const displayName = optStr(body.display_name, 100);
-      if (!displayName) { sendJson(res, 400, { error: 'Invalid display_name' }); return true; }
-      if (body.terms_agreed !== true) { sendJson(res, 400, { error: 'Terms agreement required' }); return true; }
+      if (!displayName) { sendJson(res, 400, { error: 'Invalid display_name', message: '表示名を入力してください（100文字以内）' }); return true; }
+      if (body.terms_agreed !== true) { sendJson(res, 400, { error: 'Terms agreement required', message: '投稿者利用規約への同意が必要です' }); return true; }
       // Turnstile (skipped entirely when TURNSTILE_SECRET_KEY is unset;
-      // front-end widget integration is Phase 2 UI work).
+      // the console renders the widget and passes turnstile_token).
       const ts = await verifyTurnstile(body.turnstile_token, clientIp(req));
-      if (!ts.ok) { sendJson(res, 400, { error: ts.error }); return true; }
+      if (!ts.ok) {
+        const tsMessages = {
+          turnstile_token_required: '認証（Turnstile）が完了していません。認証ウィジェットが表示されるまで少し待ってから、もう一度お試しください',
+          turnstile_failed: '認証（Turnstile）に失敗しました。もう一度お試しください',
+          turnstile_unreachable: '認証サーバに接続できませんでした。時間をおいてもう一度お試しください',
+        };
+        sendJson(res, 400, { error: ts.error, message: tsMessages[ts.error] || '認証に失敗しました' });
+        return true;
+      }
       const bio = optStr(body.bio, 2000); if (bio === undefined) { sendJson(res, 400, { error: 'Invalid bio' }); return true; }
       const iconUrl = optUrl(body.icon_url); if (iconUrl === undefined) { sendJson(res, 400, { error: 'Invalid icon_url' }); return true; }
       const theme = optStr(body.theme, 100); if (theme === undefined) { sendJson(res, 400, { error: 'Invalid theme' }); return true; }
@@ -975,9 +1042,27 @@ function createPlatformHandler({ pool, sha256, sendJson, readJsonBody }) {
         return sendJson(res, 201, { poster: publicPoster(ins.rows[0]) }), true;
       } catch (e) {
         await client.query('ROLLBACK');
-        if (e.code === '23505') { sendJson(res, 409, { error: 'Slug already taken' }); return true; }
+        if (e.code === '23505') {
+          sendJson(res, 409, { error: 'invalid_slug', reason: 'taken', message: SLUG_REASON_MESSAGES.taken });
+          return true;
+        }
         throw e;
       } finally { client.release(); }
+    }
+
+    // Slug availability check for the console's realtime feedback. Format
+    // and reserved-word rules are answered without a DB hit; 'taken' is
+    // checked against posters (citext, so case-insensitive like the
+    // UNIQUE constraint). The caller's own slug also reports 'taken'
+    // (they already own a poster, so creation is impossible anyway).
+    if (method === 'GET' && pathname === `${P}/slug-check`) {
+      const slug = String((urlObj && urlObj.searchParams.get('slug')) || '').trim().toLowerCase();
+      const sv = slugValidation(slug);
+      if (!sv.ok) { return sendJson(res, 200, { slug, available: false, reason: sv.reason, message: SLUG_REASON_MESSAGES[sv.reason] }), true; }
+      if (RESERVED_SLUGS.has(slug)) { return sendJson(res, 200, { slug, available: false, reason: 'reserved', message: SLUG_REASON_MESSAGES.reserved }), true; }
+      const { rows } = await pool.query(`SELECT 1 FROM posters WHERE slug = $1`, [slug]);
+      if (rows.length > 0) { return sendJson(res, 200, { slug, available: false, reason: 'taken', message: SLUG_REASON_MESSAGES.taken }), true; }
+      return sendJson(res, 200, { slug, available: true }), true;
     }
 
     if (method === 'PATCH' && pathname === `${P}/poster`) {
@@ -992,7 +1077,17 @@ function createPlatformHandler({ pool, sha256, sendJson, readJsonBody }) {
       const set = (col, val) => { values.push(val); fields.push(`${col} = $${values.length}`); };
       if (body.display_name !== undefined) { const v = optStr(body.display_name, 100); if (!v) { sendJson(res, 400, { error: 'Invalid display_name' }); return true; } set('display_name', v); }
       if (body.bio !== undefined) { const v = optStr(body.bio, 2000); if (v === undefined) { sendJson(res, 400, { error: 'Invalid bio' }); return true; } set('bio', v); }
-      if (body.icon_url !== undefined) { const v = optUrl(body.icon_url); if (v === undefined) { sendJson(res, 400, { error: 'Invalid icon_url' }); return true; } set('icon_url', v); }
+      if (body.icon_url !== undefined) {
+        const v = optIconUrl(body.icon_url);
+        if (v === undefined) { sendJson(res, 400, { error: 'Invalid icon_url' }); return true; }
+        const up = typeof v === 'string' && v.match(UPLOADED_IMAGE_URL_RE);
+        if (up) {
+          // Uploaded-image icons must reference the caller's own image.
+          const img = await pool.query(`SELECT 1 FROM poster_images WHERE id = $1 AND poster_id = $2`, [up[1], poster.id]);
+          if (img.rows.length === 0) { sendJson(res, 400, { error: 'Invalid icon_url' }); return true; }
+        }
+        set('icon_url', v);
+      }
       if (body.theme !== undefined) { const v = optStr(body.theme, 100); if (v === undefined) { sendJson(res, 400, { error: 'Invalid theme' }); return true; } set('theme', v); }
       if (body.sns_links !== undefined) {
         if (!Array.isArray(body.sns_links) || body.sns_links.length > 20) { sendJson(res, 400, { error: 'Invalid sns_links' }); return true; }

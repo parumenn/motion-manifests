@@ -139,7 +139,7 @@ spec:
         app: item-users
       annotations:
         # src を差し替えたらこの値を更新して Pod をロールさせる（値は link/users/src の app.js+platform.js+public-page.js+redirect-safety.js を連結した sha256 の先頭16桁）
-        item-users/src-sha256: "71b6bcf092093fae"
+        item-users/src-sha256: "046b0ce82cde95eb"
     spec:
       containers:
       - name: git-sync
@@ -173,11 +173,13 @@ spec:
           value: "production"
         - name: COOKIE_SECURE
           value: "1"
-        # Platform API (Phase 1) stays disabled until public launch.
+        # Platform API: publicly launched 2026-11-30 (poster registration open;
+        # Turnstile enforced). Public pages render for any poster with
+        # status=active (see platform.js posterIsPublic).
         - name: PLATFORM_API_ENABLED
-          value: "0"
-        # Display-switch staging: SSR public pages are served only for
-        # these slugs while the platform flag stays off (see platform.js).
+          value: "1"
+        # Display-switch staging override from the flag-off period: pages
+        # for these slugs were opened individually before launch.
         - name: PLATFORM_PUBLIC_SLUGS
           value: "kokonyasu,mugi,soruto,tsuku,otel,crache"
         # Platform uploads + safety feed cache live on the uploads volume.
@@ -260,8 +262,7 @@ spec:
 # (OpenPhish + URLhaus) inside the app and re-judges all active poster
 # products; dangerous links are auto-unpublished by the endpoint itself.
 # 19:27 UTC = 04:27 JST.
-# NOTE: while PLATFORM_API_ENABLED=0 the endpoint is flag-gated off and
-# this job fails harmlessly; it becomes effective when the flag opens.
+# NOTE: effective since the 2026-11-30 public launch (PLATFORM_API_ENABLED=1).
 apiVersion: batch/v1
 kind: CronJob
 metadata:

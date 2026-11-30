@@ -86,7 +86,77 @@ function textInput(value, attrs) {
 function msgBox() { return h('div', { class: 'msg' }); }
 function errText(json, status) {
   if (json && json.error === 'url_blocked') return `URLが安全チェックでブロックされました (${json.field || ''}: ${(json.reasons || []).join(', ')})`;
-  return (json && (json.message || json.error)) || `エラーが発生しました (${status})`;
+  if (json && json.message) return json.message;
+  if (json && json.reason && SLUG_REASON_MESSAGES[json.reason]) return SLUG_REASON_MESSAGES[json.reason];
+  return (json && json.error) || `エラーが発生しました (${status})`;
+}
+
+// ---------- Slug validation (mirrors slugValidation in platform.js) ----------
+// The slug becomes the public URL path, so only the URL-safe set from the
+// poster terms (Article 3) is accepted. Messages mirror the server's
+// SLUG_REASON_MESSAGES so both sides explain rejections identically.
+const SLUG_REASON_MESSAGES = {
+  empty: 'ユーザー名を入力してください',
+  too_short: 'ユーザー名は3文字以上で入力してください',
+  too_long: 'ユーザー名は30文字以内で入力してください',
+  bad_chars: 'ユーザー名に使えるのは半角英小文字・数字・ハイフンだけです（日本語・全角文字・記号・スペースは使えません）',
+  leading_hyphen: 'ユーザー名の先頭にハイフンは使えません',
+  trailing_hyphen: 'ユーザー名の末尾にハイフンは使えません',
+  consecutive_hyphens: 'ハイフンを2つ以上続けることはできません',
+  reserved: 'このユーザー名は予約されているため使えません',
+  taken: 'このユーザー名はすでに使われています',
+};
+function validateSlugFormat(v) {
+  if (!v) return 'empty';
+  if (v.length < 3) return 'too_short';
+  if (v.length > 30) return 'too_long';
+  if (!/^[a-z0-9-]+$/.test(v)) return 'bad_chars';
+  if (v.startsWith('-')) return 'leading_hyphen';
+  if (v.endsWith('-')) return 'trailing_hyphen';
+  if (v.includes('--')) return 'consecutive_hyphens';
+  return null;
+}
+
+// ---------- Image upload helper ----------
+// Raw-bytes POST to the platform image API (same call the images tab
+// uses). Resolves with the stored image record ({ id, url, ... }).
+async function uploadImageFile(file) {
+  const r = await fetch(`${P}/images`, {
+    method: 'POST',
+    headers: { 'X-Item-Client': '1', 'Content-Type': file.type || 'application/octet-stream' },
+    body: file,
+  });
+  const json = await r.json().catch(() => ({}));
+  if (r.status !== 201) throw new Error(errText(json, r.status));
+  return json.image;
+}
+
+// Icon picker: file selection + live preview, no URL typing. The caller
+// reads state.file (a File to upload after the poster exists / on save)
+// and state.removed (profile modal's delete choice).
+function iconPicker(currentUrl) {
+  const state = { file: null, removed: false };
+  const fileInput = h('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp', style: 'display:none' });
+  const previewBox = h('div', null);
+  function drawPreview() {
+    clear(previewBox);
+    if (state.file) previewBox.append(h('img', { class: 'icon-preview', src: URL.createObjectURL(state.file), alt: '' }));
+    else if (currentUrl && !state.removed) previewBox.append(h('img', { class: 'icon-preview', src: currentUrl, alt: '' }));
+    else previewBox.append(h('div', { class: 'icon-placeholder' }, '未設定'));
+  }
+  drawPreview();
+  fileInput.addEventListener('change', () => {
+    state.file = (fileInput.files && fileInput.files[0]) || null;
+    if (state.file) state.removed = false;
+    drawPreview();
+  });
+  const el = h('div', { class: 'icon-row' }, previewBox,
+    h('div', null,
+      h('button', { class: 'btn sub small', onclick: () => fileInput.click() }, '画像を選ぶ'),
+      h('div', { style: 'font-size:11px;opacity:.65;margin-top:6px;line-height:1.5' },
+        'JPEG / PNG / WebP、最大6MB。アップロード時に WebP へ変換され、位置情報などのメタデータは除去されます。'),
+      fileInput));
+  return { el, state, redraw: drawPreview };
 }
 
 // ---------- API helpers ----------
@@ -142,78 +212,271 @@ async function boot() {
   }
 }
 
+function showCreateSuccess(poster, iconNote) {
+  const gate = document.getElementById('gateCard');
+  clear(gate);
+  gate.append(
+    h('h2', null, '投稿者ページを作成しました'),
+    h('p', { style: 'font-size:13px;line-height:1.7' },
+      'あなたの紹介ページが公開されました: ',
+      h('b', null, `go.parumenn.com/${poster.slug}/`)),
+    ...(iconNote ? [h('p', { class: 'msg err' }, iconNote)] : []),
+    h('div', null,
+      h('button', { class: 'btn', onclick: () => location.reload() }, 'コンソールを開く'),
+      h('button', { class: 'btn sub', style: 'margin-left:8px', onclick: () => window.open(`/${poster.slug}/`, '_blank', 'noopener') }, '公開ページを見る')),
+  );
+}
+
 function createPosterForm() {
-  const slug = textInput('', { placeholder: '例: my-shop (英小文字・数字・ハイフン、3〜30文字)' });
+  const slug = textInput('', { placeholder: '例: my-shop', autocomplete: 'off', spellcheck: 'false' });
+  const slugStatus = h('div', { class: 'slug-status' }, '半角英小文字・数字・ハイフン、3〜30文字。ユーザー名は後から変更できません。');
+  const slugUrl = h('div', { class: 'slug-url' }, '公開URL: go.parumenn.com/ユーザー名/');
   const name = textInput('');
   const bio = h('textarea', { maxlength: '2000' });
-  const icon = textInput('', { placeholder: 'https://…' });
+  const picker = iconPicker(null);
   const theme = textInput('');
   const agree = h('input', { type: 'checkbox' });
   const tsBox = TS_SITE_KEY ? h('div', { id: 'tsWidget', style: 'margin-top:14px' }) : null;
   const msg = msgBox();
-  const submit = h('button', { class: 'btn', onclick: async () => {
+  const submit = h('button', { class: 'btn', disabled: 'disabled' }, '投稿者ページを作成する');
+
+  // Realtime slug feedback: local format rules first (same rules as the
+  // server), then a debounced availability check against the API
+  // (reserved / taken). The create button stays disabled until the slug
+  // is known-good; if the check endpoint itself is unreachable we fall
+  // back to format-only gating and let the server decide.
+  let slugState = 'empty'; // empty | format | checking | ok | ng | unknown
+  let slugTimer = null;
+  let slugSeq = 0;
+  function updateSlugStatus() {
+    const raw = slug.value;
+    const v = raw.trim().toLowerCase();
+    const caseNote = /[A-Z]/.test(raw) ? ' ※大文字は小文字に変換されます' : '';
+    slugUrl.textContent = v ? `公開URL: go.parumenn.com/${v}/` : '公開URL: go.parumenn.com/ユーザー名/';
+    clearTimeout(slugTimer);
+    if (!v) {
+      slugState = 'empty';
+      slugStatus.className = 'slug-status';
+      slugStatus.textContent = '半角英小文字・数字・ハイフン、3〜30文字。ユーザー名は後から変更できません。';
+      submit.disabled = true;
+      return;
+    }
+    const fr = validateSlugFormat(v);
+    if (fr) {
+      slugState = 'format';
+      slugStatus.className = 'slug-status ng';
+      slugStatus.textContent = `✗ ${SLUG_REASON_MESSAGES[fr]}`;
+      submit.disabled = true;
+      return;
+    }
+    slugState = 'checking';
+    slugStatus.className = 'slug-status checking';
+    slugStatus.textContent = `使用できるか確認しています…${caseNote}`;
+    submit.disabled = true;
+    const seq = ++slugSeq;
+    slugTimer = setTimeout(async () => {
+      let r;
+      try { r = await api('GET', `${P}/slug-check?slug=${encodeURIComponent(v)}`); }
+      catch { r = { status: 0, json: {} }; }
+      if (seq !== slugSeq) return;
+      if (r.status !== 200) {
+        slugState = 'unknown';
+        slugStatus.className = 'slug-status';
+        slugStatus.textContent = `形式はOKです（使用可否は作成時に最終確認されます）${caseNote}`;
+        submit.disabled = false;
+        return;
+      }
+      if (r.json.available) {
+        slugState = 'ok';
+        slugStatus.className = 'slug-status ok';
+        slugStatus.textContent = `✓ このユーザー名は使えます${caseNote}`;
+        submit.disabled = false;
+      } else {
+        slugState = 'ng';
+        slugStatus.className = 'slug-status ng';
+        slugStatus.textContent = `✗ ${r.json.message || SLUG_REASON_MESSAGES[r.json.reason] || 'このユーザー名は使えません'}`;
+        submit.disabled = true;
+      }
+    }, 400);
+  }
+  slug.addEventListener('input', updateSlugStatus);
+
+  let submitting = false;
+  submit.addEventListener('click', async () => {
+    if (submitting) return;
     msg.textContent = '';
-    if (!agree.checked) { msg.textContent = '投稿者利用規約への同意が必要です'; return; }
-    const body = {
-      slug: slug.value.trim(), display_name: name.value.trim(),
-      bio: bio.value || null, icon_url: icon.value.trim() || null,
-      theme: theme.value.trim() || null, terms_agreed: true,
-    };
-    const token = turnstileToken();
-    if (token) body.turnstile_token = token;
-    const r = await api('POST', `${P}/poster`, body);
-    if (r.status === 201) { location.reload(); return; }
-    resetTurnstile();
-    msg.textContent = r.status === 404
-      ? '投稿者機能は現在準備中です。時間をおいて試してください。'
-      : errText(r.json, r.status);
-  } }, '投稿者ページを作成する');
+    msg.className = 'msg';
+    const fail = (text) => { msg.className = 'msg err'; msg.textContent = text; };
+    if (!agree.checked) { fail('投稿者利用規約への同意が必要です'); return; }
+    const slugVal = slug.value.trim().toLowerCase();
+    const fr = validateSlugFormat(slugVal);
+    if (fr) { fail(SLUG_REASON_MESSAGES[fr]); slug.focus(); return; }
+    if (slugState === 'ng') { fail(slugStatus.textContent.replace(/^✗ /, '')); return; }
+    if (!name.value.trim()) { fail('表示名を入力してください'); name.focus(); return; }
+    submitting = true;
+    submit.disabled = true;
+    submit.textContent = '作成中…';
+    try {
+      const body = {
+        slug: slugVal, display_name: name.value.trim(),
+        bio: bio.value || null, icon_url: null,
+        theme: theme.value.trim() || null, terms_agreed: true,
+      };
+      const token = turnstileToken();
+      if (token) body.turnstile_token = token;
+      const r = await api('POST', `${P}/poster`, body);
+      if (r.status !== 201) {
+        resetTurnstile();
+        fail(r.status === 404
+          ? 'サーバに接続できませんでした（投稿者機能が応答しません）。時間をおいてもう一度お試しください。'
+          : errText(r.json, r.status));
+        return;
+      }
+      POSTER = r.json.poster;
+      // Icon: the upload API needs the poster to exist, so a file chosen
+      // in the form is uploaded right after creation and set via PATCH.
+      let iconNote = null;
+      if (picker.state.file) {
+        try {
+          const image = await uploadImageFile(picker.state.file);
+          const pr = await api('PATCH', `${P}/poster`, { icon_url: image.url });
+          if (pr.status === 200) POSTER = pr.json.poster;
+          else iconNote = 'ページは作成できましたが、アイコンの設定に失敗しました。コンソールのプロフィール編集から再設定してください。';
+        } catch {
+          iconNote = 'ページは作成できましたが、アイコンのアップロードに失敗しました。コンソールのプロフィール編集から再設定してください。';
+        }
+      }
+      showCreateSuccess(POSTER, iconNote);
+    } catch {
+      fail('通信に失敗しました。接続を確認して、もう一度お試しください。');
+    } finally {
+      submitting = false;
+      if (document.body.contains(submit)) {
+        submit.disabled = slugState !== 'ok' && slugState !== 'unknown';
+        submit.textContent = '投稿者ページを作成する';
+      }
+    }
+  });
+
+  const termsBox = h('div', { class: 'terms-box' },
+    h('div', { class: 'terms-head' }, '投稿者利用規約への同意'),
+    h('ul', null,
+      h('li', null, '投稿内容（文章・画像・リンク・価格などの情報）についての責任は、投稿者にあります'),
+      h('li', null, '他人の文章・画像の無断転載、権利侵害、虚偽や誇大な表現は禁止されています'),
+      h('li', null, '規約違反や権利者からの申立てがあった場合、事前の通知なく投稿の非公開化や利用停止（BAN）などの措置を取ることがあります'),
+      h('li', null, 'ユーザー名（URL）は原則として変更できません'),
+    ),
+    h('a', { class: 'terms-link', href: '/poster-terms.html', target: '_blank', rel: 'noopener' }, '投稿者利用規約の全文を読む →'),
+    h('label', { class: 'terms-agree' }, agree, h('span', null, '上記の要点と利用規約の内容を確認し、同意します')),
+  );
+
   return [
     h('h2', null, '投稿者ページを作成'),
     h('p', { style: 'font-size:13px;line-height:1.7' }, 'あなたの紹介ページが ', h('b', null, 'go.parumenn.com/ユーザー名/'), ' で公開されます。ユーザー名は後から変更できません。'),
     field('ユーザー名 (slug)', slug),
+    slugStatus, slugUrl,
     field('表示名', name),
     field('プロフィール文', bio),
-    field('アイコン画像URL (任意)', icon),
+    field('アイコン画像 (任意)', picker.el),
     field('テーマ (任意)', theme),
-    h('label', { class: 'chk' }, agree, document.createTextNode(''), h('a', { href: '/poster-terms.html', target: '_blank', rel: 'noopener' }, '投稿者利用規約'), ' に同意します'),
+    termsBox,
     ...(tsBox ? [tsBox] : []),
     submit, msg,
   ];
 }
 
 // ---------- Profile ----------
+function openIconModal() {
+  const picker = iconPicker(POSTER.icon_url || null);
+  const msg = msgBox();
+  const saveBtn = h('button', { class: 'btn' }, 'この内容で設定する');
+  const removeBtn = h('button', { class: 'btn sub', style: 'margin-left:8px' }, 'アイコンを削除');
+  let overlay;
+  const close = () => { if (overlay) overlay.remove(); };
+  removeBtn.addEventListener('click', () => {
+    picker.state.file = null;
+    picker.state.removed = true;
+    picker.redraw();
+    msg.textContent = '';
+  });
+  saveBtn.addEventListener('click', async () => {
+    msg.textContent = '';
+    msg.className = 'msg';
+    if (!picker.state.file && !picker.state.removed) { close(); return; }
+    saveBtn.disabled = true;
+    saveBtn.textContent = picker.state.file ? 'アップロード中…' : '設定中…';
+    try {
+      let newUrl = null;
+      if (picker.state.file) {
+        const image = await uploadImageFile(picker.state.file);
+        newUrl = image.url;
+      }
+      const r = await api('PATCH', `${P}/poster`, { icon_url: newUrl });
+      if (r.status === 200) {
+        POSTER = r.json.poster;
+        close();
+        renderProfile();
+      } else {
+        msg.className = 'msg err';
+        msg.textContent = errText(r.json, r.status);
+      }
+    } catch (e) {
+      msg.className = 'msg err';
+      msg.textContent = (e && e.message) || 'アップロードに失敗しました';
+    } finally {
+      saveBtn.disabled = false;
+      saveBtn.textContent = 'この内容で設定する';
+    }
+  });
+  overlay = h('div', { class: 'modal-overlay', onclick: (e) => { if (e.target === overlay) close(); } },
+    h('div', { class: 'modal-card' },
+      h('h2', null, 'アイコン画像を変更'),
+      picker.el,
+      h('div', { style: 'margin-top:16px' }, saveBtn, removeBtn,
+        h('button', { class: 'btn sub', style: 'margin-left:8px', onclick: close }, 'キャンセル')),
+      msg));
+  document.body.append(overlay);
+}
+
 function renderProfile() {
   const card = document.getElementById('profileCard');
   clear(card);
   const name = textInput(POSTER.display_name);
   const bio = h('textarea', { maxlength: '2000' }, POSTER.bio || '');
-  const icon = textInput(POSTER.icon_url || '');
   const theme = textInput(POSTER.theme || '');
   const sns = h('textarea', { placeholder: '1行に1件: 種類,URL (例: instagram,https://www.instagram.com/…)' },
     (POSTER.sns_links || []).map((s) => `${s.type || 'link'},${s.url}`).join('\n'));
   const msg = msgBox();
   const save = h('button', { class: 'btn', onclick: async () => {
     msg.textContent = '';
+    msg.className = 'msg';
     const links = sns.value.split('\n').map((l) => l.trim()).filter(Boolean).map((l) => {
       const i = l.indexOf(',');
       return i < 0 ? { type: 'link', url: l } : { type: l.slice(0, i).trim() || 'link', url: l.slice(i + 1).trim() };
     });
     const r = await api('PATCH', `${P}/poster`, {
       display_name: name.value.trim(), bio: bio.value || null,
-      icon_url: icon.value.trim() || null, theme: theme.value.trim() || null,
+      theme: theme.value.trim() || null,
       sns_links: links,
     });
     if (r.status === 200) { POSTER = r.json.poster; msg.textContent = '保存しました'; }
-    else msg.textContent = errText(r.json, r.status);
+    else { msg.className = 'msg err'; msg.textContent = errText(r.json, r.status); }
   } }, '保存する');
+  const iconView = h('div', { class: 'icon-row' },
+    POSTER.icon_url
+      ? h('img', { class: 'icon-preview', src: POSTER.icon_url, alt: '' })
+      : h('div', { class: 'icon-placeholder' }, '未設定'),
+    h('div', null,
+      h('button', { class: 'btn sub small', onclick: openIconModal }, 'アイコンを変更'),
+      h('div', { style: 'font-size:11px;opacity:.65;margin-top:6px;line-height:1.5' },
+        '画像ファイルを選んでアップロードします（URLの直接入力はありません）。')));
   card.append(
     h('h2', null, 'プロフィール'),
     h('div', { class: 'meta', style: 'font-size:12px;opacity:.7' },
       `公開URL: go.parumenn.com/${POSTER.slug}/ (状態: ${POSTER.status} / プラン: ${POSTER.plan})`),
     field('表示名', name),
     field('プロフィール文', bio),
-    field('アイコン画像URL', icon),
+    field('アイコン画像', iconView),
     field('テーマ', theme),
     field('SNSリンク (種類,URL を1行に1件)', sns),
     save, msg,
@@ -471,16 +734,21 @@ function renderImages() {
   const msg = msgBox();
   const up = h('button', { class: 'btn', onclick: async () => {
     msg.textContent = '';
+    msg.className = 'msg';
     const f0 = file.files && file.files[0];
-    if (!f0) { msg.textContent = 'ファイルを選んでください'; return; }
-    const r = await fetch(`${P}/images`, {
-      method: 'POST',
-      headers: { 'X-Item-Client': '1', 'Content-Type': f0.type || 'application/octet-stream' },
-      body: f0,
-    });
-    const json = await r.json().catch(() => ({}));
-    if (r.status === 201) { await refreshImages(); renderImages(); renderPosts(); msg.textContent = 'アップロードしました'; }
-    else msg.textContent = errText(json, r.status);
+    if (!f0) { msg.className = 'msg err'; msg.textContent = 'ファイルを選んでください'; return; }
+    up.disabled = true;
+    up.textContent = 'アップロード中…';
+    try {
+      await uploadImageFile(f0);
+      await refreshImages(); renderImages(); renderPosts();
+    } catch (e) {
+      msg.className = 'msg err';
+      msg.textContent = (e && e.message) || 'アップロードに失敗しました';
+    } finally {
+      up.disabled = false;
+      up.textContent = 'アップロード';
+    }
   } }, 'アップロード');
   const thumbs = h('div', { class: 'thumbs' }, ...IMAGES.map((im) => h('div', { class: 'thumb' },
     h('img', { src: im.url, alt: '' }),
