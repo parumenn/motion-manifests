@@ -181,7 +181,7 @@ spec:
         # Display-switch staging override from the flag-off period: pages
         # for these slugs were opened individually before launch.
         - name: PLATFORM_PUBLIC_SLUGS
-          value: "kokonyasu,mugi,soruto,tsuku,otel,crache,romu"
+          value: "kokonyasu,mugi,soruto,tsuku,otel,crache,romu,siromiya"
         # Platform uploads + safety feed cache live on the uploads volume.
         - name: PLATFORM_UPLOAD_DIR
           value: "/data/uploads"
