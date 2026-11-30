@@ -112,7 +112,7 @@ data:
       }
       # つく（統合テナント /tsuku/）の短縮リンクと管理ページ認証
       location ~ "^/tsuku/r/([A-Z][0-9]{2})$" {
-        return 302 /tsuku/#r/$1;
+        return 302 /tsuku/out/$1;
       }
       location = /tsuku/admin.html {
         auth_request /__auth_tsuku/check;
@@ -388,6 +388,20 @@ data:
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_intercept_errors on;
       }
+      # tsuku (display switch): tenant top page served by the platform SSR
+      # (PLATFORM_PUBLIC_SLUGS on item-users). Rollback: delete this block
+      # and restore the /tsuku/r/ redirect target to /tsuku/#r/$1, then
+      # update the checksum annotation.
+      location = /tsuku/ {
+        rewrite ^ /api/v1/platform/pub/tsuku break;
+        proxy_pass http://item-users-svc.default.svc.cluster.local:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header Cookie $http_cookie;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_intercept_errors on;
+      }
       location / {
         try_files $uri $uri/ @poster;
       }
@@ -434,7 +448,7 @@ spec:
         app: link-app
       annotations:
         # ConfigMap(default.conf) の sha256。conf 変更時は必ず更新し Pod をロールさせる。
-        checksum/link-nginx-conf: "df8936b076817d06c4fa856c0230a43141d96f2fa120e09999085afe1a2a3f93"
+        checksum/link-nginx-conf: "5bbdbda924c2545b219b9d5a40836c7c3445a6189ae321ac63ddd79b87a82421"
     spec:
       containers:
       - name: git-sync
