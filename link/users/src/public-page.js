@@ -163,6 +163,21 @@ function createPublicPages({ pool }) {
       for (const r of rows) likeCounts[r.product_id] = r.c;
     } catch { /* counts are decorative; never block rendering on them */ }
 
+    // Legacy product-ID aliases (migration-era IDs, e.g. siromiya's slug
+    // IDs). Used by search below and rendered as anchor targets on the
+    // product card so old "#prod-<oldId>" links keep working.
+    const aliasesByProduct = {};
+    try {
+      const { rows } = await pool.query(
+        `SELECT product_id, alias FROM poster_product_aliases WHERE poster_id = $1`,
+        [poster.id]
+      );
+      for (const r of rows) {
+        if (!aliasesByProduct[r.product_id]) aliasesByProduct[r.product_id] = [];
+        aliasesByProduct[r.product_id].push(String(r.alias));
+      }
+    } catch { /* aliases are an enhancement; never block rendering on them */ }
+
     const productCard = (pr) => {
       const img = safeUrl(pr.image_url);
       const buyHref = pr.redirect_mode === 'direct'
@@ -188,7 +203,9 @@ function createPublicPages({ pool }) {
       }
       const cnt = likeCounts[pr.product_code] || 0;
       const likeBtn = `<button type="button" class="likebtn" data-like="${esc(pr.product_code)}" aria-label="いいね"><span class="heart">♡</span>${cnt ? `<span class="cnt">${cnt}</span>` : ''}</button>`;
-      return `<div class="product" id="prod-${esc(pr.product_code)}">
+      const aliasAnchors = (aliasesByProduct[pr.id] || [])
+        .map((a) => `<span id="prod-${esc(a)}" class="alias-anchor" aria-hidden="true"></span>`).join('');
+      return `<div class="product" id="prod-${esc(pr.product_code)}">${aliasAnchors}
 ${img ? `<img src="${img}" alt="" loading="lazy">` : ''}
 <div class="info"><div class="name"><span class="badge">${esc(pr.product_code)}</span> ${esc(pr.name)}</div>${meta ? `<div class="meta">${meta}</div>` : ''}</div>
 <div class="buys">${likeBtn}${buttons.join('')}</div>
@@ -210,7 +227,8 @@ ${img ? `<img src="${img}" alt="" loading="lazy">` : ''}
       );
       const hits = allProducts.filter((pr) =>
         String(pr.product_code || '').toUpperCase().startsWith(Q)
-        || String(pr.name || '').toUpperCase().includes(Q));
+        || String(pr.name || '').toUpperCase().includes(Q)
+        || (aliasesByProduct[pr.id] || []).some((a) => a.toUpperCase().startsWith(Q)));
       searchHtml = `<h2 class="section">「${esc(q)}」の検索結果</h2>`
         + (hits.length
           ? `<div class="products">${hits.map(productCard).join('\n')}</div>`

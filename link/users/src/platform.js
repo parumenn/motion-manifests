@@ -154,6 +154,20 @@ ALTER TABLE poster_products ADD COLUMN IF NOT EXISTS amazon_url text;
 ALTER TABLE poster_products ADD COLUMN IF NOT EXISTS amazon_redirect_mode text NOT NULL DEFAULT 'interstitial';
 ALTER TABLE poster_products ADD COLUMN IF NOT EXISTS amazon_redirect_reasons jsonb NOT NULL DEFAULT '[]';
 ALTER TABLE poster_products ADD COLUMN IF NOT EXISTS amazon_redirect_checked_at timestamptz;
+-- Phase 3 follow-up: legacy product-ID aliases. Tenants migrated from the
+-- Git-managed data.json era may have had public product IDs that differ
+-- from the platform product_code (siromiya: slug IDs such as "nixie-clock"
+-- were renumbered to P01..P20, and old Instagram captions still direct
+-- readers to search by the old ID). Aliases are data, imported from the
+-- migration mapping table; public search matches them in addition to the
+-- product_code, and the public page exposes them as anchor targets.
+CREATE TABLE IF NOT EXISTS poster_product_aliases(
+  poster_id uuid NOT NULL REFERENCES posters(id) ON DELETE CASCADE,
+  product_id uuid NOT NULL REFERENCES poster_products(id) ON DELETE CASCADE,
+  alias citext NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (poster_id, alias));
+CREATE INDEX IF NOT EXISTS idx_poster_product_aliases_product ON poster_product_aliases(product_id);
 `;
 
 async function migratePlatform(pool) {

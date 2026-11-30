@@ -791,8 +791,13 @@ function renderSettings() {
     <label style="display:flex;gap:8px;align-items:center;margin-top:8px;font-size:14px"><input type="checkbox" id="smEmNotify" ${ME.email_notify ? 'checked' : ''} style="width:auto;margin:0"> メールで受け取る</label>
     <div style="margin-top:16px;font-weight:700;font-size:14px">パスキー</div>
     <div id="smPkList"><p>読み込み中…</p></div>
-    <div style="margin-top:16px;font-weight:700;font-size:14px">いいね・通知</div>
-    <p>いいね一覧と通知は、各アカウントのページの「設定／通知」から見られます。</p>
+    <div style="margin-top:16px;font-weight:700;font-size:14px">いいね一覧</div>
+    <div id="smLikes"><p>読み込み中…</p></div>
+    <div style="margin-top:16px;font-weight:700;font-size:14px">通知 <span id="smNotifBadge" style="font-weight:400;font-size:12px"></span></div>
+    <div id="smNotifs"><p>読み込み中…</p></div>
+    <div style="margin-top:16px;font-weight:700;font-size:14px">フォロー中</div>
+    <div id="smFollows"><p>読み込み中…</p></div>
+    <p style="margin-top:8px;font-size:13px">みんなのいいねランキングは<a href="#rank-sec" id="smRankLink">トップのランキング</a>から見られます。</p>
     <div style="margin-top:16px;font-weight:700;font-size:14px">投稿者コンソール</div>
     <p>自分の紹介ページ（投稿者ページ）の作成や、商品・投稿・画像・APIキーの管理はコンソールから行えます。</p>
     <a class="pbtn" href="/ullxtterssggy3cpd33nmrka/" style="display:block;text-align:center;text-decoration:none;box-sizing:border-box">コンソールを開く</a>
@@ -809,6 +814,11 @@ function renderSettings() {
     catch { smEm.checked = !smEm.checked; msg.textContent = '保存できませんでした'; }
   });
   renderPasskeysPortal();
+  renderLikesPortal();
+  renderNotifsPortal();
+  renderFollowsPortal();
+  const smRank = document.getElementById('smRankLink');
+  if (smRank) smRank.addEventListener('click', () => closeSettings());
   document.getElementById('smPwReset').addEventListener('click', () => { closeSettings(); openLogin('reset'); });
   document.getElementById('smWd').addEventListener('click', () => {
     const area = document.getElementById('smWdArea');
@@ -821,6 +831,95 @@ function renderSettings() {
       catch { msg.textContent = '退会できませんでした。時間をおいて試してください'; }
     });
   });
+}
+// ---------- 設定モーダル内：いいね・通知・フォロー（ポータル集約） ----------
+// アカウント機能は各テナントページのアカウントバーだけでなく、この
+// ポータル（go トップ）の設定モーダルからも全テナント横断で使えるように
+// する（SSR 切替後のページにはアカウントバーが無いため）。データ取得・
+// 更新は既存の item-users API のみを使い、表示はログイン時のみ開く
+// 設定モーダルの中だけに出る。
+const smTenantDataCache = {};
+function smTenantData(tenant) {
+  if (!(tenant in smTenantDataCache)) {
+    smTenantDataCache[tenant] = fetch('/' + encodeURIComponent(tenant) + '/data.json', { cache: 'no-store' })
+      .then(r => (r.ok ? r.json() : null)).catch(() => null);
+  }
+  return smTenantDataCache[tenant];
+}
+async function renderLikesPortal() {
+  const box = document.getElementById('smLikes');
+  if (!box) return;
+  let likes = [];
+  try { const r = await api('GET', '/api/v1/likes'); likes = Array.isArray(r) ? r : (r.likes || []); }
+  catch { box.innerHTML = '<p>読み込めませんでした。時間をおいて試してください</p>'; return; }
+  if (!likes.length) { box.innerHTML = '<p>まだいいねした商品はありません。気になる商品を ♡ すると、ここに一覧表示されます。</p>'; return; }
+  const rows = [];
+  for (const lk of likes) {
+    const d = await smTenantData(lk.tenant);
+    const prod = d && Array.isArray(d.products) ? d.products.find(p => p && p.id === lk.product_id) : null;
+    rows.push({ lk, name: (prod && prod.name) || lk.product_id, tname: (d && d.profile && d.profile.name) || lk.tenant });
+  }
+  box.innerHTML = rows.map(({ lk, name, tname }) => `
+    <div style="display:flex;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid #F0E0D2">
+      <div style="flex:1;min-width:0">
+        <div style="font-size:14px;font-weight:700">${esc(name)}</div>
+        <div style="font-size:11px;opacity:.6">${esc(tname)}（${esc(lk.product_id)}）</div>
+      </div>
+      <label style="display:flex;gap:4px;align-items:center;font-size:12px;white-space:nowrap"><input type="checkbox" data-lknotify="${esc(lk.tenant)}|${esc(lk.product_id)}" ${lk.notify ? 'checked' : ''} style="width:auto;margin:0">値下がり通知</label>
+      <a class="pbtn" href="/${esc(lk.tenant)}/?q=${encodeURIComponent(lk.product_id)}" style="width:auto;margin:0;padding:8px 12px;font-size:12px;text-decoration:none;text-align:center">見る</a>
+      <button class="pbtn" data-lkdel="${esc(lk.tenant)}|${esc(lk.product_id)}" style="width:auto;margin:0;padding:8px 12px;font-size:12px">解除</button>
+    </div>`).join('');
+  box.querySelectorAll('[data-lknotify]').forEach(cb => cb.addEventListener('change', async () => {
+    const parts = cb.getAttribute('data-lknotify').split('|');
+    try { await api('PATCH', '/api/v1/likes/' + encodeURIComponent(parts[0]) + '/' + encodeURIComponent(parts[1]), { notify: cb.checked }); }
+    catch { cb.checked = !cb.checked; }
+  }));
+  box.querySelectorAll('[data-lkdel]').forEach(b => b.addEventListener('click', async () => {
+    const parts = b.getAttribute('data-lkdel').split('|');
+    try { await api('DELETE', '/api/v1/likes/' + encodeURIComponent(parts[0]) + '/' + encodeURIComponent(parts[1])); renderLikesPortal(); } catch {}
+  }));
+}
+async function renderNotifsPortal() {
+  const box = document.getElementById('smNotifs');
+  if (!box) return;
+  const badge = document.getElementById('smNotifBadge');
+  try { const c = await api('GET', '/api/v1/notifications/unread-count'); if (badge) badge.textContent = c.count ? '（未読 ' + c.count + ' 件）' : ''; } catch {}
+  let items = [];
+  try { const r = await api('GET', '/api/v1/notifications'); items = Array.isArray(r) ? r : []; }
+  catch { box.innerHTML = '<p>読み込めませんでした。時間をおいて試してください</p>'; return; }
+  if (!items.length) { box.innerHTML = '<p>まだ通知はありません。♡した商品が値下がりすると、ここにお知らせします。</p>'; return; }
+  box.innerHTML = items.map(n => {
+    const pl = n.payload || {};
+    const date = n.created_at ? new Date(n.created_at).toLocaleDateString('ja-JP') : '';
+    let title = 'お知らせ', detail = '';
+    if (n.type === 'new_post') { title = '新しい投稿があります'; detail = pl.theme || ''; }
+    if (n.type === 'price_drop') { title = (pl.name || n.product_id || '') + ' が値下がりしました'; detail = '¥' + Number(pl.old_price || 0).toLocaleString() + ' → ¥' + Number(pl.new_price || 0).toLocaleString(); }
+    return '<div style="padding:8px 0;border-bottom:1px solid #F0E0D2' + (n.read_at ? ';opacity:.65' : '') + '">' + ''
+      + '<div style="font-size:14px;font-weight:700">' + esc(title) + '</div>'
+      + '<div style="font-size:12px;opacity:.75">' + esc(detail) + (detail ? '　' : '') + esc(date) + '</div>'
+      + (n.tenant ? '<a href="/' + esc(n.tenant) + '/" style="font-size:12px">見にいく</a>' : '')
+      + '</div>';
+  }).join('');
+  items.filter(n => !n.read_at).forEach(n => { api('POST', '/api/v1/notifications/' + n.id + '/read').catch(() => {}); });
+}
+async function renderFollowsPortal() {
+  const box = document.getElementById('smFollows');
+  if (!box) return;
+  let follows = [];
+  try { const r = await api('GET', '/api/v1/follows'); follows = r.follows || []; }
+  catch { box.innerHTML = '<p>読み込めませんでした。時間をおいて試してください</p>'; return; }
+  if (!follows.length) { box.innerHTML = '<p>フォロー中のアカウントはありません。各アカウントのページでフォローできます。</p>'; return; }
+  const rows = [];
+  for (const t of follows) { const d = await smTenantData(t); rows.push({ t, name: (d && d.profile && d.profile.name) || t }); }
+  box.innerHTML = rows.map(({ t, name }) => `
+    <div style="display:flex;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid #F0E0D2">
+      <div style="flex:1;min-width:0;font-size:14px;font-weight:700">${esc(name)}</div>
+      <a class="pbtn" href="/${esc(t)}/" style="width:auto;margin:0;padding:8px 12px;font-size:12px;text-decoration:none;text-align:center">見る</a>
+      <button class="pbtn" data-flun="${esc(t)}" style="width:auto;margin:0;padding:8px 12px;font-size:12px">解除</button>
+    </div>`).join('');
+  box.querySelectorAll('[data-flun]').forEach(b => b.addEventListener('click', async () => {
+    try { await api('DELETE', '/api/v1/follows/' + encodeURIComponent(b.getAttribute('data-flun'))); renderFollowsPortal(); } catch {}
+  }));
 }
 document.getElementById('navLogin').addEventListener('click', () => openLogin());
 document.getElementById('navSettings').addEventListener('click', openSettings);
