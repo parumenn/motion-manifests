@@ -168,7 +168,9 @@
     <span class="brand">テーマ on アイテム</span>
     <a href="#themes">テーマ</a>
     <a href="#feed-sec">新着</a>
+    <button type="button" id="navLikes">♥ いいね一覧</button>
     <a href="#rank-sec">ランキング</a>
+    <button type="button" id="navNotifs" style="display:none">通知</button>
     <button type="button" id="navLogin">ログイン</button>
     <button type="button" id="navSettings" style="display:none">設定</button>
     <button type="button" id="navLogout" style="display:none">ログアウト</button>
@@ -755,10 +757,12 @@ function renderAcctNav() {
   const li = document.getElementById('navLogin');
   const st = document.getElementById('navSettings');
   const lo = document.getElementById('navLogout');
+  const nt = document.getElementById('navNotifs');
   if (!li || !st || !lo) return;
   li.style.display = ME ? 'none' : '';
   st.style.display = ME ? '' : 'none';
   lo.style.display = ME ? '' : 'none';
+  if (nt) nt.style.display = ME ? '' : 'none';
 }
 const smModal = document.getElementById('settingsModal');
 function openSettings() {
@@ -921,6 +925,16 @@ async function renderFollowsPortal() {
     try { await api('DELETE', '/api/v1/follows/' + encodeURIComponent(b.getAttribute('data-flun'))); renderFollowsPortal(); } catch {}
   }));
 }
+function navOpenSettingsSection(tid) {
+  if (ME) {
+    openSettings();
+    if (tid) setTimeout(() => { const el = document.getElementById(tid); if (el) el.scrollIntoView({ block: 'start' }); }, 400);
+  } else {
+    openLogin();
+  }
+}
+document.getElementById('navLikes').addEventListener('click', () => navOpenSettingsSection('smLikes'));
+document.getElementById('navNotifs').addEventListener('click', () => navOpenSettingsSection('smNotifs'));
 document.getElementById('navLogin').addEventListener('click', () => openLogin());
 document.getElementById('navSettings').addEventListener('click', openSettings);
 document.getElementById('navLogout').addEventListener('click', async () => { await api('POST', '/api/v1/auth/logout').catch(() => {}); ME = null; renderAcctNav(); });

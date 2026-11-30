@@ -128,8 +128,9 @@ const PAGE_CSS = `
   * { box-sizing: border-box; }
   body { margin: 0; font-family: "Hiragino Maru Gothic ProN", "Hiragino Sans", "Noto Sans JP", sans-serif; background: var(--bg); color: var(--ink); }
   .wrap { max-width: 760px; margin: 0 auto; padding: 20px 16px 48px; }
-  .brand { font-size: 12px; letter-spacing: .08em; opacity: .65; margin-bottom: 14px; }
-  .brand a { color: inherit; text-decoration: none; }
+  .brand { margin-bottom: 14px; }
+  .brand a { color: inherit; text-decoration: none; display: inline-block; }
+  .brand img { height: 26px; width: auto; max-width: 100%; display: block; }
   .profile { text-align: center; padding: 18px 0 6px; }
   .profile img.icon { width: 88px; height: 88px; border-radius: 50%; object-fit: cover; background: var(--soft); }
   .profile h1 { font-size: 24px; margin: 12px 0 6px; }
@@ -263,7 +264,7 @@ ${themeStyle}
 </head>
 <body>
 <div class="wrap">
-<div class="brand"><a href="/">テーマ on アイテム</a></div>
+<div class="brand"><a href="https://parumenn.com/"><img src="/logo.png?v=2" alt="テーマ on アイテム"></a></div>
 ${bodyHtml}
 <footer>
 リンク先は楽天市場などの販売ページです。<br>
