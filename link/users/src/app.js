@@ -900,7 +900,7 @@ function createApp({ pool, mailer }) {
              WHERE po.slug = $1 AND po.status = 'active' AND pr.status = 'active'
                AND (pr.product_code = $2 OR EXISTS (
                  SELECT 1 FROM poster_product_aliases al
-                 WHERE al.poster_id = po.id AND al.product_id = pr.id AND al.alias_code = $2))`,
+                 WHERE al.poster_id = po.id AND al.product_id = pr.id AND al.alias = $2))`,
             [p.tenant, p.code]
           );
           if (rows.length) items.push({ tenant: p.tenant, product_id: p.code, product_name: rows[0].product_name, poster_name: rows[0].poster_name });
