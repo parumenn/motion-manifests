@@ -1,0 +1,102 @@
+# item-users DB バックアップ（board の db-backup パターンを踏襲）
+# 日次 pg_dump → gzip → openssl AES-256 暗号化して専用 PVC (hostPath) に保存。
+# 世代管理: daily は 14 日、毎月 1 日に monthly へコピーして 190 日保持。
+# 接続情報と暗号化パスフレーズは Git に入れず、k8s Secret item-users-secret から注入する
+# (DATABASE_URL は既存キー、BACKUP_PASS は 2026-11-30 に同 Secret へ追加済み)。
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: item-users-backup-pv
+  labels:
+    app: item-users
+spec:
+  capacity:
+    storage: 5Gi
+  accessModes:
+    - ReadWriteOnce
+  persistentVolumeReclaimPolicy: Retain
+  hostPath:
+    path: /home/parumenn-admin/item-users-backups
+    type: DirectoryOrCreate
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: item-users-backup
+  namespace: default
+  labels:
+    app: item-users
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 5Gi
+  volumeName: item-users-backup-pv
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: item-users-db-backup
+  namespace: default
+  labels:
+    app: item-users
+spec:
+  # board の db-backup (03:23) とホスト負荷が重ならないよう 03:47 にずらす
+  schedule: "47 3 * * *"
+  timeZone: Asia/Tokyo
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            app: item-users
+            job: item-users-db-backup
+        spec:
+          restartPolicy: Never
+          containers:
+          - name: backup
+            image: postgres:16-alpine
+            env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: item-users-secret
+                  key: DATABASE_URL
+            - name: BACKUP_PASS
+              valueFrom:
+                secretKeyRef:
+                  name: item-users-secret
+                  key: BACKUP_PASS
+            command:
+            - /bin/sh
+            - -c
+            args:
+            - |
+              set -eu
+              apk add --no-cache openssl >/dev/null
+              mkdir -p /backup/daily /backup/monthly
+              f="/backup/daily/itemusers-$(date +%F).sql.gz.enc"
+              pg_dump "$DATABASE_URL" | gzip | openssl enc -aes-256-cbc -salt -pbkdf2 -pass env:BACKUP_PASS -out "$f"
+              openssl enc -d -aes-256-cbc -pbkdf2 -pass env:BACKUP_PASS -in "$f" | gzip -t
+              if [ "$(date +%d)" = "01" ]; then cp "$f" "/backup/monthly/itemusers-$(date +%Y-%m).sql.gz.enc"; fi
+              find /backup/daily -name '*.enc' -mtime +14 -delete
+              find /backup/monthly -name '*.enc' -mtime +190 -delete
+              echo "backup ok: $f"
+            resources:
+              requests:
+                memory: "64Mi"
+                cpu: "50m"
+              limits:
+                memory: "256Mi"
+            volumeMounts:
+            - name: backup
+              mountPath: /backup
+          volumes:
+          - name: backup
+            persistentVolumeClaim:
+              claimName: item-users-backup
