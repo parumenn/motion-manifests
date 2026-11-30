@@ -492,10 +492,10 @@ function createPosterForm() {
     h('p', { style: 'font-size:13px;line-height:1.7' }, 'ページを作ると、おすすめ商品の紹介投稿を作って、Instagramのプロフィールなどから見に来てもらえるようになります。日本語のユーザー名もそのままURLにできます。'),
     field('ユーザー名 (slug)', slug),
     slugStatus, slugUrl,
-    field('表示名', name),
-    field('プロフィール文', bio),
+    fieldEx('表示名', name, '公開ページに表示されるあなたの名前です'),
+    fieldEx('プロフィール文', bio, '公開ページのプロフィール欄に表示されます'),
     field('アイコン画像 (任意)', picker.el),
-    field('テーマ (任意)', theme),
+    fieldEx('テーマ (任意)', theme, 'あなたのページのテーマです（例: 在宅ワークグッズ）'),
     termsBox,
     ...(tsBox ? [tsBox] : []),
     submit, msg,
@@ -730,7 +730,7 @@ function productForm() {
     const bad = (input, box, text) => { setFieldError(input, box, text); if (!firstBad) firstBad = input; };
     if (!f.name.value.trim()) bad(f.name, ferr.name, '商品名を入力してください');
     if (f.price.value === '' || Number.isNaN(Number(f.price.value))) bad(f.price, ferr.price, '価格を入力してください（数字のみ）');
-    else if (Number(f.price.value) < 0) bad(f.price, ferr.price, '価格は0以上の数字で入力してください');
+    else if (!Number.isInteger(Number(f.price.value)) || Number(f.price.value) < 0) bad(f.price, ferr.price, '価格は0以上の整数（円）で入力してください');
     const aff = f.affiliate_url.value.trim();
     if (!aff) bad(f.affiliate_url, ferr.affiliate_url, 'アフィリエイトリンクを貼ってください');
     else if (!looksLikeUrl(aff)) bad(f.affiliate_url, ferr.affiliate_url, 'URLが正しく読み取れません。https:// から始まる完全なURLを、公式ツールで作成したまま貼ってください');
@@ -926,6 +926,10 @@ function postForm() {
         .map(([v, l]) => h('option', { value: v }, l))),
     publish_at: h('input', { type: 'datetime-local' }),
   };
+  { // New posts default to today (startEditPost overwrites when editing).
+    const now = new Date();
+    f.date.value = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  }
   const prodChecks = h('div', null, ...PRODUCTS.map((pr) => {
     const cb = h('input', { type: 'checkbox', value: pr.product_code });
     return h('label', { class: 'chk' }, cb, `${pr.product_code} : ${pr.name}`);
