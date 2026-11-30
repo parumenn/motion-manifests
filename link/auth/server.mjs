@@ -785,7 +785,52 @@ ${text}`
         return sendJson(res, 200, { ok: true });
       }
 
+      // ---------- プラットフォーム運営操作 (Phase 2 コンソール) ----------
+      // セッション確認済み (このブロックは requireSession 通過後)。
+      // item-users の /api/v1/platform/admin/* を内部トークン付きで中継する。
+      // パスは許可リスト形式のみ通し、それ以外は 404。
+      if (p.startsWith('/platform-admin/')) {
+        if (!INTERNAL_TOKEN) return sendJson(res, 503, { error: 'platform_admin_not_configured', message: 'プラットフォーム運営機能が未設定です' });
+        const pm = p.match(/^\/platform-admin\/(reports\/[0-9a-f-]{36}\/resolve|posts\/[0-9a-f-]{36}\/(?:hide|unhide)|products\/[0-9a-f-]{36}\/(?:hide|unhide)|posters\/[0-9a-f-]{36}\/(?:suspend|unsuspend))$/);
+        if (!pm) return sendJson(res, 404, { error: 'not_found' });
+        let upRes;
+        try {
+          upRes = await fetch(`${ITEM_USERS_API_URL}/api/v1/platform/admin/${pm[1]}`, {
+            method: 'POST',
+            headers: { 'x-internal-token': INTERNAL_TOKEN, 'X-Item-Client': '1', 'Content-Type': 'application/json' },
+            body: JSON.stringify(body || {}),
+          });
+        } catch (e) {
+          console.error('platform-admin fetch failed', e && e.message);
+          return sendJson(res, 502, { error: 'platform_admin_unreachable', message: 'プラットフォーム運営APIへ届きませんでした' });
+        }
+        const data = await upRes.json().catch(() => ({}));
+        return sendJson(res, upRes.status, data);
+      }
+
       return sendJson(res, 404, { error: 'not_found' });
+    }
+
+    // ---------- プラットフォーム運営 参照 (Phase 2 コンソール) ----------
+    // モデレーションキュー / 通報一覧を、セッション確認のうえ内部トークンで中継する。
+    if (req.method === 'GET' && (p === '/platform-admin/moderation-queue' || p === '/platform-admin/reports')) {
+      const auth = requireSession(req);
+      if (!auth) return sendJson(res, 401, { error: 'unauthorized' });
+      if (!INTERNAL_TOKEN) return sendJson(res, 503, { error: 'platform_admin_not_configured', message: 'プラットフォーム運営機能が未設定です' });
+      const upstream = p === '/platform-admin/moderation-queue' ? 'moderation-queue' : 'reports';
+      const status = url.searchParams.get('status') || 'open';
+      let upRes;
+      try {
+        upRes = await fetch(`${ITEM_USERS_API_URL}/api/v1/platform/admin/${upstream}?status=${encodeURIComponent(status)}`, {
+          headers: { 'x-internal-token': INTERNAL_TOKEN },
+        });
+      } catch (e) {
+        console.error('platform-admin fetch failed', e && e.message);
+        return sendJson(res, 502, { error: 'platform_admin_unreachable', message: 'プラットフォーム運営APIへ届きませんでした' });
+      }
+      const data = await upRes.json().catch(() => null);
+      if (!data) return sendJson(res, 502, { error: 'platform_admin_fetch_failed', message: 'プラットフォーム運営情報の取得に失敗しました' });
+      return sendJson(res, upRes.status, data);
     }
 
     // ---------- 会員一覧 (管理コンソール) ----------

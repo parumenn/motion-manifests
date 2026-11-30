@@ -16,6 +16,7 @@ const fs = require('fs');
 const path = require('path');
 const { createRedirectSafety } = require('./redirect-safety');
 const { processImage } = require('./image-pipeline');
+const { createPublicPages } = require('./public-page');
 
 const PLATFORM_SCHEMA = `
 CREATE TABLE IF NOT EXISTS posters(
@@ -164,6 +165,9 @@ const RESERVED_SLUGS = new Set([
   'index', 'healthz', 'r', 'link', 'links', 'shop', 'store', 'blog',
   'kokonyasu', 'mugi', 'nemu', 'soruto', 'tsuku', 'siromiya', 'otel',
   'crache', 'romu',
+  // Phase 2: legal pages and the (unlisted) console path must stay
+  // unavailable as poster slugs so public URLs never collide with them.
+  'takedown', 'poster-terms', 'ullxtterssggy3cpd33nmrka',
 ]);
 
 const POST_STATUSES = new Set(['draft', 'published', 'scheduled', 'idea', 'hidden']);
@@ -235,6 +239,22 @@ function createPlatformHandler({ pool, sha256, sendJson, readJsonBody }) {
     urlhausCacheFile: process.env.URLHAUS_CACHE_FILE
       || path.join(process.cwd(), 'data', 'urlhaus-cache.json'),
   });
+
+  // Phase 2: server-side rendered public poster pages (see public-page.js).
+  const publicPages = createPublicPages({ pool });
+
+  function sendHtml(res, status, html) {
+    const buf = Buffer.from(html, 'utf8');
+    res.writeHead(status, {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Content-Length': buf.length,
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'no-referrer',
+      'Cache-Control': 'no-store',
+      'Content-Security-Policy': "default-src 'self'; img-src 'self' https: data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'",
+    });
+    res.end(buf);
+  }
 
   const uploadDir = () => process.env.PLATFORM_UPLOAD_DIR || '/data/uploads';
   const imageFilePath = (posterId, imageId) => path.join(uploadDir(), posterId, `${imageId}.webp`);
@@ -677,6 +697,20 @@ function createPlatformHandler({ pool, sha256, sendJson, readJsonBody }) {
         return sendJson(res, 200, { poster: { id: adminPoster[1], status: 'active' } }), true;
       }
       return false; // unknown internal/admin path -> app.js 404
+    }
+
+    // ---- Public poster pages (Phase 2, SSR; no auth) ----
+    // nginx rewrites go.parumenn.com/<slug>/ and /<slug>/out/<code> to
+    // these paths. Only active posters / visible posts & products render
+    // (see public-page.js). Flag-gated by handle() itself, like the rest.
+    const pubMatch = pathname.match(new RegExp(`^${P}/pub/([a-z0-9][a-z0-9-]{1,28}[a-z0-9])(?:/out/([A-Za-z0-9]{1,8}))?$`));
+    if (method === 'GET' && pubMatch) {
+      const page = pubMatch[2]
+        ? await publicPages.renderOut(pubMatch[1], pubMatch[2])
+        : await publicPages.renderPoster(pubMatch[1]);
+      if (!page) { sendJson(res, 404, { error: 'Not found' }); return true; }
+      sendHtml(res, page.status, page.html);
+      return true;
     }
 
     // ---- Public image file delivery ----

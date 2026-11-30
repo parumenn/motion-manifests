@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>投稿者コンソール | テーマ on アイテム</title>
+<style>
+  :root { color-scheme: light; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Hiragino Maru Gothic ProN", "Hiragino Sans", "Noto Sans JP", sans-serif; background: #FFF9F2; color: #3D2C29; }
+  .wrap { max-width: 860px; margin: 0 auto; padding: 20px 16px 60px; }
+  h1 { font-size: 20px; margin: 4px 0 4px; }
+  h2 { font-size: 16px; margin: 0 0 10px; }
+  .sub { font-size: 12px; opacity: .65; margin-bottom: 16px; }
+  section.card { background: #fff; border: 1px solid #F0E0D2; border-radius: 16px; padding: 18px; margin-top: 18px; }
+  label { display: block; font-size: 12px; font-weight: 700; margin: 12px 0 4px; }
+  input[type="text"], input[type="url"], input[type="number"], input[type="date"], input[type="datetime-local"], textarea, select {
+    width: 100%; border: 1px solid #E5CDBD; border-radius: 10px; padding: 10px; font: inherit; font-size: 14px; background: #fff;
+  }
+  textarea { min-height: 76px; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; }
+  .row > div { flex: 1; min-width: 180px; }
+  button.btn { background: #E8836B; color: #fff; border: none; border-radius: 999px; padding: 10px 20px; font-size: 13px; font-weight: 700; cursor: pointer; margin-top: 14px; }
+  button.btn.sub { background: #fff; color: #3D2C29; border: 1px solid #E5CDBD; }
+  button.btn.danger { background: #C0392B; }
+  button.btn.small { padding: 6px 12px; font-size: 12px; margin-top: 0; }
+  .msg { font-size: 13px; margin-top: 10px; min-height: 18px; }
+  .item { border-top: 1px dashed #F3E4D3; padding: 12px 0; }
+  .item:first-of-type { border-top: none; }
+  .item .ttl { font-weight: 700; font-size: 14px; }
+  .item .meta { font-size: 12px; opacity: .7; margin-top: 2px; line-height: 1.6; }
+  .item .acts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+  .thumbs { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
+  .thumb { width: 108px; text-align: center; }
+  .thumb img { width: 108px; height: 108px; object-fit: cover; border-radius: 10px; background: #F6EDE4; }
+  .thumb .meta { font-size: 11px; opacity: .7; margin: 4px 0; word-break: break-all; }
+  .chk { display: flex; align-items: center; gap: 8px; font-size: 13px; margin-top: 6px; }
+  .chk input { width: auto; }
+  .slide-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-end; border: 1px dashed #EDD9C6; border-radius: 10px; padding: 10px; margin-top: 8px; }
+  .slide-row > div { flex: 1; min-width: 150px; }
+  .slide-row label { margin-top: 0; }
+  .keybox { background: #FFF3E8; border: 1px solid #F0C9A8; border-radius: 10px; padding: 12px; margin-top: 12px; font-size: 13px; }
+  .keybox input { font-family: monospace; font-size: 12px; }
+  table.op { width: 100%; border-collapse: collapse; font-size: 12px; }
+  table.op th, table.op td { border-bottom: 1px solid #F3E4D3; padding: 8px 6px; text-align: left; vertical-align: top; }
+  table.op th { font-size: 11px; opacity: .7; }
+  .hidden { display: none !important; }
+  a { color: inherit; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div style="font-size:12px;opacity:.65"><a href="/">テーマ on アイテム</a></div>
+  <h1>投稿者コンソール</h1>
+  <div class="sub">投稿者ページ・商品・投稿・画像・APIキーの管理画面です。</div>
+
+  <section class="card" id="gateCard">
+    <h2>読み込み中…</h2>
+    <p style="font-size:13px">アカウントのログイン状態を確認しています。</p>
+  </section>
+
+  <div id="app" class="hidden">
+    <section class="card" id="profileCard"></section>
+    <section class="card" id="productsCard"></section>
+    <section class="card" id="postsCard"></section>
+    <section class="card" id="imagesCard"></section>
+    <section class="card" id="keysCard"></section>
+    <section class="card hidden" id="operatorCard"></section>
+  </div>
+
+  <p style="font-size:12px;opacity:.7;margin-top:22px">
+    <a href="/poster-terms.html">投稿者利用規約</a>　<a href="/privacy.html">プライバシーポリシー</a>　<a href="/takedown.html">削除申立てについて</a>
+  </p>
+</div>
+<script src="console.js" defer></script>
+</body>
+</html>

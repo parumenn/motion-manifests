@@ -345,7 +345,25 @@ data:
         try_files $uri =404;
       }
       location / {
-        try_files $uri $uri/ =404;
+        try_files $uri $uri/ @poster;
+      }
+      # Platform poster pages (Phase 2): paths that are not static files are
+      # handed to the item-users SSR public pages. Only slug-shaped paths are
+      # rewritten to /api/v1/platform/pub/...; anything else keeps the
+      # upstream 404, which error_page renders as the usual /404.html.
+      location @poster {
+        if ($request_method != GET) {
+          return 404;
+        }
+        rewrite "^/([a-z0-9][a-z0-9-]{1,28}[a-z0-9])/out/([A-Za-z0-9]{1,8})/?$" /api/v1/platform/pub/$1/out/$2 break;
+        rewrite "^/([a-z0-9][a-z0-9-]{1,28}[a-z0-9])/?$" /api/v1/platform/pub/$1 break;
+        proxy_pass http://item-users-svc.default.svc.cluster.local:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header Cookie $http_cookie;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_intercept_errors on;
       }
       location /assets/ {
         add_header Cache-Control $asset_cache_control always;
@@ -371,7 +389,7 @@ spec:
         app: link-app
       annotations:
         # ConfigMap(default.conf) の sha256。conf 変更時は必ず更新し Pod をロールさせる。
-        checksum/link-nginx-conf: "2c3eb8409f10e11053bdeab94fd02d8f6c55938d3c980e074596e4f27b86a4e7"
+        checksum/link-nginx-conf: "45f4d993f15e36e5039dcb7f46ce6b5880ef89ed60a007da7d51beb43aad8bd7"
     spec:
       containers:
       - name: git-sync
