@@ -1,5 +1,6 @@
 const http = require('http');
 const crypto = require('crypto');
+const { createPlatformHandler } = require('./platform');
 
 function sha256(str) {
   const pepper = process.env.HASH_PEPPER;
@@ -214,6 +215,7 @@ function readJsonBody(req) {
 }
 
 function createApp({ pool, mailer }) {
+  const platformHandler = createPlatformHandler({ pool, sha256, sendJson, readJsonBody });
   return http.createServer(async (req, res) => {
     try {
       const urlObj = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
@@ -1615,6 +1617,14 @@ function createApp({ pool, mailer }) {
             likes: r.likes,
           })),
         });
+      }
+
+      // Platform API (Phase 1). Flag-gated inside the handler: when
+      // PLATFORM_API_ENABLED is not '1' this returns false and the request
+      // falls through to the plain 404 below.
+      if (pathname.startsWith('/api/v1/platform/')) {
+        const handled = await platformHandler.handle(req, res, { method, pathname, urlObj, authenticate });
+        if (handled) return;
       }
 
       // 404 Not Found

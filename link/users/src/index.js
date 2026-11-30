@@ -1,4 +1,5 @@
 const { createPool, migrate } = require('./db');
+const { migratePlatform } = require('./platform');
 const { createMailer } = require('./mail');
 const { createApp } = require('./app');
 
@@ -8,6 +9,7 @@ async function main() {
   }
   const pool = createPool();
   await migrate(pool);
+  await migratePlatform(pool);
   const mailer = createMailer();
   const server = createApp({ pool, mailer });
   const port = Number(process.env.PORT || 8080);

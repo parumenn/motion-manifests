@@ -112,7 +112,7 @@ spec:
         app: item-users
       annotations:
         # src を差し替えたらこの値を更新して Pod をロールさせる（値は link/users/src/app.js の sha256 先頭16桁）
-        item-users/src-sha256: "9bfc72d9f98447fc"
+        item-users/src-sha256: "358038b082d33105"
     spec:
       containers:
       - name: git-sync
@@ -146,6 +146,9 @@ spec:
           value: "production"
         - name: COOKIE_SECURE
           value: "1"
+        # Platform API (Phase 1) stays disabled until public launch.
+        - name: PLATFORM_API_ENABLED
+          value: "0"
         envFrom:
         - secretRef:
             name: item-users-secret
