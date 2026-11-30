@@ -199,7 +199,7 @@ data:
       }
       # ほーむどあ（統合テナント /crache/）の短縮リンクと管理ページ認証
       location ~ "^/crache/r/([A-Z][0-9]{2})$" {
-        return 302 /crache/#r/$1;
+        return 302 /crache/out/$1;
       }
       location = /crache/admin.html {
         auth_request /__auth_crache/check;
@@ -416,6 +416,20 @@ data:
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_intercept_errors on;
       }
+      # crache (display switch): tenant top page served by the platform SSR
+      # (PLATFORM_PUBLIC_SLUGS on item-users). Rollback: delete this block
+      # and restore the /crache/r/ redirect target to /crache/#r/$1, then
+      # update the checksum annotation.
+      location = /crache/ {
+        rewrite ^ /api/v1/platform/pub/crache break;
+        proxy_pass http://item-users-svc.default.svc.cluster.local:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header Cookie $http_cookie;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_intercept_errors on;
+      }
       location / {
         try_files $uri $uri/ @poster;
       }
@@ -462,7 +476,7 @@ spec:
         app: link-app
       annotations:
         # ConfigMap(default.conf) の sha256。conf 変更時は必ず更新し Pod をロールさせる。
-        checksum/link-nginx-conf: "0b3f7e6937fc7beb30674e4eec0e33c7d82c44de5157d7ad4c3ec3be1c09fcb8"
+        checksum/link-nginx-conf: "0b717c5e6fd1d89ab64d913ac12e9ff35386db2679ff0e7113b0cb76e2aa3a32"
     spec:
       containers:
       - name: git-sync
