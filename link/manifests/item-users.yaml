@@ -80,6 +80,33 @@ spec:
           claimName: item-users-pg
 ---
 apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: item-users-uploads-pv
+spec:
+  capacity:
+    storage: 5Gi
+  accessModes:
+    - ReadWriteOnce
+  persistentVolumeReclaimPolicy: Retain
+  hostPath:
+    path: /home/parumenn-admin/item-users-uploads
+    type: DirectoryOrCreate
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: item-users-uploads
+  namespace: default
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 5Gi
+  volumeName: item-users-uploads-pv
+---
+apiVersion: v1
 kind: Service
 metadata:
   name: item-users-pg
@@ -149,6 +176,11 @@ spec:
         # Platform API (Phase 1) stays disabled until public launch.
         - name: PLATFORM_API_ENABLED
           value: "0"
+        # Platform uploads + URLhaus cache live on the uploads volume.
+        - name: PLATFORM_UPLOAD_DIR
+          value: "/data/uploads"
+        - name: URLHAUS_CACHE_FILE
+          value: "/data/urlhaus-cache.json"
         envFrom:
         - secretRef:
             name: item-users-secret
@@ -158,6 +190,8 @@ spec:
           readOnly: true
         - name: work
           mountPath: /work
+        - name: uploads
+          mountPath: /data
         resources:
           requests:
             memory: "128Mi"
@@ -169,6 +203,9 @@ spec:
         emptyDir: {}
       - name: work
         emptyDir: {}
+      - name: uploads
+        persistentVolumeClaim:
+          claimName: item-users-uploads
 ---
 apiVersion: v1
 kind: Service
@@ -211,6 +248,44 @@ spec:
             - -H
             - "x-internal-token: $(INTERNAL_TOKEN)"
             - http://item-users-svc:8080/api/v1/internal/price-check
+            envFrom:
+            - secretRef:
+                name: item-users-secret
+---
+# Platform link re-check (Phase 1): refreshes the URLhaus feed inside the
+# app and re-judges all active poster products; dangerous links are
+# auto-unpublished by the endpoint itself. 19:27 UTC = 04:27 JST.
+# NOTE: while PLATFORM_API_ENABLED=0 the endpoint is flag-gated off and
+# this job fails harmlessly; it becomes effective when the flag opens.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: item-users-link-recheck
+  namespace: default
+  labels:
+    app: item-users
+spec:
+  schedule: "27 19 * * *"
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+          - name: curl
+            image: curlimages/curl:8.5.0
+            args:
+            - -s
+            - -f
+            - -X
+            - POST
+            - -H
+            - "x-internal-token: $(INTERNAL_TOKEN)"
+            - -H
+            - "X-Item-Client: 1"
+            - http://item-users-svc:8080/api/v1/platform/internal/link-recheck
             envFrom:
             - secretRef:
                 name: item-users-secret
