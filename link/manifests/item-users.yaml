@@ -179,7 +179,7 @@ spec:
         # Display-switch staging: SSR public pages are served only for
         # these slugs while the platform flag stays off (see platform.js).
         - name: PLATFORM_PUBLIC_SLUGS
-          value: "kokonyasu,mugi,soruto,tsuku"
+          value: "kokonyasu,mugi,soruto,tsuku,otel"
         # Platform uploads + safety feed cache live on the uploads volume.
         - name: PLATFORM_UPLOAD_DIR
           value: "/data/uploads"
