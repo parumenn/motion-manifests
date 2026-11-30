@@ -23,6 +23,12 @@
  *   - Safe Browsing APIキーが未設定、またはAPI障害時は「判定不能」とし、
  *     安全側フォールバックとして中継扱い（interstitial）にする。許可リスト外を
  *     direct に倒すことは決してしない。
+ *   - 例外（オーナー指示 2026-12-01）: 主要ECドメイン（楽天/Amazon、
+ *     MAJOR_EC_HOSTS）は Safe Browsing の有無に関わらず direct にする。
+ *     理由: 訪問者はデッキ/モーダルで購入先（楽天で見る/Amazonで見る）を
+ *     自分で選んでおり、移動意思が確認済みのため。フィード照合・
+ *     Safe Browsing の脅威ヒット時は主要ECでも従来どおり blocked に
+ *     なる（チェック自体は素通りさせない）。
  *   - ローカルフィードは複数ソース対応（DEFAULT_FEEDS）:
  *       - urlhaus: URLhaus csv_recent。2026-11-30 時点でダウンロードは全て
  *         410 Gone（認証キー必須化）。コードパスは残し、キー取得後に
@@ -87,6 +93,30 @@ const DEFAULT_ALLOWLIST_HOSTS = [
   'moshimo.com',
   'af.moshimo.com',
 ];
+
+/**
+ * 主要ECドメイン（楽天・Amazon）。許可リストのうち、Safe Browsing の
+ * 有無に関わらず直接遷移（direct）させる範囲（オーナー指示 2026-12-01）。
+ * 判定は hostMatchesAllowlist と同じ「完全一致またはサブドメイン」方式
+ * なので、'rakuten.co.jp' で item.rakuten.co.jp や楽天アフィリエイトの
+ * 公式リダイレクタ hb.afl.rakuten.co.jp を含む全サブドメインが対象に
+ * なり、'amazon.co.jp' で www.amazon.co.jp も対象になる。
+ * Yahoo!ショッピング・もしも等の他の許可リストドメインは含めない
+ * （従来どおり Safe Browsing が使える場合のみ direct）。
+ */
+const MAJOR_EC_HOSTS = [
+  // 楽天（公式リダイレクタ hb.afl.rakuten.co.jp 等はサブドメインとして含む）
+  'rakuten.co.jp',
+  'r10.to', // 楽天公式 短縮（a.r10.to 等）
+  // Amazon
+  'amazon.co.jp',
+  'amzn.to', // Amazon 公式短縮
+  'amzn.asia', // Amazon 公式短縮
+];
+
+function isMajorEcHost(host) {
+  return hostMatchesAllowlist(host, MAJOR_EC_HOSTS);
+}
 
 /** 明らかに内部・予約・危険なホストを弾くためのサフィックス/完全一致リスト */
 const ALWAYS_BLOCKED_HOSTS = [
@@ -574,9 +604,17 @@ function createRedirectSafety(options = {}) {
       };
     }
 
-    // 危険ヒットなし。許可リスト内は direct、それ以外は中継（安全側）。
-    // Safe Browsing が使えない場合は許可リスト内でも中継に倒す。
+    // 危険ヒットなし。主要EC（楽天/Amazon）は Safe Browsing の有無に
+    // 関わらず direct（オーナー指示 2026-12-01）。ここに来る時点で
+    // フィード照合・Safe Browsing の脅威ヒットは blocked として
+    // 弾かれているため、主要ECでも安全チェックは素通りしていない。
+    // それ以外の許可リスト内は従来どおり、Safe Browsing が使える
+    // 場合のみ direct、使えない場合は中継に倒す（安全側）。
     const sbUsable = sb.status === 'ok';
+    if (cls.mode === 'direct' && isMajorEcHost(base.host)) {
+      reasons.push('major_ec_direct');
+      return { ...base, mode: 'direct', action: 'allow', reasons, threats };
+    }
     if (cls.mode === 'direct' && sbUsable) {
       return { ...base, mode: 'direct', action: 'allow', reasons, threats };
     }
@@ -644,6 +682,8 @@ module.exports = {
   urlhausMatch,
   resultFingerprint,
   DEFAULT_ALLOWLIST_HOSTS,
+  MAJOR_EC_HOSTS,
+  isMajorEcHost,
   DEFAULT_FEEDS,
   URLHAUS_CSV_URL,
   OPENPHISH_FEED_URL,
