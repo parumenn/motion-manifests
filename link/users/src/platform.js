@@ -233,10 +233,11 @@ function createPlatformHandler({ pool, sha256, sendJson, readJsonBody }) {
 
   // ---- Phase 1 second round: redirect safety / images / moderation ----
 
-  // Redirect safety (案B hybrid + Safe Browsing / URLhaus). The URLhaus
-  // cache lives on the persistent volume in production (URLHAUS_CACHE_FILE).
+  // Redirect safety (案B hybrid + Safe Browsing + local feeds). The feed
+  // cache (URLhaus + OpenPhish, see redirect-safety.js DEFAULT_FEEDS) lives
+  // on the persistent volume in production (URLHAUS_CACHE_FILE).
   const safety = createRedirectSafety({
-    urlhausCacheFile: process.env.URLHAUS_CACHE_FILE
+    feedCacheFile: process.env.URLHAUS_CACHE_FILE
       || path.join(process.cwd(), 'data', 'urlhaus-cache.json'),
   });
 
@@ -342,15 +343,17 @@ function createPlatformHandler({ pool, sha256, sendJson, readJsonBody }) {
     return { mode, reasons };
   }
 
-  // Periodic re-check: refresh the URLhaus feed, re-judge every active
-  // product, auto-unpublish (hide) products whose links turned dangerous,
-  // hide published/scheduled posts linked to them, and audit everything.
+  // Periodic re-check: refresh the local feeds (URLhaus + OpenPhish),
+  // re-judge every active product, auto-unpublish (hide) products whose
+  // links turned dangerous, hide published/scheduled posts linked to
+  // them, and audit everything. A feed outage never blocks the re-check:
+  // refreshFeeds reports per-source results and the last cache is used.
   async function runLinkRecheck() {
-    let urlhaus;
+    let feeds;
     try {
-      urlhaus = await safety.refreshUrlhaus();
+      feeds = await safety.refreshFeeds();
     } catch (e) {
-      urlhaus = { ok: false, error: String((e && e.message) || e) };
+      feeds = { ok: false, error: String((e && e.message) || e) };
     }
     const { rows } = await pool.query(
       `SELECT * FROM poster_products WHERE status = 'active' ORDER BY created_at LIMIT 1000`
@@ -401,7 +404,7 @@ function createPlatformHandler({ pool, sha256, sendJson, readJsonBody }) {
         [mode, JSON.stringify(reasons), prod.id]
       );
     }
-    return { scanned: rows.length, unpublished, mode_updated: modeUpdated, urlhaus };
+    return { scanned: rows.length, unpublished, mode_updated: modeUpdated, feeds };
   }
 
   const publicPoster = (p) => ({
@@ -594,12 +597,15 @@ function createPlatformHandler({ pool, sha256, sendJson, readJsonBody }) {
         await audit(null, null, 'link_recheck.run', null, null, result);
         return sendJson(res, 200, { ok: true, ...result }), true;
       }
-      if (method === 'POST' && pathname === `${P}/internal/urlhaus-refresh`) {
+      // Feed refresh (all sources). The legacy /internal/urlhaus-refresh
+      // path is kept as an alias; per-source failures are reported in the
+      // body (feeds.<name>.ok) instead of failing the whole call.
+      if (method === 'POST' && (pathname === `${P}/internal/feeds-refresh` || pathname === `${P}/internal/urlhaus-refresh`)) {
         try {
-          const r = await safety.refreshUrlhaus();
-          return sendJson(res, 200, { ok: true, ...r }), true;
+          const r = await safety.refreshFeeds();
+          return sendJson(res, 200, { ...r }), true;
         } catch (e) {
-          return sendJson(res, 502, { error: 'urlhaus_refresh_failed', detail: String((e && e.message) || e) }), true;
+          return sendJson(res, 502, { error: 'feed_refresh_failed', detail: String((e && e.message) || e) }), true;
         }
       }
       if (method === 'GET' && pathname === `${P}/admin/moderation-queue`) {

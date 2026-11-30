@@ -138,8 +138,8 @@ spec:
       labels:
         app: item-users
       annotations:
-        # src を差し替えたらこの値を更新して Pod をロールさせる（値は link/users/src の app.js+platform.js+public-page.js を連結した sha256 の先頭16桁）
-        item-users/src-sha256: "8fa31fae87057b25"
+        # src を差し替えたらこの値を更新して Pod をロールさせる（値は link/users/src の app.js+platform.js+public-page.js+redirect-safety.js を連結した sha256 の先頭16桁）
+        item-users/src-sha256: "2a3ac9cf4612cc1b"
     spec:
       containers:
       - name: git-sync
@@ -176,7 +176,7 @@ spec:
         # Platform API (Phase 1) stays disabled until public launch.
         - name: PLATFORM_API_ENABLED
           value: "0"
-        # Platform uploads + URLhaus cache live on the uploads volume.
+        # Platform uploads + safety feed cache live on the uploads volume.
         - name: PLATFORM_UPLOAD_DIR
           value: "/data/uploads"
         - name: URLHAUS_CACHE_FILE
@@ -252,9 +252,10 @@ spec:
             - secretRef:
                 name: item-users-secret
 ---
-# Platform link re-check (Phase 1): refreshes the URLhaus feed inside the
-# app and re-judges all active poster products; dangerous links are
-# auto-unpublished by the endpoint itself. 19:27 UTC = 04:27 JST.
+# Platform link re-check (Phase 1): refreshes the local safety feeds
+# (OpenPhish + URLhaus) inside the app and re-judges all active poster
+# products; dangerous links are auto-unpublished by the endpoint itself.
+# 19:27 UTC = 04:27 JST.
 # NOTE: while PLATFORM_API_ENABLED=0 the endpoint is flag-gated off and
 # this job fails harmlessly; it becomes effective when the flag opens.
 apiVersion: batch/v1

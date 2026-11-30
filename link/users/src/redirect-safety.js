@@ -7,7 +7,7 @@
  *   案Bハイブリッド＋ブラックリスト照合。
  *   - 主要ドメイン（許可リスト）は直接遷移（direct）
  *   - それ以外は中継ページ（interstitial: 行き先表示＋移動ボタン）
- *   - 危険判定は Google Safe Browsing を主軸、URLhaus のローカル照合を補助
+ *   - 危険判定は Google Safe Browsing を主軸、ローカルフィード照合を補助
  *   - 登録時チェックと定期再照合の両方で使う
  *   - 危険ヒット時: 登録ブロック / 既存分の自動非公開化（呼び出し側が action で判断）
  *
@@ -23,10 +23,18 @@
  *   - Safe Browsing APIキーが未設定、またはAPI障害時は「判定不能」とし、
  *     安全側フォールバックとして中継扱い（interstitial）にする。許可リスト外を
  *     direct に倒すことは決してしない。
- *   - URLhaus フィードは updateUrlhausFeed() で取得し、ローカルキャッシュ
- *     ファイル（JSON）に保存する。照合はキャッシュのみで行い、ネットワークに
- *     依存しない。キャッシュが無い/古い場合も判定は続行する（理由コードに残す）。
- *   - 外部依存なし（Node 標準の fetch を使用）。
+ *   - ローカルフィードは複数ソース対応（DEFAULT_FEEDS）:
+ *       - urlhaus: URLhaus csv_recent。2026-11-30 時点でダウンロードは全て
+ *         410 Gone（認証キー必須化）。コードパスは残し、キー取得後に
+ *         そのまま有効化できるようにしてある（1ソース失敗しても他ソースの
+ *         更新は継続し、失敗ソースの旧キャッシュは保持する）。
+ *       - openphish: OpenPhish 公開フィード（feed.txt、1行1URL、認証不要）。
+ *         URLhaus 失効中の代替として導入。
+ *     フィードは refreshFeeds() で取得し、ローカルキャッシュファイル
+ *     （JSON）にソース別に保存する。照合はキャッシュのみで行い、
+ *     ネットワークに依存しない。キャッシュが無い/古い場合も判定は
+ *     続行する（理由コードに残す）。
+ *   - 外部依存なし（Node 標準の fetch を使用。リダイレクトは追従する）。
  */
 
 const fs = require('node:fs');
@@ -36,7 +44,20 @@ const crypto = require('node:crypto');
 const SAFE_BROWSING_ENDPOINT =
   'https://safebrowsing.googleapis.com/v4/threatMatches:find';
 const URLHAUS_CSV_URL = 'https://urlhaus.abuse.ch/downloads/csv_recent/';
-const DEFAULT_URLHAUS_MAX_AGE_MS = 24 * 60 * 60 * 1000; // 24時間
+const OPENPHISH_FEED_URL = 'https://openphish.com/feed.txt';
+const DEFAULT_FEED_MAX_AGE_MS = 24 * 60 * 60 * 1000; // 24時間
+const DEFAULT_URLHAUS_MAX_AGE_MS = DEFAULT_FEED_MAX_AGE_MS; // 旧名（互換）
+
+/**
+ * ローカル照合フィードのソース定義。format はパーサの種類:
+ *   'urlhaus-csv' = URLhaus CSV（csv_recent）
+ *   'lines'       = 1行1URLのテキスト（OpenPhish feed.txt 等）
+ * ソースは個別に成功/失敗を管理し、1つの失敗が他を止めない。
+ */
+const DEFAULT_FEEDS = [
+  { name: 'urlhaus', format: 'urlhaus-csv', url: URLHAUS_CSV_URL },
+  { name: 'openphish', format: 'lines', url: OPENPHISH_FEED_URL },
+];
 
 /**
  * 直接遷移を許可する主要ドメイン（ホスト名の完全一致、またはサブドメイン）。
@@ -206,7 +227,7 @@ async function safeBrowsingLookup({ apiKey, urls, fetchImpl }) {
 }
 
 /* ------------------------------------------------------------------ */
-/* URLhaus ローカル照合                                                */
+/* ローカルフィード照合（複数ソース: URLhaus / OpenPhish）              */
 /* ------------------------------------------------------------------ */
 
 /**
@@ -226,61 +247,194 @@ function parseUrlhausCsv(csvText) {
 }
 
 /**
- * URLhausフィードを取得してキャッシュファイル（JSON）に保存する。
- * @returns {Promise<{ok:boolean, count:number, fetchedAt:string}>}
+ * 1行1URL形式のフィード（OpenPhish feed.txt 等）をパースする。
+ * 空行と # コメント行は読み飛ばす。URL文字列はそのまま保持する
+ * （照合側で末尾スラッシュ違いを吸収する）。
  */
-async function updateUrlhausFeed({ cacheFile, fetchImpl, feedUrl }) {
-  const doFetch = fetchImpl || globalThis.fetch;
-  const res = await doFetch(feedUrl || URLHAUS_CSV_URL);
-  if (!res.ok) throw new Error(`urlhaus fetch failed: ${res.status}`);
-  const text = await res.text();
-  const urls = parseUrlhausCsv(text);
-  const payload = {
-    fetchedAt: new Date().toISOString(),
-    source: feedUrl || URLHAUS_CSV_URL,
-    urls: [...urls],
-  };
-  fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
-  const tmp = cacheFile + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(payload));
-  fs.renameSync(tmp, cacheFile);
-  return { ok: true, count: urls.size, fetchedAt: payload.fetchedAt };
+function parseLineFeed(text) {
+  const urls = new Set();
+  for (const line of String(text).split(/\r?\n/)) {
+    const t = line.trim();
+    if (!t || t.startsWith('#')) continue;
+    urls.add(t);
+  }
+  return urls;
 }
 
-/** キャッシュを読み込む。無ければ null。 */
-function loadUrlhausCache(cacheFile) {
+function parseFeed(format, text) {
+  if (format === 'urlhaus-csv') return parseUrlhausCsv(text);
+  return parseLineFeed(text); // 'lines' および未知の形式は行形式として扱う
+}
+
+function hostsOf(urls) {
+  return new Set(
+    [...urls]
+      .map((u) => {
+        try { return new URL(u).hostname.toLowerCase(); } catch { return null; }
+      })
+      .filter(Boolean)
+  );
+}
+
+/** キャッシュファイルの生JSONを読む。読めなければ null。 */
+function readCacheJson(cacheFile) {
   try {
-    const raw = fs.readFileSync(cacheFile, 'utf8');
-    const data = JSON.parse(raw);
-    return {
-      fetchedAt: data.fetchedAt || null,
-      urls: new Set(data.urls || []),
-      hosts: new Set(
-        (data.urls || [])
-          .map((u) => {
-            try { return new URL(u).hostname.toLowerCase(); } catch { return null; }
-          })
-          .filter(Boolean)
-      ),
-    };
+    return JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
   } catch {
     return null;
   }
 }
 
+function writeCacheJson(cacheFile, payload) {
+  fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
+  const tmp = cacheFile + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(payload));
+  fs.renameSync(tmp, cacheFile);
+}
+
 /**
- * URLhaus照合。完全一致（末尾スラッシュ違いを吸収）とホスト一致の両方を見る。
- * @returns {{hit:boolean, level:'url'|'host'|null}}
+ * フィードキャッシュ（v2形式）を読み込む。無ければ null。
+ * v2: { version:2, fetchedAt, sources: { <name>: {fetchedAt, count, urls[]} },
+ *       urls: [全ソース統合] }
+ * v1（旧・単一URLhaus形式: {fetchedAt, source, urls[]}）も urlhaus ソース
+ * として読み込む（移行互換）。
+ * @returns {{fetchedAt:string|null,
+ *   sources: Object<string,{fetchedAt:string|null, count:number, urls:Set, hosts:Set}>,
+ *   urls:Set, hosts:Set}|null}
  */
-function urlhausMatch(cache, normalizedUrl, host) {
-  if (!cache) return { hit: false, level: null };
-  const candidates = [normalizedUrl, normalizedUrl.replace(/\/$/, '')];
-  for (const c of candidates) {
-    if (cache.urls.has(c)) return { hit: true, level: 'url' };
+function loadFeedCache(cacheFile) {
+  const data = readCacheJson(cacheFile);
+  if (!data) return null;
+  const sources = {};
+  if (data.sources && typeof data.sources === 'object') {
+    for (const [name, s] of Object.entries(data.sources)) {
+      const urls = new Set((s && s.urls) || []);
+      sources[name] = {
+        fetchedAt: (s && s.fetchedAt) || null,
+        count: urls.size,
+        urls,
+        hosts: hostsOf(urls),
+      };
+    }
+  } else if (Array.isArray(data.urls)) {
+    // v1 互換: 単一リストは urlhaus ソース由来として扱う
+    const urls = new Set(data.urls);
+    sources.urlhaus = {
+      fetchedAt: data.fetchedAt || null,
+      count: urls.size,
+      urls,
+      hosts: hostsOf(urls),
+    };
   }
-  // ホストが一致する既知の悪性URLがある場合は「要注意」として host レベルで返す
-  if (cache.hosts.has(host)) return { hit: true, level: 'host' };
-  return { hit: false, level: null };
+  const names = Object.keys(sources);
+  if (names.length === 0) return null;
+  const all = new Set();
+  for (const name of names) for (const u of sources[name].urls) all.add(u);
+  const fetchedAts = names.map((n) => sources[n].fetchedAt).filter(Boolean).sort();
+  return {
+    fetchedAt: fetchedAts.length ? fetchedAts[fetchedAts.length - 1] : null,
+    sources,
+    urls: all,
+    hosts: hostsOf(all),
+  };
+}
+
+/**
+ * 全フィードソースを取得してキャッシュ（v2形式）に保存する。
+ * ソースごとに独立して成功/失敗を判定し、失敗したソースは前回の
+ * キャッシュ内容を保持する（例: URLhaus が 410 の間も OpenPhish の
+ * 更新は進み、URLhaus の旧データは消えない）。
+ * @returns {Promise<{ok:boolean, count:number, fetchedAt:string|null,
+ *   feeds: Object<string,{ok:boolean, count:number, error?:string}>}>}
+ *   ok は「1つ以上のソースが成功」の意味。キャッシュ書き込み自体の
+ *   失敗時のみ throw する。
+ */
+async function updateFeeds({ cacheFile, fetchImpl, feeds }) {
+  const doFetch = fetchImpl || globalThis.fetch;
+  const defs = feeds && feeds.length ? feeds : DEFAULT_FEEDS;
+  const prev = readCacheJson(cacheFile);
+  const prevSources = (prev && prev.sources && typeof prev.sources === 'object')
+    ? prev.sources
+    : (prev && Array.isArray(prev.urls)
+      ? { urlhaus: { fetchedAt: prev.fetchedAt || null, count: prev.urls.length, urls: prev.urls } }
+      : {});
+  const sources = { ...prevSources };
+  const results = {};
+  let anyOk = false;
+  for (const def of defs) {
+    try {
+      const res = await doFetch(def.url);
+      if (!res.ok) throw new Error(`${def.name} fetch failed: ${res.status}`);
+      const text = await res.text();
+      const urls = parseFeed(def.format, text);
+      if (urls.size === 0) throw new Error(`${def.name} feed parsed empty`);
+      sources[def.name] = {
+        fetchedAt: new Date().toISOString(),
+        count: urls.size,
+        urls: [...urls],
+      };
+      results[def.name] = { ok: true, count: urls.size };
+      anyOk = true;
+    } catch (e) {
+      results[def.name] = {
+        ok: false,
+        count: sources[def.name] ? (sources[def.name].urls || []).length : 0,
+        error: String((e && e.message) || e),
+      };
+    }
+  }
+  const merged = new Set();
+  for (const s of Object.values(sources)) for (const u of s.urls || []) merged.add(u);
+  const fetchedAts = Object.values(sources).map((s) => s.fetchedAt).filter(Boolean).sort();
+  const payload = {
+    version: 2,
+    fetchedAt: fetchedAts.length ? fetchedAts[fetchedAts.length - 1] : null,
+    sources,
+    urls: [...merged],
+  };
+  writeCacheJson(cacheFile, payload);
+  return { ok: anyOk, count: merged.size, fetchedAt: payload.fetchedAt, feeds: results };
+}
+
+/**
+ * URLhaus 単独更新（旧インターフェース互換）。全ソース更新は updateFeeds を使う。
+ * @returns {Promise<{ok:boolean, count:number, fetchedAt:string}>}
+ */
+async function updateUrlhausFeed({ cacheFile, fetchImpl, feedUrl }) {
+  const def = { name: 'urlhaus', format: 'urlhaus-csv', url: feedUrl || URLHAUS_CSV_URL };
+  const r = await updateFeeds({ cacheFile, fetchImpl, feeds: [def] });
+  if (!r.feeds.urlhaus.ok) throw new Error(r.feeds.urlhaus.error || 'urlhaus fetch failed');
+  return { ok: true, count: r.feeds.urlhaus.count, fetchedAt: r.fetchedAt };
+}
+
+/** 旧名互換: loadFeedCache のエイリアス。 */
+function loadUrlhausCache(cacheFile) {
+  return loadFeedCache(cacheFile);
+}
+
+/**
+ * フィード照合。ソース別に完全一致（末尾スラッシュ違いを吸収）を見て、
+ * ヒットしたソース名を返す。ホスト一致は理由コード用（block しない）。
+ * @returns {{hit:boolean, level:'url'|'host'|null, source:string|null}}
+ */
+function feedMatch(cache, normalizedUrl, host) {
+  if (!cache) return { hit: false, level: null, source: null };
+  const candidates = [normalizedUrl, normalizedUrl.replace(/\/$/, '')];
+  for (const [name, s] of Object.entries(cache.sources || {})) {
+    for (const c of candidates) {
+      if (s.urls.has(c)) return { hit: true, level: 'url', source: name };
+    }
+  }
+  for (const [name, s] of Object.entries(cache.sources || {})) {
+    if (s.hosts.has(host)) return { hit: true, level: 'host', source: name };
+  }
+  return { hit: false, level: null, source: null };
+}
+
+/** 旧インターフェース互換: ソース名を落とした urlhausMatch。 */
+function urlhausMatch(cache, normalizedUrl, host) {
+  const m = feedMatch(cache, normalizedUrl, host);
+  return { hit: m.hit, level: m.level };
 }
 
 /* ------------------------------------------------------------------ */
@@ -291,8 +445,12 @@ function urlhausMatch(cache, normalizedUrl, host) {
  * @param {object} [options]
  * @param {string} [options.safeBrowsingApiKey] 既定: env GOOGLE_SAFE_BROWSING_KEY
  * @param {string[]} [options.allowlistHosts]
- * @param {string} [options.urlhausCacheFile] 既定: ./data/urlhaus-cache.json（cwd基準）
- * @param {number} [options.urlhausMaxAgeMs]
+ * @param {string} [options.feedCacheFile] フィードキャッシュのパス。
+ *   旧名 options.urlhausCacheFile も引き続き使える。
+ *   既定: ./data/urlhaus-cache.json（cwd基準）
+ * @param {Array<{name:string, format:string, url:string}>} [options.feeds]
+ *   既定: DEFAULT_FEEDS（urlhaus + openphish）
+ * @param {number} [options.feedMaxAgeMs] 既定24時間（旧名 urlhausMaxAgeMs も可）
  * @param {Function} [options.fetchImpl] テスト差し替え用
  */
 function createRedirectSafety(options = {}) {
@@ -302,21 +460,48 @@ function createRedirectSafety(options = {}) {
       : process.env.GOOGLE_SAFE_BROWSING_KEY || '';
   const allowlistHosts = options.allowlistHosts || DEFAULT_ALLOWLIST_HOSTS;
   const cacheFile =
+    options.feedCacheFile ||
     options.urlhausCacheFile ||
     path.join(process.cwd(), 'data', 'urlhaus-cache.json');
-  const maxAgeMs = options.urlhausMaxAgeMs || DEFAULT_URLHAUS_MAX_AGE_MS;
+  const maxAgeMs = options.feedMaxAgeMs || options.urlhausMaxAgeMs || DEFAULT_FEED_MAX_AGE_MS;
+  const feeds = options.feeds && options.feeds.length ? options.feeds : DEFAULT_FEEDS;
   const fetchImpl = options.fetchImpl;
 
-  let urlhausCache = loadUrlhausCache(cacheFile);
+  let feedCache = loadFeedCache(cacheFile);
 
-  function urlhausStatus() {
-    if (!urlhausCache) return { available: false, stale: true, fetchedAt: null };
-    const age = Date.now() - Date.parse(urlhausCache.fetchedAt || 0);
+  function sourceStale(fetchedAt) {
+    if (!fetchedAt) return true;
+    const age = Date.now() - Date.parse(fetchedAt);
+    return !(age >= 0 && age <= maxAgeMs);
+  }
+
+  /** ソース別＋統合のフィード状態。 */
+  function feedStatus() {
+    if (!feedCache) {
+      return { available: false, stale: true, fetchedAt: null, sources: {} };
+    }
+    const sources = {};
+    for (const [name, s] of Object.entries(feedCache.sources)) {
+      sources[name] = {
+        fetchedAt: s.fetchedAt,
+        count: s.count,
+        stale: sourceStale(s.fetchedAt),
+      };
+    }
     return {
       available: true,
-      stale: !(age >= 0 && age <= maxAgeMs),
-      fetchedAt: urlhausCache.fetchedAt,
+      // 統合の鮮度は「最も新しいソースの取得時刻」で見る（1ソースでも
+      // 新しければ照合は現行データで行われている）。
+      stale: sourceStale(feedCache.fetchedAt),
+      fetchedAt: feedCache.fetchedAt,
+      sources,
     };
+  }
+
+  /** 旧名互換: 統合ステータスのみ返す。 */
+  function urlhausStatus() {
+    const s = feedStatus();
+    return { available: s.available, stale: s.stale, fetchedAt: s.fetchedAt };
   }
 
   /**
@@ -356,15 +541,15 @@ function createRedirectSafety(options = {}) {
     const reasons = [...cls.reasons];
     const threats = [];
 
-    // URLhaus ローカル照合
-    const uh = urlhausMatch(urlhausCache, base.normalizedUrl, base.host);
-    const uhStat = urlhausStatus();
-    if (!uhStat.available) reasons.push('urlhaus_cache_missing');
-    else if (uhStat.stale) reasons.push('urlhaus_cache_stale');
-    if (uh.hit && uh.level === 'url') {
-      threats.push({ source: 'urlhaus', detail: 'url_match' });
-    } else if (uh.hit && uh.level === 'host') {
-      reasons.push('urlhaus_host_watch');
+    // ローカルフィード照合（URLhaus / OpenPhish）
+    const fm = feedMatch(feedCache, base.normalizedUrl, base.host);
+    const fStat = feedStatus();
+    if (!fStat.available) reasons.push('feed_cache_missing');
+    else if (fStat.stale) reasons.push('feed_cache_stale');
+    if (fm.hit && fm.level === 'url') {
+      threats.push({ source: fm.source || 'feed', detail: 'url_match' });
+    } else if (fm.hit && fm.level === 'host') {
+      reasons.push('feed_host_watch');
     }
 
     // Safe Browsing（主軸）
@@ -411,18 +596,25 @@ function createRedirectSafety(options = {}) {
     return results;
   }
 
-  /** URLhausフィードを更新してメモリ内キャッシュも差し替える。 */
-  async function refreshUrlhaus() {
-    const r = await updateUrlhausFeed({ cacheFile, fetchImpl });
-    urlhausCache = loadUrlhausCache(cacheFile);
+  /** 全フィードを更新してメモリ内キャッシュも差し替える。 */
+  async function refreshFeeds() {
+    const r = await updateFeeds({ cacheFile, fetchImpl, feeds });
+    feedCache = loadFeedCache(cacheFile);
     return r;
+  }
+
+  /** 旧名互換: 全フィード更新（URLhaus だけではない）を行う。 */
+  async function refreshUrlhaus() {
+    return refreshFeeds();
   }
 
   return {
     checkUrl,
     checkUrls,
     classify: (u) => classifyUrl(u, { allowlistHosts }),
+    refreshFeeds,
     refreshUrlhaus,
+    feedStatus,
     urlhausStatus,
     normalizeUrl,
   };
@@ -443,9 +635,16 @@ module.exports = {
   normalizeUrl,
   safeBrowsingLookup,
   parseUrlhausCsv,
+  parseLineFeed,
+  updateFeeds,
   updateUrlhausFeed,
+  loadFeedCache,
   loadUrlhausCache,
+  feedMatch,
   urlhausMatch,
   resultFingerprint,
   DEFAULT_ALLOWLIST_HOSTS,
+  DEFAULT_FEEDS,
+  URLHAUS_CSV_URL,
+  OPENPHISH_FEED_URL,
 };

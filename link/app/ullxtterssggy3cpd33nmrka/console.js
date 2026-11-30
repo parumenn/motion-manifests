@@ -9,6 +9,49 @@
 const P = '/api/v1/platform';
 const ADMIN_API = '/auth-api/platform-admin';
 
+// ---------- Turnstile (poster creation only) ----------
+// Site key comes from config.js (public value). When it is empty the
+// widget is not rendered and the API call goes without a token; the
+// server only enforces verification when TURNSTILE_SECRET_KEY is set.
+const TS_SITE_KEY = (window.GO_CONSOLE_CONFIG && window.GO_CONSOLE_CONFIG.turnstileSiteKey) || '';
+let tsWidgetId = null;
+let tsScriptPromise = null;
+function loadTurnstileScript() {
+  if (window.turnstile) return Promise.resolve();
+  if (!tsScriptPromise) {
+    tsScriptPromise = new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+      s.async = true;
+      s.defer = true;
+      s.onload = () => resolve();
+      s.onerror = () => reject(new Error('turnstile_load_failed'));
+      document.head.append(s);
+    });
+  }
+  return tsScriptPromise;
+}
+async function renderTurnstile(container) {
+  if (!TS_SITE_KEY || !container) return;
+  try {
+    await loadTurnstileScript();
+    if (tsWidgetId !== null) return;
+    tsWidgetId = window.turnstile.render(container, { sitekey: TS_SITE_KEY });
+  } catch {
+    // Widget failed to load: leave the form usable; the server decides
+    // whether a token is mandatory (it is not, while the secret is unset).
+  }
+}
+function turnstileToken() {
+  if (!TS_SITE_KEY || tsWidgetId === null || !window.turnstile) return undefined;
+  return window.turnstile.getResponse(tsWidgetId) || undefined;
+}
+function resetTurnstile() {
+  if (tsWidgetId !== null && window.turnstile) {
+    try { window.turnstile.reset(tsWidgetId); } catch { /* ignore */ }
+  }
+}
+
 let ME = null;
 let POSTER = null;
 let PRODUCTS = [];
@@ -95,6 +138,7 @@ async function boot() {
   } else {
     clear(gate);
     gate.append(...createPosterForm());
+    renderTurnstile(document.getElementById('tsWidget'));
   }
 }
 
@@ -105,6 +149,7 @@ function createPosterForm() {
   const icon = textInput('', { placeholder: 'https://…' });
   const theme = textInput('');
   const agree = h('input', { type: 'checkbox' });
+  const tsBox = TS_SITE_KEY ? h('div', { id: 'tsWidget', style: 'margin-top:14px' }) : null;
   const msg = msgBox();
   const submit = h('button', { class: 'btn', onclick: async () => {
     msg.textContent = '';
@@ -114,8 +159,11 @@ function createPosterForm() {
       bio: bio.value || null, icon_url: icon.value.trim() || null,
       theme: theme.value.trim() || null, terms_agreed: true,
     };
+    const token = turnstileToken();
+    if (token) body.turnstile_token = token;
     const r = await api('POST', `${P}/poster`, body);
     if (r.status === 201) { location.reload(); return; }
+    resetTurnstile();
     msg.textContent = r.status === 404
       ? '投稿者機能は現在準備中です。時間をおいて試してください。'
       : errText(r.json, r.status);
@@ -129,6 +177,7 @@ function createPosterForm() {
     field('アイコン画像URL (任意)', icon),
     field('テーマ (任意)', theme),
     h('label', { class: 'chk' }, agree, document.createTextNode(''), h('a', { href: '/poster-terms.html', target: '_blank', rel: 'noopener' }, '投稿者利用規約'), ' に同意します'),
+    ...(tsBox ? [tsBox] : []),
     submit, msg,
   ];
 }
