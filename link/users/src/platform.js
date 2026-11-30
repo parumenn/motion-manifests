@@ -1165,8 +1165,8 @@ function createPlatformHandler({ pool, sha256, sendJson, readJsonBody }) {
       try {
         const { rows } = await pool.query(
           `INSERT INTO poster_products (poster_id, product_code, name, price, shop, item_url, affiliate_url, amazon_url, image_url, asin, jan, redirect_mode, redirect_reasons, redirect_checked_at, amazon_redirect_mode, amazon_redirect_reasons, amazon_redirect_checked_at)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NOW(), $14, $15, CASE WHEN $8 IS NULL THEN NULL ELSE NOW() END) RETURNING *`,
-          [poster.id, code, name, price, shop, itemUrl, affiliateUrl, amazonUrl, imageUrl, extractAsin(itemUrl), jan, urlCheck.mode, JSON.stringify(urlCheck.reasons), amazonCheck.mode, JSON.stringify(amazonCheck.reasons)]
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NOW(), $14, $15, $16) RETURNING *`,
+          [poster.id, code, name, price, shop, itemUrl, affiliateUrl, amazonUrl, imageUrl, extractAsin(itemUrl), jan, urlCheck.mode, JSON.stringify(urlCheck.reasons), amazonCheck.mode, JSON.stringify(amazonCheck.reasons), amazonUrl ? new Date().toISOString() : null]
         );
         const product = rows[0];
         await linkCanonical(poster, product);
