@@ -161,7 +161,7 @@ export async function hashPassword(password) {
 }
 
 // ---------- state store ----------
-let state = { passkeys: [], sessions: {}, fb: {}, postnow: {}, fb_requests: {}, fb_general: {}, fb_kinds: {} };
+let state = { passkeys: [], sessions: {}, fb: {}, postnow: {}, fb_requests: {}, fb_general: {}, fb_kinds: {}, fb_history: {} };
 function loadState() {
   try {
     const raw = fs.readFileSync(STATE_FILE, 'utf8');
@@ -175,6 +175,7 @@ function loadState() {
         fb_requests: (parsed.fb_requests && typeof parsed.fb_requests === 'object' && !Array.isArray(parsed.fb_requests)) ? parsed.fb_requests : {},
         fb_general: (parsed.fb_general && typeof parsed.fb_general === 'object' && !Array.isArray(parsed.fb_general)) ? parsed.fb_general : {},
         fb_kinds: (parsed.fb_kinds && typeof parsed.fb_kinds === 'object' && !Array.isArray(parsed.fb_kinds)) ? parsed.fb_kinds : {},
+        fb_history: (parsed.fb_history && typeof parsed.fb_history === 'object' && !Array.isArray(parsed.fb_history)) ? parsed.fb_history : {},
       };
     }
   } catch { /* 初回は空で開始 */ }
@@ -186,6 +187,29 @@ function saveState() {
   fs.renameSync(tmp, STATE_FILE);
 }
 loadState();
+// FB 送信済み履歴 (state.fb_history[tenant][post_id] = [{ text, sent_at, kind, flag }]) の
+// 初期化と、旧仕様の残渣掃除。旧仕様では送信のたびに本文を下書き (state.fb) へ書き戻して
+// いたため、管理画面の入力欄に送信済み本文が残り続けていた。最新の送信済みと同一文の
+// 下書きは「送信済みの残り」とみなして削除し、履歴が無い投稿は最新の送信済みから履歴を起こす。
+function normalizeFbState() {
+  if (!state.fb_history || typeof state.fb_history !== 'object' || Array.isArray(state.fb_history)) state.fb_history = {};
+  for (const [tenant, reqs] of Object.entries(state.fb_requests || {})) {
+    if (!reqs || typeof reqs !== 'object') continue;
+    for (const [postId, entry] of Object.entries(reqs)) {
+      if (!entry || typeof entry.text !== 'string' || !entry.sent_at) continue;
+      if (!state.fb_history[tenant]) state.fb_history[tenant] = {};
+      const hist = Array.isArray(state.fb_history[tenant][postId]) ? state.fb_history[tenant][postId] : [];
+      if (!hist.some(e => e && e.sent_at === entry.sent_at)) {
+        hist.push({ text: entry.text, sent_at: entry.sent_at, kind: entry.kind || 'request', flag: entry.flag || 'unread', ...(entry.flag_at ? { flag_at: entry.flag_at } : {}) });
+        hist.sort((a, b) => Date.parse(a.sent_at) - Date.parse(b.sent_at));
+        state.fb_history[tenant][postId] = hist.slice(-50);
+      }
+      const draft = state.fb && state.fb[tenant] && state.fb[tenant][postId];
+      if (draft && draft.text === entry.text) delete state.fb[tenant][postId];
+    }
+  }
+}
+normalizeFbState();
 
 // ---------- sessions (MyBoard 方式: トークンのハッシュだけを保存) ----------
 function createSession(authMethod, req) {
@@ -514,12 +538,15 @@ const flag = body.flag;
 if (!['unread', 'working', 'done'].includes(flag)) {
 return sendJson(res, 400, { error: 'bad_flag', message: 'flagが不正です'});
 }
-const applyFlag = entry => {
+const applyFlag = (entry, extraEntries) => {
 if ((entry.kind || 'request')!== 'request') {
 return sendJson(res, 400, { error: 'not_flaggable', message: 'いいね・留意はフラグ操作不要です'});
 }
 entry.flag = flag;
 entry.flag_at = nowIso();
+for (const e of (extraEntries || [])) {
+if (e && e!== entry) { e.flag = flag; e.flag_at = entry.flag_at; }
+}
 saveState();
 return sendJson(res, 200, { ok: true, tenant, flag});
 };
@@ -530,7 +557,9 @@ return sendJson(res, 400, { error: 'bad_post_id', message: '投稿IDが不正で
 }
 const entry = state.fb_requests && state.fb_requests[tenant] && state.fb_requests[tenant][postId];
 if (!entry) return sendJson(res, 404, { error: 'fb_not_found', message: '対象のFBが見つかりません'});
-return applyFlag(entry);
+const histArr = (state.fb_history && state.fb_history[tenant] && state.fb_history[tenant][postId]) || [];
+const histEntry = histArr.find(e => e && e.sent_at === entry.sent_at);
+return applyFlag(entry, histEntry ? [histEntry] : []);
 }
 if (body.scope === 'general') {
 const hist = (state.fb_general && state.fb_general[tenant]) || [];
@@ -646,9 +675,14 @@ ${text}`
           return sendJson(res, 502, { error: 'bridge_post_failed', message: 'bridgeへの投稿に失敗しました' });
         }
         const sentAt = nowIso();
-        if (!state.fb) state.fb = {};
-        if (!state.fb[tenant]) state.fb[tenant] = {};
-        state.fb[tenant][postId] = { text, updated_at: sentAt };
+        // 送信済みの本文は下書きに残さない（次回表示で入力欄が空になるようサーバ側の下書きを消し、
+        // 送信済みは fb_history 側に積む。下書きと送信済みは別物として扱う）
+        if (state.fb && state.fb[tenant]) delete state.fb[tenant][postId];
+        if (!state.fb_history) state.fb_history = {};
+        if (!state.fb_history[tenant]) state.fb_history[tenant] = {};
+        if (!Array.isArray(state.fb_history[tenant][postId])) state.fb_history[tenant][postId] = [];
+        state.fb_history[tenant][postId].push({ text, sent_at: sentAt, kind, flag: kind === 'request' ? 'unread' : 'done' });
+        if (state.fb_history[tenant][postId].length > 50) state.fb_history[tenant][postId] = state.fb_history[tenant][postId].slice(-50);
         if (!state.fb_requests) state.fb_requests = {};
         if (!state.fb_requests[tenant]) state.fb_requests[tenant] = {};
         state.fb_requests[tenant][postId] = { text, sent_at: sentAt, kind, flag: kind === 'request'? 'unread': 'done'};
@@ -1040,7 +1074,8 @@ return sendJson(res, 200, { ok: true, tenant, post_id: postId, caption: hj.capti
         for (const [pid, v] of Object.entries(entries)) fb[pid] = (v && v.text) || '';
         const fbRequests = (state.fb_requests && state.fb_requests[tenant]) || {};
         const fbKinds = (state.fb_kinds && state.fb_kinds[tenant]) || {};
-        return sendJson(res, 200, { ok: true, tenant, fb, fb_requests: fbRequests, fb_kinds: fbKinds });
+        const fbHistory = (state.fb_history && state.fb_history[tenant]) || {};
+        return sendJson(res, 200, { ok: true, tenant, fb, fb_requests: fbRequests, fb_kinds: fbKinds, fb_history: fbHistory });
       }
       if (req.method === 'PUT' && parts.length === 3) {
         if (!checkOriginHeader(req)) return sendJson(res, 403, { error: 'forbidden_origin' });

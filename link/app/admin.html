@@ -42,6 +42,11 @@ button.postnow:disabled { background:#b9ab9c; cursor:default;}
 .pnstatus { font-size:11px; opacity:.75;}
 .fb textarea { width:100%; min-height:64px; border:1px solid var(--line); border-radius:10px; padding:9px 10px; font-size:13px; font-family:inherit; color:var(--brown); background:var(--bg); resize:vertical; outline:none;}
 .fb textarea:focus { border-color:var(--sage);}
+.fb .fbsent { margin-top:10px; border-top:1px dashed var(--line); padding-top:8px;}
+.fb .fbsent-title { font-size:11px; font-weight:800; opacity:.65; margin-bottom:2px;}
+.fb .fbsent .hrow { padding:5px 0; border-bottom:1px dashed var(--line); font-size:12px; line-height:1.5; word-break:break-all;}
+.fb .fbsent .hrow:last-child { border-bottom:none;}
+.fb .fbsent .hwhen { opacity:.65; font-size:11px;}
 .fb.row { display:flex; justify-content:space-between; align-items:center; margin-top:7px;}
 .fb.saved { font-size:11px; opacity:.6;}
 .toast { position:fixed; left:50%; bottom:22px; transform:translateX(-50%) translateY(20px); background:var(--brown); color:#fff; font-size:13px; font-weight:700; padding:10px 18px; border-radius:999px; opacity:0; pointer-events:none; transition:opacity.25s ease, transform.25s ease; z-index:50;}
@@ -350,6 +355,7 @@ return '';
 };
 let fbStore = {};
 let fbSentStore = {};
+let fbHistoryStore = {};
 let fbKindStore = {};
 let fbLoaded = {};
 let fbRequested = {};
@@ -371,13 +377,15 @@ const { status, json } = await apiJson('/fb/' + tid);
 if (status !== 200 || !json || typeof json.fb !== 'object' || !json.fb) throw new Error('fb load failed');
 fbStore[tid] = json.fb;
 fbSentStore[tid] = json.fb_requests || {};
+fbHistoryStore[tid] = json.fb_history || {};
 fbKindStore[tid] = json.fb_kinds || {};
 const s = store[tid];
 if (s && s.data) {
 for (const p of (s.data.posts || [])) {
 if (!fbGet(tid, p.post_id).trim()) {
 const local = fbLocalGet(tid, p.post_id);
-if (local.trim()) {
+const sentEntry = fbSentStore[tid] && fbSentStore[tid][p.post_id];
+if (local.trim() && !(sentEntry && sentEntry.text === local)) {
 fbStore[tid][p.post_id] = local;
 apiJson('/fb/' + tid + '/' + encodeURIComponent(p.post_id), 'PUT', { text: local }).catch(() => {});
 }
@@ -413,9 +421,10 @@ return `
 <span class="saved" data-saved="${post.post_id}"></span>
 <select class="fbkindsel" data-fbkind="${post.post_id}" aria-label="FBの種別"><option value="request">改修依頼</option><option value="praise">いいね（改修不要）</option><option value="caution">留意（修正不要・今後気をつけて）</option></select>
 <button type="button" class="copy small" data-fbsend="${post.post_id}">FBを送信</button>
-<span class="saved" data-fbsent="${post.post_id}"></span>
-<span class="kindtag req" data-fbkindtag="${post.post_id}" hidden></span>
-<span class="fbflag unread" data-fbflag="${post.post_id}" hidden></span>
+</div>
+<div class="fbsent" data-fbsentlist="${post.post_id}" hidden>
+<div class="fbsent-title">送信済み</div>
+<div data-fbsentrows="${post.post_id}"></div>
 </div>
 </div>`;
 }
@@ -560,26 +569,23 @@ if (!sel) return;
 sel.classList.remove('kind-request', 'kind-praise', 'kind-caution');
 sel.classList.add('kind-' + sel.value);
 }
-function paintFbFlag(tid, pid) {
-const el = document.querySelector(`[data-fbflag="${CSS.escape(pid)}"]`);
-if (!el) return;
+function paintFbSentList(tid, pid) {
+const wrap = document.querySelector(`[data-fbsentlist="${CSS.escape(pid)}"]`);
+if (!wrap) return;
+const rows = wrap.querySelector(`[data-fbsentrows="${CSS.escape(pid)}"]`);
+let hist = (fbHistoryStore[tid] && fbHistoryStore[tid][pid]) || [];
+if (!hist.length) {
 const e = fbSentStore[tid] && fbSentStore[tid][pid];
-if (!e) { el.hidden = true; return; }
-const f = flagOfReq(e);
-el.hidden = false;
-el.textContent = FLAG_LABEL[f];
-el.className = 'fbflag ' + f;
+if (e) hist = [e];
 }
-function paintKindTag(tid, pid) {
-const tag = document.querySelector(`[data-fbkindtag="${CSS.escape(pid)}"]`);
-if (!tag) return;
-const e = fbSentStore[tid] && fbSentStore[tid][pid];
-if (!e) { tag.hidden = true; return; }
-const k = kindOfReq(e);
-tag.hidden = false;
-tag.textContent = KIND_LABEL[k];
-tag.className = 'kindtag ' + KIND_TAGCLS[k];
+if (!hist.length) { wrap.hidden = true; if (rows) rows.innerHTML = ''; return; }
+wrap.hidden = false;
+const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const h = [...hist].reverse();
+if (rows) rows.innerHTML = h.map(e => { const k = kindOfReq(e); const f = flagOfReq(e); return `<div class="hrow"><span class="hwhen">${fmtSentAt(e.sent_at)}</span> <span class="kindtag ${KIND_TAGCLS[k]}">${KIND_LABEL[k]}</span> <span class="fbflag ${f}">${FLAG_LABEL[f]}</span><br>${esc(e.text)}</div>`; }).join('');
 }
+function paintFbFlag(tid, pid) { paintFbSentList(tid, pid); }
+function paintKindTag(tid, pid) { paintFbSentList(tid, pid); }
 
 function wireCaptions(data) {
 const tid = current;
@@ -679,9 +685,18 @@ const { status, json } = await apiJson('/fb-request/' + tid, 'POST', { post_id: 
 if (status === 200) {
 if (!fbSentStore[tid]) fbSentStore[tid] = {};
 fbSentStore[tid][pid] = { text, sent_at: json.sent_at, kind, flag: kind === 'request' ? 'unread' : 'done' };
+if (!fbHistoryStore[tid]) fbHistoryStore[tid] = {};
+if (!Array.isArray(fbHistoryStore[tid][pid])) fbHistoryStore[tid][pid] = [];
+fbHistoryStore[tid][pid].push({ text, sent_at: json.sent_at, kind, flag: kind === 'request' ? 'unread' : 'done' });
+// 送信済みの本文は入力欄に残さない（下書きはサーバ側でも消える。ローカルの残りも消す）
+if (!fbStore[tid]) fbStore[tid] = {};
+fbStore[tid][pid] = '';
+if (ta2) ta2.value = '';
+for (const k of fbLocalKeys(tid, pid)) { try { localStorage.removeItem(k); } catch (e) {} }
+const savedEl3 = document.querySelector(`[data-saved="${CSS.escape(pid)}"]`);
+if (savedEl3) savedEl3.textContent = '';
 paintKindTag(tid, pid);
 paintFbFlag(tid, pid);
-if (sentEl) sentEl.textContent = '送信済み ' + fmtSentAt(json.sent_at);
 showToast('FBを送信しました');
 } else if (status === 409) {
 if (sentEl) sentEl.textContent = '送信済み（連送防止中）';
