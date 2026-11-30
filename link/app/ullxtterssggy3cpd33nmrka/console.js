@@ -80,15 +80,130 @@ function clear(el) { while (el.firstChild) el.removeChild(el.firstChild); }
 function field(labelText, input) {
   return h('div', null, h('label', null, labelText), input);
 }
+function helpText(t) { return h('div', { class: 'help' }, t); }
+function ferrBox() { return h('div', { class: 'ferr' }); }
+function fieldEx(labelText, input, help, ferr) {
+  return h('div', null, h('label', null, labelText), input,
+    help ? helpText(help) : null, ferr || null);
+}
+function setFieldError(input, ferr, text) {
+  if (ferr) ferr.textContent = text || '';
+  if (input) input.classList.toggle('invalid', !!text);
+}
+function looksLikeUrl(v) {
+  if (!v) return false;
+  try { const u = new URL(v); return u.protocol === 'http:' || u.protocol === 'https:'; } catch { return false; }
+}
+// Shop name from a URL's domain (used for the product form's automatic
+// shop detection and, server-side rendering permitting, button labels).
+function detectShop(url) {
+  if (!url) return null;
+  let host = '';
+  try { host = new URL(url).hostname.toLowerCase(); } catch { return null; }
+  if (/(^|\.)rakuten\.co\.jp$/.test(host) || /(^|\.)r10\.to$/.test(host)) return '楽天市場';
+  if (/(^|\.)amazon\.co\.jp$/.test(host) || host === 'amzn.to' || host === 'amzn.asia' || /(^|\.)amazon\.com$/.test(host)) return 'Amazon';
+  if (/(^|\.)yahoo\.co\.jp$/.test(host)) return 'Yahoo!ショッピング';
+  return null;
+}
+const POST_STATUS_LABELS = {
+  draft: '下書き', idea: 'アイデア', published: '公開', scheduled: '予約公開', hidden: '非公開',
+};
 function textInput(value, attrs) {
   return h('input', { type: 'text', value: value ?? '', ...(attrs || {}) });
 }
 function msgBox() { return h('div', { class: 'msg' }); }
+// Server error codes -> plain Japanese that says what to fix. Raw codes
+// are never shown to posters (support can still see them in the network
+// log / server audit). Keep this table in sync with platform.js.
+const ERROR_MESSAGES = {
+  'Invalid name': '商品名を入力してください（100文字以内）',
+  'Invalid price': '価格は0以上の整数（円）で入力してください',
+  'Invalid affiliate_url': 'アフィリエイトリンクのURLが正しく読み取れませんでした。https:// から始まる完全なURLを、公式ツールで作成したまま貼ってください',
+  'Invalid item_url': '商品ページのURLが正しく読み取れませんでした。https:// から始まる完全なURLを貼ってください（不要なら空欄にしてください）',
+  'Invalid amazon_url': 'AmazonリンクのURLが正しく読み取れませんでした。https:// から始まる完全なURLを貼ってください（不要なら空欄にしてください）',
+  'Invalid image_url': '商品画像の設定に失敗しました。画像をアップロードし直してください',
+  'Invalid shop': 'ショップ名が長すぎます（100文字以内）',
+  'Invalid jan': 'JANコードが長すぎます（32文字以内）',
+  'Invalid product_code': '商品コードに使えるのは半角英数字だけです（8文字以内）',
+  'Product code already exists': 'この商品コードはすでに使われています。別のコードにするか、空欄にして自動で決めてください',
+  'Product quota exceeded': '商品の登録上限に達しています。これ以上は登録できません',
+  'Product not found': '商品が見つかりませんでした（削除された可能性があります）',
+  'Invalid display_name': '表示名を入力してください（100文字以内）',
+  'Invalid bio': 'プロフィール文が長すぎます（2000文字以内）',
+  'Invalid icon_url': 'アイコン画像の設定に失敗しました。画像をアップロードし直してください',
+  'Invalid theme': 'テーマ／タイトルが長すぎます',
+  'Invalid sns_links': 'SNSリンクの内容を確認してください',
+  'Terms agreement required': '投稿者利用規約への同意が必要です',
+  'Poster already exists': 'あなたの投稿者ページはすでに作成されています',
+  'Poster or slug already exists': 'このユーザー名はすでに使われています',
+  'Slug cannot be changed': 'ユーザー名は変更できません',
+  'Poster not found': '投稿者ページが見つかりませんでした',
+  'Poster is not active': 'このアカウントは現在利用を停止されているため、操作できません',
+  'Session required': 'この操作にはログインが必要です。トップページでログインし直してください',
+  'Invalid post_key': '投稿IDに使えるのは半角英数字とハイフン・アンダースコアだけです（64文字以内）',
+  'Post key already exists': 'この投稿IDはすでに使われています。別のIDにしてください',
+  'Invalid body': '本文が長すぎます',
+  'Invalid instagram_url': 'Instagram投稿URLが正しく読み取れませんでした。https:// から始まる完全なURLを貼ってください（不要なら空欄にしてください）',
+  'Invalid date': '日付の形式が正しくありません',
+  'Invalid status': '公開状態の指定が正しくありません',
+  'Invalid publish_at': '予約公開日時の形式が正しくありません',
+  'publish_at required for scheduled': '予約公開には、予約公開日時を指定してください',
+  'Post quota exceeded': '投稿の作成上限に達しています',
+  'Post not found': '投稿が見つかりませんでした（削除された可能性があります）',
+  'invalid_product_ids': '紹介する商品の指定が正しくありません',
+  'unknown_product': '指定した商品が見つかりませんでした。商品を登録し直してから投稿してください',
+  'invalid_slides': 'スライドの内容が正しくありません。画像の選び直しをしてください',
+  'unknown_image': '指定した画像が見つかりませんでした。画像をアップロードし直してください',
+  'Storage quota exceeded': '画像の保存容量の上限に達しています。不要な画像を削除してください',
+  'empty': '画像ファイルが空です。別の画像を選んでください',
+  'too_large': '画像が大きすぎます。6MB以下の画像を選んでください',
+  'unsupported_format': '対応していない画像形式です。JPEG / PNG / WebP の画像を選んでください',
+  'format_mismatch': '画像ファイルの形式が申告と一致しませんでした。別の画像を選んでください',
+  'dimensions_too_large': '画像のサイズ（縦横）が大きすぎます。小さい画像を選んでください',
+  'decode_failed': '画像を読み取れませんでした。別の画像を選んでください',
+  'sharp_unavailable': '画像の処理に失敗しました。時間をおいてもう一度お試しください',
+  'API key not found': 'APIキーが見つかりませんでした',
+  'Invalid resolution': '対応結果の指定が正しくありません',
+  'Invalid target_type': '通報の対象の指定が正しくありません',
+  'Invalid target_id': '通報の対象の指定が正しくありません',
+  'Invalid reason': '理由を入力してください',
+  'Report not found': '通報が見つかりませんでした',
+  'Target not found': '対象が見つかりませんでした',
+  'Invalid user_id': 'ユーザー指定が正しくありません',
+  'User not found': 'ユーザーが見つかりませんでした',
+  'Invalid slug': 'ユーザー名の形式が正しくありません',
+  'Nothing to update': '変更する内容がありません',
+  'Not found': '対象が見つかりませんでした',
+  'Image not found': '画像が見つかりませんでした',
+  'Forbidden': 'この操作は許可されていません',
+  'Unauthorized': 'ログインの有効期限が切れています。トップページでログインし直してください',
+  'Too many requests': '操作が集中しています。少し時間をおいてもう一度お試しください',
+  'turnstile_token_required': '認証（Turnstile）が完了していません。画面の認証チェックが終わってから、もう一度押してください',
+  'turnstile_failed': '認証（Turnstile）に失敗しました。ページを再読み込みしてもう一度お試しください',
+  'turnstile_unreachable': '認証サーバに接続できませんでした。時間をおいてもう一度お試しください',
+  'feed_refresh_failed': '安全チェック情報の更新に失敗しました',
+};
+const URL_FIELD_LABELS = {
+  item_url: '商品ページのURL', affiliate_url: 'アフィリエイトリンク',
+  amazon_url: 'Amazonリンク', icon_url: 'アイコン画像', image_url: '商品画像',
+};
+const URL_BLOCK_REASONS = {
+  invalid_url: 'URLの形式が正しくありません。https:// から始まる完全なURLを貼ってください',
+  blocked_host: 'このリンク先は安全のため使えません',
+  not_https: 'http:// のリンクは使えません。https:// のリンクにしてください',
+};
 function errText(json, status) {
-  if (json && json.error === 'url_blocked') return `URLが安全チェックでブロックされました (${json.field || ''}: ${(json.reasons || []).join(', ')})`;
+  if (json && json.error === 'url_blocked') {
+    const fieldLabel = URL_FIELD_LABELS[json.field] || 'URL';
+    const reasons = (json.reasons || []).map((r) => URL_BLOCK_REASONS[r] || '危険なリンクの可能性があるため使えませんでした');
+    return `${fieldLabel}が使えませんでした。${[...new Set(reasons)].join('／')}。別のリンクに変えてください`;
+  }
   if (json && json.message) return json.message;
   if (json && json.reason && SLUG_REASON_MESSAGES[json.reason]) return SLUG_REASON_MESSAGES[json.reason];
-  return (json && json.error) || `エラーが発生しました (${status})`;
+  if (json && json.error && ERROR_MESSAGES[json.error]) return ERROR_MESSAGES[json.error];
+  if (status === 401) return ERROR_MESSAGES['Unauthorized'];
+  if (status === 429) return ERROR_MESSAGES['Too many requests'];
+  return 'うまくいきませんでした。入力内容を確認して、もう一度お試しください';
 }
 
 // ---------- Slug validation (mirrors slugValidation in platform.js) ----------
@@ -99,7 +214,7 @@ const SLUG_REASON_MESSAGES = {
   empty: 'ユーザー名を入力してください',
   too_short: 'ユーザー名は3文字以上で入力してください',
   too_long: 'ユーザー名は30文字以内で入力してください',
-  bad_chars: 'ユーザー名に使えるのは半角英小文字・数字・ハイフンだけです（日本語・全角文字・記号・スペースは使えません）',
+  bad_chars: 'ユーザー名に使えるのは半角英小文字・数字・ハイフンと日本語（ひらがな・カタカナ・漢字）だけです（全角の英数字・記号・スペースは使えません）',
   leading_hyphen: 'ユーザー名の先頭にハイフンは使えません',
   trailing_hyphen: 'ユーザー名の末尾にハイフンは使えません',
   consecutive_hyphens: 'ハイフンを2つ以上続けることはできません',
@@ -110,7 +225,7 @@ function validateSlugFormat(v) {
   if (!v) return 'empty';
   if (v.length < 3) return 'too_short';
   if (v.length > 30) return 'too_long';
-  if (!/^[a-z0-9-]+$/.test(v)) return 'bad_chars';
+  if (!/^[a-z0-9\u3041-\u3096\u30a1-\u30f6\u30fc\u30fb\u3005\u4e00-\u9fff-]+$/.test(v)) return 'bad_chars';
   if (v.startsWith('-')) return 'leading_hyphen';
   if (v.endsWith('-')) return 'trailing_hyphen';
   if (v.includes('--')) return 'consecutive_hyphens';
@@ -199,6 +314,7 @@ async function boot() {
     gate.classList.add('hidden');
     document.getElementById('app').classList.remove('hidden');
     await refreshAll();
+    renderGuide();
     renderProfile();
     renderProducts();
     renderPosts();
@@ -228,8 +344,8 @@ function showCreateSuccess(poster, iconNote) {
 }
 
 function createPosterForm() {
-  const slug = textInput('', { placeholder: '例: my-shop', autocomplete: 'off', spellcheck: 'false' });
-  const slugStatus = h('div', { class: 'slug-status' }, '半角英小文字・数字・ハイフン、3〜30文字。ユーザー名は後から変更できません。');
+  const slug = textInput('', { placeholder: '例: my-shop / てづくり雑貨', autocomplete: 'off', spellcheck: 'false' });
+  const slugStatus = h('div', { class: 'slug-status' }, '半角英小文字・数字・ハイフンと日本語（ひらがな・カタカナ・漢字）が使えます。3〜30文字。ユーザー名は後から変更できません。');
   const slugUrl = h('div', { class: 'slug-url' }, '公開URL: go.parumenn.com/ユーザー名/');
   const name = textInput('');
   const bio = h('textarea', { maxlength: '2000' });
@@ -257,7 +373,7 @@ function createPosterForm() {
     if (!v) {
       slugState = 'empty';
       slugStatus.className = 'slug-status';
-      slugStatus.textContent = '半角英小文字・数字・ハイフン、3〜30文字。ユーザー名は後から変更できません。';
+      slugStatus.textContent = '半角英小文字・数字・ハイフンと日本語（ひらがな・カタカナ・漢字）が使えます。3〜30文字。ユーザー名は後から変更できません。';
       submit.disabled = true;
       return;
     }
@@ -373,6 +489,7 @@ function createPosterForm() {
   return [
     h('h2', null, '投稿者ページを作成'),
     h('p', { style: 'font-size:13px;line-height:1.7' }, 'あなたの紹介ページが ', h('b', null, 'go.parumenn.com/ユーザー名/'), ' で公開されます。ユーザー名は後から変更できません。'),
+    h('p', { style: 'font-size:13px;line-height:1.7' }, 'ページを作ると、おすすめ商品の紹介投稿を作って、Instagramのプロフィールなどから見に来てもらえるようになります。日本語のユーザー名もそのままURLにできます。'),
     field('ユーザー名 (slug)', slug),
     slugStatus, slugUrl,
     field('表示名', name),
@@ -383,6 +500,27 @@ function createPosterForm() {
     ...(tsBox ? [tsBox] : []),
     submit, msg,
   ];
+}
+
+// ---------- Usage guide ----------
+function renderGuide() {
+  const app = document.getElementById('app');
+  if (!app || document.getElementById('guideCard')) return;
+  const g = h('section', { class: 'card', id: 'guideCard' },
+    h('h2', null, '使い方（3ステップ）'),
+    h('div', { class: 'steps' },
+      h('div', { class: 'step' }, h('b', null, '① 商品を登録する'),
+        '下の「商品」から、紹介したい商品とアフィリエイトリンクを登録します。'),
+      h('div', { class: 'step' }, h('b', null, '② 投稿を作る'),
+        '「投稿」で、登録した商品と画像を組み合わせて投稿を作ります。'),
+      h('div', { class: 'step' }, h('b', null, '③ 公開して確認する'),
+        '投稿の状態を「公開」にすると、あなたのページに表示されます。')),
+    h('p', { class: 'help' }, 'あなたの公開ページ: ',
+      h('a', { href: `/${encodeURIComponent(POSTER.slug)}/`, target: '_blank', rel: 'noopener' },
+        `go.parumenn.com/${POSTER.slug}/`),
+      '（InstagramのプロフィールなどにこのURLを貼って使います）'),
+  );
+  app.prepend(g);
 }
 
 // ---------- Profile ----------
@@ -438,28 +576,49 @@ function openIconModal() {
   document.body.append(overlay);
 }
 
+const SNS_TYPES = [
+  ['instagram', 'Instagram'], ['x', 'X（旧Twitter）'], ['tiktok', 'TikTok'],
+  ['youtube', 'YouTube'], ['link', 'その他のリンク'],
+];
+function snsRow(data) {
+  const sel = h('select', null, ...SNS_TYPES.map(([v, l]) => h('option', { value: v }, l)));
+  if (data && data.type) sel.value = SNS_TYPES.some(([v]) => v === data.type) ? data.type : 'link';
+  const url = textInput(data ? (data.url || '') : '', { placeholder: 'https://…' });
+  const row = h('div', { class: 'sns-row' }, sel, url,
+    h('button', { class: 'btn danger small', onclick: () => row.remove() }, '削除'));
+  row._sel = sel; row._url = url;
+  return row;
+}
 function renderProfile() {
   const card = document.getElementById('profileCard');
   clear(card);
   const name = textInput(POSTER.display_name);
   const bio = h('textarea', { maxlength: '2000' }, POSTER.bio || '');
-  const theme = textInput(POSTER.theme || '');
-  const sns = h('textarea', { placeholder: '1行に1件: 種類,URL (例: instagram,https://www.instagram.com/…)' },
-    (POSTER.sns_links || []).map((s) => `${s.type || 'link'},${s.url}`).join('\n'));
+  const theme = textInput(POSTER.theme || '', { placeholder: '例: 在宅ワークグッズ' });
+  const snsBox = h('div', null, ...(POSTER.sns_links || []).map((s) => snsRow(s)));
+  const addSns = h('button', { class: 'btn sub small', style: 'margin-top:8px', onclick: () => snsBox.append(snsRow(null)) }, 'SNSリンクを追加');
   const msg = msgBox();
   const save = h('button', { class: 'btn', onclick: async () => {
     msg.textContent = '';
     msg.className = 'msg';
-    const links = sns.value.split('\n').map((l) => l.trim()).filter(Boolean).map((l) => {
-      const i = l.indexOf(',');
-      return i < 0 ? { type: 'link', url: l } : { type: l.slice(0, i).trim() || 'link', url: l.slice(i + 1).trim() };
-    });
+    const links = [];
+    for (const row of snsBox.querySelectorAll('.sns-row')) {
+      const u = row._url.value.trim();
+      if (!u) continue;
+      if (!looksLikeUrl(u)) {
+        msg.className = 'msg err';
+        msg.textContent = 'SNSリンクのURLが正しく読み取れませんでした。https:// から始まる完全なURLを貼ってください';
+        row._url.focus();
+        return;
+      }
+      links.push({ type: row._sel.value, url: u });
+    }
     const r = await api('PATCH', `${P}/poster`, {
       display_name: name.value.trim(), bio: bio.value || null,
       theme: theme.value.trim() || null,
       sns_links: links,
     });
-    if (r.status === 200) { POSTER = r.json.poster; msg.textContent = '保存しました'; }
+    if (r.status === 200) { POSTER = r.json.poster; msg.className = 'msg ok'; msg.textContent = '保存しました'; }
     else { msg.className = 'msg err'; msg.textContent = errText(r.json, r.status); }
   } }, '保存する');
   const iconView = h('div', { class: 'icon-row' },
@@ -473,67 +632,186 @@ function renderProfile() {
   card.append(
     h('h2', null, 'プロフィール'),
     h('div', { class: 'meta', style: 'font-size:12px;opacity:.7' },
-      `公開URL: go.parumenn.com/${POSTER.slug}/ (状態: ${POSTER.status} / プラン: ${POSTER.plan})`),
+      `公開URL: go.parumenn.com/${POSTER.slug}/ (状態: ${POSTER.status === 'active' ? '公開中' : '利用停止中'})`),
     field('表示名', name),
-    field('プロフィール文', bio),
+    fieldEx('プロフィール文', bio, '公開ページのプロフィール欄に表示されます'),
     field('アイコン画像', iconView),
-    field('テーマ', theme),
-    field('SNSリンク (種類,URL を1行に1件)', sns),
-    save, msg,
+    fieldEx('テーマ', theme, 'あなたのページのテーマです（例: 在宅ワークグッズ）。ページの見出しなどに使われます'),
+    h('div', null, h('label', null, 'SNSリンク'), snsBox, addSns,
+      helpText('Instagramなどを登録すると、公開ページからリンクされます')),
+    h('div', null, save,
+      h('button', { class: 'btn sub', style: 'margin-left:8px', onclick: () => window.open(`/${encodeURIComponent(POSTER.slug)}/`, '_blank', 'noopener') }, '公開ページを見る')),
+    msg,
   );
 }
 
 // ---------- Products ----------
 let editingProductId = null;
+const KNOWN_SHOPS = ['楽天市場', 'Amazon', 'Yahoo!ショッピング'];
+function productImagePicker() {
+  const state = { file: null, url: null };
+  const fileInput = h('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp', style: 'display:none' });
+  const previewBox = h('div', null);
+  function draw() {
+    clear(previewBox);
+    if (state.file) previewBox.append(h('img', { class: 'prod-preview', src: URL.createObjectURL(state.file), alt: '' }));
+    else if (state.url) previewBox.append(h('img', { class: 'prod-preview', src: state.url, alt: '' }));
+    else previewBox.append(h('div', { class: 'icon-placeholder' }, '未設定'));
+  }
+  draw();
+  fileInput.addEventListener('change', () => {
+    state.file = (fileInput.files && fileInput.files[0]) || null;
+    draw();
+  });
+  const el = h('div', { class: 'icon-row' }, previewBox,
+    h('div', null,
+      h('button', { class: 'btn sub small', onclick: () => fileInput.click() }, '画像を選ぶ'),
+      h('div', { style: 'font-size:11px;opacity:.65;margin-top:6px;line-height:1.5' },
+        'JPEG / PNG / WebP、最大6MB。アップロード時に WebP へ変換され、メタデータは除去されます。'),
+      fileInput));
+  return { el, state, setUrl(u) { state.url = u || null; state.file = null; draw(); } };
+}
 function productForm() {
   const f = {
-    name: textInput(''), price: h('input', { type: 'number', min: '0' }),
-    shop: textInput(''), item_url: textInput(''), affiliate_url: textInput(''),
-    amazon_url: textInput(''),
-    image_url: textInput(''), jan: textInput(''), product_code: textInput('', { placeholder: '空欄で自動採番 (例: D01)' }),
+    name: textInput('', { placeholder: '例: 卓上クリーナー' }),
+    price: h('input', { type: 'number', min: '0', placeholder: '例: 1580' }),
+    item_url: textInput('', { placeholder: 'https://…' }),
+    affiliate_url: textInput('', { placeholder: 'https://…' }),
+    amazon_url: textInput('', { placeholder: 'https://…' }),
+    jan: textInput(''),
+    product_code: textInput('', { placeholder: '空欄で自動 (例: D01)' }),
   };
+  const ferr = { name: ferrBox(), price: ferrBox(), affiliate_url: ferrBox(), amazon_url: ferrBox(), item_url: ferrBox() };
+  const imgPicker = productImagePicker();
+  // Shop: detected from the pasted URLs; a manual select appears only
+  // when detection cannot tell (the poster never types a shop name).
+  const shopNote = h('div', { class: 'shop-note' }, 'アフィリエイトリンクを貼ると、ショップは自動で判定されます');
+  const shopSel = h('select', { class: 'hidden' },
+    h('option', { value: '' }, 'ショップを選ぶ（任意）'),
+    ...KNOWN_SHOPS.map((s) => h('option', { value: s }, s)),
+    h('option', { value: '__other' }, 'その他'));
+  let detectedShop = null;
+  let existingShop = null;
+  function updateShop() {
+    detectedShop = detectShop(f.affiliate_url.value.trim())
+      || detectShop(f.item_url.value.trim()) || detectShop(f.amazon_url.value.trim());
+    const anyUrl = f.affiliate_url.value.trim() || f.item_url.value.trim() || f.amazon_url.value.trim();
+    clear(shopNote);
+    if (detectedShop) {
+      shopNote.append('ショップ: ', h('b', null, detectedShop), '（URLから自動で判定しました）');
+      shopSel.classList.add('hidden');
+    } else if (anyUrl) {
+      shopNote.textContent = 'ショップが自動で分かりませんでした。分かれば選んでください（空欄でも登録できます）';
+      shopSel.classList.remove('hidden');
+    } else {
+      shopNote.textContent = 'アフィリエイトリンクを貼ると、ショップは自動で判定されます';
+      shopSel.classList.add('hidden');
+    }
+  }
+  [f.affiliate_url, f.item_url, f.amazon_url].forEach((el) => el.addEventListener('input', updateShop));
+  function effectiveShop() {
+    if (detectedShop) return detectedShop;
+    const v = shopSel.value;
+    if (v && v !== '__other') return v;
+    if (v === '__other') return existingShop;
+    return existingShop;
+  }
   const msg = msgBox();
   const title = h('h2', null, '商品を登録');
   const submit = h('button', { class: 'btn' }, '登録する');
   const cancel = h('button', { class: 'btn sub hidden', style: 'margin-left:8px' }, '編集をやめる');
   submit.addEventListener('click', async () => {
     msg.textContent = '';
-    const body = {
-      name: f.name.value.trim(),
-      price: f.price.value === '' ? null : Number(f.price.value),
-      shop: f.shop.value.trim() || null,
-      item_url: f.item_url.value.trim() || null,
-      affiliate_url: f.affiliate_url.value.trim(),
-      amazon_url: f.amazon_url.value.trim() || null,
-      image_url: f.image_url.value.trim() || null,
-      jan: f.jan.value.trim() || null,
-    };
-    let r;
-    if (editingProductId) {
-      r = await api('PATCH', `${P}/products/${editingProductId}`, body);
-    } else {
-      if (f.product_code.value.trim()) body.product_code = f.product_code.value.trim();
-      r = await api('POST', `${P}/products`, body);
+    msg.className = 'msg';
+    setFieldError(f.name, ferr.name); setFieldError(f.price, ferr.price);
+    setFieldError(f.affiliate_url, ferr.affiliate_url);
+    setFieldError(f.amazon_url, ferr.amazon_url); setFieldError(f.item_url, ferr.item_url);
+    let firstBad = null;
+    const bad = (input, box, text) => { setFieldError(input, box, text); if (!firstBad) firstBad = input; };
+    if (!f.name.value.trim()) bad(f.name, ferr.name, '商品名を入力してください');
+    if (f.price.value === '' || Number.isNaN(Number(f.price.value))) bad(f.price, ferr.price, '価格を入力してください（数字のみ）');
+    else if (Number(f.price.value) < 0) bad(f.price, ferr.price, '価格は0以上の数字で入力してください');
+    const aff = f.affiliate_url.value.trim();
+    if (!aff) bad(f.affiliate_url, ferr.affiliate_url, 'アフィリエイトリンクを貼ってください');
+    else if (!looksLikeUrl(aff)) bad(f.affiliate_url, ferr.affiliate_url, 'URLが正しく読み取れません。https:// から始まる完全なURLを、公式ツールで作成したまま貼ってください');
+    const amz = f.amazon_url.value.trim();
+    if (amz && !looksLikeUrl(amz)) bad(f.amazon_url, ferr.amazon_url, 'URLが正しく読み取れません。https:// から始まる完全なURLを貼ってください（不要なら空欄にしてください）');
+    const itu = f.item_url.value.trim();
+    if (itu && !looksLikeUrl(itu)) bad(f.item_url, ferr.item_url, 'URLが正しく読み取れません。https:// から始まる完全なURLを貼ってください（不要なら空欄にしてください）');
+    if (firstBad) { firstBad.focus(); return; }
+    submit.disabled = true;
+    submit.textContent = '保存中…';
+    try {
+      let imageUrl = imgPicker.state.url || null;
+      if (imgPicker.state.file) {
+        const image = await uploadImageFile(imgPicker.state.file);
+        imageUrl = image.url;
+      }
+      const body = {
+        name: f.name.value.trim(),
+        price: Number(f.price.value),
+        shop: effectiveShop(),
+        item_url: itu || null,
+        affiliate_url: aff,
+        amazon_url: amz || null,
+        image_url: imageUrl,
+        jan: f.jan.value.trim() || null,
+      };
+      let r;
+      if (editingProductId) {
+        r = await api('PATCH', `${P}/products/${editingProductId}`, body);
+      } else {
+        if (f.product_code.value.trim()) body.product_code = f.product_code.value.trim();
+        r = await api('POST', `${P}/products`, body);
+      }
+      if (r.status === 200 || r.status === 201) {
+        editingProductId = null;
+        await refreshProducts(); renderProducts(); renderPosts();
+        const nf = document.getElementById('productForm');
+        if (nf && nf._msg) { nf._msg.className = 'msg ok'; nf._msg.textContent = '保存しました'; }
+      } else {
+        msg.className = 'msg err';
+        msg.textContent = errText(r.json, r.status);
+      }
+    } catch (e) {
+      msg.className = 'msg err';
+      msg.textContent = (e && e.message) || '保存に失敗しました。時間をおいてもう一度お試しください';
+    } finally {
+      if (document.body.contains(submit)) {
+        submit.disabled = false;
+        submit.textContent = editingProductId ? '更新する' : '登録する';
+      }
     }
-    if (r.status === 200 || r.status === 201) {
-      editingProductId = null;
-      await refreshProducts(); renderProducts(); renderPosts();
-      msg.textContent = '保存しました';
-    } else msg.textContent = errText(r.json, r.status);
   });
   cancel.addEventListener('click', () => { editingProductId = null; renderProducts(); });
+  const adv = h('details', { class: 'adv' },
+    h('summary', null, '詳細設定（任意）'),
+    fieldEx('JANコード', f.jan, '同じ商品を他の投稿者の商品とまとめて、価格の値下がり通知などに使うための共通番号です。分からなければ空欄でかまいません'),
+    fieldEx('商品コード', f.product_code, '公開ページで商品を指す短いIDです。空欄なら自動で決まります。Instagramの投稿で「D01で検索してね」のように案内できます'),
+  );
   const form = h('div', { id: 'productForm' },
     title,
-    field('商品名 *', f.name),
-    h('div', { class: 'row' }, field('価格 (円)', f.price), field('ショップ', f.shop)),
-    field('商品ページURL (item_url)', f.item_url),
-    field('アフィリエイトリンク * (公式ツールで作成したURL)', f.affiliate_url),
-    field('Amazonリンク (任意・第2購入リンク)', f.amazon_url),
-    h('div', { class: 'row' }, field('商品画像URL', f.image_url), field('JANコード', f.jan)),
-    field('商品コード (任意)', f.product_code),
+    h('p', { class: 'help', style: 'margin-top:0' }, '紹介したい商品を登録します。必須は「商品名」「価格」「アフィリエイトリンク」の3つだけです。'),
+    fieldEx('商品名 *', f.name, '公開ページに表示される名前です', ferr.name),
+    fieldEx('価格（円）*', f.price, '税込価格を数字だけで入力してください', ferr.price),
+    fieldEx('アフィリエイトリンク *', f.affiliate_url,
+      '楽天アフィリエイトやAmazonアソシエイトなど、公式ツールで作成した「あなたのID入りの購入リンク」をそのまま貼ってください。ここから購入されると、あなたの成果になります', ferr.affiliate_url),
+    h('div', null, h('label', null, 'ショップ'), shopNote, shopSel),
+    fieldEx('Amazonのリンク（任意）', f.amazon_url,
+      '同じ商品がAmazonでも売られている場合に、Amazonアソシエイトで作成したリンクを貼ると、公開ページに「Amazonで見る」ボタンが追加されます', ferr.amazon_url),
+    fieldEx('商品ページのURL（任意）', f.item_url,
+      'アフィリエイトリンクとは別に、ショップの商品ページそのもののURLです。価格のチェックなどに使います。分からなければ空欄でかまいません', ferr.item_url),
+    fieldEx('商品画像（任意）', imgPicker.el, '商品の画像です。お持ちの画像ファイルをアップロードしてください'),
+    adv,
     submit, cancel, msg,
   );
   form._fields = f; form._title = title; form._submit = submit; form._cancel = cancel; form._msg = msg;
+  form._imgPicker = imgPicker;
+  form._setShop = (pr) => {
+    existingShop = pr ? (pr.shop || null) : null;
+    if (pr && pr.shop) shopSel.value = KNOWN_SHOPS.includes(pr.shop) ? pr.shop : '__other';
+    updateShop();
+  };
   return form;
 }
 function renderProducts() {
@@ -555,17 +833,18 @@ function renderProducts() {
       } }, '削除'),
     );
     list.append(h('div', { class: 'item' },
+      pr.image_url ? h('img', { class: 'list-thumb', src: pr.image_url, alt: '' }) : null,
       h('div', { class: 'ttl' }, `${pr.product_code} : ${pr.name}`),
       h('div', { class: 'meta' }, [
-        `状態: ${pr.status} / 遷移: ${pr.redirect_mode || '-'}`,
-        pr.amazon_url ? ` / Amazon: ${pr.amazon_redirect_mode || '-'}` : '',
+        pr.status === 'active' ? '公開中' : '非公開',
         pr.price != null ? ` / ¥${Number(pr.price).toLocaleString('ja-JP')}` : '',
         pr.shop ? ` / ${pr.shop}` : '',
+        pr.amazon_url ? ' / Amazonリンクあり' : '',
       ].join('')),
       acts,
     ));
   }
-  if (!PRODUCTS.length) list.append(h('p', { style: 'font-size:13px;opacity:.7' }, 'まだ商品がありません。'));
+  if (!PRODUCTS.length) list.append(h('p', { style: 'font-size:13px;opacity:.7' }, 'まだ商品がありません。上のフォームから、紹介したい商品を登録しましょう。'));
   card.append(h('h2', { style: 'margin-top:22px' }, `商品一覧 (${PRODUCTS.length})`), list);
 }
 function startEditProduct(pr) {
@@ -574,14 +853,14 @@ function startEditProduct(pr) {
   if (!form) return;
   form._fields.name.value = pr.name || '';
   form._fields.price.value = pr.price ?? '';
-  form._fields.shop.value = pr.shop || '';
   form._fields.item_url.value = pr.item_url || '';
   form._fields.affiliate_url.value = pr.affiliate_url || '';
   form._fields.amazon_url.value = pr.amazon_url || '';
-  form._fields.image_url.value = pr.image_url || '';
   form._fields.jan.value = pr.jan || '';
   form._fields.product_code.value = pr.product_code || '';
   form._fields.product_code.disabled = true;
+  form._imgPicker.setUrl(pr.image_url || null);
+  form._setShop(pr);
   form._title.textContent = `商品を編集 (${pr.product_code})`;
   form._submit.textContent = '更新する';
   form._cancel.classList.remove('hidden');
@@ -590,19 +869,47 @@ function startEditProduct(pr) {
 
 // ---------- Posts ----------
 let editingPostId = null;
+function fillImageOptions(sel, selectedId) {
+  clear(sel);
+  sel.append(h('option', { value: '' }, 'アップロード画像を使わない'));
+  for (const im of IMAGES) sel.append(h('option', { value: im.id }, `画像 ${im.id.slice(0, 8)}…`));
+  if (selectedId) sel.value = selectedId;
+}
 function slideRow(data) {
-  const imgSel = h('select', null,
-    h('option', { value: '' }, 'アップロード画像を使わない'),
-    ...IMAGES.map((im) => h('option', { value: im.id }, `画像 ${im.id.slice(0, 8)}…`)));
-  if (data && data.image_id) imgSel.value = data.image_id;
-  const src = textInput(data && !data.image_id ? (data.src || '') : '', { placeholder: 'または画像URL / パス' });
+  const imgSel = h('select', null);
+  fillImageOptions(imgSel, data && data.image_id ? data.image_id : '');
+  const src = textInput(data && !data.image_id ? (data.src || '') : '', { placeholder: '通常は空欄でOK' });
   const prodSel = h('select', null,
     h('option', { value: '' }, '商品と紐付けない'),
     ...PRODUCTS.map((pr) => h('option', { value: pr.product_code }, `${pr.product_code} : ${pr.name}`)));
   if (data && data.product_id) prodSel.value = data.product_id;
+  const upFile = h('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp', style: 'display:none' });
+  const upMsg = ferrBox();
+  const upBtn = h('button', { class: 'btn sub small', onclick: () => upFile.click() }, 'この行に画像をアップロード');
+  upFile.addEventListener('change', async () => {
+    const f0 = upFile.files && upFile.files[0];
+    if (!f0) return;
+    upMsg.textContent = '';
+    upBtn.disabled = true;
+    upBtn.textContent = 'アップロード中…';
+    try {
+      const image = await uploadImageFile(f0);
+      await refreshImages();
+      fillImageOptions(imgSel, image.id);
+      src.value = '';
+      renderImages();
+    } catch (e) {
+      upMsg.textContent = (e && e.message) || 'アップロードに失敗しました';
+    } finally {
+      upBtn.disabled = false;
+      upBtn.textContent = 'この行に画像をアップロード';
+    }
+  });
   const row = h('div', { class: 'slide-row' },
-    field('画像', imgSel), field('画像URL (直接指定)', src), field('紐付ける商品', prodSel),
-    h('button', { class: 'btn danger small', onclick: () => row.remove() }, '行を削除'),
+    field('画像', imgSel), field('画像の場所を直接指定（通常は空欄）', src), field('紐付ける商品', prodSel),
+    h('div', null, upBtn, upFile,
+      h('button', { class: 'btn danger small', style: 'margin-left:8px', onclick: () => row.remove() }, '行を削除'),
+      upMsg),
   );
   row._imgSel = imgSel; row._src = src; row._prodSel = prodSel;
   return row;
@@ -614,7 +921,9 @@ function postForm() {
     theme: textInput(''), body: h('textarea', null),
     instagram_url: textInput(''),
     status: h('select', null,
-      ...['draft', 'idea', 'published', 'scheduled', 'hidden'].map((s) => h('option', { value: s }, s))),
+      ...[['draft', '下書き（まだ公開しない）'], ['published', '公開する'], ['scheduled', '予約公開（日時を指定）'],
+        ['idea', 'アイデア（メモ用・公開しない）'], ['hidden', '非公開（公開ページから隠す）']]
+        .map(([v, l]) => h('option', { value: v }, l))),
     publish_at: h('input', { type: 'datetime-local' }),
   };
   const prodChecks = h('div', null, ...PRODUCTS.map((pr) => {
@@ -629,6 +938,13 @@ function postForm() {
   const cancel = h('button', { class: 'btn sub hidden', style: 'margin-left:8px' }, '編集をやめる');
   submit.addEventListener('click', async () => {
     msg.textContent = '';
+    msg.className = 'msg';
+    if (f.status.value === 'scheduled' && !f.publish_at.value) {
+      msg.className = 'msg err';
+      msg.textContent = '予約公開には、予約公開日時を指定してください';
+      f.publish_at.focus();
+      return;
+    }
     const productIds = [...prodChecks.querySelectorAll('input[type=checkbox]:checked')].map((c) => c.value);
     const slides = [...slidesBox.querySelectorAll('.slide-row')].map((row) => {
       const s = {};
@@ -656,22 +972,33 @@ function postForm() {
     if (r.status === 200 || r.status === 201) {
       editingPostId = null;
       await refreshPosts(); renderPosts();
-      msg.textContent = '保存しました';
-    } else msg.textContent = errText(r.json, r.status);
+      const nf = document.getElementById('postForm');
+      if (nf && nf._msg) { nf._msg.className = 'msg ok'; nf._msg.textContent = '保存しました'; }
+    } else {
+      msg.className = 'msg err';
+      msg.textContent = errText(r.json, r.status);
+    }
   });
   cancel.addEventListener('click', () => { editingPostId = null; renderPosts(); });
   const form = h('div', { id: 'postForm' },
     title,
-    h('div', { class: 'row' }, field('投稿キー (任意)', f.post_key), field('日付', f.date)),
-    field('テーマ', f.theme),
-    field('本文', f.body),
-    field('Instagram投稿URL (任意)', f.instagram_url),
-    h('div', { class: 'row' }, field('ステータス', f.status), field('予約公開日時 (scheduled のとき必須)', f.publish_at)),
+    h('p', { class: 'help', style: 'margin-top:0' }, '登録した商品と画像を組み合わせて、公開ページに載せる投稿を作ります。'),
+    h('div', { class: 'row' },
+      fieldEx('投稿ID（任意）', f.post_key, '空欄で自動生成されます。公開ページのリンク（#post/…）に使われます'),
+      field('投稿日', f.date)),
+    fieldEx('タイトル（テーマ）', f.theme, '公開ページで投稿の見出しになります'),
+    fieldEx('本文（キャプション）', f.body, '公開ページに表示される文章です'),
+    fieldEx('Instagram投稿URL（任意）', f.instagram_url, 'この投稿に対応するInstagram投稿のURLです'),
+    h('div', { class: 'row' },
+      fieldEx('公開状態', f.status, '予約公開のときだけ、右の日時が必要です'),
+      field('予約公開日時（予約公開のとき必須）', f.publish_at)),
     h('label', null, '紹介する商品'), prodChecks,
+    helpText('この投稿で紹介する商品にチェックを入れてください（商品は先に「商品」から登録します）'),
     h('label', null, 'スライド'), slidesBox, addSlide,
+    helpText('投稿に表示する画像です。画像と商品を紐付けると、その画像に商品へのボタンが付きます'),
     h('div', null, submit, cancel), msg,
   );
-  form._fields = f; form._prodChecks = prodChecks; form._slidesBox = slidesBox;
+  form._fields = f; form._prodChecks = prodChecks; form._slidesBox = slidesBox; form._msg = msg;
   form._title = title; form._submit = submit; form._cancel = cancel;
   return form;
 }
@@ -682,15 +1009,18 @@ function renderPosts() {
   const list = h('div', null);
   for (const post of POSTS) {
     list.append(h('div', { class: 'item' },
-      h('div', { class: 'ttl' }, post.theme || '(テーマなし)'),
+      h('div', { class: 'ttl' }, post.theme || '(タイトルなし)'),
       h('div', { class: 'meta' }, [
-        `キー: ${post.post_key} / 状態: ${post.status}`,
+        `投稿ID: ${post.post_key} / 状態: ${POST_STATUS_LABELS[post.status] || post.status}`,
         post.date ? ` / ${String(post.date).slice(0, 10)}` : '',
         post.publish_at ? ` / 予約: ${String(post.publish_at).replace('T', ' ').slice(0, 16)}` : '',
         ` / 商品: ${(post.product_ids || []).join(', ') || 'なし'} / スライド: ${(post.slides || []).length}枚`,
       ].join('')),
       h('div', { class: 'acts' },
         h('button', { class: 'btn sub small', onclick: () => startEditPost(post) }, '編集'),
+        post.status === 'published'
+          ? h('button', { class: 'btn sub small', onclick: () => window.open(`/${encodeURIComponent(POSTER.slug)}/#post/${encodeURIComponent(post.post_key)}`, '_blank', 'noopener') }, '公開ページで見る')
+          : null,
         h('button', { class: 'btn danger small', onclick: async () => {
           if (!confirm('この投稿を削除しますか？')) return;
           await api('DELETE', `${P}/posts/${post.id}`);
@@ -699,7 +1029,7 @@ function renderPosts() {
       ),
     ));
   }
-  if (!POSTS.length) list.append(h('p', { style: 'font-size:13px;opacity:.7' }, 'まだ投稿がありません。'));
+  if (!POSTS.length) list.append(h('p', { style: 'font-size:13px;opacity:.7' }, 'まだ投稿がありません。商品を登録したら、上のフォームで投稿を作りましょう。'));
   card.append(h('h2', { style: 'margin-top:22px' }, `投稿一覧 (${POSTS.length})`), list);
 }
 function startEditPost(post) {
@@ -761,7 +1091,7 @@ function renderImages() {
   )));
   card.append(
     h('h2', null, '画像'),
-    h('p', { style: 'font-size:12px;opacity:.7' }, 'JPEG / PNG / WebP、最大6MB。自動で WebP に変換され、位置情報などのメタデータは除去されます。'),
+    h('p', { style: 'font-size:12px;opacity:.7' }, 'ここにアップロードした画像は、商品画像や投稿のスライドに使えます。JPEG / PNG / WebP、最大6MB。自動で WebP に変換され、位置情報などのメタデータは除去されます。'),
     field('画像ファイル', file), up, msg,
     IMAGES.length ? thumbs : h('p', { style: 'font-size:13px;opacity:.7' }, 'まだ画像がありません。'),
   );
@@ -836,9 +1166,9 @@ async function renderOperator(prefetchedQueue) {
   const card = document.getElementById('operatorCard');
   clear(card);
   const qStatus = h('select', null,
-    ...['open', 'actioned', 'dismissed'].map((s) => h('option', { value: s }, s)));
+    ...[['open', '対応待ち'], ['actioned', '対応済み'], ['dismissed', '却下']].map(([v, l]) => h('option', { value: v }, l)));
   const rStatus = h('select', null,
-    ...['open', 'resolved', 'dismissed'].map((s) => h('option', { value: s }, s)));
+    ...[['open', '対応待ち'], ['resolved', '解決'], ['dismissed', '却下']].map(([v, l]) => h('option', { value: v }, l)));
   const qBox = h('div', null);
   const rBox = h('div', null);
   const loadQueue = async () => {

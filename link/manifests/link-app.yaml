@@ -476,16 +476,19 @@ data:
         try_files $uri $uri/ @poster;
       }
       # Platform poster pages (Phase 2): paths that are not static files are
-      # handed to the item-users SSR public pages. Only slug-shaped paths are
-      # rewritten to /api/v1/platform/pub/...; anything else keeps the
-      # upstream 404, which error_page renders as the usual /404.html.
+      # handed to the item-users SSR public pages. Single-segment paths are
+      # rewritten to /api/v1/platform/pub/... — slugs may contain Japanese
+      # characters (the decoded $uri carries them), and the app validates
+      # the slug strictly and 404s anything that is not an active poster,
+      # so non-slug paths still end at the usual /404.html via
+      # proxy_intercept_errors. Anything else keeps the upstream 404.
       location @poster {
         if ($request_method != GET) {
           return 404;
         }
-        rewrite "^/([a-z0-9][a-z0-9-]{1,28}[a-z0-9])/out/([A-Za-z0-9]{1,8})/amazon/?$" /api/v1/platform/pub/$1/out/$2/amazon break;
-        rewrite "^/([a-z0-9][a-z0-9-]{1,28}[a-z0-9])/out/([A-Za-z0-9]{1,8})/?$" /api/v1/platform/pub/$1/out/$2 break;
-        rewrite "^/([a-z0-9][a-z0-9-]{1,28}[a-z0-9])/?$" /api/v1/platform/pub/$1 break;
+        rewrite "^/([^/]+)/out/([A-Za-z0-9]{1,8})/amazon/?$" /api/v1/platform/pub/$1/out/$2/amazon break;
+        rewrite "^/([^/]+)/out/([A-Za-z0-9]{1,8})/?$" /api/v1/platform/pub/$1/out/$2 break;
+        rewrite "^/([^/]+)/?$" /api/v1/platform/pub/$1 break;
         proxy_pass http://item-users-svc.default.svc.cluster.local:8080;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
@@ -518,7 +521,7 @@ spec:
         app: link-app
       annotations:
         # ConfigMap(default.conf) の sha256。conf 変更時は必ず更新し Pod をロールさせる。
-        checksum/link-nginx-conf: "d7665571bb7d028c63944d71b553c66a2c0ddaba1dbaf33f27ceeba94192d534"
+        checksum/link-nginx-conf: "52b5008f400ecfa5e4f8a1b665d19ee60d5ec9066c30e8911b364fca6579167e"
     spec:
       containers:
       - name: git-sync

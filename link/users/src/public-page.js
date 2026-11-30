@@ -47,6 +47,23 @@ function safeUrl(u) {
   return null;
 }
 
+// Slugs may contain Japanese characters; percent-encode when a slug is
+// placed into a URL (identity for the existing ASCII tenant slugs).
+function slugPath(slug) {
+  return encodeURIComponent(String(slug ?? ''));
+}
+
+// Purchase button label for the primary link: name the shop when it can
+// be told from the stored shop text or the affiliate URL's domain, so
+// visitors see "楽天で見る" / "Amazonで見る" instead of a generic label.
+function buyLabel(pr) {
+  const hay = `${(pr && pr.shop) || ''} ${(pr && pr.affiliate_url) || ''}`;
+  if (/楽天|rakuten|r10\.to/i.test(hay)) return '楽天で見る';
+  if (/amazon|amzn\./i.test(hay)) return 'Amazonで見る';
+  if (/yahoo|ヤフー/i.test(hay)) return 'Yahoo!ショッピングで見る';
+  return '購入先を見る';
+}
+
 function formatPrice(price) {
   if (price === null || price === undefined) return '';
   const n = Number(price);
@@ -349,7 +366,7 @@ function createPublicPages({ pool }) {
       const img = safeUrl(pr.image_url);
       const buyHref = pr.redirect_mode === 'direct'
         ? safeUrl(pr.affiliate_url)
-        : `/${esc(poster.slug)}/out/${esc(pr.product_code)}`;
+        : `/${slugPath(poster.slug)}/out/${esc(pr.product_code)}`;
       const buyAttrs = pr.redirect_mode === 'direct'
         ? ` target="_blank" rel="${REL}"`
         : '';
@@ -360,11 +377,11 @@ function createPublicPages({ pool }) {
       const soldOut = !!(stockByCode[pr.product_code] && stockByCode[pr.product_code].in_stock === false);
       const buttons = [];
       if (soldOut) buttons.push('<span class="buy soldoutbtn">販売終了</span>');
-      else if (buyHref) buttons.push(`<a class="buy" href="${esc(buyHref)}"${buyAttrs}>購入先を見る</a>`);
+      else if (buyHref) buttons.push(`<a class="buy" href="${esc(buyHref)}"${buyAttrs}>${buyLabel(pr)}</a>`);
       if (pr.amazon_url && pr.amazon_redirect_mode !== 'blocked') {
         const aHref = pr.amazon_redirect_mode === 'direct'
           ? safeUrl(pr.amazon_url)
-          : `/${esc(poster.slug)}/out/${esc(pr.product_code)}/amazon`;
+          : `/${slugPath(poster.slug)}/out/${esc(pr.product_code)}/amazon`;
         const aAttrs = pr.amazon_redirect_mode === 'direct'
           ? ` target="_blank" rel="${REL}"`
           : '';
@@ -1298,7 +1315,7 @@ ${deckHtml}
     const meta = TENANT_META[poster.slug] || null;
     let headExtra;
     if (meta) {
-      const pageUrl = `https://go.parumenn.com/${poster.slug}/`;
+      const pageUrl = `https://go.parumenn.com/${slugPath(poster.slug)}/`;
       const ld = {
         '@context': 'https://schema.org',
         '@type': 'ProfilePage',
@@ -1317,15 +1334,15 @@ ${deckHtml}
 <meta property="og:type" content="website">
 <link rel="canonical" href="${pageUrl}">
 <meta property="og:url" content="${pageUrl}">
-<meta property="og:image" content="https://go.parumenn.com/${poster.slug}/assets/icon-256.jpg">
-<link rel="manifest" href="/${esc(poster.slug)}/manifest.webmanifest">
+<meta property="og:image" content="https://go.parumenn.com/${slugPath(poster.slug)}/assets/icon-256.jpg">
+<link rel="manifest" href="/${slugPath(poster.slug)}/manifest.webmanifest">
 <meta name="theme-color" content="${meta.themeColor}">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<link rel="icon" href="/${esc(poster.slug)}/favicon.ico" sizes="any">
-<link rel="icon" type="image/png" href="/${esc(poster.slug)}/favicon.png">
-<link rel="apple-touch-icon" href="/${esc(poster.slug)}/apple-touch-icon.png">
+<link rel="icon" href="/${slugPath(poster.slug)}/favicon.ico" sizes="any">
+<link rel="icon" type="image/png" href="/${slugPath(poster.slug)}/favicon.png">
+<link rel="apple-touch-icon" href="/${slugPath(poster.slug)}/apple-touch-icon.png">
 <script type="application/ld+json">${JSON.stringify(ld).replace(/</g, '\\u003c')}</script>
 `;
     } else {
@@ -1381,7 +1398,7 @@ ${deckHtml}
 <div class="dest">${esc(host)}</div>
 <a class="buy" href="${esc(target)}" target="_blank" rel="${REL}">移動する</a>
 <p style="font-size:12px;opacity:.7;line-height:1.7;margin-top:14px">リンク先は投稿者が登録したアフィリエイトリンクです。心当たりのないドメインが表示された場合は、移動せずこのページを閉じてください。</p>
-<div style="margin-top:10px"><a href="/${esc(poster.slug)}/" style="color:inherit;font-size:13px">← ${esc(poster.display_name)} さんのページへ戻る</a></div>
+<div style="margin-top:10px"><a href="/${slugPath(poster.slug)}/" style="color:inherit;font-size:13px">← ${esc(poster.display_name)} さんのページへ戻る</a></div>
 </div>`;
     const outMeta = TENANT_META[slug] || null;
     return { status: 200, html: pageShell({ title: '外部サイトへの移動 | テーマ on アイテム', bodyHtml, theme: outMeta ? outMeta.theme : null }) };

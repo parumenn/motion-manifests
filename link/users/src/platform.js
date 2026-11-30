@@ -197,16 +197,19 @@ const RESERVED_SLUGS = new Set([
 const POST_STATUSES = new Set(['draft', 'published', 'scheduled', 'idea', 'hidden']);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-// Slug rules (the slug becomes the public URL path go.parumenn.com/<slug>,
-// so the accepted set is deliberately the URL-safe subset also stated in
-// the poster terms, Article 3): 3-30 chars of [a-z0-9-], no leading or
-// trailing hyphen, no consecutive hyphens. slugValidation() returns a
-// machine-readable reason so clients can explain exactly what is wrong.
+// Slug rules (the slug becomes the public URL path go.parumenn.com/<slug>):
+// 3-30 chars of [a-z0-9-] plus Japanese (hiragana, katakana, kanji) —
+// Japanese slugs are a deliberate feature: the public URL is shared in
+// its percent-encoded form while browsers display it in Japanese. No
+// leading or trailing hyphen, no consecutive hyphens. slugValidation()
+// returns a machine-readable reason so clients can explain exactly what
+// is wrong. Keep in sync with the poster terms, Article 3.
+const SLUG_CHARS_RE = /^[a-z0-9\u3041-\u3096\u30a1-\u30f6\u30fc\u30fb\u3005\u4e00-\u9fff-]+$/;
 const SLUG_REASON_MESSAGES = {
   empty: 'ユーザー名を入力してください',
   too_short: 'ユーザー名は3文字以上で入力してください',
   too_long: 'ユーザー名は30文字以内で入力してください',
-  bad_chars: 'ユーザー名に使えるのは半角英小文字・数字・ハイフンだけです（日本語・全角文字・記号・スペースは使えません）',
+  bad_chars: 'ユーザー名に使えるのは半角英小文字・数字・ハイフンと日本語（ひらがな・カタカナ・漢字）だけです（全角の英数字・記号・スペースは使えません）',
   leading_hyphen: 'ユーザー名の先頭にハイフンは使えません',
   trailing_hyphen: 'ユーザー名の末尾にハイフンは使えません',
   consecutive_hyphens: 'ハイフンを2つ以上続けることはできません',
@@ -218,11 +221,27 @@ function slugValidation(slug) {
   if (typeof slug !== 'string' || slug.length === 0) return { ok: false, reason: 'empty' };
   if (slug.length < 3) return { ok: false, reason: 'too_short' };
   if (slug.length > 30) return { ok: false, reason: 'too_long' };
-  if (!/^[a-z0-9-]+$/.test(slug)) return { ok: false, reason: 'bad_chars' };
+  if (!SLUG_CHARS_RE.test(slug)) return { ok: false, reason: 'bad_chars' };
   if (slug.startsWith('-')) return { ok: false, reason: 'leading_hyphen' };
   if (slug.endsWith('-')) return { ok: false, reason: 'trailing_hyphen' };
   if (slug.includes('--')) return { ok: false, reason: 'consecutive_hyphens' };
   return { ok: true };
+}
+
+// The public-page route receives the slug as a URL path segment. Depending
+// on the hop (browser / Cloudflare / nginx rewrite) it can arrive
+// percent-encoded, as raw UTF-8 bytes that Node read as latin1, or already
+// decoded. Normalize all three back to the intended slug text.
+function decodeSlugSegment(seg) {
+  let s = String(seg || '');
+  try { s = decodeURIComponent(s); } catch { /* keep raw form */ }
+  if (/[\u0080-\u00ff]/.test(s) && !/[\u3000-\u30ff\u3400-\u9fff\uff00-\uffef]/.test(s)) {
+    try {
+      const recovered = Buffer.from(s, 'latin1').toString('utf8');
+      if (recovered && !recovered.includes('\ufffd')) s = recovered;
+    } catch { /* keep decoded form */ }
+  }
+  return s;
 }
 
 function isValidSlugFormat(slug) {
@@ -884,12 +903,13 @@ function createPlatformHandler({ pool, sha256, sendJson, readJsonBody }) {
     // (see public-page.js). Served when the poster is active (the normal
     // post-launch rule), when the platform flag is on, or when the slug
     // is on the PLATFORM_PUBLIC_SLUGS allowlist (display-switch staging).
-    const pubMatch = pathname.match(new RegExp(`^${P}/pub/([a-z0-9][a-z0-9-]{1,28}[a-z0-9])(?:/out/([A-Za-z0-9]{1,8})(/amazon)?)?$`));
-    if (method === 'GET' && pubMatch
-      && (enabled() || publicSlugs().has(pubMatch[1]) || await posterIsPublic(pubMatch[1]))) {
+    const pubMatch = pathname.match(new RegExp(`^${P}/pub/([^/]+?)(?:/out/([A-Za-z0-9]{1,8})(/amazon)?)?$`));
+    const pubSlug = pubMatch ? decodeSlugSegment(pubMatch[1]) : null;
+    if (method === 'GET' && pubMatch && pubSlug && slugValidation(pubSlug).ok
+      && (enabled() || publicSlugs().has(pubSlug) || await posterIsPublic(pubSlug))) {
       const page = pubMatch[2]
-        ? await publicPages.renderOut(pubMatch[1], pubMatch[2], pubMatch[3] ? 'amazon' : 'affiliate')
-        : await publicPages.renderPoster(pubMatch[1], { q: urlObj ? urlObj.searchParams.get('q') : null });
+        ? await publicPages.renderOut(pubSlug, pubMatch[2], pubMatch[3] ? 'amazon' : 'affiliate')
+        : await publicPages.renderPoster(pubSlug, { q: urlObj ? urlObj.searchParams.get('q') : null });
       if (!page) { sendJson(res, 404, { error: 'Not found' }); return true; }
       if (page.location) {
         res.writeHead(302, {
