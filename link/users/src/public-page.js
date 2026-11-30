@@ -3,9 +3,12 @@
 // - Every user-controlled value is HTML-escaped before it reaches the page.
 //   There is no client-side rendering of user data at all (the page's
 //   scripts only wire the report form — copying server-generated UUIDs
-//   from data attributes into form fields — and the like/follow toggles,
+//   from data attributes into form fields — the like/follow toggles,
 //   which read server-generated product codes from data attributes and
-//   talk to the existing item-users APIs).
+//   talk to the existing item-users APIs, the swipe deck, which only
+//   rearranges server-rendered cards and forwards its like action to the
+//   same data-like buttons, and the post permalink/copy helpers, which
+//   read server-generated post keys from data attributes).
 // - URLs are allow-listed to http(s) or same-origin absolute paths.
 // - Pages are noindex while the platform is in staged rollout, and all
 //   outbound/affiliate links carry rel="nofollow ugc sponsored".
@@ -107,6 +110,38 @@ const PAGE_CSS = `
   .abtn { background: #fff; border: 1px solid #E5CDBD; color: inherit; font-size: 13px; font-weight: 700; border-radius: 999px; padding: 9px 18px; cursor: pointer; }
   .abtn.on { background: #E8836B; border-color: #E8836B; color: #fff; }
   .banner { background: #FFF4E5; border: 1px solid #F0D9AE; border-radius: 12px; padding: 12px 14px; font-size: 13px; line-height: 1.6; margin-top: 16px; text-align: center; }
+  .deck-open { margin-top: 12px; background: #3D2C29; color: #fff; border: none; border-radius: 999px; padding: 10px 20px; font-size: 13px; font-weight: 700; cursor: pointer; }
+  .post-tools { margin-top: 10px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 12px; }
+  .post-tools a { color: inherit; }
+  .copy-link { background: #fff; border: 1px solid #E5CDBD; border-radius: 999px; padding: 5px 12px; font-size: 12px; cursor: pointer; color: inherit; font-family: inherit; }
+  .deck-overlay { position: fixed; inset: 0; background: rgba(61, 44, 41, .55); z-index: 60; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 18px 10px 44px; }
+  .deck-overlay[hidden] { display: none; }
+  .deck-panel { position: relative; max-width: 560px; margin: 0 auto; background: #FFF9F2; border-radius: 18px; padding: 18px 14px 22px; box-shadow: 0 18px 44px rgba(61, 44, 41, .35); }
+  .deck-close { position: absolute; top: 8px; right: 8px; z-index: 5; width: 38px; height: 38px; border-radius: 50%; border: 1px solid #E5CDBD; background: #fff; color: inherit; font-size: 19px; line-height: 1; cursor: pointer; }
+  .deck-theme { font-size: 17px; font-weight: 700; padding-right: 44px; min-height: 24px; }
+  .deckwrap { position: relative; margin-top: 4px; }
+  .deck { position: relative; aspect-ratio: 4/5; touch-action: pan-y; user-select: none; -webkit-user-select: none; margin-top: 12px; }
+  .dcard { position: absolute; inset: 0; border-radius: 14px; overflow: hidden; background: #fff; box-shadow: 0 10px 28px rgba(61, 44, 41, .18); will-change: transform; }
+  .dcard[hidden] { display: none; }
+  .dcard img { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
+  .dcard.behind { transform: translateY(-10px) scale(.965); z-index: 0; }
+  .dcard.front { z-index: 1; animation: deckCardIn .38s ease; }
+  @keyframes deckCardIn { from { transform: translateY(-10px) scale(.965); } to { transform: translateY(0) scale(1); } }
+  @keyframes deckFadeUp { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+  .dividercard { display: flex; flex-direction: column; height: 100%; }
+  .dividercard img { flex: 1; min-height: 0; }
+  .dividercap { padding: 12px 14px; font-weight: 700; font-size: 15px; background: #fff; }
+  .dividercap .sub { font-size: 12px; font-weight: 400; opacity: .75; margin-top: 2px; }
+  .endcard { display: flex; flex-direction: column; gap: 12px; align-items: center; justify-content: center; padding: 24px; text-align: center; font-size: 15px; line-height: 1.6; }
+  .swipehint { position: absolute; top: 44px; z-index: 3; pointer-events: none; opacity: 0; font-weight: 800; font-size: 17px; padding: 9px 15px; border-radius: 999px; background: rgba(255, 255, 255, .94); box-shadow: 0 6px 18px rgba(61, 44, 41, .22); will-change: opacity, transform; }
+  .swipehint.like { left: 14px; color: #C4572E; border: 2px solid #E8836B; transform: rotate(-8deg) scale(.85); }
+  .swipehint.next { right: 14px; color: #8A8172; border: 2px solid #8A8172; transform: rotate(8deg) scale(.85); }
+  .deckmeta { display: flex; justify-content: space-between; align-items: center; margin: 10px 4px 0; font-size: 12px; opacity: .8; }
+  .deckactions { display: flex; gap: 10px; margin-top: 12px; }
+  .deckactions .abtn { flex: 1; text-align: center; padding: 12px 10px; font-size: 15px; }
+  .deckactions .deck-like-next { border-color: #E8836B; color: #C4572E; }
+  .curprod { margin-top: 14px; }
+  .curprod .deck-prod > * { animation: deckFadeUp .38s ease; }
 `;
 
 function pageShell({ title, bodyHtml }) {
@@ -178,6 +213,19 @@ function createPublicPages({ pool }) {
       }
     } catch { /* aliases are an enhancement; never block rendering on them */ }
 
+    // All visible products of this poster by DB id — the swipe deck looks
+    // up each slide's linked product here (slides reference products by
+    // id, the post product list is ordered separately).
+    const productsById = {};
+    {
+      const { rows } = await pool.query(
+        `SELECT * FROM poster_products
+         WHERE poster_id = $1 AND status = 'active' AND redirect_mode <> 'blocked'`,
+        [poster.id]
+      );
+      for (const pr of rows) productsById[pr.id] = pr;
+    }
+
     const productCard = (pr) => {
       const img = safeUrl(pr.image_url);
       const buyHref = pr.redirect_mode === 'direct'
@@ -245,9 +293,16 @@ ${img ? `<img src="${img}" alt="" loading="lazy">` : ''}
     );
 
     const postHtml = [];
+    // Swipe-deck stream (parity with the tenant SPA's buildStream): one
+    // continuous stream across posts, in page order, holding only slides
+    // linked to a visible product, with a divider card before each
+    // subsequent post. Everything is rendered server-side; the deck
+    // script only rearranges these cards.
+    const deckItems = [];
+    const deckPanels = [];
     for (const post of posts) {
       const slides = await pool.query(
-        `SELECT s.src, img.url AS image_url
+        `SELECT s.src, s.product_id, img.url AS image_url
          FROM poster_post_slides s
          LEFT JOIN poster_images img ON img.id = s.image_id
          WHERE s.post_id = $1 ORDER BY s.position`,
@@ -261,23 +316,67 @@ ${img ? `<img src="${img}" alt="" loading="lazy">` : ''}
         [post.id]
       );
 
+      const slideRows = slides.rows.map((s) => ({
+        src: safeUrl(s.image_url || s.src),
+        product: s.product_id ? (productsById[s.product_id] || null) : null,
+        hasProductLink: !!s.product_id,
+      }));
       const slideImgs = [];
-      for (const s of slides.rows) {
-        const src = safeUrl(s.image_url || s.src);
-        if (src) slideImgs.push(`<img src="${esc(src)}" alt="" loading="lazy">`);
+      for (const s of slideRows) {
+        if (s.src) slideImgs.push(`<img src="${esc(s.src)}" alt="" loading="lazy">`);
       }
 
       const productHtml = products.rows.map(productCard).join('\n');
 
-      postHtml.push(`<article class="post">
+      const prodSlides = slideRows.filter((s) => s.product);
+      let deckStart = -1;
+      if (prodSlides.length) {
+        if (deckItems.length) {
+          const top = slideRows.find((s) => !s.hasProductLink) || slideRows[0];
+          deckItems.push({ kind: 'divider', theme: post.theme || '', src: top ? top.src : null });
+        }
+        deckStart = deckItems.length;
+        for (const s of prodSlides) {
+          deckItems.push({ kind: 'slide', theme: post.theme || '', src: s.src, panel: deckPanels.length });
+          deckPanels.push(productCard(s.product));
+        }
+      }
+
+      postHtml.push(`<article class="post" id="post/${esc(post.post_key)}">
 ${post.theme ? `<h2>${esc(post.theme)}</h2>` : ''}
 <div class="date">${esc(formatDate(post.date))}</div>
 ${slideImgs.length ? `<div class="slides">${slideImgs.join('')}</div>` : ''}
+${deckStart >= 0 ? `<button type="button" class="deck-open" data-deck-open="${deckStart}" data-post-key="${esc(post.post_key)}">▶ スワイプで見る</button>` : ''}
 ${post.body ? `<div class="body">${escMultiline(post.body)}</div>` : ''}
 ${productHtml ? `<div class="products">${productHtml}</div>` : ''}
+<div class="post-tools"><a href="#post/${esc(post.post_key)}" data-permalink="${esc(post.post_key)}">この投稿へのリンク</a><button type="button" class="copy-link" data-copy-post="${esc(post.post_key)}">リンクをコピー</button></div>
 <div style="margin-top:8px"><button type="button" class="report-link" data-report-type="post" data-report-id="${esc(post.id)}">この投稿を通報</button></div>
 </article>`);
     }
+
+    const deckCardsHtml = deckItems.map((it) => {
+      if (it.kind === 'divider') {
+        return `<div class="dcard" data-dtype="divider" data-theme="${esc(it.theme)}" hidden><div class="dividercard">${it.src ? `<img src="${esc(it.src)}" alt="" loading="lazy">` : ''}<div class="dividercap">次の投稿：${esc(it.theme)}<div class="sub">スワイプで続ける</div></div></div></div>`;
+      }
+      return `<div class="dcard" data-dtype="slide" data-theme="${esc(it.theme)}" data-panel="${it.panel}" hidden>${it.src ? `<img src="${esc(it.src)}" alt="" loading="lazy">` : ''}</div>`;
+    }).join('\n');
+    const deckHtml = deckItems.length ? `<div id="deckOverlay" class="deck-overlay" hidden>
+<div class="deck-panel">
+<button type="button" class="deck-close" id="deckClose" aria-label="閉じる">×</button>
+<div class="deck-theme" id="deckTheme"></div>
+<div class="deckwrap">
+<div class="deck" id="deckStage">
+${deckCardsHtml}
+<div class="dcard endcard" id="deckEnd" hidden><div>ここまで見てくれてありがとう！</div><button type="button" class="abtn" id="deckEndClose">ページへもどる</button><a class="abtn" href="/">トップページへ</a></div>
+</div>
+<div class="swipehint like" id="deckHintLike">♥ いいね</div>
+<div class="swipehint next" id="deckHintNext">次へ →</div>
+<div class="deckmeta"><span id="deckCount"></span><span>右スワイプ＝いいね／左スワイプ＝次へ</span></div>
+<div class="deckactions"><button type="button" class="abtn deck-like-next" id="deckLikeBtn">♡ いいねして次へ</button><button type="button" class="abtn" id="deckNextBtn">次へ →</button></div>
+<div class="curprod" id="deckCurProd">${deckPanels.map((p) => `<div class="deck-prod" hidden>${p}</div>`).join('\n')}</div>
+</div>
+</div>
+</div>` : '';
 
     const sns = Array.isArray(poster.sns_links) ? poster.sns_links : [];
     const snsHtml = sns.map((item) => {
@@ -304,6 +403,7 @@ ${snsHtml ? `<div class="sns">${snsHtml}</div>` : ''}
 </form>
 ${searchHtml}
 ${postHtml.length ? postHtml.join('\n') : '<div class="empty">まだ投稿がありません</div>'}
+${deckHtml}
 <div id="reportBox">
 <h3>通報する</h3>
 <p style="font-size:13px;margin:0 0 8px">権利侵害・規約違反など、問題の内容を教えてください。</p>
@@ -425,6 +525,211 @@ ${postHtml.length ? postHtml.join('\n') : '<div class="empty">まだ投稿があ
       paintFollow();
     }).catch(function () {});
   }).catch(function () { paintLikes(); });
+})();
+</script>
+<script>
+// Swipe deck + post permalinks. The deck only rearranges the
+// server-rendered cards above and forwards its "like" action to the
+// current slide's own data-like button, so like state (account or the
+// iu_guest_likes_v1 guest store) and the list buttons stay in sync via
+// the wiring in the previous script. No user data is rendered here —
+// post keys and themes are read from server-generated attributes and
+// assigned through textContent / DOM properties only.
+(function () {
+  var overlay = document.getElementById('deckOverlay');
+  if (!overlay) return;
+  var stage = document.getElementById('deckStage');
+  var cards = Array.prototype.slice.call(stage.querySelectorAll('.dcard[data-dtype]'));
+  var endCard = document.getElementById('deckEnd');
+  var panels = Array.prototype.slice.call(document.querySelectorAll('#deckCurProd .deck-prod'));
+  var themeEl = document.getElementById('deckTheme');
+  var countEl = document.getElementById('deckCount');
+  var likeBtn = document.getElementById('deckLikeBtn');
+  var nextBtn = document.getElementById('deckNextBtn');
+  var hintLike = document.getElementById('deckHintLike');
+  var hintNext = document.getElementById('deckHintNext');
+  var totalSlides = 0;
+  cards.forEach(function (c) { if (c.getAttribute('data-dtype') === 'slide') totalSlides++; });
+  var idx = 0, busy = false, seen = 0, isOpen = false;
+
+  function resetHints() { hintLike.style.opacity = 0; hintNext.style.opacity = 0; }
+  function panelFor(card) {
+    var p = card.getAttribute('data-panel');
+    return p === null ? null : panels[Number(p)];
+  }
+  function curLikeBtn() {
+    if (idx >= cards.length) return null;
+    var panel = panelFor(cards[idx]);
+    return panel ? panel.querySelector('[data-like]') : null;
+  }
+  function render() {
+    resetHints();
+    cards.forEach(function (c) {
+      c.hidden = true;
+      c.classList.remove('front', 'behind');
+      c.style.transition = '';
+      c.style.transform = '';
+      c.style.opacity = '';
+    });
+    panels.forEach(function (p) { p.hidden = true; });
+    if (idx >= cards.length) {
+      endCard.hidden = false;
+      themeEl.textContent = '';
+      countEl.textContent = '';
+      likeBtn.style.display = 'none';
+      nextBtn.style.display = 'none';
+      return;
+    }
+    endCard.hidden = true;
+    var item = cards[idx];
+    item.hidden = false;
+    item.classList.add('front');
+    var behind = cards[idx + 1];
+    if (behind) { behind.hidden = false; behind.classList.add('behind'); }
+    themeEl.textContent = item.getAttribute('data-theme') || '';
+    if (item.getAttribute('data-dtype') === 'slide') {
+      seen++;
+      countEl.textContent = seen + ' / ' + totalSlides;
+      var panel = panelFor(item);
+      if (panel) panel.hidden = false;
+      likeBtn.style.display = '';
+      nextBtn.style.display = '';
+      var lb = curLikeBtn();
+      likeBtn.textContent = (lb && lb.classList.contains('on')) ? '♥ いいね済み（次へ）' : '♡ いいねして次へ';
+    } else {
+      countEl.textContent = '次の投稿';
+      likeBtn.style.display = 'none';
+      nextBtn.style.display = '';
+    }
+    for (var k = 1; k <= 2; k++) {
+      var n = cards[idx + k];
+      if (!n) continue;
+      var im = n.querySelector('img');
+      if (im && im.getAttribute('src')) { var pre = new Image(); pre.src = im.getAttribute('src'); }
+    }
+  }
+  function advance(like) {
+    if (busy || idx >= cards.length) return;
+    resetHints();
+    var item = cards[idx];
+    var isSlide = item.getAttribute('data-dtype') === 'slide';
+    if (like && isSlide) {
+      var lb = curLikeBtn();
+      if (lb && !lb.classList.contains('on')) lb.click();
+    }
+    busy = true;
+    item.style.transition = 'transform .38s ease, opacity .38s ease';
+    item.style.transform = 'translateX(' + (like ? 130 : -130) + '%) rotate(' + (like ? 8 : -8) + 'deg)';
+    item.style.opacity = '0';
+    setTimeout(function () { idx++; busy = false; render(); }, isSlide ? 395 : 60);
+  }
+  nextBtn.addEventListener('click', function () { advance(false); });
+  likeBtn.addEventListener('click', function () { advance(true); });
+
+  var sx = null, dx = 0;
+  stage.addEventListener('pointerdown', function (e) {
+    if (idx >= cards.length) return;
+    sx = e.clientX; dx = 0;
+    cards[idx].style.animation = 'none';
+  });
+  stage.addEventListener('pointermove', function (e) {
+    if (sx === null || busy || idx >= cards.length) return;
+    dx = e.clientX - sx;
+    var front = cards[idx];
+    front.style.transition = 'none';
+    front.style.transform = 'translateX(' + dx + 'px) rotate(' + (dx / 20) + 'deg)';
+    var p = Math.min(Math.abs(dx) / 90, 1);
+    var qLike = dx > 0 ? p : 0;
+    hintLike.style.opacity = qLike;
+    hintLike.style.transform = 'rotate(-8deg) scale(' + (0.85 + 0.15 * qLike) + ')';
+    var qNext = dx < 0 ? p : 0;
+    hintNext.style.opacity = qNext;
+    hintNext.style.transform = 'rotate(8deg) scale(' + (0.85 + 0.15 * qNext) + ')';
+  });
+  function endDrag() {
+    if (sx === null) return;
+    var d = dx;
+    sx = null; dx = 0;
+    resetHints();
+    if (idx >= cards.length) return;
+    if (d > 55) { advance(true); return; }
+    if (d < -55) { advance(false); return; }
+    var front = cards[idx];
+    front.style.transition = 'transform .32s ease';
+    front.style.transform = '';
+    setTimeout(function () { front.style.transition = ''; }, 340);
+  }
+  stage.addEventListener('pointerup', endDrag);
+  stage.addEventListener('pointercancel', endDrag);
+
+  function openDeck(start) {
+    idx = start; seen = 0; busy = false; isOpen = true;
+    overlay.hidden = false;
+    document.body.style.overflow = 'hidden';
+    render();
+  }
+  function closeDeck() {
+    isOpen = false;
+    overlay.hidden = true;
+    document.body.style.overflow = '';
+    if (/^#post\//.test(location.hash)) {
+      history.replaceState(null, '', location.pathname + location.search);
+    }
+  }
+  document.getElementById('deckClose').addEventListener('click', closeDeck);
+  document.getElementById('deckEndClose').addEventListener('click', closeDeck);
+  overlay.addEventListener('click', function (e) { if (e.target === overlay) closeDeck(); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && isOpen) closeDeck(); });
+
+  var startByKey = {};
+  document.querySelectorAll('[data-deck-open]').forEach(function (b) {
+    startByKey[b.getAttribute('data-post-key')] = Number(b.getAttribute('data-deck-open'));
+    b.addEventListener('click', function () {
+      var key = b.getAttribute('data-post-key');
+      history.replaceState(null, '', '#post/' + encodeURIComponent(key));
+      openDeck(Number(b.getAttribute('data-deck-open')));
+    });
+  });
+  function openFromHash() {
+    var m = location.hash.match(/^#post\/(.+)$/);
+    if (!m) return;
+    var key = m[1];
+    try { key = decodeURIComponent(key); } catch (e) { /* keep raw */ }
+    if (Object.prototype.hasOwnProperty.call(startByKey, key)) {
+      if (!isOpen) openDeck(startByKey[key]);
+      return;
+    }
+    var el = document.getElementById('post/' + key);
+    if (el) el.scrollIntoView();
+  }
+  window.addEventListener('hashchange', openFromHash);
+  document.querySelectorAll('[data-permalink]').forEach(function (a) {
+    a.addEventListener('click', function () { setTimeout(openFromHash, 0); });
+  });
+  document.querySelectorAll('[data-copy-post]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var url = location.origin + location.pathname + '#post/' + encodeURIComponent(b.getAttribute('data-copy-post'));
+      var old = b.textContent;
+      function done() {
+        b.textContent = 'コピーしました';
+        setTimeout(function () { b.textContent = old; }, 1600);
+      }
+      function fallback() {
+        var ta = document.createElement('textarea');
+        ta.value = url;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand('copy'); done(); } catch (e) { /* clipboard unavailable */ }
+        document.body.removeChild(ta);
+      }
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(url).then(done).catch(fallback);
+      } else { fallback(); }
+    });
+  });
+  openFromHash();
 })();
 </script>`;
 
