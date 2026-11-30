@@ -202,13 +202,15 @@ const PAGE_CSS = `
   .dividercap { padding: 12px 14px; font-weight: 700; font-size: 15px; background: #fff; }
   .dividercap .sub { font-size: 12px; font-weight: 400; opacity: .75; margin-top: 2px; }
   .endcard { display: flex; flex-direction: column; gap: 12px; align-items: center; justify-content: center; padding: 24px; text-align: center; font-size: 15px; line-height: 1.6; }
-  .swipehint { position: absolute; top: 44px; z-index: 3; pointer-events: none; opacity: 0; font-weight: 800; font-size: 17px; padding: 9px 15px; border-radius: 999px; background: rgba(255, 255, 255, .94); box-shadow: 0 6px 18px rgba(61, 44, 41, .22); will-change: opacity, transform; }
-  .swipehint.like { left: 14px; color: var(--pink); border: 2px solid var(--pink); transform: rotate(-8deg) scale(.85); }
-  .swipehint.next { right: 14px; color: #8A8172; border: 2px solid #8A8172; transform: rotate(8deg) scale(.85); }
-  .deckmeta { display: flex; justify-content: space-between; align-items: center; margin: 10px 4px 0; font-size: 12px; opacity: .8; }
-  .deckactions { display: flex; gap: 10px; margin-top: 12px; }
-  .deckactions .abtn { flex: 1; text-align: center; padding: 12px 10px; font-size: 15px; }
-  .deckactions .deck-like-next { border-color: var(--pink); color: var(--pink); }
+  .swipehint { position: absolute; top: 44px; z-index: 3; pointer-events: none; opacity: 0; font-weight: 800; font-size: 21px; letter-spacing: .02em; padding: 13px 22px; border-radius: 999px; color: #fff; border: 3px solid #fff; text-shadow: 0 1px 3px rgba(61, 44, 41, .4); box-shadow: 0 10px 26px rgba(61, 44, 41, .45); will-change: opacity, transform; }
+  .swipehint.like { left: 14px; background: var(--pink); transform: rotate(-8deg) scale(.85); }
+  .swipehint.next { right: 14px; background: var(--ink); transform: rotate(8deg) scale(.85); }
+  .deckmeta { display: flex; justify-content: space-between; align-items: center; margin: 10px 4px 0; font-size: 13px; font-weight: 700; opacity: .95; }
+  .deckactions { display: flex; gap: 10px; margin-top: 14px; }
+  .deckactions .abtn { flex: 1; display: flex; align-items: center; justify-content: center; min-height: 56px; text-align: center; padding: 14px 12px; font-size: 17px; font-weight: 800; border-width: 2px; text-shadow: 0 1px 2px rgba(61, 44, 41, .25); box-shadow: 0 8px 20px rgba(61, 44, 41, .22); }
+  .deckactions .deck-like-next { background: var(--pink); border-color: var(--pink); color: #fff; }
+  .deckactions .deck-like-next.liked { background: #fff; border-color: var(--pink); color: var(--pink); text-shadow: none; box-shadow: 0 4px 12px rgba(61, 44, 41, .14); }
+  .deckactions #deckNextBtn { background: var(--ink); border-color: var(--ink); color: #fff; }
   .curprod { margin-top: 14px; }
   .curprod .deck-prod > * { animation: deckFadeUp .38s ease; }
   .acctbar { display: flex; gap: 8px; align-items: center; justify-content: flex-end; margin: 2px 0 10px; flex-wrap: wrap; }
@@ -1147,7 +1149,9 @@ ${deckHtml}
       likeBtn.style.display = '';
       nextBtn.style.display = '';
       var lb = curLikeBtn();
-      likeBtn.textContent = (lb && lb.classList.contains('on')) ? '♥ いいね済み（次へ）' : '♡ いいねして次へ';
+      var liked = !!(lb && lb.classList.contains('on'));
+      likeBtn.textContent = liked ? '♥ いいね済み（次へ）' : '♡ いいねして次へ';
+      likeBtn.classList.toggle('liked', liked);
     } else {
       countEl.textContent = '次の投稿';
       likeBtn.style.display = 'none';
