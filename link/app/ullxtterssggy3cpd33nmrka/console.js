@@ -226,6 +226,7 @@ function productForm() {
   const f = {
     name: textInput(''), price: h('input', { type: 'number', min: '0' }),
     shop: textInput(''), item_url: textInput(''), affiliate_url: textInput(''),
+    amazon_url: textInput(''),
     image_url: textInput(''), jan: textInput(''), product_code: textInput('', { placeholder: '空欄で自動採番 (例: D01)' }),
   };
   const msg = msgBox();
@@ -240,6 +241,7 @@ function productForm() {
       shop: f.shop.value.trim() || null,
       item_url: f.item_url.value.trim() || null,
       affiliate_url: f.affiliate_url.value.trim(),
+      amazon_url: f.amazon_url.value.trim() || null,
       image_url: f.image_url.value.trim() || null,
       jan: f.jan.value.trim() || null,
     };
@@ -263,6 +265,7 @@ function productForm() {
     h('div', { class: 'row' }, field('価格 (円)', f.price), field('ショップ', f.shop)),
     field('商品ページURL (item_url)', f.item_url),
     field('アフィリエイトリンク * (公式ツールで作成したURL)', f.affiliate_url),
+    field('Amazonリンク (任意・第2購入リンク)', f.amazon_url),
     h('div', { class: 'row' }, field('商品画像URL', f.image_url), field('JANコード', f.jan)),
     field('商品コード (任意)', f.product_code),
     submit, cancel, msg,
@@ -292,6 +295,7 @@ function renderProducts() {
       h('div', { class: 'ttl' }, `${pr.product_code} : ${pr.name}`),
       h('div', { class: 'meta' }, [
         `状態: ${pr.status} / 遷移: ${pr.redirect_mode || '-'}`,
+        pr.amazon_url ? ` / Amazon: ${pr.amazon_redirect_mode || '-'}` : '',
         pr.price != null ? ` / ¥${Number(pr.price).toLocaleString('ja-JP')}` : '',
         pr.shop ? ` / ${pr.shop}` : '',
       ].join('')),
@@ -310,6 +314,7 @@ function startEditProduct(pr) {
   form._fields.shop.value = pr.shop || '';
   form._fields.item_url.value = pr.item_url || '';
   form._fields.affiliate_url.value = pr.affiliate_url || '';
+  form._fields.amazon_url.value = pr.amazon_url || '';
   form._fields.image_url.value = pr.image_url || '';
   form._fields.jan.value = pr.jan || '';
   form._fields.product_code.value = pr.product_code || '';

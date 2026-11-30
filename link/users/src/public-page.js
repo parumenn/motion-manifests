@@ -76,6 +76,9 @@ const PAGE_CSS = `
   .product .name { font-size: 14px; font-weight: 700; line-height: 1.5; }
   .product .meta { font-size: 12px; opacity: .7; margin-top: 2px; }
   .buy { display: inline-block; background: #E8836B; color: #fff !important; text-decoration: none; font-size: 13px; font-weight: 700; border-radius: 999px; padding: 9px 16px; white-space: nowrap; }
+  .buys { display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
+  .buys .buy { text-align: center; }
+  .buy.amazon { background: #DE8A16; }
   .report-link { font-size: 11px; opacity: .55; background: none; border: none; cursor: pointer; padding: 0; color: inherit; text-decoration: underline; }
   .empty { text-align: center; opacity: .6; font-size: 14px; padding: 30px 0; }
   footer { margin-top: 36px; font-size: 12px; text-align: center; opacity: .75; line-height: 2; }
@@ -166,10 +169,24 @@ function createPublicPages({ pool }) {
           ? ` target="_blank" rel="${REL}"`
           : '';
         const meta = [pr.shop, formatPrice(pr.price)].filter(Boolean).map(esc).join('　');
+        // Second purchase link (amazon_url): same rules as the primary
+        // link — rel/target for direct, interstitial page otherwise — but
+        // governed by its own per-link verdict (amazon_redirect_mode).
+        const buttons = [];
+        if (buyHref) buttons.push(`<a class="buy" href="${esc(buyHref)}"${buyAttrs}>購入先を見る</a>`);
+        if (pr.amazon_url && pr.amazon_redirect_mode !== 'blocked') {
+          const aHref = pr.amazon_redirect_mode === 'direct'
+            ? safeUrl(pr.amazon_url)
+            : `/${esc(poster.slug)}/out/${esc(pr.product_code)}/amazon`;
+          const aAttrs = pr.amazon_redirect_mode === 'direct'
+            ? ` target="_blank" rel="${REL}"`
+            : '';
+          if (aHref) buttons.push(`<a class="buy amazon" href="${esc(aHref)}"${aAttrs}>Amazonで見る</a>`);
+        }
         return `<div class="product">
 ${img ? `<img src="${img}" alt="" loading="lazy">` : ''}
 <div class="info"><div class="name">${esc(pr.name)}</div>${meta ? `<div class="meta">${meta}</div>` : ''}</div>
-${buyHref ? `<a class="buy" href="${esc(buyHref)}"${buyAttrs}>購入先を見る</a>` : ''}
+${buttons.length ? `<div class="buys">${buttons.join('')}</div>` : ''}
 </div>
 <div><button type="button" class="report-link" data-report-type="product" data-report-id="${esc(pr.id)}">この商品を通報</button></div>`;
       }).join('\n');
@@ -242,17 +259,24 @@ ${postHtml.length ? postHtml.join('\n') : '<div class="empty">まだ投稿があ
     return { status: 200, html: pageShell({ title: `${poster.display_name} | テーマ on アイテム`, bodyHtml }) };
   }
 
-  async function renderOut(slug, productCode) {
+  async function renderOut(slug, productCode, via) {
     const poster = await loadActivePoster(slug);
     if (!poster) return null;
     const { rows } = await pool.query(
       `SELECT * FROM poster_products
-       WHERE poster_id = $1 AND product_code = $2 AND status = 'active' AND redirect_mode <> 'blocked'`,
+       WHERE poster_id = $1 AND product_code = $2 AND status = 'active'`,
       [poster.id, String(productCode).toUpperCase()]
     );
     if (rows.length === 0) return null;
     const product = rows[0];
-    const target = safeUrl(product.affiliate_url);
+    // Each purchase link is gated on its own verdict: the primary link on
+    // redirect_mode, the Amazon link on amazon_redirect_mode.
+    const isAmazon = via === 'amazon';
+    const mode = isAmazon
+      ? (product.amazon_redirect_mode || 'interstitial')
+      : (product.redirect_mode || 'interstitial');
+    if (mode === 'blocked') return null;
+    const target = safeUrl(isAmazon ? product.amazon_url : product.affiliate_url);
     if (!target) return null;
     let host = '';
     try { host = new URL(target).hostname; } catch { host = ''; }

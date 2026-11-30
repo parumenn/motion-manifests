@@ -355,6 +355,7 @@ data:
         if ($request_method != GET) {
           return 404;
         }
+        rewrite "^/([a-z0-9][a-z0-9-]{1,28}[a-z0-9])/out/([A-Za-z0-9]{1,8})/amazon/?$" /api/v1/platform/pub/$1/out/$2/amazon break;
         rewrite "^/([a-z0-9][a-z0-9-]{1,28}[a-z0-9])/out/([A-Za-z0-9]{1,8})/?$" /api/v1/platform/pub/$1/out/$2 break;
         rewrite "^/([a-z0-9][a-z0-9-]{1,28}[a-z0-9])/?$" /api/v1/platform/pub/$1 break;
         proxy_pass http://item-users-svc.default.svc.cluster.local:8080;
@@ -389,7 +390,7 @@ spec:
         app: link-app
       annotations:
         # ConfigMap(default.conf) の sha256。conf 変更時は必ず更新し Pod をロールさせる。
-        checksum/link-nginx-conf: "45f4d993f15e36e5039dcb7f46ce6b5880ef89ed60a007da7d51beb43aad8bd7"
+        checksum/link-nginx-conf: "dcbcbd1ddfdd1fcf9ae85d4b97ac0bf3165fe86be0404f82c1a11fc71644878c"
     spec:
       containers:
       - name: git-sync

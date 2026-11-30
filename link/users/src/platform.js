@@ -146,6 +146,11 @@ ALTER TABLE poster_products ADD COLUMN IF NOT EXISTS redirect_checked_at timesta
 CREATE INDEX IF NOT EXISTS idx_poster_products_status ON poster_products(status);
 ALTER TABLE reports ADD COLUMN IF NOT EXISTS resolved_by text;
 ALTER TABLE reports ADD COLUMN IF NOT EXISTS resolution text;
+-- Phase 3: second purchase link (amazon_url) with its own redirect verdict.
+ALTER TABLE poster_products ADD COLUMN IF NOT EXISTS amazon_url text;
+ALTER TABLE poster_products ADD COLUMN IF NOT EXISTS amazon_redirect_mode text NOT NULL DEFAULT 'interstitial';
+ALTER TABLE poster_products ADD COLUMN IF NOT EXISTS amazon_redirect_reasons jsonb NOT NULL DEFAULT '[]';
+ALTER TABLE poster_products ADD COLUMN IF NOT EXISTS amazon_redirect_checked_at timestamptz;
 `;
 
 async function migratePlatform(pool) {
@@ -173,12 +178,15 @@ const RESERVED_SLUGS = new Set([
 const POST_STATUSES = new Set(['draft', 'published', 'scheduled', 'idea', 'hidden']);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-function isValidSlug(slug) {
+function isValidSlugFormat(slug) {
   return typeof slug === 'string'
     && slug.length >= 3 && slug.length <= 30
     && /^[a-z0-9-]+$/.test(slug)
-    && !slug.startsWith('-') && !slug.endsWith('-')
-    && !RESERVED_SLUGS.has(slug);
+    && !slug.startsWith('-') && !slug.endsWith('-');
+}
+
+function isValidSlug(slug) {
+  return isValidSlugFormat(slug) && !RESERVED_SLUGS.has(slug);
 }
 
 function optStr(v, max) {
@@ -343,6 +351,25 @@ function createPlatformHandler({ pool, sha256, sendJson, readJsonBody }) {
     return { mode, reasons };
   }
 
+  // amazon_url (the second purchase link) gets the same checkUrl treatment
+  // as the other URLs, but its direct/interstitial verdict is stored per
+  // link (amazon_redirect_mode), NOT folded into the product-wide
+  // redirect_mode. Rationale: redirect_mode already merges item_url +
+  // affiliate_url (worst wins); amazon_url is a different shop's link, and
+  // folding it in would silently downgrade the primary button's behaviour
+  // and make the interstitial page's displayed destination inconsistent
+  // with the verdict that sent the visitor there. A block verdict is not
+  // per-link, though: a dangerous amazon_url refuses the whole product
+  // registration/update, exactly like a dangerous affiliate_url.
+  async function checkAmazonUrl(amazonUrl) {
+    if (!amazonUrl) return { mode: 'interstitial', reasons: [] };
+    const r = await safety.checkUrl(amazonUrl, { phase: 'register' });
+    if (r.action === 'block') {
+      return { blocked: { field: 'amazon_url', reasons: r.reasons, threats: r.threats } };
+    }
+    return { mode: r.mode, reasons: r.reasons.map((x) => `amazon_url:${x}`) };
+  }
+
   // Periodic re-check: refresh the local feeds (URLhaus + OpenPhish),
   // re-judge every active product, auto-unpublish (hide) products whose
   // links turned dangerous, hide published/scheduled posts linked to
@@ -364,11 +391,20 @@ function createPlatformHandler({ pool, sha256, sendJson, readJsonBody }) {
       const urls = [prod.item_url, prod.affiliate_url].filter(Boolean);
       const results = [];
       for (const u of urls) results.push(await safety.checkUrl(u, { phase: 'recheck' }));
-      const bad = results.find((r) => r.action === 'unpublish');
+      // The second purchase link is re-checked too; a dangerous amazon_url
+      // unpublishes the whole product, same as a dangerous primary link.
+      let amazonResult = null;
+      if (prod.amazon_url) {
+        amazonResult = await safety.checkUrl(prod.amazon_url, { phase: 'recheck' });
+      }
+      const bad = results.find((r) => r.action === 'unpublish')
+        || (amazonResult && amazonResult.action === 'unpublish' ? amazonResult : null);
       if (bad) {
         await pool.query(
           `UPDATE poster_products SET status = 'hidden', redirect_mode = 'blocked',
-             redirect_reasons = $1, redirect_checked_at = NOW(), updated_at = NOW() WHERE id = $2`,
+             redirect_reasons = $1, redirect_checked_at = NOW(),
+             amazon_redirect_mode = 'blocked', amazon_redirect_checked_at = NOW(),
+             updated_at = NOW() WHERE id = $2`,
           [JSON.stringify(bad.reasons), prod.id]
         );
         const hiddenPosts = await pool.query(
@@ -398,10 +434,20 @@ function createPlatformHandler({ pool, sha256, sendJson, readJsonBody }) {
       }
       if (results.length === 0) mode = prod.redirect_mode || 'interstitial';
       if (mode !== prod.redirect_mode) modeUpdated++;
+      let amazonMode = prod.amazon_redirect_mode || 'interstitial';
+      let amazonReasonsJson = null;
+      if (amazonResult) {
+        amazonMode = amazonResult.mode;
+        amazonReasonsJson = JSON.stringify(amazonResult.reasons);
+        if (amazonMode !== (prod.amazon_redirect_mode || 'interstitial')) modeUpdated++;
+      }
       await pool.query(
-        `UPDATE poster_products SET redirect_mode = $1, redirect_reasons = $2, redirect_checked_at = NOW()
-         WHERE id = $3`,
-        [mode, JSON.stringify(reasons), prod.id]
+        `UPDATE poster_products SET redirect_mode = $1, redirect_reasons = $2, redirect_checked_at = NOW(),
+           amazon_redirect_mode = $3,
+           amazon_redirect_reasons = COALESCE($4::jsonb, amazon_redirect_reasons),
+           amazon_redirect_checked_at = CASE WHEN $4 IS NULL THEN amazon_redirect_checked_at ELSE NOW() END
+         WHERE id = $5`,
+        [mode, JSON.stringify(reasons), amazonMode, amazonReasonsJson, prod.id]
       );
     }
     return { scanned: rows.length, unpublished, mode_updated: modeUpdated, feeds };
@@ -418,9 +464,12 @@ function createPlatformHandler({ pool, sha256, sendJson, readJsonBody }) {
   const publicProduct = (p) => ({
     id: p.id, product_code: p.product_code, name: p.name, price: p.price,
     shop: p.shop, item_url: p.item_url, affiliate_url: p.affiliate_url,
+    amazon_url: p.amazon_url || null,
     image_url: p.image_url, asin: p.asin, jan: p.jan,
     canonical_id: p.canonical_id, status: p.status,
     redirect_mode: p.redirect_mode || 'interstitial',
+    amazon_redirect_mode: p.amazon_redirect_mode || 'interstitial',
+    amazon_redirect_checked_at: p.amazon_redirect_checked_at || null,
     redirect_checked_at: p.redirect_checked_at || null,
     created_at: p.created_at, updated_at: p.updated_at,
   });
@@ -702,6 +751,56 @@ function createPlatformHandler({ pool, sha256, sendJson, readJsonBody }) {
         await audit(null, adminPoster[1], 'poster.unsuspend', 'poster', adminPoster[1], null);
         return sendJson(res, 200, { poster: { id: adminPoster[1], status: 'active' } }), true;
       }
+      // Tenant migration (Phase 3): create a poster for an existing user
+      // with a slug that self-registration reserves (the 9 Git-managed
+      // tenant names are in RESERVED_SLUGS, so POST /poster can never
+      // create them). Operator-only path: link-auth proxies after its
+      // admin-session check, or a batch job presents INTERNAL_TOKEN
+      // directly (the internalTokenOk check above). Only the slug format
+      // is validated here — the reserved-slug rejection stays in force
+      // for self-registration. terms_agreed_at is set because tenant
+      // migration is an operator action under the tenant's existing
+      // operating arrangement; the creation is recorded in audit_log.
+      if (method === 'POST' && pathname === `${P}/internal/tenant-posters`) {
+        const body = await readJsonBody(req);
+        const userId = typeof body.user_id === 'string' ? body.user_id : '';
+        if (!UUID_RE.test(userId)) { sendJson(res, 400, { error: 'Invalid user_id' }); return true; }
+        const userRow = await pool.query(`SELECT id FROM users WHERE id = $1 AND deleted_at IS NULL`, [userId]);
+        if (userRow.rows.length === 0) { sendJson(res, 404, { error: 'User not found' }); return true; }
+        const slug = typeof body.slug === 'string' ? body.slug.trim().toLowerCase() : '';
+        if (!isValidSlugFormat(slug)) { sendJson(res, 400, { error: 'Invalid slug' }); return true; }
+        const displayName = optStr(body.display_name, 100);
+        if (!displayName) { sendJson(res, 400, { error: 'Invalid display_name' }); return true; }
+        const bio = optStr(body.bio, 2000); if (bio === undefined) { sendJson(res, 400, { error: 'Invalid bio' }); return true; }
+        const iconUrl = optUrl(body.icon_url); if (iconUrl === undefined) { sendJson(res, 400, { error: 'Invalid icon_url' }); return true; }
+        const theme = optStr(body.theme, 100); if (theme === undefined) { sendJson(res, 400, { error: 'Invalid theme' }); return true; }
+        const snsLinks = [];
+        if (body.sns_links !== undefined) {
+          if (!Array.isArray(body.sns_links) || body.sns_links.length > 20) { sendJson(res, 400, { error: 'Invalid sns_links' }); return true; }
+          for (const item of body.sns_links) {
+            const u = optUrl(item && item.url);
+            if (u === undefined || u === null) { sendJson(res, 400, { error: 'Invalid sns_links' }); return true; }
+            snsLinks.push({ type: optStr(item.type, 30) || 'link', url: u });
+          }
+        }
+        const client = await pool.connect();
+        try {
+          await client.query('BEGIN');
+          const ins = await client.query(
+            `INSERT INTO posters (user_id, slug, display_name, bio, icon_url, theme, sns_links, terms_agreed_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, NOW()) RETURNING *`,
+            [userId, slug, displayName, bio, iconUrl, theme, JSON.stringify(snsLinks)]
+          );
+          await client.query(`INSERT INTO poster_quotas (poster_id) VALUES ($1)`, [ins.rows[0].id]);
+          await client.query('COMMIT');
+          await audit(null, ins.rows[0].id, 'poster.create_tenant_migration', 'poster', ins.rows[0].id, { slug, user_id: userId });
+          return sendJson(res, 201, { poster: publicPoster(ins.rows[0]) }), true;
+        } catch (e) {
+          await client.query('ROLLBACK');
+          if (e.code === '23505') { sendJson(res, 409, { error: 'Poster or slug already exists' }); return true; }
+          throw e;
+        } finally { client.release(); }
+      }
       return false; // unknown internal/admin path -> app.js 404
     }
 
@@ -709,10 +808,10 @@ function createPlatformHandler({ pool, sha256, sendJson, readJsonBody }) {
     // nginx rewrites go.parumenn.com/<slug>/ and /<slug>/out/<code> to
     // these paths. Only active posters / visible posts & products render
     // (see public-page.js). Flag-gated by handle() itself, like the rest.
-    const pubMatch = pathname.match(new RegExp(`^${P}/pub/([a-z0-9][a-z0-9-]{1,28}[a-z0-9])(?:/out/([A-Za-z0-9]{1,8}))?$`));
+    const pubMatch = pathname.match(new RegExp(`^${P}/pub/([a-z0-9][a-z0-9-]{1,28}[a-z0-9])(?:/out/([A-Za-z0-9]{1,8})(/amazon)?)?$`));
     if (method === 'GET' && pubMatch) {
       const page = pubMatch[2]
-        ? await publicPages.renderOut(pubMatch[1], pubMatch[2])
+        ? await publicPages.renderOut(pubMatch[1], pubMatch[2], pubMatch[3] ? 'amazon' : 'affiliate')
         : await publicPages.renderPoster(pubMatch[1]);
       if (!page) { sendJson(res, 404, { error: 'Not found' }); return true; }
       sendHtml(res, page.status, page.html);
@@ -1016,6 +1115,7 @@ function createPlatformHandler({ pool, sha256, sendJson, readJsonBody }) {
       if (!name) { sendJson(res, 400, { error: 'Invalid name' }); return true; }
       const affiliateUrl = optUrl(body.affiliate_url);
       if (!affiliateUrl) { sendJson(res, 400, { error: 'Invalid affiliate_url' }); return true; }
+      const amazonUrl = optUrl(body.amazon_url); if (amazonUrl === undefined) { sendJson(res, 400, { error: 'Invalid amazon_url' }); return true; }
       const itemUrl = optUrl(body.item_url); if (itemUrl === undefined) { sendJson(res, 400, { error: 'Invalid item_url' }); return true; }
       const imageUrl = optUrl(body.image_url); if (imageUrl === undefined) { sendJson(res, 400, { error: 'Invalid image_url' }); return true; }
       const shop = optStr(body.shop, 100); if (shop === undefined) { sendJson(res, 400, { error: 'Invalid shop' }); return true; }
@@ -1054,11 +1154,19 @@ function createPlatformHandler({ pool, sha256, sendJson, readJsonBody }) {
         });
         return true;
       }
+      const amazonCheck = await checkAmazonUrl(amazonUrl);
+      if (amazonCheck.blocked) {
+        sendJson(res, 400, {
+          error: 'url_blocked', field: amazonCheck.blocked.field,
+          reasons: amazonCheck.blocked.reasons, threats: amazonCheck.blocked.threats,
+        });
+        return true;
+      }
       try {
         const { rows } = await pool.query(
-          `INSERT INTO poster_products (poster_id, product_code, name, price, shop, item_url, affiliate_url, image_url, asin, jan, redirect_mode, redirect_reasons, redirect_checked_at)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NOW()) RETURNING *`,
-          [poster.id, code, name, price, shop, itemUrl, affiliateUrl, imageUrl, extractAsin(itemUrl), jan, urlCheck.mode, JSON.stringify(urlCheck.reasons)]
+          `INSERT INTO poster_products (poster_id, product_code, name, price, shop, item_url, affiliate_url, amazon_url, image_url, asin, jan, redirect_mode, redirect_reasons, redirect_checked_at, amazon_redirect_mode, amazon_redirect_reasons, amazon_redirect_checked_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NOW(), $14, $15, CASE WHEN $8 IS NULL THEN NULL ELSE NOW() END) RETURNING *`,
+          [poster.id, code, name, price, shop, itemUrl, affiliateUrl, amazonUrl, imageUrl, extractAsin(itemUrl), jan, urlCheck.mode, JSON.stringify(urlCheck.reasons), amazonCheck.mode, JSON.stringify(amazonCheck.reasons)]
         );
         const product = rows[0];
         await linkCanonical(poster, product);
@@ -1090,6 +1198,7 @@ function createPlatformHandler({ pool, sha256, sendJson, readJsonBody }) {
       const set = (col, val) => { values.push(val); fields.push(`${col} = $${values.length}`); };
       if (body.name !== undefined) { const v = optStr(body.name, 300); if (!v) { sendJson(res, 400, { error: 'Invalid name' }); return true; } set('name', v); }
       if (body.affiliate_url !== undefined) { const v = optUrl(body.affiliate_url); if (!v) { sendJson(res, 400, { error: 'Invalid affiliate_url' }); return true; } set('affiliate_url', v); }
+      if (body.amazon_url !== undefined) { const v = optUrl(body.amazon_url); if (v === undefined) { sendJson(res, 400, { error: 'Invalid amazon_url' }); return true; } set('amazon_url', v); }
       if (body.item_url !== undefined) { const v = optUrl(body.item_url); if (v === undefined) { sendJson(res, 400, { error: 'Invalid item_url' }); return true; } set('item_url', v); set('asin', extractAsin(v)); }
       if (body.image_url !== undefined) { const v = optUrl(body.image_url); if (v === undefined) { sendJson(res, 400, { error: 'Invalid image_url' }); return true; } set('image_url', v); }
       if (body.shop !== undefined) { const v = optStr(body.shop, 100); if (v === undefined) { sendJson(res, 400, { error: 'Invalid shop' }); return true; } set('shop', v); }
@@ -1116,6 +1225,20 @@ function createPlatformHandler({ pool, sha256, sendJson, readJsonBody }) {
         set('redirect_mode', urlCheck.mode);
         set('redirect_reasons', JSON.stringify(urlCheck.reasons));
         fields.push('redirect_checked_at = NOW()');
+      }
+      if (body.amazon_url !== undefined) {
+        const effAmazon = optUrl(body.amazon_url);
+        const amazonCheck = await checkAmazonUrl(effAmazon);
+        if (amazonCheck.blocked) {
+          sendJson(res, 400, {
+            error: 'url_blocked', field: amazonCheck.blocked.field,
+            reasons: amazonCheck.blocked.reasons, threats: amazonCheck.blocked.threats,
+          });
+          return true;
+        }
+        set('amazon_redirect_mode', amazonCheck.mode);
+        set('amazon_redirect_reasons', JSON.stringify(amazonCheck.reasons));
+        fields.push(effAmazon ? 'amazon_redirect_checked_at = NOW()' : 'amazon_redirect_checked_at = NULL');
       }
       if (fields.length === 0) { sendJson(res, 400, { error: 'Nothing to update' }); return true; }
       values.push(product.id);
