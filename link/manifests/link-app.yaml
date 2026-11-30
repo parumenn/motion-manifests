@@ -83,7 +83,7 @@ data:
       }
       # そると（統合テナント /soruto/）の短縮リンクと管理ページ認証
       location ~ "^/soruto/r/([A-Z][0-9]{2})$" {
-        return 302 /soruto/#r/$1;
+        return 302 /soruto/out/$1;
       }
       location = /soruto/admin.html {
         auth_request /__auth_soruto/check;
@@ -374,6 +374,20 @@ data:
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_intercept_errors on;
       }
+      # soruto (display switch): tenant top page served by the platform SSR
+      # (PLATFORM_PUBLIC_SLUGS on item-users). Rollback: delete this block
+      # and restore the /soruto/r/ redirect target to /soruto/#r/$1, then
+      # update the checksum annotation.
+      location = /soruto/ {
+        rewrite ^ /api/v1/platform/pub/soruto break;
+        proxy_pass http://item-users-svc.default.svc.cluster.local:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header Cookie $http_cookie;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_intercept_errors on;
+      }
       location / {
         try_files $uri $uri/ @poster;
       }
@@ -420,7 +434,7 @@ spec:
         app: link-app
       annotations:
         # ConfigMap(default.conf) の sha256。conf 変更時は必ず更新し Pod をロールさせる。
-        checksum/link-nginx-conf: "b16b7b081eae91fe1021cb57bec14600d2a26cc45e3be6972d38720928577144"
+        checksum/link-nginx-conf: "df8936b076817d06c4fa856c0230a43141d96f2fa120e09999085afe1a2a3f93"
     spec:
       containers:
       - name: git-sync
