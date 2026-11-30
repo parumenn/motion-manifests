@@ -21,10 +21,11 @@
   textarea { min-height: 76px; }
   .row { display: flex; gap: 10px; flex-wrap: wrap; }
   .row > div { flex: 1; min-width: 180px; }
-  button.btn { background: #E8836B; color: #fff; border: none; border-radius: 999px; padding: 10px 20px; font-size: 13px; font-weight: 700; cursor: pointer; margin-top: 14px; }
+  button.btn { background: #E8836B; color: #fff; border: none; border-radius: 999px; padding: 10px 20px; font-size: 13px; font-weight: 700; cursor: pointer; margin-top: 14px; min-height: 40px; display: inline-flex; align-items: center; justify-content: center; }
   button.btn.sub { background: #fff; color: #3D2C29; border: 1px solid #E5CDBD; }
   button.btn.danger { background: #C0392B; }
-  button.btn.small { padding: 6px 12px; font-size: 12px; margin-top: 0; }
+  button.btn.small { padding: 6px 12px; font-size: 12px; margin-top: 0; min-height: 36px; }
+:focus-visible { outline: 3px solid #E8836B; outline-offset: 2px; border-radius: 6px; }
   .msg { font-size: 13px; margin-top: 10px; min-height: 18px; }
   .item { border-top: 1px dashed #F3E4D3; padding: 12px 0; }
   .item:first-of-type { border-top: none; }

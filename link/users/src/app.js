@@ -883,6 +883,31 @@ function createApp({ pool, mailer }) {
         return sendJson(res, 200, rows);
       }
 
+      // 8b. GET /api/v1/likes/resolve?items=tenant:code,... — public
+      // product/poster names for labelling cross-tenant likes (the
+      // tenant likes panel and the go-top settings view). Names are
+      // public page data; legacy alias codes resolve too.
+      if (method === 'GET' && pathname === '/api/v1/likes/resolve') {
+        const raw = String(urlObj.searchParams.get('items') || '');
+        const pairs = raw.split(',').map((s) => s.trim()).filter(Boolean).slice(0, 50)
+          .map((s) => { const i = s.indexOf(':'); return i > 0 ? { tenant: s.slice(0, i), code: s.slice(i + 1) } : null; })
+          .filter(Boolean);
+        const items = [];
+        for (const p of pairs) {
+          const { rows } = await pool.query(
+            `SELECT po.display_name AS poster_name, pr.name AS product_name
+             FROM posters po JOIN poster_products pr ON pr.poster_id = po.id
+             WHERE po.slug = $1 AND po.status = 'active' AND pr.status = 'active'
+               AND (pr.product_code = $2 OR EXISTS (
+                 SELECT 1 FROM poster_product_aliases al
+                 WHERE al.poster_id = po.id AND al.product_id = pr.id AND al.alias_code = $2))`,
+            [p.tenant, p.code]
+          );
+          if (rows.length) items.push({ tenant: p.tenant, product_id: p.code, product_name: rows[0].product_name, poster_name: rows[0].poster_name });
+        }
+        return sendJson(res, 200, { items });
+      }
+
       // 9. PUT /api/v1/likes
       if (method === 'PUT' && pathname === '/api/v1/likes') {
         const auth = await authenticate();

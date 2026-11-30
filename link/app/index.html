@@ -40,7 +40,7 @@
   .card .theme { font-size:13px; line-height:1.6; }
   .sec, #themes { scroll-margin-top:64px; }
   .rail-wrap { position:relative; }
-  .rail-btn { position:absolute; top:50%; transform:translateY(-60%); z-index:5; width:38px; height:38px; border-radius:50%; border:1px solid var(--line); background:rgba(255,255,255,.95); color:var(--ink); font-size:20px; font-weight:800; line-height:1; cursor:pointer; box-shadow:0 3px 10px rgba(91,70,54,.18); display:flex; align-items:center; justify-content:center; padding:0; }
+  .rail-btn { position:absolute; top:50%; transform:translateY(-60%); z-index:5; width:44px; height:44px; border-radius:50%; border:1px solid var(--line); background:rgba(255,255,255,.95); color:var(--ink); font-size:20px; font-weight:800; line-height:1; cursor:pointer; box-shadow:0 3px 10px rgba(91,70,54,.18); display:flex; align-items:center; justify-content:center; padding:0; }
   .rail-btn.prev { left:-4px; }
   .rail-btn.next { right:-4px; }
   .rail-btn.off { opacity:.3; pointer-events:none; }
@@ -49,6 +49,10 @@
   .cards { touch-action:pan-x pan-y; }
   .cards { cursor:grab; }
   @media (hover:none) { .rail-btn { display:none; } }
+  :focus-visible { outline:3px solid #B07B4F; outline-offset:2px; border-radius:6px; }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { transition:none !important; animation:none !important; scroll-behavior:auto !important; }
+  }
   .card img { width:64px; height:64px; border-radius:50%; object-fit:cover; flex:none; }
   .card .info { flex:1; min-width:0; }
   .card .name { font-size:16px; font-weight:800; }
@@ -100,7 +104,7 @@
   .modal .pbtn { display:block; width:100%; text-align:center; margin-top:12px; padding:13px; font-size:15px; font-weight:700; border-radius:999px; border:2px solid #D8C7B2; background:#fff; color:var(--ink); cursor:pointer; font-family:inherit; }
   .modal .pbtn.solid { background:#B07B4F; border-color:#B07B4F; color:#fff; }
   .modal .msg { font-size:13px; margin-top:10px; min-height:18px; }
-  .modal .x { float:right; border:none; background:none; font-size:20px; cursor:pointer; color:#B07B4F; padding:6px 10px; margin:-6px -10px 0 0; }
+  .modal .x { float:right; border:none; background:none; font-size:20px; cursor:pointer; color:#B07B4F; padding:10px 14px; margin:-10px -14px 0 0; min-width:44px; min-height:44px; }
   .modal .lm-links { margin-top:14px; display:flex; flex-direction:column; gap:9px; font-size:13px; }
   .modal .lm-links a { color:#B07B4F; font-weight:700; }
   /* ===== PC（広い画面）: 横幅を活かす。モバイル表示は上記ベースのまま不変 ===== */
@@ -510,9 +514,10 @@ function openLogin(mode) {
   lmState = { step: stepMap[mode] || 'login', email: (ME && ME.email) || '', setupToken: '', forced: false };
   lmSetMsg('');
   modal.classList.add('open');
+  syncScrollLock();
   lmRender();
 }
-function closeLogin() { if (lmState.forced) return; modal.classList.remove('open'); }
+function closeLogin() { if (lmState.forced) return; modal.classList.remove('open'); syncScrollLock(); }
 lmCloseBtn.addEventListener('click', closeLogin);
 modal.addEventListener('click', e => { if (e.target === modal) closeLogin(); });
 async function onAuthSuccess(res) {
@@ -778,12 +783,14 @@ function renderAcctNav() {
   if (nt) nt.style.display = ME ? '' : 'none';
 }
 const smModal = document.getElementById('settingsModal');
+function syncScrollLock() { document.body.style.overflow = document.querySelector('.modal-bg.open') ? 'hidden' : ''; }
 function openSettings() {
   if (!ME) { openLogin(); return; }
   renderSettings();
   smModal.classList.add('open');
+  syncScrollLock();
 }
-function closeSettings() { smModal.classList.remove('open'); }
+function closeSettings() { smModal.classList.remove('open'); syncScrollLock(); }
 document.getElementById('smClose').addEventListener('click', closeSettings);
 smModal.addEventListener('click', e => { if (e.target === smModal) closeSettings(); });
 document.addEventListener('keydown', (e) => {
@@ -855,6 +862,18 @@ function renderSettings() {
 // する（SSR 切替後のページにはアカウントバーが無いため）。データ取得・
 // 更新は既存の item-users API のみを使い、表示はログイン時のみ開く
 // 設定モーダルの中だけに出る。
+// Resolve product/poster names for likes via the public API — works
+// for platform posters too, which have no static data.json.
+async function resolveNames(pairs) {
+  const map = new Map();
+  if (!pairs.length) return map;
+  try {
+    const items = pairs.map(p => p.tenant + ':' + p.product_id).join(',');
+    const r = await fetch('/api/v1/likes/resolve?items=' + encodeURIComponent(items), { headers: { 'X-Item-Client': '1' } });
+    if (r.ok) { const j = await r.json(); for (const it of (j.items || [])) map.set(it.tenant + ':' + it.product_id, it); }
+  } catch {}
+  return map;
+}
 const smTenantDataCache = {};
 function smTenantData(tenant) {
   if (!(tenant in smTenantDataCache)) {
@@ -870,11 +889,13 @@ async function renderLikesPortal() {
   try { const r = await api('GET', '/api/v1/likes'); likes = Array.isArray(r) ? r : (r.likes || []); }
   catch { box.innerHTML = '<p>読み込めませんでした。時間をおいて試してください</p>'; return; }
   if (!likes.length) { box.innerHTML = '<p>まだいいねした商品はありません。気になる商品を ♡ すると、ここに一覧表示されます。</p>'; return; }
+  const resolved = await resolveNames(likes);
   const rows = [];
   for (const lk of likes) {
     const d = await smTenantData(lk.tenant);
     const prod = d && Array.isArray(d.products) ? d.products.find(p => p && p.id === lk.product_id) : null;
-    rows.push({ lk, name: (prod && prod.name) || lk.product_id, tname: (d && d.profile && d.profile.name) || lk.tenant });
+    const rs = resolved.get(lk.tenant + ':' + lk.product_id);
+    rows.push({ lk, name: (prod && prod.name) || (rs && rs.product_name) || lk.product_id, tname: (d && d.profile && d.profile.name) || (rs && rs.poster_name) || lk.tenant });
   }
   box.innerHTML = rows.map(({ lk, name, tname }) => `
     <div style="display:flex;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid #F0E0D2">
@@ -962,6 +983,7 @@ function openGuestLikes() {
     + '<button type="button" class="pbtn solid" id="smGuestRegister">アカウントを作る</button>';
   document.getElementById('smGuestRegister').addEventListener('click', () => { closeSettings(); openLogin('register'); });
   smModal.classList.add('open');
+  syncScrollLock();
   renderGuestLikesList();
 }
 async function renderGuestLikesList() {
@@ -969,11 +991,13 @@ async function renderGuestLikesList() {
   if (!box) return;
   const likes = guestLikes();
   if (!likes.length) { box.innerHTML = '<p>まだいいねした商品はありません。気になる商品を ♡ すると、ここに一覧表示されます。</p>'; return; }
+  const resolved = await resolveNames(likes);
   const rows = [];
   for (const lk of likes) {
     const d = await smTenantData(lk.tenant);
     const prod = d && Array.isArray(d.products) ? d.products.find(p => p && p.id === lk.product_id) : null;
-    rows.push({ lk, name: (prod && prod.name) || lk.product_id, tname: (d && d.profile && d.profile.name) || lk.tenant });
+    const rs = resolved.get(lk.tenant + ':' + lk.product_id);
+    rows.push({ lk, name: (prod && prod.name) || (rs && rs.product_name) || lk.product_id, tname: (d && d.profile && d.profile.name) || (rs && rs.poster_name) || lk.tenant });
   }
   box.innerHTML = rows.map(({ lk, name, tname }) => `
     <div style="display:flex;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid #F0E0D2">

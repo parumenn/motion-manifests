@@ -169,9 +169,9 @@ const PAGE_CSS = `
   .product .meta { font-size: 12px; opacity: .7; margin-top: 2px; }
   .buy { display: inline-block; background: var(--accent); color: #fff !important; text-decoration: none; font-size: 13px; font-weight: 700; border-radius: 999px; padding: 9px 16px; white-space: nowrap; }
   .buys { display: flex; flex-direction: column; gap: 6px; align-items: stretch; flex: 0 0 166px; width: 166px; }
-  .buys .buy, .buys .likebtn { width: 100%; box-sizing: border-box; min-height: 38px; display: flex; align-items: center; justify-content: center; text-align: center; padding: 8px 6px; font-size: 12.5px; }
+  .buys .buy, .buys .likebtn { width: 100%; box-sizing: border-box; min-height: 44px; display: flex; align-items: center; justify-content: center; text-align: center; padding: 8px 6px; font-size: 12.5px; }
   .buy.amazon { background: #DE8A16; }
-  .report-link { font-size: 11px; opacity: .55; background: none; border: none; cursor: pointer; padding: 0; color: inherit; text-decoration: underline; }
+  .report-link { font-size: 11.5px; opacity: .55; background: none; border: none; cursor: pointer; padding: 7px 4px; color: inherit; text-decoration: underline; }
   .empty { text-align: center; opacity: .6; font-size: 14px; padding: 30px 0; }
   footer { margin-top: 36px; font-size: 12px; text-align: center; opacity: .75; line-height: 2; }
   footer a { color: inherit; }
@@ -194,13 +194,14 @@ const PAGE_CSS = `
   .search .hint { font-size: 12px; opacity: .65; margin-top: 8px; }
   h2.section { font-size: 17px; margin: 30px 0 4px; }
   .followwrap { text-align: center; margin-top: 14px; }
-  .abtn { background: #fff; border: 1px solid var(--line2); color: inherit; font-size: 13px; font-weight: 700; border-radius: 999px; padding: 9px 18px; cursor: pointer; }
+  .abtn { background: #fff; border: 1px solid var(--line2); color: inherit; font-size: 13px; font-weight: 700; border-radius: 999px; padding: 9px 18px; cursor: pointer; min-height: 42px; display: inline-flex; align-items: center; justify-content: center; }
+  .acctbar .abtn { min-height: 38px; }
   .abtn.on { background: var(--accent); border-color: var(--accent); color: #fff; }
   .banner { background: #FFF4E5; border: 1px solid #F0D9AE; border-radius: 12px; padding: 12px 14px; font-size: 13px; line-height: 1.6; margin-top: 16px; text-align: center; }
   .deck-open { margin-top: 12px; background: var(--ink); color: #fff; border: none; border-radius: 999px; padding: 10px 20px; font-size: 13px; font-weight: 700; cursor: pointer; }
   .post-tools { margin-top: 10px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 12px; }
   .post-tools a { color: inherit; }
-  .copy-link { background: #fff; border: 1px solid var(--line2); border-radius: 999px; padding: 5px 12px; font-size: 12px; cursor: pointer; color: inherit; font-family: inherit; }
+  .copy-link { background: #fff; border: 1px solid var(--line2); border-radius: 999px; padding: 9px 14px; font-size: 12px; cursor: pointer; color: inherit; font-family: inherit; }
   .deck-overlay { position: fixed; inset: 0; background: rgba(61, 44, 41, .55); z-index: 60; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 18px 10px 44px; }
   .deck-overlay[hidden] { display: none; }
   .deck-panel { position: relative; max-width: 560px; margin: 0 auto; background: var(--bg); border-radius: 18px; padding: 18px 14px 22px; box-shadow: 0 18px 44px rgba(61, 44, 41, .35); }
@@ -268,6 +269,10 @@ const PAGE_CSS = `
   .lk-prompt { background: #FDEDF3; border: 1px solid #F3C3D4; border-radius: 12px; padding: 12px 14px; font-size: 13px; line-height: 1.6; margin-top: 14px; display: flex; gap: 10px; align-items: center; }
   .lk-prompt .grow { flex: 1; }
   @media (max-width: 767px) { .slides { scroll-snap-type: none; } }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
+  }
   @media (max-width: 560px) {
     .product { flex-wrap: wrap; }
     .buys { order: 3; flex: 1 1 100%; width: auto; flex-direction: row; margin-top: 4px; }
@@ -295,7 +300,7 @@ ${themeStyle}
 <div class="brand"><a href="https://go.parumenn.com/"><img src="/logo.png?v=2" alt="テーマ on アイテム"></a></div>
 ${bodyHtml}
 <footer>
-リンク先は楽天市場などの販売ページです。<br>
+リンク先は投稿者が登録した販売ページです。<br>
 価格は投稿時点のものです。最新価格はリンク先でご確認ください。<br>
 商品リンクにはアフィリエイトリンクが含まれます。<br>
 <a href="/poster-terms.html">投稿者利用規約</a>　<a href="/takedown.html">削除申立てについて</a><br>
@@ -389,7 +394,12 @@ function createPublicPages({ pool }) {
       const buttons = [];
       if (soldOut) buttons.push('<span class="buy soldoutbtn">販売終了</span>');
       else if (buyHref) buttons.push(`<a class="buy" href="${esc(buyHref)}"${buyAttrs}>${buyLabel(pr)}</a>`);
-      if (pr.amazon_url && pr.amazon_redirect_mode !== 'blocked') {
+      // Skip the Amazon button when the primary link is already an
+      // Amazon link (or the exact same URL): two identical buttons
+      // side by side read as a rendering bug to visitors.
+      const affIsAmazon = /amazon\.co\.jp|amzn\.to|amzn\.asia/i.test(pr.affiliate_url || '');
+      const sameUrl = !!pr.amazon_url && safeUrl(pr.amazon_url) === safeUrl(pr.affiliate_url);
+      if (pr.amazon_url && !affIsAmazon && !sameUrl && pr.amazon_redirect_mode !== 'blocked') {
         const aHref = pr.amazon_redirect_mode === 'direct'
           ? safeUrl(pr.amazon_url)
           : `/${slugPath(poster.slug)}/out/${esc(pr.product_code)}/amazon`;
@@ -528,7 +538,7 @@ ${productHtml ? `<div class="products">${productHtml}</div>` : ''}
 <div class="deckwrap">
 <div class="deck" id="deckStage">
 ${deckCardsHtml}
-<div class="dcard endcard" id="deckEnd" hidden><div>ここまで見てくれてありがとう！</div><button type="button" class="abtn" id="deckEndLikes" style="width:100%;text-align:center">♥ いいね一覧を見る</button><a class="abtn" href="/#rank-sec" style="width:100%;text-align:center;text-decoration:none">みんなのランキング</a><button type="button" class="abtn" id="deckEndClose">ページへもどる</button><a class="abtn" href="/">トップページへ</a></div>
+<div class="dcard endcard" id="deckEnd" hidden><div>ここまで見てくれてありがとう！</div><button type="button" class="abtn" id="deckEndLikes" style="width:100%;text-align:center">♥ いいね一覧を見る</button><a class="abtn" href="/#rank-sec" style="width:100%;text-align:center;text-decoration:none">みんなのランキング</a><button type="button" class="abtn" id="deckEndClose">閉じる</button><a class="abtn" href="/">トップページへ</a></div>
 </div>
 <div class="swipehint like" id="deckHintLike">♥ いいね</div>
 <div class="swipehint next" id="deckHintNext">次へ →</div>
@@ -589,7 +599,7 @@ ${snsHtml ? `<div class="sns">${snsHtml}</div>` : ''}
 <div class="prompt" id="guestPrompt" hidden><div class="grow" id="guestPromptText"></div><button type="button" class="abtn solid" id="promptLogin">作る</button></div>
 <form class="search" method="get" action="">
 <div class="search-title">アイテム検索はこちら</div>
-<div class="search-row"><input id="q" name="q" type="text" inputmode="search" autocomplete="off" placeholder="商品ID・商品名で検索（例：D01）" value="${esc(q)}"><button type="submit" class="search-btn">検索</button></div>
+<div class="search-row"><input id="q" name="q" type="text" inputmode="search" autocomplete="off" aria-label="アイテム検索" placeholder="商品ID・商品名で検索（例：D01）" value="${esc(q)}"><button type="submit" class="search-btn">検索</button></div>
 <div class="hint">投稿の画像に大きく書いてあるIDを入れてね。商品名でも探せます。</div>
 </form>
 <div id="liveResults" hidden><h2 class="section" id="liveResultsTitle"></h2><div class="products" id="liveResultsList"></div></div>
@@ -833,6 +843,7 @@ ${deckHtml}
       var g = document.createElement('div');
       g.className = 'grow';
       g.textContent = '商品 ' + e.product_id;
+      g.setAttribute('data-resolve-key', e.tenant + ':' + e.product_id);
       row.appendChild(g);
       body.appendChild(row);
     });
@@ -842,6 +853,7 @@ ${deckHtml}
       var g = document.createElement('div');
       g.className = 'grow';
       g.textContent = e.tenant + ' の商品 ' + e.product_id;
+      g.setAttribute('data-resolve-key', e.tenant + ':' + e.product_id);
       var a = document.createElement('a');
       a.className = 'abtn';
       a.href = '/' + encodeURIComponent(e.tenant) + '/#prod-' + encodeURIComponent(e.product_id);
@@ -866,16 +878,46 @@ ${deckHtml}
       body.appendChild(box);
     }
     paintLikes();
+    resolveLikeNames(body);
+  }
+  // Replace "slug の商品 CODE" placeholders with real poster/product
+  // names via the public resolve API (one request per render).
+  function resolveLikeNames(body) {
+    var nodes = body.querySelectorAll('[data-resolve-key]');
+    if (!nodes.length) return;
+    var items = [];
+    nodes.forEach(function (n) { items.push(n.getAttribute('data-resolve-key')); });
+    fetch('/api/v1/likes/resolve?items=' + encodeURIComponent(items.join(',')), {
+      headers: { 'X-Item-Client': '1' },
+    }).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
+      if (!j || !j.items) return;
+      var map = {};
+      j.items.forEach(function (it) { map[it.tenant + ':' + it.product_id] = it; });
+      nodes.forEach(function (n) {
+        var it = map[n.getAttribute('data-resolve-key')];
+        if (it) n.textContent = it.poster_name + ' の「' + it.product_name + '」';
+      });
+    }).catch(function () {});
+  }
+  // Keep the background still while any overlay (modal or deck) is
+  // open; recomputed from live state so overlapping overlays and
+  // close-order differences cannot leave the page stuck.
+  function syncScrollLock() {
+    var deck = document.getElementById('deckOverlay');
+    var anyOpen = !!document.querySelector('.modal-bg.open') || (deck && !deck.hidden);
+    document.body.style.overflow = anyOpen ? 'hidden' : '';
   }
   function openLikes() {
     var m = likesModalEl();
     if (!m) return;
     renderLikesPanel();
     m.classList.add('open');
+    syncScrollLock();
   }
   function closeLikes() {
     var m = likesModalEl();
     if (m) m.classList.remove('open');
+    syncScrollLock();
   }
   var lkCloseBtn = document.getElementById('lkClose');
   if (lkCloseBtn) lkCloseBtn.addEventListener('click', closeLikes);
@@ -918,9 +960,10 @@ ${deckHtml}
     lmState = { step: stepMap[mode] || 'login', email: (me && me.email) || '', setupToken: '', forced: false };
     lmSetMsg('');
     modal.classList.add('open');
+    syncScrollLock();
     lmRender();
   }
-  function closeLogin() { if (lmState.forced) return; modal.classList.remove('open'); }
+  function closeLogin() { if (lmState.forced) return; modal.classList.remove('open'); syncScrollLock(); }
   document.getElementById('lmClose').addEventListener('click', closeLogin);
   modal.addEventListener('click', function (e) { if (e.target === modal) closeLogin(); });
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && modal.classList.contains('open')) closeLogin(); });
@@ -1381,7 +1424,7 @@ ${deckHtml}
   function closeDeck() {
     isOpen = false;
     overlay.hidden = true;
-    document.body.style.overflow = '';
+    document.body.style.overflow = document.querySelector('.modal-bg.open') ? 'hidden' : '';
     if (location.hash.indexOf('#post/') === 0) {
       history.replaceState(null, '', location.pathname + location.search);
     }
@@ -1389,7 +1432,12 @@ ${deckHtml}
   document.getElementById('deckClose').addEventListener('click', closeDeck);
   document.getElementById('deckEndClose').addEventListener('click', closeDeck);
   overlay.addEventListener('click', function (e) { if (e.target === overlay) closeDeck(); });
-  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && isOpen) closeDeck(); });
+  document.addEventListener('keydown', function (e) {
+    if (!isOpen) return;
+    if (e.key === 'Escape') closeDeck();
+    else if (e.key === 'ArrowRight') advance(false);
+    else if (e.key === 'ArrowLeft' && !busy && idx > 0) { idx--; render(); }
+  });
 
   var startByKey = {};
   document.querySelectorAll('[data-deck-open]').forEach(function (b) {
@@ -1529,7 +1577,7 @@ ${deckHtml}
 
     const bodyHtml = `<div class="out-card">
 <div style="font-size:13px;opacity:.7">${esc(poster.display_name)} さんの紹介リンク</div>
-<div style="font-size:15px;font-weight:700;margin-top:8px">${esc(product.name)}</div>
+<h1 style="font-size:15px;font-weight:700;margin-top:8px">${esc(product.name)}</h1>
 <p style="font-size:13px;line-height:1.7">外部サイトへ移動します。移動先は次のドメインです。</p>
 <div class="dest">${esc(host)}</div>
 <a class="buy" href="${esc(target)}" target="_blank" rel="${REL}">移動する</a>
