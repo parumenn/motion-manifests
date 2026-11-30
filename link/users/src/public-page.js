@@ -1,9 +1,11 @@
 // Public poster pages (Phase 2) — server-side rendered from the platform
 // API's data model. Security rules for this module:
 // - Every user-controlled value is HTML-escaped before it reaches the page.
-//   There is no client-side rendering of user data at all (the only script
-//   on the page wires the report form and copies server-generated UUIDs
-//   from data attributes into form fields).
+//   There is no client-side rendering of user data at all (the page's
+//   scripts only wire the report form — copying server-generated UUIDs
+//   from data attributes into form fields — and the like/follow toggles,
+//   which read server-generated product codes from data attributes and
+//   talk to the existing item-users APIs).
 // - URLs are allow-listed to http(s) or same-origin absolute paths.
 // - Pages are noindex while the platform is in staged rollout, and all
 //   outbound/affiliate links carry rel="nofollow ugc sponsored".
@@ -90,6 +92,21 @@ const PAGE_CSS = `
   #reportMsg { font-size: 13px; margin-top: 8px; }
   .out-card { background: #fff; border: 1px solid #F0E0D2; border-radius: 16px; padding: 24px 18px; margin-top: 26px; text-align: center; }
   .out-card .dest { font-size: 18px; font-weight: 700; word-break: break-all; margin: 10px 0; }
+  .badge { display: inline-block; background: #3D2C29; color: #fff; font-size: 11px; font-weight: 700; border-radius: 6px; padding: 2px 7px; vertical-align: 2px; }
+  .likebtn { background: #fff; border: 1px solid #E5CDBD; color: #C4572E; font-size: 15px; border-radius: 999px; padding: 7px 14px; cursor: pointer; white-space: nowrap; }
+  .likebtn .cnt { font-size: 12px; margin-left: 4px; }
+  .likebtn.on { background: #FDEEE6; border-color: #E8836B; }
+  .search { background: #fff; border: 1px solid #F0E0D2; border-radius: 16px; padding: 18px; margin-top: 22px; }
+  .search-title { font-weight: 700; font-size: 16px; margin-bottom: 12px; }
+  .search-row { display: flex; gap: 8px; }
+  .search-row input { flex: 1; min-width: 0; border: 1px solid #E5CDBD; border-radius: 10px; padding: 11px 12px; font: inherit; font-size: 15px; }
+  .search-btn { background: #E8836B; color: #fff; border: none; border-radius: 999px; padding: 10px 20px; font-size: 14px; font-weight: 700; cursor: pointer; white-space: nowrap; }
+  .search .hint { font-size: 12px; opacity: .65; margin-top: 8px; }
+  h2.section { font-size: 17px; margin: 30px 0 4px; }
+  .followwrap { text-align: center; margin-top: 14px; }
+  .abtn { background: #fff; border: 1px solid #E5CDBD; color: inherit; font-size: 13px; font-weight: 700; border-radius: 999px; padding: 9px 18px; cursor: pointer; }
+  .abtn.on { background: #E8836B; border-color: #E8836B; color: #fff; }
+  .banner { background: #FFF4E5; border: 1px solid #F0D9AE; border-radius: 12px; padding: 12px 14px; font-size: 13px; line-height: 1.6; margin-top: 16px; text-align: center; }
 `;
 
 function pageShell({ title, bodyHtml }) {
@@ -100,6 +117,8 @@ function pageShell({ title, bodyHtml }) {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title>${esc(title)}</title>
+<script async src="https://www.googletagmanager.com/gtag/js?id=G-M28LEYF08C"></script>
+<script>window.dataLayer = window.dataLayer || [];function gtag(){dataLayer.push(arguments);}gtag('js', new Date());gtag('config', 'G-M28LEYF08C');</script>
 <style>${PAGE_CSS}</style>
 </head>
 <body>
@@ -107,8 +126,12 @@ function pageShell({ title, bodyHtml }) {
 <div class="brand"><a href="/">テーマ on アイテム</a></div>
 ${bodyHtml}
 <footer>
+リンク先は楽天市場などの販売ページです。<br>
+価格は投稿時点のものです。最新価格はリンク先でご確認ください。<br>
+商品リンクにはアフィリエイトリンクが含まれます。<br>
 <a href="/poster-terms.html">投稿者利用規約</a>　<a href="/takedown.html">削除申立てについて</a><br>
-<a href="/terms.html">利用規約</a>　<a href="/privacy.html">プライバシーポリシー</a>
+<a href="/terms.html">利用規約</a>　<a href="/privacy.html">プライバシーポリシー</a><br>
+<a href="https://parumenn.com/contact.html">お問い合わせ</a>　<a href="https://parumenn.com/about.html">運営者情報</a>
 </footer>
 </div>
 </body>
@@ -124,9 +147,75 @@ function createPublicPages({ pool }) {
     return rows[0] || null;
   }
 
-  async function renderPoster(slug) {
+  async function renderPoster(slug, opts = {}) {
     const poster = await loadActivePoster(slug);
     if (!poster) return null;
+
+    // Like counts come from the item-users likes table (same DB), keyed by
+    // tenant slug + product_code — the same keys the tenant SPA used, so
+    // counts and like state carry over the display switch unchanged.
+    const likeCounts = {};
+    try {
+      const { rows } = await pool.query(
+        `SELECT product_id, COUNT(*)::int AS c FROM likes WHERE tenant = $1 GROUP BY product_id`,
+        [slug]
+      );
+      for (const r of rows) likeCounts[r.product_id] = r.c;
+    } catch { /* counts are decorative; never block rendering on them */ }
+
+    const productCard = (pr) => {
+      const img = safeUrl(pr.image_url);
+      const buyHref = pr.redirect_mode === 'direct'
+        ? safeUrl(pr.affiliate_url)
+        : `/${esc(poster.slug)}/out/${esc(pr.product_code)}`;
+      const buyAttrs = pr.redirect_mode === 'direct'
+        ? ` target="_blank" rel="${REL}"`
+        : '';
+      const meta = [pr.shop, formatPrice(pr.price)].filter(Boolean).map(esc).join('　');
+      // Second purchase link (amazon_url): same rules as the primary
+      // link — rel/target for direct, interstitial page otherwise — but
+      // governed by its own per-link verdict (amazon_redirect_mode).
+      const buttons = [];
+      if (buyHref) buttons.push(`<a class="buy" href="${esc(buyHref)}"${buyAttrs}>購入先を見る</a>`);
+      if (pr.amazon_url && pr.amazon_redirect_mode !== 'blocked') {
+        const aHref = pr.amazon_redirect_mode === 'direct'
+          ? safeUrl(pr.amazon_url)
+          : `/${esc(poster.slug)}/out/${esc(pr.product_code)}/amazon`;
+        const aAttrs = pr.amazon_redirect_mode === 'direct'
+          ? ` target="_blank" rel="${REL}"`
+          : '';
+        if (aHref) buttons.push(`<a class="buy amazon" href="${esc(aHref)}"${aAttrs}>Amazonで見る</a>`);
+      }
+      const cnt = likeCounts[pr.product_code] || 0;
+      const likeBtn = `<button type="button" class="likebtn" data-like="${esc(pr.product_code)}" aria-label="いいね"><span class="heart">♡</span>${cnt ? `<span class="cnt">${cnt}</span>` : ''}</button>`;
+      return `<div class="product" id="prod-${esc(pr.product_code)}">
+${img ? `<img src="${img}" alt="" loading="lazy">` : ''}
+<div class="info"><div class="name"><span class="badge">${esc(pr.product_code)}</span> ${esc(pr.name)}</div>${meta ? `<div class="meta">${meta}</div>` : ''}</div>
+<div class="buys">${likeBtn}${buttons.join('')}</div>
+</div>
+<div><button type="button" class="report-link" data-report-type="product" data-report-id="${esc(pr.id)}">この商品を通報</button></div>`;
+    };
+
+    // Product search (parity with the tenant SPA): product_code prefix or
+    // product-name substring over ALL of the poster's active products.
+    const q = typeof opts.q === 'string' ? opts.q.trim() : '';
+    let searchHtml = '';
+    if (q) {
+      const Q = q.toUpperCase();
+      const { rows: allProducts } = await pool.query(
+        `SELECT * FROM poster_products
+         WHERE poster_id = $1 AND status = 'active' AND redirect_mode <> 'blocked'
+         ORDER BY product_code`,
+        [poster.id]
+      );
+      const hits = allProducts.filter((pr) =>
+        String(pr.product_code || '').toUpperCase().startsWith(Q)
+        || String(pr.name || '').toUpperCase().includes(Q));
+      searchHtml = `<h2 class="section">「${esc(q)}」の検索結果</h2>`
+        + (hits.length
+          ? `<div class="products">${hits.map(productCard).join('\n')}</div>`
+          : '<div class="empty">見つかりませんでした。IDを確認してみてね。</div>');
+    }
 
     const { rows: posts } = await pool.query(
       `SELECT * FROM poster_posts
@@ -160,36 +249,7 @@ function createPublicPages({ pool }) {
         if (src) slideImgs.push(`<img src="${esc(src)}" alt="" loading="lazy">`);
       }
 
-      const productHtml = products.rows.map((pr) => {
-        const img = safeUrl(pr.image_url);
-        const buyHref = pr.redirect_mode === 'direct'
-          ? safeUrl(pr.affiliate_url)
-          : `/${esc(poster.slug)}/out/${esc(pr.product_code)}`;
-        const buyAttrs = pr.redirect_mode === 'direct'
-          ? ` target="_blank" rel="${REL}"`
-          : '';
-        const meta = [pr.shop, formatPrice(pr.price)].filter(Boolean).map(esc).join('　');
-        // Second purchase link (amazon_url): same rules as the primary
-        // link — rel/target for direct, interstitial page otherwise — but
-        // governed by its own per-link verdict (amazon_redirect_mode).
-        const buttons = [];
-        if (buyHref) buttons.push(`<a class="buy" href="${esc(buyHref)}"${buyAttrs}>購入先を見る</a>`);
-        if (pr.amazon_url && pr.amazon_redirect_mode !== 'blocked') {
-          const aHref = pr.amazon_redirect_mode === 'direct'
-            ? safeUrl(pr.amazon_url)
-            : `/${esc(poster.slug)}/out/${esc(pr.product_code)}/amazon`;
-          const aAttrs = pr.amazon_redirect_mode === 'direct'
-            ? ` target="_blank" rel="${REL}"`
-            : '';
-          if (aHref) buttons.push(`<a class="buy amazon" href="${esc(aHref)}"${aAttrs}>Amazonで見る</a>`);
-        }
-        return `<div class="product">
-${img ? `<img src="${img}" alt="" loading="lazy">` : ''}
-<div class="info"><div class="name">${esc(pr.name)}</div>${meta ? `<div class="meta">${meta}</div>` : ''}</div>
-${buttons.length ? `<div class="buys">${buttons.join('')}</div>` : ''}
-</div>
-<div><button type="button" class="report-link" data-report-type="product" data-report-id="${esc(pr.id)}">この商品を通報</button></div>`;
-      }).join('\n');
+      const productHtml = products.rows.map(productCard).join('\n');
 
       postHtml.push(`<article class="post">
 ${post.theme ? `<h2>${esc(post.theme)}</h2>` : ''}
@@ -217,6 +277,14 @@ ${poster.bio ? `<div class="bio">${escMultiline(poster.bio)}</div>` : ''}
 ${snsHtml ? `<div class="sns">${snsHtml}</div>` : ''}
 <div style="margin-top:10px"><button type="button" class="report-link" data-report-type="poster" data-report-id="${esc(poster.id)}">このページを通報</button></div>
 </div>
+<div class="followwrap"><button type="button" class="abtn" id="followBtn">このアカウントをフォロー</button></div>
+<div class="banner">気になる商品を <b>♡</b> しておくと、<b>値下がり</b>したときに通知でお知らせします。</div>
+<form class="search" method="get" action="">
+<div class="search-title">アイテム検索はこちら</div>
+<div class="search-row"><input id="q" name="q" type="text" inputmode="search" autocomplete="off" placeholder="商品ID・商品名で検索（例：D01）" value="${esc(q)}"><button type="submit" class="search-btn">検索</button></div>
+<div class="hint">投稿の画像に大きく書いてあるIDを入れてね。商品名でも探せます。</div>
+</form>
+${searchHtml}
 ${postHtml.length ? postHtml.join('\n') : '<div class="empty">まだ投稿がありません</div>'}
 <div id="reportBox">
 <h3>通報する</h3>
@@ -254,6 +322,92 @@ ${postHtml.length ? postHtml.join('\n') : '<div class="empty">まだ投稿があ
     }).catch(function () { msg.textContent = '送信できませんでした。時間をおいて試してください'; });
   });
 })();
+</script>
+<script>
+// Likes / follow wiring. Uses only the existing item-users APIs and the
+// product codes the server put in data-like attributes — no user data is
+// rendered by this script. Guest likes use the same localStorage key and
+// shape as the tenant SPA (iu_guest_likes_v1), so state carries over.
+(function () {
+  var TENANT = ${JSON.stringify(poster.slug)};
+  function api(method, path, body) {
+    var o = { method: method, headers: { 'X-Item-Client': '1' } };
+    if (body) { o.headers['Content-Type'] = 'application/json'; o.body = JSON.stringify(body); }
+    return fetch(path, o).then(function (r) {
+      if (!r.ok) throw new Error(path + ' -> ' + r.status);
+      return r.json().catch(function () { return {}; });
+    });
+  }
+  var me = null;
+  var myLikes = {};
+  function guestLikes() { try { return JSON.parse(localStorage.getItem('iu_guest_likes_v1') || '[]'); } catch (e) { return []; } }
+  function setGuestLikes(v) { try { localStorage.setItem('iu_guest_likes_v1', JSON.stringify(v)); } catch (e) {} }
+  function isLiked(code) {
+    if (me) return !!myLikes[TENANT + ':' + code];
+    return guestLikes().some(function (g) { return g.tenant === TENANT && g.product_id === code; });
+  }
+  function paintLikes() {
+    document.querySelectorAll('[data-like]').forEach(function (b) {
+      var on = isLiked(b.getAttribute('data-like'));
+      b.classList.toggle('on', on);
+      var h = b.querySelector('.heart');
+      if (h) h.textContent = on ? '♥' : '♡';
+    });
+  }
+  document.querySelectorAll('[data-like]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var code = b.getAttribute('data-like');
+      if (me) {
+        var key = TENANT + ':' + code;
+        if (myLikes[key]) {
+          delete myLikes[key];
+          api('DELETE', '/api/v1/likes/' + encodeURIComponent(TENANT) + '/' + encodeURIComponent(code)).catch(function () {});
+        } else {
+          myLikes[key] = { notify: true };
+          api('PUT', '/api/v1/likes', { tenant: TENANT, product_id: code, notify: true }).catch(function () {});
+        }
+      } else {
+        var g = guestLikes();
+        if (g.some(function (x) { return x.tenant === TENANT && x.product_id === code; })) {
+          g = g.filter(function (x) { return !(x.tenant === TENANT && x.product_id === code); });
+        } else {
+          g.push({ tenant: TENANT, product_id: code });
+        }
+        setGuestLikes(g);
+      }
+      paintLikes();
+    });
+  });
+  var followBtn = document.getElementById('followBtn');
+  var following = false;
+  function paintFollow() {
+    if (!followBtn) return;
+    followBtn.textContent = following ? 'フォロー中（タップで解除）' : 'このアカウントをフォロー';
+    followBtn.classList.toggle('on', following);
+  }
+  if (followBtn) {
+    followBtn.addEventListener('click', function () {
+      if (!me) { location.href = '/'; return; }
+      var op = following
+        ? api('DELETE', '/api/v1/follows/' + encodeURIComponent(TENANT))
+        : api('PUT', '/api/v1/follows', { tenant: TENANT });
+      op.then(function () { following = !following; paintFollow(); }).catch(function () {});
+    });
+  }
+  paintLikes();
+  api('GET', '/api/v1/me').then(function (m) {
+    me = (m && (m.user || m)) || null;
+    if (!me || !me.email) { me = null; paintLikes(); return; }
+    api('GET', '/api/v1/likes').then(function (rows) {
+      (Array.isArray(rows) ? rows : []).forEach(function (x) { myLikes[x.tenant + ':' + x.product_id] = x; });
+      paintLikes();
+    }).catch(function () {});
+    api('GET', '/api/v1/follows').then(function (r) {
+      following = ((r && r.follows) || []).indexOf(TENANT) >= 0;
+      paintFollow();
+    }).catch(function () {});
+  }).catch(function () { paintLikes(); });
+})();
 </script>`;
 
     return { status: 200, html: pageShell({ title: `${poster.display_name} | テーマ on アイテム`, bodyHtml }) };
@@ -278,6 +432,11 @@ ${postHtml.length ? postHtml.join('\n') : '<div class="empty">まだ投稿があ
     if (mode === 'blocked') return null;
     const target = safeUrl(isAmazon ? product.amazon_url : product.affiliate_url);
     if (!target) return null;
+    // Direct-verdict links skip the interstitial page entirely. This is
+    // what makes the /<slug>/r/<code> short links behave like the tenant
+    // SPA's #r/ route (immediate redirect to the affiliate URL) while the
+    // per-link safety verdict still governs the outcome.
+    if (mode === 'direct') return { status: 302, location: target };
     let host = '';
     try { host = new URL(target).hostname; } catch { host = ''; }
 

@@ -1,8 +1,11 @@
 // Platform API (Phase 1) — poster profiles, API keys, products, posts.
 //
-// Everything here is gated behind PLATFORM_API_ENABLED=1. When the flag is
-// off, handle() returns false immediately and app.js falls through to its
-// normal 404, so the surface is invisible in production until launch.
+// Gated behind PLATFORM_API_ENABLED=1: when the flag is off, handle()
+// returns false for everything and app.js falls through to its normal
+// 404, so the surface is invisible in production until launch. Single
+// exception (display-switch staging): SSR public pages for slugs listed
+// in PLATFORM_PUBLIC_SLUGS, plus the report intake those pages need, are
+// served while the flag is off. See publicSlugs() / handle().
 //
 // Design notes (see Phase1詳細設計.md):
 // - New tables only; existing item-users tables are never altered.
@@ -217,6 +220,15 @@ function extractAsin(url) {
 function createPlatformHandler({ pool, sha256, sendJson, readJsonBody }) {
   const enabled = () => process.env.PLATFORM_API_ENABLED === '1';
 
+  // Public-page allowlist (display-switch staging): while the platform API
+  // flag is off, the SSR public pages (and the report intake they need)
+  // are served only for slugs listed in PLATFORM_PUBLIC_SLUGS. Everything
+  // else in this handler stays flag-gated exactly as before.
+  const publicSlugs = () => new Set(
+    String(process.env.PLATFORM_PUBLIC_SLUGS || '')
+      .split(',').map((s) => s.trim().toLowerCase()).filter(Boolean)
+  );
+
   // Simple in-memory write rate limit (single-replica deployment):
   // 60 writes per user per minute.
   const writeHits = new Map();
@@ -260,7 +272,7 @@ function createPlatformHandler({ pool, sha256, sendJson, readJsonBody }) {
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'no-referrer',
       'Cache-Control': 'no-store',
-      'Content-Security-Policy': "default-src 'self'; img-src 'self' https: data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'",
+      'Content-Security-Policy': "default-src 'self'; img-src 'self' https: data:; style-src 'unsafe-inline'; script-src 'unsafe-inline' https://www.googletagmanager.com; connect-src 'self' https://www.google-analytics.com https://*.google-analytics.com https://www.googletagmanager.com; base-uri 'none'; frame-ancestors 'none'",
     });
     res.end(buf);
   }
@@ -630,15 +642,14 @@ function createPlatformHandler({ pool, sha256, sendJson, readJsonBody }) {
   }
 
   async function handle(req, res, ctx) {
-    if (!enabled()) return false;
-    const { method, pathname, authenticate } = ctx;
+    const { method, pathname, urlObj, authenticate } = ctx;
     const P = '/api/v1/platform';
 
     // ---- Internal batch + admin operations (INTERNAL_TOKEN) ----
     // Admin operations are proxied by link-auth after its admin-session
     // check, exactly like /api/v1/internal/members; the batch CronJob calls
     // the internal route directly with the same token.
-    if (pathname.startsWith(`${P}/internal/`) || pathname.startsWith(`${P}/admin/`)) {
+    if (enabled() && (pathname.startsWith(`${P}/internal/`) || pathname.startsWith(`${P}/admin/`))) {
       if (!internalTokenOk(req)) { sendJson(res, 403, { error: 'Forbidden' }); return true; }
 
       if (method === 'POST' && pathname === `${P}/internal/link-recheck`) {
@@ -807,20 +818,31 @@ function createPlatformHandler({ pool, sha256, sendJson, readJsonBody }) {
     // ---- Public poster pages (Phase 2, SSR; no auth) ----
     // nginx rewrites go.parumenn.com/<slug>/ and /<slug>/out/<code> to
     // these paths. Only active posters / visible posts & products render
-    // (see public-page.js). Flag-gated by handle() itself, like the rest.
+    // (see public-page.js). Served when the platform flag is on, or when
+    // the slug is on the PLATFORM_PUBLIC_SLUGS allowlist (display switch).
     const pubMatch = pathname.match(new RegExp(`^${P}/pub/([a-z0-9][a-z0-9-]{1,28}[a-z0-9])(?:/out/([A-Za-z0-9]{1,8})(/amazon)?)?$`));
-    if (method === 'GET' && pubMatch) {
+    if (method === 'GET' && pubMatch && (enabled() || publicSlugs().has(pubMatch[1]))) {
       const page = pubMatch[2]
         ? await publicPages.renderOut(pubMatch[1], pubMatch[2], pubMatch[3] ? 'amazon' : 'affiliate')
-        : await publicPages.renderPoster(pubMatch[1]);
+        : await publicPages.renderPoster(pubMatch[1], { q: urlObj ? urlObj.searchParams.get('q') : null });
       if (!page) { sendJson(res, 404, { error: 'Not found' }); return true; }
+      if (page.location) {
+        res.writeHead(302, {
+          Location: page.location,
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+          'Referrer-Policy': 'no-referrer',
+        });
+        res.end();
+        return true;
+      }
       sendHtml(res, page.status, page.html);
       return true;
     }
 
     // ---- Public image file delivery ----
     const imgFileMatch = pathname.match(new RegExp(`^${P}/images/([0-9a-f-]{36})/file$`));
-    if (method === 'GET' && imgFileMatch) {
+    if (method === 'GET' && imgFileMatch && enabled()) {
       const { rows } = await pool.query(`SELECT * FROM poster_images WHERE id = $1`, [imgFileMatch[1]]);
       if (rows.length === 0) { sendJson(res, 404, { error: 'Image not found' }); return true; }
       const file = imageFilePath(rows[0].poster_id, rows[0].id);
@@ -837,7 +859,9 @@ function createPlatformHandler({ pool, sha256, sendJson, readJsonBody }) {
     }
 
     // ---- Public report intake (no auth; IP rate limited) ----
-    if (method === 'POST' && pathname === `${P}/reports`) {
+    // Also open while any public page is allowlisted: the SSR pages carry
+    // the report form, so their intake must work during the display switch.
+    if (method === 'POST' && pathname === `${P}/reports` && (enabled() || publicSlugs().size > 0)) {
       if (!reportRateOk(clientIp(req))) { sendJson(res, 429, { error: 'Too many requests' }); return true; }
       const body = await readJsonBody(req);
       if (!['product', 'post', 'poster'].includes(body.target_type)) {
@@ -873,6 +897,13 @@ function createPlatformHandler({ pool, sha256, sendJson, readJsonBody }) {
       );
       return sendJson(res, 201, { report: { id: ins.rows[0].id, status: 'open' } }), true;
     }
+
+    // Everything below is the authenticated platform API, flag-gated as a
+    // whole. The internal/admin block above carries its own enabled()
+    // guard; when the flag is off, any platform path that is not a public
+    // page or the report intake falls through to this gate and returns
+    // false, so app.js answers its normal 404 (surface stays invisible).
+    if (!enabled()) return false;
 
     const auth = await resolveAuth(req, authenticate);
     if (!auth) { sendJson(res, 401, { error: 'Unauthorized' }); return true; }
