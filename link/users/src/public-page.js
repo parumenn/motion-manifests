@@ -7,11 +7,18 @@
 //   which read server-generated product codes from data attributes and
 //   talk to the existing item-users APIs, the swipe deck, which only
 //   rearranges server-rendered cards and forwards its like action to the
-//   same data-like buttons, and the post permalink/copy helpers, which
-//   read server-generated post keys from data attributes).
+//   same data-like buttons, the post permalink/copy helpers, which
+//   read server-generated post keys from data attributes, the live
+//   search, which clones server-rendered product cards out of a hidden
+//   store and puts the typed query into its heading via textContent,
+//   and the account bar / login modal ported from the tenant SPA,
+//   whose markup is static string literals and which shows the account
+//   email via textContent and form values via .value).
 // - URLs are allow-listed to http(s) or same-origin absolute paths.
-// - Pages are noindex while the platform is in staged rollout, and all
-//   outbound/affiliate links carry rel="nofollow ugc sponsored".
+// - The nine migrated tenants are indexable with their SPA-era head
+//   meta; new posters' pages are noindex while the platform is in
+//   staged rollout. All outbound/affiliate links carry
+//   rel="nofollow ugc sponsored".
 // Visibility rules: only posters with status='active', posts that are
 // published (or scheduled whose publish_at has passed), and products with
 // status='active' and redirect_mode<>'blocked' are rendered.
@@ -54,33 +61,95 @@ function formatDate(d) {
   return dt.toISOString().slice(0, 10);
 }
 
+// The nine migrated tenants keep the identity they had on the tenant
+// SPA: their theme colours (the SPA template's :root variables), page
+// title, meta description and theme-color, all extracted from each
+// tenant's SPA index.html. Slugs not listed here (new self-registered
+// posters) use the platform default palette and stay noindex.
+const TENANT_META = {
+  kokonyasu: {
+    theme: { bg: '#FAF9F6', ink: '#57534A', accent: '#8A8172', pink: '#E5638C', line: '#E7E2D9' },
+    themeColor: '#FAF9F6',
+    ogTitle: 'ここにゃす｜アイテム検索はこちら',
+    description: 'ここにゃす（Instagram @coco.nyas）のアイテム検索ページ。在宅ワーク環境のアイテム（おしゃれで便利なデスク周り・家電・おうちカフェ）を商品IDで検索できます。気になる商品を♡すると、値下がりしたときに通知でお知らせします。',
+  },
+  mugi: {
+    theme: { bg: '#FFF9F7', ink: '#6B4A52', accent: '#BC6A86', pink: '#E5638C', line: '#F0DDE1' },
+    themeColor: '#FFF9F7',
+    ogTitle: 'むぎ｜アイテム検索はこちら',
+    description: 'むぎ（Instagram @mugi.outi）のアイテム検索ページ。毎日の暮らしをちょっと楽にする、主婦目線の生活アイテムを商品IDで検索できます。気になる商品を♡すると、値下がりしたときに通知でお知らせします。',
+  },
+  soruto: {
+    theme: { bg: '#FFFAF3', ink: '#6B4226', accent: '#C96A28', pink: '#E5638C', line: '#F3E2D0' },
+    themeColor: '#FFFAF3',
+    ogTitle: 'そると｜アイテム検索はこちら',
+    description: 'そると（Instagram @soruto.dog）のアイテム検索ページ。犬との暮らしのアイテム（お散歩・ケア・いっしょの時間を楽しくする商品）を商品IDで検索できます。気になる商品を♡すると、値下がりしたときに通知でお知らせします。',
+  },
+  tsuku: {
+    theme: { bg: '#FFF7FA', ink: '#6E3A4E', accent: '#CE5F88', pink: '#E5638C', line: '#F6DCE6' },
+    themeColor: '#FFF7FA',
+    ogTitle: 'つく｜アイテム検索はこちら',
+    description: 'つく（Instagram @yuki.pink_919）のアイテム検索ページ。ピンクだけのアイテム（持っているだけで気分が上がるピンク小物）を商品IDで検索できます。気になる商品を♡すると、値下がりしたときに通知でお知らせします。',
+  },
+  otel: {
+    theme: { bg: '#FDFDFD', ink: '#2B2B2B', accent: '#3A3A3A', pink: '#E5638C', line: '#E5E5E5' },
+    themeColor: '#FDFDFD',
+    ogTitle: 'otel｜アイテム検索はこちら',
+    description: 'お～てる（Instagram @otel.666）のアイテム検索ページ。ホテルライクな暮らし（家をホテルみたいに整えるアイテムだけ）を商品IDで検索できます。気になる商品を♡すると、値下がりしたときに通知でお知らせします。',
+  },
+  crache: {
+    theme: { bg: '#FDFDFD', ink: '#2B2B2B', accent: '#3A3A3A', pink: '#E5638C', line: '#E5E5E5' },
+    themeColor: '#FDFDFD',
+    ogTitle: 'crache｜アイテム検索はこちら',
+    description: 'ほーむどあ（Instagram @crache_777）のアイテム検索ページ。おうちキャンプ・アウトドア（家にいながらキャンプ気分を味わえるギアだけ）を商品IDで検索できます。気になる商品を♡すると、値下がりしたときに通知でお知らせします。',
+  },
+  romu: {
+    theme: { bg: '#FDFDFD', ink: '#2B2B2B', accent: '#3A3A3A', pink: '#E5638C', line: '#E5E5E5' },
+    themeColor: '#FDFDFD',
+    ogTitle: 'romu｜アイテム検索はこちら',
+    description: 'ろむ（Instagram @romu.8888）のアイテム検索ページ。緑のある暮らし（お家に緑を取り入れる、やすらぎのアイテムだけ）を商品IDで検索できます。気になる商品を♡すると、値下がりしたときに通知でお知らせします。',
+  },
+  siromiya: {
+    theme: { bg: '#FDFDFD', ink: '#2B2B2B', accent: '#3A3A3A', pink: '#E5638C', line: '#E5E5E5' },
+    themeColor: '#FDFDFD',
+    ogTitle: 'siromiya｜アイテム検索はこちら',
+    description: 'しろみや（Instagram @siromiya_555）のアイテム検索ページ。おしゃれライト（暗い部屋でこそ映える、光るアイテムだけ）を商品IDで検索できます。気になる商品を♡すると、値下がりしたときに通知でお知らせします。',
+  },
+  nemu: {
+    theme: { bg: '#FDFDFD', ink: '#2B2B2B', accent: '#3A3A3A', pink: '#E5638C', line: '#E5E5E5' },
+    themeColor: '#FDFDFD',
+    ogTitle: 'ねむ｜アイテム検索はこちら',
+    description: '白に生きる（Instagram @soruto_0011）のアイテム検索ページ。白だけのアイテム（ホワイトで統一する、静かで清潔感のある暮らしの商品）を商品IDで検索できます。気になる商品を♡すると、値下がりしたときに通知でお知らせします。',
+  },
+};
+
 const PAGE_CSS = `
-  :root { color-scheme: light; }
+  :root { color-scheme: light; --bg: #FFF9F2; --ink: #3D2C29; --accent: #E8836B; --pink: #C4572E; --line: #F0E0D2; --line2: #E5CDBD; --soft: #F6EDE4; }
   * { box-sizing: border-box; }
-  body { margin: 0; font-family: "Hiragino Maru Gothic ProN", "Hiragino Sans", "Noto Sans JP", sans-serif; background: #FFF9F2; color: #3D2C29; }
+  body { margin: 0; font-family: "Hiragino Maru Gothic ProN", "Hiragino Sans", "Noto Sans JP", sans-serif; background: var(--bg); color: var(--ink); }
   .wrap { max-width: 760px; margin: 0 auto; padding: 20px 16px 48px; }
   .brand { font-size: 12px; letter-spacing: .08em; opacity: .65; margin-bottom: 14px; }
   .brand a { color: inherit; text-decoration: none; }
   .profile { text-align: center; padding: 18px 0 6px; }
-  .profile img.icon { width: 88px; height: 88px; border-radius: 50%; object-fit: cover; background: #F1E4DA; }
+  .profile img.icon { width: 88px; height: 88px; border-radius: 50%; object-fit: cover; background: var(--soft); }
   .profile h1 { font-size: 24px; margin: 12px 0 6px; }
   .profile .bio { font-size: 14px; line-height: 1.7; opacity: .85; }
   .sns { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-top: 10px; }
-  .sns a { font-size: 12px; border: 1px solid #E5CDBD; border-radius: 999px; padding: 5px 12px; color: inherit; text-decoration: none; background: #fff; }
-  article.post { background: #fff; border: 1px solid #F0E0D2; border-radius: 16px; padding: 18px; margin-top: 22px; }
+  .sns a { font-size: 12px; border: 1px solid var(--line2); border-radius: 999px; padding: 5px 12px; color: inherit; text-decoration: none; background: #fff; }
+  article.post { background: #fff; border: 1px solid var(--line); border-radius: 16px; padding: 18px; margin-top: 22px; }
   article.post h2 { font-size: 18px; margin: 0 0 4px; }
   article.post .date { font-size: 12px; opacity: .6; margin-bottom: 10px; }
   article.post .body { font-size: 14px; line-height: 1.8; margin: 10px 0; }
   .slides { display: flex; gap: 8px; overflow-x: auto; scroll-snap-type: x mandatory; padding-bottom: 6px; }
-  .slides img { width: 240px; height: 240px; object-fit: cover; border-radius: 12px; scroll-snap-align: start; background: #F6EDE4; flex: 0 0 auto; }
-  .products { margin-top: 12px; border-top: 1px dashed #EDD9C6; }
-  .product { display: flex; gap: 12px; align-items: center; padding: 12px 0; border-bottom: 1px dashed #F3E4D3; }
+  .slides img { width: 240px; height: 240px; object-fit: cover; border-radius: 12px; scroll-snap-align: start; background: var(--soft); flex: 0 0 auto; }
+  .products { margin-top: 12px; border-top: 1px dashed var(--line); }
+  .product { display: flex; gap: 12px; align-items: center; padding: 12px 0; border-bottom: 1px dashed var(--line); }
   .product:last-child { border-bottom: none; }
-  .product img { width: 64px; height: 64px; object-fit: cover; border-radius: 10px; background: #F6EDE4; flex: 0 0 auto; }
+  .product img { width: 64px; height: 64px; object-fit: cover; border-radius: 10px; background: var(--soft); flex: 0 0 auto; }
   .product .info { flex: 1; min-width: 0; }
   .product .name { font-size: 14px; font-weight: 700; line-height: 1.5; }
   .product .meta { font-size: 12px; opacity: .7; margin-top: 2px; }
-  .buy { display: inline-block; background: #E8836B; color: #fff !important; text-decoration: none; font-size: 13px; font-weight: 700; border-radius: 999px; padding: 9px 16px; white-space: nowrap; }
+  .buy { display: inline-block; background: var(--accent); color: #fff !important; text-decoration: none; font-size: 13px; font-weight: 700; border-radius: 999px; padding: 9px 16px; white-space: nowrap; }
   .buys { display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
   .buys .buy { text-align: center; }
   .buy.amazon { background: #DE8A16; }
@@ -88,36 +157,36 @@ const PAGE_CSS = `
   .empty { text-align: center; opacity: .6; font-size: 14px; padding: 30px 0; }
   footer { margin-top: 36px; font-size: 12px; text-align: center; opacity: .75; line-height: 2; }
   footer a { color: inherit; }
-  #reportBox { background: #fff; border: 1px solid #F0E0D2; border-radius: 16px; padding: 18px; margin-top: 22px; display: none; }
+  #reportBox { background: #fff; border: 1px solid var(--line); border-radius: 16px; padding: 18px; margin-top: 22px; display: none; }
   #reportBox h3 { margin: 0 0 8px; font-size: 15px; }
-  #reportBox textarea { width: 100%; min-height: 84px; border: 1px solid #E5CDBD; border-radius: 10px; padding: 10px; font: inherit; font-size: 14px; }
-  #reportBox .send { margin-top: 10px; background: #3D2C29; color: #fff; border: none; border-radius: 999px; padding: 10px 20px; font-size: 13px; font-weight: 700; cursor: pointer; }
+  #reportBox textarea { width: 100%; min-height: 84px; border: 1px solid var(--line2); border-radius: 10px; padding: 10px; font: inherit; font-size: 14px; }
+  #reportBox .send { margin-top: 10px; background: var(--ink); color: #fff; border: none; border-radius: 999px; padding: 10px 20px; font-size: 13px; font-weight: 700; cursor: pointer; }
   #reportMsg { font-size: 13px; margin-top: 8px; }
-  .out-card { background: #fff; border: 1px solid #F0E0D2; border-radius: 16px; padding: 24px 18px; margin-top: 26px; text-align: center; }
+  .out-card { background: #fff; border: 1px solid var(--line); border-radius: 16px; padding: 24px 18px; margin-top: 26px; text-align: center; }
   .out-card .dest { font-size: 18px; font-weight: 700; word-break: break-all; margin: 10px 0; }
-  .badge { display: inline-block; background: #3D2C29; color: #fff; font-size: 11px; font-weight: 700; border-radius: 6px; padding: 2px 7px; vertical-align: 2px; }
-  .likebtn { background: #fff; border: 1px solid #E5CDBD; color: #C4572E; font-size: 15px; border-radius: 999px; padding: 7px 14px; cursor: pointer; white-space: nowrap; }
+  .badge { display: inline-block; background: var(--ink); color: #fff; font-size: 11px; font-weight: 700; border-radius: 6px; padding: 2px 7px; vertical-align: 2px; }
+  .likebtn { background: #fff; border: 1px solid var(--line2); color: var(--pink); font-size: 15px; border-radius: 999px; padding: 7px 14px; cursor: pointer; white-space: nowrap; }
   .likebtn .cnt { font-size: 12px; margin-left: 4px; }
-  .likebtn.on { background: #FDEEE6; border-color: #E8836B; }
-  .search { background: #fff; border: 1px solid #F0E0D2; border-radius: 16px; padding: 18px; margin-top: 22px; }
+  .likebtn.on { background: #FDEDF3; border-color: var(--pink); }
+  .search { background: #fff; border: 1px solid var(--line); border-radius: 16px; padding: 18px; margin-top: 22px; }
   .search-title { font-weight: 700; font-size: 16px; margin-bottom: 12px; }
   .search-row { display: flex; gap: 8px; }
-  .search-row input { flex: 1; min-width: 0; border: 1px solid #E5CDBD; border-radius: 10px; padding: 11px 12px; font: inherit; font-size: 15px; }
-  .search-btn { background: #E8836B; color: #fff; border: none; border-radius: 999px; padding: 10px 20px; font-size: 14px; font-weight: 700; cursor: pointer; white-space: nowrap; }
+  .search-row input { flex: 1; min-width: 0; border: 1px solid var(--line2); border-radius: 10px; padding: 11px 12px; font: inherit; font-size: 15px; }
+  .search-btn { background: var(--accent); color: #fff; border: none; border-radius: 999px; padding: 10px 20px; font-size: 14px; font-weight: 700; cursor: pointer; white-space: nowrap; }
   .search .hint { font-size: 12px; opacity: .65; margin-top: 8px; }
   h2.section { font-size: 17px; margin: 30px 0 4px; }
   .followwrap { text-align: center; margin-top: 14px; }
-  .abtn { background: #fff; border: 1px solid #E5CDBD; color: inherit; font-size: 13px; font-weight: 700; border-radius: 999px; padding: 9px 18px; cursor: pointer; }
-  .abtn.on { background: #E8836B; border-color: #E8836B; color: #fff; }
+  .abtn { background: #fff; border: 1px solid var(--line2); color: inherit; font-size: 13px; font-weight: 700; border-radius: 999px; padding: 9px 18px; cursor: pointer; }
+  .abtn.on { background: var(--accent); border-color: var(--accent); color: #fff; }
   .banner { background: #FFF4E5; border: 1px solid #F0D9AE; border-radius: 12px; padding: 12px 14px; font-size: 13px; line-height: 1.6; margin-top: 16px; text-align: center; }
-  .deck-open { margin-top: 12px; background: #3D2C29; color: #fff; border: none; border-radius: 999px; padding: 10px 20px; font-size: 13px; font-weight: 700; cursor: pointer; }
+  .deck-open { margin-top: 12px; background: var(--ink); color: #fff; border: none; border-radius: 999px; padding: 10px 20px; font-size: 13px; font-weight: 700; cursor: pointer; }
   .post-tools { margin-top: 10px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 12px; }
   .post-tools a { color: inherit; }
-  .copy-link { background: #fff; border: 1px solid #E5CDBD; border-radius: 999px; padding: 5px 12px; font-size: 12px; cursor: pointer; color: inherit; font-family: inherit; }
+  .copy-link { background: #fff; border: 1px solid var(--line2); border-radius: 999px; padding: 5px 12px; font-size: 12px; cursor: pointer; color: inherit; font-family: inherit; }
   .deck-overlay { position: fixed; inset: 0; background: rgba(61, 44, 41, .55); z-index: 60; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 18px 10px 44px; }
   .deck-overlay[hidden] { display: none; }
-  .deck-panel { position: relative; max-width: 560px; margin: 0 auto; background: #FFF9F2; border-radius: 18px; padding: 18px 14px 22px; box-shadow: 0 18px 44px rgba(61, 44, 41, .35); }
-  .deck-close { position: absolute; top: 8px; right: 8px; z-index: 5; width: 38px; height: 38px; border-radius: 50%; border: 1px solid #E5CDBD; background: #fff; color: inherit; font-size: 19px; line-height: 1; cursor: pointer; }
+  .deck-panel { position: relative; max-width: 560px; margin: 0 auto; background: var(--bg); border-radius: 18px; padding: 18px 14px 22px; box-shadow: 0 18px 44px rgba(61, 44, 41, .35); }
+  .deck-close { position: absolute; top: 8px; right: 8px; z-index: 5; width: 38px; height: 38px; border-radius: 50%; border: 1px solid var(--line2); background: #fff; color: inherit; font-size: 19px; line-height: 1; cursor: pointer; }
   .deck-theme { font-size: 17px; font-weight: 700; padding-right: 44px; min-height: 24px; }
   .deckwrap { position: relative; margin-top: 4px; }
   .deck { position: relative; aspect-ratio: 4/5; touch-action: pan-y; user-select: none; -webkit-user-select: none; margin-top: 12px; }
@@ -134,27 +203,61 @@ const PAGE_CSS = `
   .dividercap .sub { font-size: 12px; font-weight: 400; opacity: .75; margin-top: 2px; }
   .endcard { display: flex; flex-direction: column; gap: 12px; align-items: center; justify-content: center; padding: 24px; text-align: center; font-size: 15px; line-height: 1.6; }
   .swipehint { position: absolute; top: 44px; z-index: 3; pointer-events: none; opacity: 0; font-weight: 800; font-size: 17px; padding: 9px 15px; border-radius: 999px; background: rgba(255, 255, 255, .94); box-shadow: 0 6px 18px rgba(61, 44, 41, .22); will-change: opacity, transform; }
-  .swipehint.like { left: 14px; color: #C4572E; border: 2px solid #E8836B; transform: rotate(-8deg) scale(.85); }
+  .swipehint.like { left: 14px; color: var(--pink); border: 2px solid var(--pink); transform: rotate(-8deg) scale(.85); }
   .swipehint.next { right: 14px; color: #8A8172; border: 2px solid #8A8172; transform: rotate(8deg) scale(.85); }
   .deckmeta { display: flex; justify-content: space-between; align-items: center; margin: 10px 4px 0; font-size: 12px; opacity: .8; }
   .deckactions { display: flex; gap: 10px; margin-top: 12px; }
   .deckactions .abtn { flex: 1; text-align: center; padding: 12px 10px; font-size: 15px; }
-  .deckactions .deck-like-next { border-color: #E8836B; color: #C4572E; }
+  .deckactions .deck-like-next { border-color: var(--pink); color: var(--pink); }
   .curprod { margin-top: 14px; }
   .curprod .deck-prod > * { animation: deckFadeUp .38s ease; }
+  .acctbar { display: flex; gap: 8px; align-items: center; justify-content: flex-end; margin: 2px 0 10px; flex-wrap: wrap; }
+  .acctbar .who { font-size: 12px; opacity: .8; margin-right: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 46%; }
+  .acctbar a.abtn { text-decoration: none; color: inherit; display: inline-block; }
+  .abtn.solid { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .prompt { background: #FDEDF3; border: 1px solid #F3C3D4; border-radius: 12px; padding: 12px 14px; font-size: 13px; line-height: 1.6; margin-top: 16px; display: flex; gap: 10px; align-items: center; }
+  .prompt .grow { flex: 1; }
+  .prompt[hidden] { display: none; }
+  .soldout { display: inline-block; background: #C0392B; color: #fff; font-weight: 700; font-size: 11px; padding: 2px 8px; border-radius: 999px; margin-left: 6px; vertical-align: 2px; }
+  .buy.soldoutbtn { background: #B9B0A2; text-align: center; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; margin-top: 10px; }
+  .grid a { display: block; aspect-ratio: 4/5; overflow: hidden; border-radius: 6px; background: var(--soft); }
+  .grid img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .slides figure { margin: 0; flex: 0 0 auto; width: 240px; scroll-snap-align: start; }
+  .slideprod { display: flex; gap: 6px; align-items: center; margin-top: 6px; font-size: 12px; color: inherit; text-decoration: none; }
+  .slideprod-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ighandle { font-size: 15px; font-weight: 700; margin-top: 4px; }
+  .ighandle a { color: inherit; text-decoration: none; }
+  .ighandle a:hover { text-decoration: underline; }
+  .modal-bg { position: fixed; inset: 0; background: rgba(60, 50, 40, .45); display: none; align-items: flex-end; justify-content: center; z-index: 80; }
+  .modal-bg.open { display: flex; }
+  .modal { background: #fff; width: 100%; max-width: 480px; border-radius: 18px 18px 0 0; padding: 22px 18px 30px; max-height: 88vh; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+  .modal h3 { font-size: 17px; margin: 0 0 8px; }
+  .modal p { font-size: 13px; line-height: 1.6; opacity: .85; }
+  .modal input { width: 100%; box-sizing: border-box; padding: 13px 14px; font-size: 16px; border: 1px solid var(--line2); border-radius: 12px; outline: none; margin-top: 12px; font-family: inherit; }
+  .modal .abtn { width: 100%; text-align: center; margin-top: 12px; padding: 13px; font-size: 15px; box-sizing: border-box; }
+  .modal .msg { font-size: 13px; margin-top: 10px; min-height: 18px; }
+  .modal .x { float: right; border: none; background: none; font-size: 20px; cursor: pointer; color: inherit; padding: 6px 10px; margin: -6px -10px 0 0; }
+  .modal .lm-links { margin-top: 14px; display: flex; flex-direction: column; gap: 9px; font-size: 13px; }
+  .modal .lm-links a { color: inherit; font-weight: 700; }
+  .modal .lm-note { margin-top: 14px; font-size: 11px; opacity: .65; }
+  #liveResults .products { border-top: none; margin-top: 4px; }
 `;
 
-function pageShell({ title, bodyHtml }) {
+function pageShell({ title, bodyHtml, headExtra = '', theme = null, noindex = true }) {
+  const themeStyle = theme
+    ? `<style>:root { --bg: ${theme.bg}; --ink: ${theme.ink}; --accent: ${theme.accent}; --pink: ${theme.pink}; --line: ${theme.line}; --line2: ${theme.line}; --soft: ${theme.line}; }</style>`
+    : '';
   return `<!DOCTYPE html>
 <html lang="ja">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex, nofollow">
-<title>${esc(title)}</title>
-<script async src="https://www.googletagmanager.com/gtag/js?id=G-M28LEYF08C"></script>
+${noindex ? '<meta name="robots" content="noindex, nofollow">\n' : ''}<title>${esc(title)}</title>
+${headExtra}<script async src="https://www.googletagmanager.com/gtag/js?id=G-M28LEYF08C"></script>
 <script>window.dataLayer = window.dataLayer || [];function gtag(){dataLayer.push(arguments);}gtag('js', new Date());gtag('config', 'G-M28LEYF08C');</script>
 <style>${PAGE_CSS}</style>
+${themeStyle}
 </head>
 <body>
 <div class="wrap">
@@ -198,6 +301,19 @@ function createPublicPages({ pool }) {
       for (const r of rows) likeCounts[r.product_id] = r.c;
     } catch { /* counts are decorative; never block rendering on them */ }
 
+    // Stock state from the item-users price_watches table (same source
+    // as GET /api/v1/stock-status, keyed by tenant + product_code). A
+    // product is "sold out" only on the batch's definitive signal
+    // (in_stock === false), exactly like the tenant SPA.
+    const stockByCode = {};
+    try {
+      const { rows } = await pool.query(
+        `SELECT product_id, in_stock FROM price_watches WHERE tenant = $1`,
+        [slug]
+      );
+      for (const r of rows) stockByCode[r.product_id] = r;
+    } catch { /* stock badges are an enhancement; never block rendering */ }
+
     // Legacy product-ID aliases (migration-era IDs, e.g. siromiya's slug
     // IDs). Used by search below and rendered as anchor targets on the
     // product card so old "#prod-<oldId>" links keep working.
@@ -238,8 +354,10 @@ function createPublicPages({ pool }) {
       // Second purchase link (amazon_url): same rules as the primary
       // link — rel/target for direct, interstitial page otherwise — but
       // governed by its own per-link verdict (amazon_redirect_mode).
+      const soldOut = !!(stockByCode[pr.product_code] && stockByCode[pr.product_code].in_stock === false);
       const buttons = [];
-      if (buyHref) buttons.push(`<a class="buy" href="${esc(buyHref)}"${buyAttrs}>購入先を見る</a>`);
+      if (soldOut) buttons.push('<span class="buy soldoutbtn">販売終了</span>');
+      else if (buyHref) buttons.push(`<a class="buy" href="${esc(buyHref)}"${buyAttrs}>購入先を見る</a>`);
       if (pr.amazon_url && pr.amazon_redirect_mode !== 'blocked') {
         const aHref = pr.amazon_redirect_mode === 'direct'
           ? safeUrl(pr.amazon_url)
@@ -255,7 +373,7 @@ function createPublicPages({ pool }) {
         .map((a) => `<span id="prod-${esc(a)}" class="alias-anchor" aria-hidden="true"></span>`).join('');
       return `<div class="product" id="prod-${esc(pr.product_code)}">${aliasAnchors}
 ${img ? `<img src="${img}" alt="" loading="lazy">` : ''}
-<div class="info"><div class="name"><span class="badge">${esc(pr.product_code)}</span> ${esc(pr.name)}</div>${meta ? `<div class="meta">${meta}</div>` : ''}</div>
+<div class="info"><div class="name"><span class="badge">${esc(pr.product_code)}</span>${soldOut ? '<span class="soldout">販売終了</span>' : ''} ${esc(pr.name)}</div>${meta ? `<div class="meta">${meta}</div>` : ''}</div>
 <div class="buys">${likeBtn}${buttons.join('')}</div>
 </div>
 <div><button type="button" class="report-link" data-report-type="product" data-report-id="${esc(pr.id)}">この商品を通報</button></div>`;
@@ -277,10 +395,11 @@ ${img ? `<img src="${img}" alt="" loading="lazy">` : ''}
         String(pr.product_code || '').toUpperCase().startsWith(Q)
         || String(pr.name || '').toUpperCase().includes(Q)
         || (aliasesByProduct[pr.id] || []).some((a) => a.toUpperCase().startsWith(Q)));
-      searchHtml = `<h2 class="section">「${esc(q)}」の検索結果</h2>`
+      searchHtml = `<div id="serverSearch"><h2 class="section">「${esc(q)}」の検索結果</h2>`
         + (hits.length
           ? `<div class="products">${hits.map(productCard).join('\n')}</div>`
-          : '<div class="empty">見つかりませんでした。IDを確認してみてね。</div>');
+          : '<div class="empty">見つかりませんでした。IDを確認してみてね。</div>')
+        + '</div>';
     }
 
     const { rows: posts } = await pool.query(
@@ -293,6 +412,7 @@ ${img ? `<img src="${img}" alt="" loading="lazy">` : ''}
     );
 
     const postHtml = [];
+    const gridItems = [];
     // Swipe-deck stream (parity with the tenant SPA's buildStream): one
     // continuous stream across posts, in page order, holding only slides
     // linked to a visible product, with a divider card before each
@@ -323,8 +443,18 @@ ${img ? `<img src="${img}" alt="" loading="lazy">` : ''}
       }));
       const slideImgs = [];
       for (const s of slideRows) {
-        if (s.src) slideImgs.push(`<img src="${esc(s.src)}" alt="" loading="lazy">`);
+        if (!s.src) continue;
+        // Slides linked to a product carry a chip naming that product
+        // (code + name, linking to the product card's anchor) so the
+        // list view shows which image belongs to which product, like
+        // the SPA deck's current-product card did.
+        const chip = s.product
+          ? `<a class="slideprod" href="#prod-${esc(s.product.product_code)}"><span class="badge">${esc(s.product.product_code)}</span><span class="slideprod-name">${esc(s.product.name)}</span></a>`
+          : '';
+        slideImgs.push(`<figure><img src="${esc(s.src)}" alt="" loading="lazy">${chip}</figure>`);
       }
+      const firstImg = slideRows.find((s) => s.src);
+      if (firstImg) gridItems.push({ key: post.post_key, src: firstImg.src, theme: post.theme || '' });
 
       const productHtml = products.rows.map(productCard).join('\n');
 
@@ -367,7 +497,7 @@ ${productHtml ? `<div class="products">${productHtml}</div>` : ''}
 <div class="deckwrap">
 <div class="deck" id="deckStage">
 ${deckCardsHtml}
-<div class="dcard endcard" id="deckEnd" hidden><div>ここまで見てくれてありがとう！</div><button type="button" class="abtn" id="deckEndClose">ページへもどる</button><a class="abtn" href="/">トップページへ</a></div>
+<div class="dcard endcard" id="deckEnd" hidden><div>ここまで見てくれてありがとう！</div><a class="abtn" href="/#likes" style="width:100%;text-align:center;text-decoration:none">♥ いいね一覧を見る</a><a class="abtn" href="/#rank-sec" style="width:100%;text-align:center;text-decoration:none">みんなのランキング</a><button type="button" class="abtn" id="deckEndClose">ページへもどる</button><a class="abtn" href="/">トップページへ</a></div>
 </div>
 <div class="swipehint like" id="deckHintLike">♥ いいね</div>
 <div class="swipehint next" id="deckHintNext">次へ →</div>
@@ -379,31 +509,73 @@ ${deckCardsHtml}
 </div>` : '';
 
     const sns = Array.isArray(poster.sns_links) ? poster.sns_links : [];
+    // The Instagram link gets the SPA's prominent "@handle" treatment in
+    // the profile header; other SNS links stay as chips below.
+    let igUrl = null;
+    let igHandle = null;
+    for (const item of sns) {
+      const u = safeUrl(item && item.url);
+      if (!u) continue;
+      let parsed = null;
+      try { parsed = new URL(u); } catch { /* ignore */ }
+      if (parsed && (parsed.hostname === 'instagram.com' || parsed.hostname.endsWith('.instagram.com'))) {
+        const seg = parsed.pathname.split('/').filter(Boolean)[0];
+        if (seg) { igUrl = u; igHandle = seg; break; }
+      }
+    }
     const snsHtml = sns.map((item) => {
       const u = safeUrl(item && item.url);
-      if (!u) return '';
+      if (!u || u === igUrl) return '';
       const label = (item && typeof item.type === 'string' && item.type.trim()) ? item.type.trim() : 'リンク';
       return `<a href="${esc(u)}" target="_blank" rel="${REL}">${esc(label)}</a>`;
     }).filter(Boolean).join('');
 
+    const gridHtml = gridItems.length
+      ? `<h2 class="section">投稿一覧</h2>\n<div class="grid">${gridItems.map((g) => `<a href="#post/${esc(g.key)}"><img src="${esc(g.src)}" alt="${esc(g.theme)}" loading="lazy"></a>`).join('')}</div>`
+      : '';
+
+    // Hidden store of every visible product card for the live search:
+    // the search script clones these server-rendered nodes, so no user
+    // data is ever rendered client-side.
+    const allProducts = Object.values(productsById)
+      .sort((a, b) => String(a.product_code).localeCompare(String(b.product_code)));
+    const storeHtml = allProducts.length
+      ? `<div id="productStore" hidden>${allProducts.map((pr) => `<div class="pstore-item" data-code="${esc(String(pr.product_code || '').toUpperCase())}" data-name="${esc(String(pr.name || '').toUpperCase())}" data-aliases="${esc((aliasesByProduct[pr.id] || []).map((a) => a.toUpperCase()).join(' '))}">${productCard(pr)}</div>`).join('\n')}</div>`
+      : '';
+
     const icon = safeUrl(poster.icon_url);
-    const bodyHtml = `<div class="profile">
+    const bodyHtml = `<div id="acctBar"></div>
+<div class="profile">
 ${icon ? `<img class="icon" src="${esc(icon)}" alt="">` : ''}
 <h1>${esc(poster.display_name)}</h1>
+${igUrl ? `<div class="ighandle"><a href="${esc(igUrl)}" target="_blank" rel="${REL}">@${esc(igHandle)}</a></div>` : ''}
 ${poster.bio ? `<div class="bio">${escMultiline(poster.bio)}</div>` : ''}
 ${snsHtml ? `<div class="sns">${snsHtml}</div>` : ''}
 <div style="margin-top:10px"><button type="button" class="report-link" data-report-type="poster" data-report-id="${esc(poster.id)}">このページを通報</button></div>
 </div>
 <div class="followwrap"><button type="button" class="abtn" id="followBtn">このアカウントをフォロー</button></div>
 <div class="banner">気になる商品を <b>♡</b> しておくと、<b>値下がり</b>したときに通知でお知らせします。</div>
+<div class="prompt" id="guestPrompt" hidden><div class="grow" id="guestPromptText"></div><button type="button" class="abtn solid" id="promptLogin">作る</button></div>
 <form class="search" method="get" action="">
 <div class="search-title">アイテム検索はこちら</div>
 <div class="search-row"><input id="q" name="q" type="text" inputmode="search" autocomplete="off" placeholder="商品ID・商品名で検索（例：D01）" value="${esc(q)}"><button type="submit" class="search-btn">検索</button></div>
 <div class="hint">投稿の画像に大きく書いてあるIDを入れてね。商品名でも探せます。</div>
 </form>
+<div id="liveResults" hidden><h2 class="section" id="liveResultsTitle"></h2><div class="products" id="liveResultsList"></div></div>
 ${searchHtml}
+${gridHtml}
 ${postHtml.length ? postHtml.join('\n') : '<div class="empty">まだ投稿がありません</div>'}
+${storeHtml}
 ${deckHtml}
+<div class="modal-bg" id="loginModal">
+<div class="modal">
+<button type="button" class="x" id="lmClose" aria-label="閉じる">×</button>
+<h3 id="lmTitle">ログイン</h3>
+<div id="lmBody"></div>
+<div class="msg" id="lmMsg"></div>
+<p class="lm-note">ログイン／登録すると<a href="/terms.html" target="_blank" rel="noopener">利用規約</a>と<a href="/privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>に同意したものとみなします。</p>
+</div>
+</div>
 <div id="reportBox">
 <h3>通報する</h3>
 <p style="font-size:13px;margin:0 0 8px">権利侵害・規約違反など、問題の内容を教えてください。</p>
@@ -417,14 +589,15 @@ ${deckHtml}
   var reason = document.getElementById('reportReason');
   var msg = document.getElementById('reportMsg');
   var current = null;
-  document.querySelectorAll('[data-report-type]').forEach(function (btn) {
-    btn.addEventListener('click', function () {
-      current = { target_type: btn.getAttribute('data-report-type'), target_id: btn.getAttribute('data-report-id') };
-      msg.textContent = '';
-      box.style.display = 'block';
-      box.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      reason.focus();
-    });
+  // Delegated: also covers product cards cloned by the live search.
+  document.addEventListener('click', function (e) {
+    var btn = e.target && e.target.closest ? e.target.closest('[data-report-type]') : null;
+    if (!btn) return;
+    current = { target_type: btn.getAttribute('data-report-type'), target_id: btn.getAttribute('data-report-id') };
+    msg.textContent = '';
+    box.style.display = 'block';
+    box.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    reason.focus();
   });
   document.getElementById('reportSend').addEventListener('click', function () {
     if (!current) return;
@@ -442,22 +615,33 @@ ${deckHtml}
 })();
 </script>
 <script>
-// Likes / follow wiring. Uses only the existing item-users APIs and the
-// product codes the server put in data-like attributes — no user data is
-// rendered by this script. Guest likes use the same localStorage key and
-// shape as the tenant SPA (iu_guest_likes_v1), so state carries over.
+// Account wiring: account bar, likes, follow, guest prompt, login
+// modal (login / register / password reset / passkey login) and the
+// PWA install report — ported from the tenant SPA so the SSR page
+// offers the same account features. The full account screens (likes
+// list / notifications / settings) live on the go top page, which the
+// account bar links to. Static markup comes from string literals
+// only; the one user value shown (the account email) is assigned
+// through textContent and form values through .value.
 (function () {
   var TENANT = ${JSON.stringify(poster.slug)};
-  function api(method, path, body) {
+  function apiRaw(method, path, body) {
     var o = { method: method, headers: { 'X-Item-Client': '1' } };
     if (body) { o.headers['Content-Type'] = 'application/json'; o.body = JSON.stringify(body); }
     return fetch(path, o).then(function (r) {
-      if (!r.ok) throw new Error(path + ' -> ' + r.status);
-      return r.json().catch(function () { return {}; });
+      return r.json().catch(function () { return {}; }).then(function (j) { return { status: r.status, json: j }; });
+    });
+  }
+  function api(method, path, body) {
+    return apiRaw(method, path, body).then(function (r) {
+      if (r.status < 200 || r.status >= 300) throw new Error(path + ' -> ' + r.status);
+      return r.json;
     });
   }
   var me = null;
   var myLikes = {};
+  var following = false;
+
   function guestLikes() { try { return JSON.parse(localStorage.getItem('iu_guest_likes_v1') || '[]'); } catch (e) { return []; } }
   function setGuestLikes(v) { try { localStorage.setItem('iu_guest_likes_v1', JSON.stringify(v)); } catch (e) {} }
   function isLiked(code) {
@@ -472,32 +656,94 @@ ${deckHtml}
       if (h) h.textContent = on ? '♥' : '♡';
     });
   }
-  document.querySelectorAll('[data-like]').forEach(function (b) {
-    b.addEventListener('click', function () {
-      var code = b.getAttribute('data-like');
-      if (me) {
-        var key = TENANT + ':' + code;
-        if (myLikes[key]) {
-          delete myLikes[key];
-          api('DELETE', '/api/v1/likes/' + encodeURIComponent(TENANT) + '/' + encodeURIComponent(code)).catch(function () {});
-        } else {
-          myLikes[key] = { notify: true };
-          api('PUT', '/api/v1/likes', { tenant: TENANT, product_id: code, notify: true }).catch(function () {});
-        }
+  // Delegated: also covers product cards cloned by the live search.
+  // The deck forwards its like action by .click()-ing the current
+  // panel's data-like button, which lands here as well.
+  document.addEventListener('click', function (e) {
+    var b = e.target && e.target.closest ? e.target.closest('[data-like]') : null;
+    if (!b) return;
+    var code = b.getAttribute('data-like');
+    if (me) {
+      var key = TENANT + ':' + code;
+      if (myLikes[key]) {
+        delete myLikes[key];
+        api('DELETE', '/api/v1/likes/' + encodeURIComponent(TENANT) + '/' + encodeURIComponent(code)).catch(function () {});
       } else {
-        var g = guestLikes();
-        if (g.some(function (x) { return x.tenant === TENANT && x.product_id === code; })) {
-          g = g.filter(function (x) { return !(x.tenant === TENANT && x.product_id === code); });
-        } else {
-          g.push({ tenant: TENANT, product_id: code });
-        }
-        setGuestLikes(g);
+        myLikes[key] = { notify: true };
+        api('PUT', '/api/v1/likes', { tenant: TENANT, product_id: code, notify: true }).catch(function () {});
       }
-      paintLikes();
-    });
+    } else {
+      var g = guestLikes();
+      if (g.some(function (x) { return x.tenant === TENANT && x.product_id === code; })) {
+        g = g.filter(function (x) { return !(x.tenant === TENANT && x.product_id === code); });
+      } else {
+        g.push({ tenant: TENANT, product_id: code });
+      }
+      setGuestLikes(g);
+    }
+    paintLikes();
+    paintPrompt();
   });
+
+  // ---------- account bar ----------
+  var acctBar = document.getElementById('acctBar');
+  function paintAcctBar() {
+    if (!acctBar) return;
+    acctBar.innerHTML = '';
+    var bar = document.createElement('div');
+    bar.className = 'acctbar';
+    var who = document.createElement('span');
+    who.className = 'who';
+    bar.appendChild(who);
+    function link(href, text) {
+      var a = document.createElement('a');
+      a.className = 'abtn';
+      a.href = href;
+      a.textContent = text;
+      bar.appendChild(a);
+    }
+    function btn(text, solid, onClick) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'abtn' + (solid ? ' solid' : '');
+      b.textContent = text;
+      b.addEventListener('click', onClick);
+      bar.appendChild(b);
+    }
+    if (me) {
+      who.textContent = me.email || '';
+      link('/#likes', '♥ いいね一覧');
+      link('/#rank-sec', 'ランキング');
+      link('/#notifications', '通知');
+      link('/#settings', '設定');
+      btn('ログアウト', false, function () {
+        api('POST', '/api/v1/auth/logout').catch(function () {}).then(function () { location.reload(); });
+      });
+    } else {
+      who.textContent = 'ゲストとして閲覧中';
+      link('/#likes', '♥ いいね一覧');
+      link('/#rank-sec', 'ランキング');
+      btn('ログイン', true, function () { openLogin(); });
+    }
+    acctBar.appendChild(bar);
+  }
+
+  // ---------- guest like-migration prompt ----------
+  var promptBox = document.getElementById('guestPrompt');
+  function paintPrompt() {
+    if (!promptBox) return;
+    var n = !me ? guestLikes().length : 0;
+    promptBox.hidden = !n;
+    if (n) {
+      document.getElementById('guestPromptText').textContent =
+        '今いいねしてる ' + n + ' 件が消えないように、アカウントを作りませんか？（メールとパスワードで作れます）';
+    }
+  }
+  var promptBtn = document.getElementById('promptLogin');
+  if (promptBtn) promptBtn.addEventListener('click', function () { openLogin(); });
+
+  // ---------- follow ----------
   var followBtn = document.getElementById('followBtn');
-  var following = false;
   function paintFollow() {
     if (!followBtn) return;
     followBtn.textContent = following ? 'フォロー中（タップで解除）' : 'このアカウントをフォロー';
@@ -505,26 +751,332 @@ ${deckHtml}
   }
   if (followBtn) {
     followBtn.addEventListener('click', function () {
-      if (!me) { location.href = '/'; return; }
+      if (!me) { openLogin(); return; }
       var op = following
         ? api('DELETE', '/api/v1/follows/' + encodeURIComponent(TENANT))
         : api('PUT', '/api/v1/follows', { tenant: TENANT });
       op.then(function () { following = !following; paintFollow(); }).catch(function () {});
     });
   }
+
+  // ---------- login modal (ported from the tenant SPA) ----------
+  var modal = document.getElementById('loginModal');
+  var lmBody = document.getElementById('lmBody');
+  var lmTitle = document.getElementById('lmTitle');
+  var lmMsg = document.getElementById('lmMsg');
+  var lmState = { step: 'login', email: '', setupToken: '', forced: false };
+  function lmSetMsg(t) { lmMsg.textContent = t || ''; }
+  function openLogin(mode) {
+    var stepMap = { login: 'login', register: 'registerEmail', reset: 'resetEmail' };
+    lmState = { step: stepMap[mode] || 'login', email: (me && me.email) || '', setupToken: '', forced: false };
+    lmSetMsg('');
+    modal.classList.add('open');
+    lmRender();
+  }
+  function closeLogin() { if (lmState.forced) return; modal.classList.remove('open'); }
+  document.getElementById('lmClose').addEventListener('click', closeLogin);
+  modal.addEventListener('click', function (e) { if (e.target === modal) closeLogin(); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && modal.classList.contains('open')) closeLogin(); });
+  function onAuthSuccess(res) {
+    if (res && res.migrated) setGuestLikes([]);
+    modal.classList.remove('open');
+    location.reload();
+  }
+  function lmRender() {
+    var s = lmState;
+    document.getElementById('lmClose').style.display = s.forced ? 'none' : '';
+    var emailField = '<input id="lmEmail" type="email" inputmode="email" autocomplete="email" placeholder="メールアドレス">';
+    var pwFields = '<input id="lmPw" type="password" autocomplete="new-password" placeholder="パスワード（8文字以上）">'
+      + '<input id="lmPw2" type="password" autocomplete="new-password" placeholder="パスワード（確認）">';
+    var codeField = '<input id="lmCode" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="6桁コード" maxlength="6">';
+    var views = {
+      login: function () {
+        lmTitle.textContent = 'ログイン';
+        return '<p>メールアドレスとパスワードでログインします。</p>' + emailField
+          + '<input id="lmPw" type="password" autocomplete="current-password" placeholder="パスワード">'
+          + '<button type="button" class="abtn solid" id="lmDo">ログインする</button>'
+          + (WA_OK() ? '<button type="button" class="abtn" id="lmPasskey">パスキーでログイン</button>' : '')
+          + '<div class="lm-links">'
+          + '<a href="#" id="lmGoRegister">はじめての方はこちら（新規登録）</a>'
+          + '<a href="#" id="lmGoReset">パスワードを忘れた方</a>'
+          + '</div>';
+      },
+      loginCode: function () {
+        lmTitle.textContent = '確認コード入力';
+        return '<p>この端末では初めてのログインです。<span id="lmEmailEcho"></span> に送った6桁コードを入力してください（10分以内）。</p>' + codeField
+          + '<button type="button" class="abtn solid" id="lmDo">確認する</button>';
+      },
+      registerEmail: function () {
+        lmTitle.textContent = '新規登録';
+        return '<p>メールアドレスに6桁の確認コードを送ります。</p>' + emailField
+          + '<button type="button" class="abtn solid" id="lmDo">コードを送る</button>'
+          + '<div class="lm-links"><a href="#" id="lmGoLogin">アカウントがある方はこちら（ログイン）</a></div>';
+      },
+      registerCode: function () {
+        lmTitle.textContent = '確認コード入力';
+        return '<p><span id="lmEmailEcho"></span> に送った6桁コードを入力してください（10分以内）。</p>' + codeField
+          + '<button type="button" class="abtn solid" id="lmDo">確認する</button>';
+      },
+      registerPw: function () {
+        lmTitle.textContent = 'パスワード設定';
+        return '<p>メール確認できました。ログイン用のパスワードを設定してください。</p>' + pwFields
+          + '<button type="button" class="abtn solid" id="lmDo">登録を完了する</button>';
+      },
+      resetEmail: function () {
+        lmTitle.textContent = 'パスワードをリセット';
+        return '<p>登録メールアドレスに6桁の確認コードを送ります。</p>' + emailField
+          + '<button type="button" class="abtn solid" id="lmDo">コードを送る</button>'
+          + '<div class="lm-links"><a href="#" id="lmGoLogin">ログインに戻る</a></div>';
+      },
+      resetCode: function () {
+        lmTitle.textContent = '確認コード入力';
+        return '<p><span id="lmEmailEcho"></span> に送った6桁コードを入力してください（10分以内）。</p>' + codeField
+          + '<button type="button" class="abtn solid" id="lmDo">確認する</button>';
+      },
+      resetPw: function () {
+        lmTitle.textContent = '新しいパスワード';
+        return '<p>新しいパスワードを設定してください。リセットすると、他の端末のログインはすべて無効になります。</p>' + pwFields
+          + '<button type="button" class="abtn solid" id="lmDo">パスワードを変更する</button>';
+      },
+    };
+    lmBody.innerHTML = (views[s.step] || views.login)();
+    var em = document.getElementById('lmEmail');
+    if (em) em.value = s.email;
+    var echo = document.getElementById('lmEmailEcho');
+    if (echo) echo.textContent = s.email;
+    function go(id, step) {
+      var el = document.getElementById(id);
+      if (el) el.addEventListener('click', function (e) { e.preventDefault(); lmState.step = step; lmSetMsg(''); lmRender(); });
+    }
+    go('lmGoRegister', 'registerEmail');
+    go('lmGoReset', 'resetEmail');
+    go('lmGoLogin', 'login');
+    var doBtn = document.getElementById('lmDo');
+    if (doBtn) doBtn.addEventListener('click', lmSubmit);
+    var pkBtn = document.getElementById('lmPasskey');
+    if (pkBtn) pkBtn.addEventListener('click', function () {
+      lmSetMsg('パスキーを確認しています…');
+      passkeyLogin().catch(function () { lmSetMsg('パスキーでログインできませんでした'); });
+    });
+    var firstInput = lmBody.querySelector('input');
+    if (firstInput) setTimeout(function () { firstInput.focus(); }, 50);
+  }
+  function lmEmailVal() { var el = document.getElementById('lmEmail'); return el ? el.value.trim() : lmState.email; }
+  function lmReadPw() {
+    var pw = document.getElementById('lmPw').value;
+    var pw2 = document.getElementById('lmPw2').value;
+    if (pw.length < 8) { lmSetMsg('パスワードは8文字以上にしてください'); return null; }
+    if (pw !== pw2) { lmSetMsg('パスワード（確認）が一致しません'); return null; }
+    return pw;
+  }
+  function lmSubmit() {
+    var s = lmState;
+    var step = s.step;
+    lmSetMsg('送信中…');
+    (async function () {
+      if (step === 'login') {
+        var email = lmEmailVal();
+        var password = document.getElementById('lmPw').value;
+        if (!email || !password) { lmSetMsg('メールアドレスとパスワードを入れてね'); return; }
+        s.email = email;
+        var r = await apiRaw('POST', '/api/v1/auth/login', { email: email, password: password, guest_likes: guestLikes() });
+        if (r.status === 200) { onAuthSuccess(r.json); return; }
+        if (r.json.code_required || r.json.error === 'email_code_required') { s.step = 'loginCode'; lmSetMsg(''); lmRender(); return; }
+        if (r.json.error === 'password_not_set') { s.step = 'resetEmail'; lmRender(); lmSetMsg('このアカウントはパスワード未設定です。パスワード再設定から設定してください'); return; }
+        if (r.json.error === 'Invalid email or password') { lmSetMsg('メールアドレスまたはパスワードが違います'); return; }
+        lmSetMsg('ログインできませんでした。時間をおいて試してください');
+        return;
+      }
+      if (step === 'loginCode') {
+        var code1 = document.getElementById('lmCode').value.trim();
+        if (!code1) { lmSetMsg('コードを入れてね'); return; }
+        var r1 = await apiRaw('POST', '/api/v1/auth/login/verify-code', { email: s.email, code: code1, guest_likes: guestLikes() });
+        if (r1.status === 200) { onAuthSuccess(r1.json); return; }
+        lmSetMsg('コードが違うか、期限切れです');
+        return;
+      }
+      if (step === 'registerEmail') {
+        var email2 = lmEmailVal();
+        if (!email2) { lmSetMsg('メールアドレスを入れてね'); return; }
+        s.email = email2;
+        var r2 = await apiRaw('POST', '/api/v1/auth/register/request', { email: email2 });
+        if (r2.status === 200) { s.step = 'registerCode'; lmRender(); lmSetMsg('コードを送りました。メールを確認してね'); return; }
+        if (r2.json.error === 'already_registered') { s.step = 'login'; lmRender(); lmSetMsg('このメールアドレスは登録済みです。ログインしてください'); return; }
+        if (r2.json.error === 'account_exists_password_not_set') { s.step = 'resetEmail'; lmRender(); lmSetMsg('このメールアドレスはパスワード未設定のアカウントです。パスワード再設定から設定してください'); return; }
+        if (r2.status === 429) { lmSetMsg('送信回数が多すぎます。しばらく待ってから試してください'); return; }
+        if (r2.status === 503) { lmSetMsg('登録は準備中です。もう少し待ってね'); return; }
+        lmSetMsg('送信できませんでした。メールアドレスを確認してください');
+        return;
+      }
+      if (step === 'registerCode') {
+        var code3 = document.getElementById('lmCode').value.trim();
+        if (!code3) { lmSetMsg('コードを入れてね'); return; }
+        var r3 = await apiRaw('POST', '/api/v1/auth/register/verify', { email: s.email, code: code3 });
+        if (r3.status === 200 && r3.json.setup_token) { s.setupToken = r3.json.setup_token; s.step = 'registerPw'; lmSetMsg(''); lmRender(); return; }
+        lmSetMsg('コードが違うか、期限切れです');
+        return;
+      }
+      if (step === 'registerPw') {
+        var pw4 = lmReadPw();
+        if (!pw4) return;
+        var r4 = await apiRaw('POST', '/api/v1/auth/register/set-password', { setup_token: s.setupToken, password: pw4 });
+        if (r4.status === 200) { onAuthSuccess(r4.json); return; }
+        lmSetMsg('設定できませんでした。最初からやり直してください');
+        return;
+      }
+      if (step === 'resetEmail') {
+        var email5 = lmEmailVal();
+        if (!email5) { lmSetMsg('メールアドレスを入れてね'); return; }
+        s.email = email5;
+        var r5 = await apiRaw('POST', '/api/v1/auth/password/reset/request', { email: email5 });
+        if (r5.status === 200) { s.step = 'resetCode'; lmRender(); lmSetMsg('登録済みの場合はコードを送りました。メールを確認してね'); return; }
+        if (r5.status === 429) { lmSetMsg('送信回数が多すぎます。しばらく待ってから試してください'); return; }
+        lmSetMsg('送信できませんでした。少し待って試してね');
+        return;
+      }
+      if (step === 'resetCode') {
+        var code6 = document.getElementById('lmCode').value.trim();
+        if (!code6) { lmSetMsg('コードを入れてね'); return; }
+        var r6 = await apiRaw('POST', '/api/v1/auth/password/reset/verify', { email: s.email, code: code6 });
+        if (r6.status === 200 && r6.json.setup_token) { s.setupToken = r6.json.setup_token; s.step = 'resetPw'; lmSetMsg(''); lmRender(); return; }
+        lmSetMsg('コードが違うか、期限切れです');
+        return;
+      }
+      if (step === 'resetPw') {
+        var pw7 = lmReadPw();
+        if (!pw7) return;
+        var r7 = await apiRaw('POST', '/api/v1/auth/password/reset/set-password', { setup_token: s.setupToken, password: pw7 });
+        if (r7.status === 200) { onAuthSuccess(r7.json); return; }
+        lmSetMsg('設定できませんでした。最初からやり直してください');
+        return;
+      }
+    })().catch(function () { lmSetMsg('通信エラーです。時間をおいて試してください'); });
+  }
+
+  // ---------- passkey login (WebAuthn) ----------
+  function WA_OK() { return !!(window.PublicKeyCredential && navigator.credentials); }
+  function b64uToBytes(s) {
+    s = String(s);
+    return Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(s.length / 4) * 4, '=')), function (c) { return c.charCodeAt(0); });
+  }
+  function bytesToB64u(b) {
+    return btoa(String.fromCharCode.apply(null, new Uint8Array(b))).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');
+  }
+  async function passkeyLogin() {
+    var r = await apiRaw('POST', '/api/v1/auth/passkey/login/options', {});
+    if (r.status !== 200) throw new Error('options');
+    var json = r.json;
+    var cred = await navigator.credentials.get({ publicKey: {
+      challenge: b64uToBytes(json.challenge),
+      rpId: json.rpId,
+      allowCredentials: [],
+      userVerification: json.userVerification || 'preferred',
+      timeout: json.timeout,
+    }});
+    var resp = cred.response;
+    var r2 = await apiRaw('POST', '/api/v1/auth/passkey/login/verify', {
+      id: cred.id,
+      guest_likes: guestLikes(),
+      response: {
+        clientDataJSON: bytesToB64u(resp.clientDataJSON),
+        authenticatorData: bytesToB64u(resp.authenticatorData),
+        signature: bytesToB64u(resp.signature),
+        userHandle: resp.userHandle ? bytesToB64u(resp.userHandle) : null,
+      },
+    });
+    if (r2.status !== 200) throw new Error('verify');
+    onAuthSuccess(r2.json);
+  }
+
+  // ---------- PWA install report ----------
+  var SIG_KEY = 'iu_pwa_signal_v1';
+  function isStandalone() {
+    try {
+      return (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches)
+        || window.navigator.standalone === true;
+    } catch (e) { return false; }
+  }
+  function hasSignal() { try { return localStorage.getItem(SIG_KEY) === '1'; } catch (e) { return false; } }
+  function markSignal() { try { localStorage.setItem(SIG_KEY, '1'); } catch (e) {} }
+  var pwaReported = false;
+  function tryPwaReport() {
+    if (pwaReported || !hasSignal() || !me) return;
+    pwaReported = true;
+    api('POST', '/api/v1/me/pwa-installed', {}).catch(function () { pwaReported = false; });
+  }
+  if (isStandalone()) markSignal();
+  window.addEventListener('appinstalled', function () { markSignal(); tryPwaReport(); });
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) tryPwaReport(); });
+
+  // ---------- init ----------
   paintLikes();
-  api('GET', '/api/v1/me').then(function (m) {
-    me = (m && (m.user || m)) || null;
-    if (!me || !me.email) { me = null; paintLikes(); return; }
+  paintPrompt();
+  apiRaw('GET', '/api/v1/me').then(function (r) {
+    var m = r.json || {};
+    me = (r.status === 200 && (m.user || m)) || null;
+    if (!me || !me.email) me = null;
+    paintAcctBar();
+    paintLikes();
+    paintPrompt();
+    if (!me) return;
+    tryPwaReport();
     api('GET', '/api/v1/likes').then(function (rows) {
       (Array.isArray(rows) ? rows : []).forEach(function (x) { myLikes[x.tenant + ':' + x.product_id] = x; });
       paintLikes();
     }).catch(function () {});
-    api('GET', '/api/v1/follows').then(function (r) {
-      following = ((r && r.follows) || []).indexOf(TENANT) >= 0;
+    api('GET', '/api/v1/follows').then(function (r2) {
+      following = ((r2 && r2.follows) || []).indexOf(TENANT) >= 0;
       paintFollow();
     }).catch(function () {});
-  }).catch(function () { paintLikes(); });
+  }).catch(function () { paintAcctBar(); paintLikes(); paintPrompt(); });
+})();
+</script>
+<script>
+// Live product search (parity with the tenant SPA's instant filter):
+// typing filters immediately without navigation. Matches are cloned
+// from the server-rendered product store, so no user data is rendered
+// client-side; the typed query reaches the heading via textContent
+// only. The GET ?q= form remains as the no-JS fallback — its
+// server-rendered results section is dropped once live search runs.
+(function () {
+  var input = document.getElementById('q');
+  var store = document.getElementById('productStore');
+  var wrap = document.getElementById('liveResults');
+  var title = document.getElementById('liveResultsTitle');
+  var list = document.getElementById('liveResultsList');
+  if (!input || !store || !wrap || !title || !list) return;
+  var form = input.closest('form');
+  if (form) form.addEventListener('submit', function (e) { e.preventDefault(); run(); input.focus(); });
+  function run() {
+    var serverSection = document.getElementById('serverSearch');
+    if (serverSection) serverSection.remove();
+    var v = input.value.trim().toUpperCase();
+    list.innerHTML = '';
+    if (!v) { wrap.hidden = true; return; }
+    var hits = 0;
+    store.querySelectorAll('.pstore-item').forEach(function (item) {
+      var code = item.getAttribute('data-code') || '';
+      var name = item.getAttribute('data-name') || '';
+      var aliases = (item.getAttribute('data-aliases') || '').split(' ');
+      var hit = code.indexOf(v) === 0 || name.indexOf(v) >= 0
+        || aliases.some(function (a) { return !!a && a.indexOf(v) === 0; });
+      if (!hit) return;
+      hits++;
+      var holder = document.createElement('div');
+      Array.prototype.slice.call(item.childNodes).forEach(function (n) { holder.appendChild(n.cloneNode(true)); });
+      Array.prototype.slice.call(holder.childNodes).forEach(function (n) { list.appendChild(n); });
+    });
+    if (!hits) {
+      var empty = document.createElement('div');
+      empty.className = 'empty';
+      empty.textContent = '見つかりませんでした。IDを確認してみてね。';
+      list.appendChild(empty);
+    }
+    title.textContent = '「' + input.value.trim() + '」の検索結果';
+    wrap.hidden = false;
+  }
+  input.addEventListener('input', run);
+  if (input.value.trim()) run();
 })();
 </script>
 <script>
@@ -733,7 +1285,61 @@ ${deckHtml}
 })();
 </script>`;
 
-    return { status: 200, html: pageShell({ title: `${poster.display_name} | テーマ on アイテム`, bodyHtml }) };
+    // Head meta: the nine migrated tenants get the SPA-era head
+    // (description / OGP / canonical / JSON-LD ProfilePage / favicon /
+    // manifest / theme-color) and are indexable again, as they were
+    // before the display switch. New posters keep the staged-rollout
+    // noindex head.
+    const meta = TENANT_META[poster.slug] || null;
+    let headExtra;
+    if (meta) {
+      const pageUrl = `https://go.parumenn.com/${poster.slug}/`;
+      const ld = {
+        '@context': 'https://schema.org',
+        '@type': 'ProfilePage',
+        url: pageUrl,
+        description: meta.description,
+        mainEntity: {
+          '@type': 'Person',
+          name: poster.display_name,
+          url: pageUrl,
+          sameAs: sns.map((i) => safeUrl(i && i.url)).filter(Boolean),
+        },
+      };
+      headExtra = `<meta name="description" content="${esc(meta.description)}">
+<meta property="og:title" content="${esc(meta.ogTitle)}">
+<meta property="og:description" content="${esc(meta.description)}">
+<meta property="og:type" content="website">
+<link rel="canonical" href="${pageUrl}">
+<meta property="og:url" content="${pageUrl}">
+<meta property="og:image" content="https://go.parumenn.com/${poster.slug}/assets/icon-256.jpg">
+<link rel="manifest" href="/${esc(poster.slug)}/manifest.webmanifest">
+<meta name="theme-color" content="${meta.themeColor}">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="icon" href="/${esc(poster.slug)}/favicon.ico" sizes="any">
+<link rel="icon" type="image/png" href="/${esc(poster.slug)}/favicon.png">
+<link rel="apple-touch-icon" href="/${esc(poster.slug)}/apple-touch-icon.png">
+<script type="application/ld+json">${JSON.stringify(ld).replace(/</g, '\\u003c')}</script>
+`;
+    } else {
+      headExtra = `<meta name="theme-color" content="#FFF9F2">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="icon" type="image/png" href="/favicon.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+`;
+    }
+    return {
+      status: 200,
+      html: pageShell({
+        title: meta ? meta.ogTitle : `${poster.display_name} | テーマ on アイテム`,
+        bodyHtml,
+        headExtra,
+        theme: meta ? meta.theme : null,
+        noindex: !meta,
+      }),
+    };
   }
 
   async function renderOut(slug, productCode, via) {
@@ -772,7 +1378,8 @@ ${deckHtml}
 <p style="font-size:12px;opacity:.7;line-height:1.7;margin-top:14px">リンク先は投稿者が登録したアフィリエイトリンクです。心当たりのないドメインが表示された場合は、移動せずこのページを閉じてください。</p>
 <div style="margin-top:10px"><a href="/${esc(poster.slug)}/" style="color:inherit;font-size:13px">← ${esc(poster.display_name)} さんのページへ戻る</a></div>
 </div>`;
-    return { status: 200, html: pageShell({ title: '外部サイトへの移動 | テーマ on アイテム', bodyHtml }) };
+    const outMeta = TENANT_META[slug] || null;
+    return { status: 200, html: pageShell({ title: '外部サイトへの移動 | テーマ on アイテム', bodyHtml, theme: outMeta ? outMeta.theme : null }) };
   }
 
   return { renderPoster, renderOut };

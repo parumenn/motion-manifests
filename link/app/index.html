@@ -961,5 +961,46 @@ loadMe().then(renderAcctNav);
   document.addEventListener('visibilitychange', function () { if (!document.hidden) tryReport(); });
 })();
 </script>
+<script>
+// テナントページのアカウントバー等からの導線: /#likes /#notifications
+// /#settings /#follows で設定モーダルの該当セクションを開き、
+// /#ranking（#rank-sec）でランキング節へスクロールする。
+(function () {
+  var targets = { '#likes': 'smLikes', '#notifications': 'smNotifs', '#follows': 'smFollows' };
+  function handle() {
+    var h = location.hash;
+    if (h === '#ranking' || h === '#rank-sec') {
+      var tries = 0;
+      var iv = setInterval(function () {
+        var sec = document.getElementById('rank-sec');
+        if ((sec && sec.style.display !== 'none') || ++tries > 20) {
+          clearInterval(iv);
+          if (sec && sec.style.display !== 'none') sec.scrollIntoView();
+        }
+      }, 300);
+      return;
+    }
+    if (!(h in targets) && h !== '#settings') return;
+    var waited = 0;
+    var iv2 = setInterval(function () {
+      waited += 250;
+      if (typeof ME !== 'undefined' && ME) {
+        clearInterval(iv2);
+        openSettings();
+        var tid = targets[h];
+        if (tid) setTimeout(function () {
+          var el = document.getElementById(tid);
+          if (el) el.scrollIntoView({ block: 'start' });
+        }, 400);
+      } else if (waited >= 4000) {
+        clearInterval(iv2);
+        if (typeof ME !== 'undefined' && !ME && typeof openLogin === 'function') openLogin();
+      }
+    }, 250);
+  }
+  if (document.readyState === 'complete') handle();
+  else window.addEventListener('load', handle);
+})();
+</script>
 </body>
 </html>
