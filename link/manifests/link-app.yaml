@@ -21,7 +21,7 @@ data:
       root /git/linkcurrent/link/app;
       index index.html;
       location ~ "^/r/([A-Z][0-9]{2})$" {
-        return 302 /#r/$1;
+        return 302 /kokonyasu/out/$1;
       }
       # むぎ（統合テナント /mugi/）の短縮リンクと管理ページ認証
       location ~ "^/mugi/r/([A-Z][0-9]{2})$" {
@@ -521,7 +521,7 @@ spec:
         app: link-app
       annotations:
         # ConfigMap(default.conf) の sha256。conf 変更時は必ず更新し Pod をロールさせる。
-        checksum/link-nginx-conf: "52b5008f400ecfa5e4f8a1b665d19ee60d5ec9066c30e8911b364fca6579167e"
+        checksum/link-nginx-conf: "db1a5dbb21438da9eceb348e33cb72be89ff80e6a264998b9e9ba49d75288a0f"
     spec:
       containers:
       - name: git-sync

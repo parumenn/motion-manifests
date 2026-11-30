@@ -159,7 +159,7 @@ const PAGE_CSS = `
   article.post .date { font-size: 12px; opacity: .6; margin-bottom: 10px; }
   article.post .body { font-size: 14px; line-height: 1.8; margin: 10px 0; }
   .slides { display: flex; gap: 8px; overflow-x: auto; scroll-snap-type: x mandatory; padding-bottom: 6px; }
-  .slides img { width: 240px; height: 240px; object-fit: cover; border-radius: 12px; scroll-snap-align: start; background: var(--soft); flex: 0 0 auto; }
+  .slides img { width: 100%; aspect-ratio: 4/5; object-fit: cover; border-radius: 12px; scroll-snap-align: start; background: var(--soft); display: block; }
   .products { margin-top: 12px; border-top: 1px dashed var(--line); }
   .product { display: flex; gap: 12px; align-items: center; padding: 12px 0; border-bottom: 1px dashed var(--line); }
   .product:last-child { border-bottom: none; }
@@ -168,8 +168,8 @@ const PAGE_CSS = `
   .product .name { font-size: 14px; font-weight: 700; line-height: 1.5; }
   .product .meta { font-size: 12px; opacity: .7; margin-top: 2px; }
   .buy { display: inline-block; background: var(--accent); color: #fff !important; text-decoration: none; font-size: 13px; font-weight: 700; border-radius: 999px; padding: 9px 16px; white-space: nowrap; }
-  .buys { display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
-  .buys .buy { text-align: center; }
+  .buys { display: flex; flex-direction: column; gap: 6px; align-items: stretch; flex: 0 0 166px; width: 166px; }
+  .buys .buy, .buys .likebtn { width: 100%; box-sizing: border-box; min-height: 38px; display: flex; align-items: center; justify-content: center; text-align: center; padding: 8px 6px; font-size: 12.5px; }
   .buy.amazon { background: #DE8A16; }
   .report-link { font-size: 11px; opacity: .55; background: none; border: none; cursor: pointer; padding: 0; color: inherit; text-decoration: underline; }
   .empty { text-align: center; opacity: .6; font-size: 14px; padding: 30px 0; }
@@ -262,6 +262,17 @@ const PAGE_CSS = `
   .modal .lm-links a { color: inherit; font-weight: 700; }
   .modal .lm-note { margin-top: 14px; font-size: 11px; opacity: .65; }
   #liveResults .products { border-top: none; margin-top: 4px; }
+  .acctbar a.abtn.navlink { border: none; background: none; padding: 9px 5px; font-weight: 400; text-decoration: underline; text-underline-offset: 3px; }
+  .lk-other { display: flex; gap: 8px; align-items: center; padding: 10px 0; border-bottom: 1px dashed var(--line); font-size: 13px; }
+  .lk-other .grow { flex: 1; min-width: 0; }
+  .lk-prompt { background: #FDEDF3; border: 1px solid #F3C3D4; border-radius: 12px; padding: 12px 14px; font-size: 13px; line-height: 1.6; margin-top: 14px; display: flex; gap: 10px; align-items: center; }
+  .lk-prompt .grow { flex: 1; }
+  @media (max-width: 767px) { .slides { scroll-snap-type: none; } }
+  @media (max-width: 560px) {
+    .product { flex-wrap: wrap; }
+    .buys { order: 3; flex: 1 1 100%; width: auto; flex-direction: row; margin-top: 4px; }
+    .buys .buy, .buys .likebtn { flex: 1 1 0; width: auto; }
+  }
 `;
 
 function pageShell({ title, bodyHtml, headExtra = '', theme = null, noindex = true }) {
@@ -281,7 +292,7 @@ ${themeStyle}
 </head>
 <body>
 <div class="wrap">
-<div class="brand"><a href="https://parumenn.com/"><img src="/logo.png?v=2" alt="テーマ on アイテム"></a></div>
+<div class="brand"><a href="https://go.parumenn.com/"><img src="/logo.png?v=2" alt="テーマ on アイテム"></a></div>
 ${bodyHtml}
 <footer>
 リンク先は楽天市場などの販売ページです。<br>
@@ -517,11 +528,11 @@ ${productHtml ? `<div class="products">${productHtml}</div>` : ''}
 <div class="deckwrap">
 <div class="deck" id="deckStage">
 ${deckCardsHtml}
-<div class="dcard endcard" id="deckEnd" hidden><div>ここまで見てくれてありがとう！</div><a class="abtn" href="/#likes" style="width:100%;text-align:center;text-decoration:none">♥ いいね一覧を見る</a><a class="abtn" href="/#rank-sec" style="width:100%;text-align:center;text-decoration:none">みんなのランキング</a><button type="button" class="abtn" id="deckEndClose">ページへもどる</button><a class="abtn" href="/">トップページへ</a></div>
+<div class="dcard endcard" id="deckEnd" hidden><div>ここまで見てくれてありがとう！</div><button type="button" class="abtn" id="deckEndLikes" style="width:100%;text-align:center">♥ いいね一覧を見る</button><a class="abtn" href="/#rank-sec" style="width:100%;text-align:center;text-decoration:none">みんなのランキング</a><button type="button" class="abtn" id="deckEndClose">ページへもどる</button><a class="abtn" href="/">トップページへ</a></div>
 </div>
 <div class="swipehint like" id="deckHintLike">♥ いいね</div>
 <div class="swipehint next" id="deckHintNext">次へ →</div>
-<div class="deckmeta"><span id="deckCount"></span><span>右スワイプ＝いいね／左スワイプ＝次へ</span></div>
+<div class="deckmeta"><span id="deckCount"></span><span id="deckMetaText">右スワイプ＝いいね／左スワイプ＝次へ</span></div>
 <div class="deckactions"><button type="button" class="abtn deck-like-next" id="deckLikeBtn">♡ いいねして次へ</button><button type="button" class="abtn" id="deckNextBtn">次へ →</button></div>
 <div class="curprod" id="deckCurProd">${deckPanels.map((p) => `<div class="deck-prod" hidden>${p}</div>`).join('\n')}</div>
 </div>
@@ -596,6 +607,13 @@ ${deckHtml}
 <p class="lm-note">ログイン／登録すると<a href="/terms.html" target="_blank" rel="noopener">利用規約</a>と<a href="/privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>に同意したものとみなします。</p>
 </div>
 </div>
+<div class="modal-bg" id="likesModal">
+<div class="modal">
+<button type="button" class="x" id="lkClose" aria-label="閉じる">×</button>
+<h3>♥ いいね一覧</h3>
+<div id="lkBody"></div>
+</div>
+</div>
 <div id="reportBox">
 <h3>通報する</h3>
 <p style="font-size:13px;margin:0 0 8px">権利侵害・規約違反など、問題の内容を教えてください。</p>
@@ -638,9 +656,10 @@ ${deckHtml}
 // Account wiring: account bar, likes, follow, guest prompt, login
 // modal (login / register / password reset / passkey login) and the
 // PWA install report — ported from the tenant SPA so the SSR page
-// offers the same account features. The full account screens (likes
-// list / notifications / settings) live on the go top page, which the
-// account bar links to. Static markup comes from string literals
+// offers the same account features. The likes list opens in place
+// on this page (guest likes from the local store, account likes from
+// the API); notifications and settings live on the go top page, which
+// the account bar links to. Static markup comes from string literals
 // only; the one user value shown (the account email) is assigned
 // through textContent and form values through .value.
 (function () {
@@ -703,6 +722,7 @@ ${deckHtml}
     }
     paintLikes();
     paintPrompt();
+    if (likesModalEl() && likesModalEl().classList.contains('open')) renderLikesPanel();
   });
 
   // ---------- account bar ----------
@@ -715,9 +735,9 @@ ${deckHtml}
     var who = document.createElement('span');
     who.className = 'who';
     bar.appendChild(who);
-    function link(href, text) {
+    function link(href, text, cls) {
       var a = document.createElement('a');
-      a.className = 'abtn';
+      a.className = 'abtn' + (cls ? ' ' + cls : '');
       a.href = href;
       a.textContent = text;
       bar.appendChild(a);
@@ -732,17 +752,17 @@ ${deckHtml}
     }
     if (me) {
       who.textContent = me.email || '';
-      link('/#likes', '♥ いいね一覧');
-      link('/#rank-sec', 'ランキング');
-      link('/#notifications', '通知');
-      link('/#settings', '設定');
+      btn('♥ いいね一覧', false, function () { openLikes(); });
+      link('/#rank-sec', 'ランキング', 'navlink');
+      link('/#notifications', '通知', 'navlink');
+      link('/#settings', '設定', 'navlink');
       btn('ログアウト', false, function () {
         api('POST', '/api/v1/auth/logout').catch(function () {}).then(function () { location.reload(); });
       });
     } else {
       who.textContent = 'ゲストとして閲覧中';
-      link('/#likes', '♥ いいね一覧');
-      link('/#rank-sec', 'ランキング');
+      btn('♥ いいね一覧', false, function () { openLikes(); });
+      link('/#rank-sec', 'ランキング', 'navlink');
       btn('ログイン', true, function () { openLogin(); });
     }
     acctBar.appendChild(bar);
@@ -761,6 +781,113 @@ ${deckHtml}
   }
   var promptBtn = document.getElementById('promptLogin');
   if (promptBtn) promptBtn.addEventListener('click', function () { openLogin(); });
+
+  // ---------- likes list (in place) ----------
+  // The list opens on this page without navigating away: guest likes
+  // come from the local store (iu_guest_likes_v1), account likes from
+  // GET /api/v1/likes (already loaded into myLikes at init). This
+  // tenant's products are cloned out of the hidden product store, so
+  // no user data is rendered client-side; other tenants' likes are
+  // shown as plain rows linking to that tenant's product anchor.
+  function likesModalEl() { return document.getElementById('likesModal'); }
+  function likedEntries() {
+    if (me) {
+      return Object.keys(myLikes).map(function (k) {
+        var i = k.indexOf(':');
+        return { tenant: k.slice(0, i), product_id: k.slice(i + 1) };
+      });
+    }
+    return guestLikes();
+  }
+  function storeCard(code) {
+    var store = document.getElementById('productStore');
+    if (!store) return null;
+    var items = store.querySelectorAll('.pstore-item');
+    for (var i = 0; i < items.length; i++) {
+      if (items[i].getAttribute('data-code') === code) {
+        var prod = items[i].querySelector('.product');
+        if (!prod) return null;
+        var clone = prod.cloneNode(true);
+        clone.removeAttribute('id');
+        clone.querySelectorAll('[id]').forEach(function (n) { n.removeAttribute('id'); });
+        return clone;
+      }
+    }
+    return null;
+  }
+  function renderLikesPanel() {
+    var body = document.getElementById('lkBody');
+    if (!body) return;
+    body.innerHTML = '';
+    var entries = likedEntries();
+    if (!entries.length) {
+      var p = document.createElement('p');
+      p.textContent = 'まだいいねした商品はありません。気になる商品を ♡ すると、ここに一覧表示されます。';
+      body.appendChild(p);
+    }
+    entries.filter(function (e) { return e.tenant === TENANT; }).forEach(function (e) {
+      var card = storeCard(e.product_id);
+      if (card) { body.appendChild(card); return; }
+      var row = document.createElement('div');
+      row.className = 'lk-other';
+      var g = document.createElement('div');
+      g.className = 'grow';
+      g.textContent = '商品 ' + e.product_id;
+      row.appendChild(g);
+      body.appendChild(row);
+    });
+    entries.filter(function (e) { return e.tenant !== TENANT; }).forEach(function (e) {
+      var row = document.createElement('div');
+      row.className = 'lk-other';
+      var g = document.createElement('div');
+      g.className = 'grow';
+      g.textContent = e.tenant + ' の商品 ' + e.product_id;
+      var a = document.createElement('a');
+      a.className = 'abtn';
+      a.href = '/' + encodeURIComponent(e.tenant) + '/#prod-' + encodeURIComponent(e.product_id);
+      a.textContent = '見る';
+      row.appendChild(g);
+      row.appendChild(a);
+      body.appendChild(row);
+    });
+    if (!me && entries.length) {
+      var box = document.createElement('div');
+      box.className = 'lk-prompt';
+      var grow = document.createElement('div');
+      grow.className = 'grow';
+      grow.textContent = 'アカウントを作ると、いいねが消えずに値下がり通知も受け取れます。';
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'abtn solid';
+      b.textContent = '作る';
+      b.addEventListener('click', function () { closeLikes(); openLogin('register'); });
+      box.appendChild(grow);
+      box.appendChild(b);
+      body.appendChild(box);
+    }
+    paintLikes();
+  }
+  function openLikes() {
+    var m = likesModalEl();
+    if (!m) return;
+    renderLikesPanel();
+    m.classList.add('open');
+  }
+  function closeLikes() {
+    var m = likesModalEl();
+    if (m) m.classList.remove('open');
+  }
+  var lkCloseBtn = document.getElementById('lkClose');
+  if (lkCloseBtn) lkCloseBtn.addEventListener('click', closeLikes);
+  var lkModalBg = likesModalEl();
+  if (lkModalBg) lkModalBg.addEventListener('click', function (e) { if (e.target === lkModalBg) closeLikes(); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeLikes(); });
+  var deckEndLikesBtn = document.getElementById('deckEndLikes');
+  if (deckEndLikesBtn) deckEndLikesBtn.addEventListener('click', function () {
+    var c = document.getElementById('deckClose');
+    if (c) c.click();
+    openLikes();
+  });
 
   // ---------- follow ----------
   var followBtn = document.getElementById('followBtn');
@@ -1116,6 +1243,7 @@ ${deckHtml}
   var panels = Array.prototype.slice.call(document.querySelectorAll('#deckCurProd .deck-prod'));
   var themeEl = document.getElementById('deckTheme');
   var countEl = document.getElementById('deckCount');
+  var metaText = document.getElementById('deckMetaText');
   var likeBtn = document.getElementById('deckLikeBtn');
   var nextBtn = document.getElementById('deckNextBtn');
   var hintLike = document.getElementById('deckHintLike');
@@ -1148,6 +1276,7 @@ ${deckHtml}
       endCard.hidden = false;
       themeEl.textContent = '';
       countEl.textContent = '';
+      if (metaText) metaText.textContent = '';
       likeBtn.style.display = 'none';
       nextBtn.style.display = 'none';
       return;
@@ -1161,6 +1290,7 @@ ${deckHtml}
     themeEl.textContent = item.getAttribute('data-theme') || '';
     if (item.getAttribute('data-dtype') === 'slide') {
       seen++;
+      if (metaText) metaText.textContent = '右スワイプ＝いいね／左スワイプ＝次へ';
       countEl.textContent = seen + ' / ' + totalSlides;
       var panel = panelFor(item);
       if (panel) panel.hidden = false;
@@ -1172,6 +1302,7 @@ ${deckHtml}
       likeBtn.classList.toggle('liked', liked);
     } else {
       countEl.textContent = '次の投稿';
+      if (metaText) metaText.textContent = 'スワイプで次へすすむ';
       likeBtn.style.display = 'none';
       nextBtn.style.display = '';
     }
@@ -1213,10 +1344,14 @@ ${deckHtml}
     front.style.transition = 'none';
     front.style.transform = 'translateX(' + dx + 'px) rotate(' + (dx / 20) + 'deg)';
     var p = Math.min(Math.abs(dx) / 90, 1);
-    var qLike = dx > 0 ? p : 0;
+    // Likes exist only on product slides: on divider (cover) cards a
+    // right drag must never present or act as a like — it just moves
+    // on to the next post, whichever way the card is dragged.
+    var isSlide = cards[idx].getAttribute('data-dtype') === 'slide';
+    var qLike = (isSlide && dx > 0) ? p : 0;
     hintLike.style.opacity = qLike;
     hintLike.style.transform = 'rotate(-8deg) scale(' + (0.85 + 0.15 * qLike) + ')';
-    var qNext = dx < 0 ? p : 0;
+    var qNext = isSlide ? (dx < 0 ? p : 0) : p;
     hintNext.style.opacity = qNext;
     hintNext.style.transform = 'rotate(8deg) scale(' + (0.85 + 0.15 * qNext) + ')';
   });
@@ -1226,7 +1361,8 @@ ${deckHtml}
     sx = null; dx = 0;
     resetHints();
     if (idx >= cards.length) return;
-    if (d > 55) { advance(true); return; }
+    var isSlide = cards[idx].getAttribute('data-dtype') === 'slide';
+    if (d > 55) { advance(isSlide); return; }
     if (d < -55) { advance(false); return; }
     var front = cards[idx];
     front.style.transition = 'transform .32s ease';

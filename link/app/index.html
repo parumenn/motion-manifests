@@ -24,9 +24,11 @@
   h1 { font-size:24px; font-weight:800; letter-spacing:.04em; text-align:center; margin-top:20px; }
   .sub { font-size:13px; line-height:1.7; text-align:center; margin-top:10px; opacity:.85; }
   .mini { position:sticky; top:8px; z-index:20; display:flex; align-items:center; gap:6px; background:rgba(255,251,243,.92); backdrop-filter:blur(8px); border:1px solid var(--line); border-radius:999px; padding:6px 8px; box-shadow:0 4px 14px rgba(91,70,54,.08); }
-  .mini .brand { font-size:12px; font-weight:800; letter-spacing:.02em; margin-right:auto; padding-left:6px; white-space:nowrap; }
-  .mini a { font-size:12px; font-weight:700; color:var(--ink); text-decoration:none; background:#fff; border:1px solid var(--line); padding:8px 12px; border-radius:999px; white-space:nowrap; }
-  .mini a:active { background:#FFF4E5; }
+  .mini .brand { font-size:12px; font-weight:800; letter-spacing:.02em; margin-right:2px; padding-left:6px; white-space:nowrap; }
+  .mini .nav-sect { display:flex; align-items:center; gap:2px; }
+  .mini .nav-acct { display:flex; align-items:center; gap:6px; margin-left:auto; padding-left:10px; border-left:1px solid var(--line); }
+  .mini a { font-size:12px; font-weight:700; color:var(--ink); text-decoration:none; padding:8px 7px; white-space:nowrap; }
+  .mini a:hover { text-decoration:underline; text-underline-offset:3px; }
   .sec-head { display:flex; align-items:baseline; gap:8px; margin-top:24px; }
   .sec-head h2 { font-size:17px; font-weight:800; }
   .sec-head .hint { font-size:11px; opacity:.55; }
@@ -72,7 +74,14 @@
   @media (max-width: 560px) {
     .mini { flex-wrap:wrap; border-radius:18px; }
     .mini .brand { width:100%; margin-right:0; }
+    .mini .nav-acct { margin-left:0; padding-left:0; border-left:none; }
     .modal { padding:20px 14px 26px; }
+  }
+  /* スマホではテーマレールをフリーな横スクロールにし、カード単位の
+     スナップは PC 幅（min-width:768px のレイアウト）でのみ効かせる */
+  @media (max-width: 767px) {
+    .cards { scroll-snap-type: none; }
+    .card { scroll-snap-align: none; }
   }
   .rk .no { font-weight:800; font-size:15px; width:22px; text-align:center; color:#B96A00; flex:none; }
   .rk img { width:44px; height:44px; border-radius:10px; object-fit:cover; flex:none; background:#F3EDE3; }
@@ -101,7 +110,7 @@
     .sub { font-size:14px; }
     .mini { padding:8px 10px; }
     .mini .brand { font-size:13px; }
-    .mini a { font-size:13px; padding:7px 14px; }
+    .mini a { font-size:13px; padding:7px 9px; }
     .sec-head { margin-top:34px; }
     .sec-head h2, .sec h2 { font-size:20px; }
     .sec { margin-top:40px; }
@@ -166,17 +175,21 @@
 <div class="wrap">
   <nav class="mini" aria-label="ページ内ナビ">
     <span class="brand">テーマ on アイテム</span>
-    <a href="#themes">テーマ</a>
-    <a href="#feed-sec">新着</a>
-    <button type="button" id="navLikes">♥ いいね一覧</button>
-    <a href="#rank-sec">ランキング</a>
-    <button type="button" id="navNotifs" style="display:none">通知</button>
-    <button type="button" id="navLogin">ログイン</button>
-    <button type="button" id="navSettings" style="display:none">設定</button>
-    <button type="button" id="navLogout" style="display:none">ログアウト</button>
+    <span class="nav-sect">
+      <a href="#themes">テーマ</a>
+      <a href="#feed-sec">新着</a>
+      <a href="#rank-sec">ランキング</a>
+    </span>
+    <span class="nav-acct">
+      <button type="button" id="navLikes">♥ いいね一覧</button>
+      <button type="button" id="navNotifs" style="display:none">通知</button>
+      <button type="button" id="navLogin">ログイン</button>
+      <button type="button" id="navSettings" style="display:none">設定</button>
+      <button type="button" id="navLogout" style="display:none">ログアウト</button>
+    </span>
   </nav>
   <!-- サイトロゴ: 差し替えは /logo.png を置き換えるだけ（全ページ共通で参照） -->
-  <h1><img class="site-logo" src="/logo.png?v=2" alt="テーマ on アイテム"></h1>
+  <h1><a href="/"><img class="site-logo" src="/logo.png?v=2" alt="テーマ on アイテム"></a></h1>
   <p class="sub">いろんなテーマに沿って、Instagramで商品紹介をしている<br>アカウントたちのまとめサイトです。<br>気になるテーマから、アイテムを探してみてください。</p>
   <div style="background:#FFF4E5;border:1px solid #F0D9AE;border-radius:12px;padding:12px 14px;font-size:13px;line-height:1.6;margin-top:16px;">気になる商品を <b style="color:#B96A00">♡</b> しておくと、<b>値下がり</b>したときに通知でお知らせします。メールアドレスとパスワードでアカウントを作れます。</div>
   <div id="themes">
@@ -929,9 +942,53 @@ function navOpenSettingsSection(tid) {
   if (ME) {
     openSettings();
     if (tid) setTimeout(() => { const el = document.getElementById(tid); if (el) el.scrollIntoView({ block: 'start' }); }, 400);
+  } else if (tid === 'smLikes') {
+    openGuestLikes();
   } else {
     openLogin();
   }
+}
+// ゲストのいいね一覧: 端末ローカル (iu_guest_likes_v1) に保存された分を
+// その場で表示する。一覧を見せるためにログインを強制しない（登録への
+// 案内は一覧の中に併記する）。
+function openGuestLikes() {
+  const body = document.getElementById('smBody');
+  const msg = document.getElementById('smMsg');
+  if (msg) msg.textContent = '';
+  body.innerHTML = '<div style="font-weight:700;font-size:14px">いいね一覧</div>'
+    + '<p style="font-size:12px;opacity:.7;margin-top:4px">ゲストとして閲覧中です。いいねはこの端末に保存されています。</p>'
+    + '<div id="smLikes"><p>読み込み中…</p></div>'
+    + '<p style="margin-top:14px;font-size:13px;line-height:1.6">アカウントを作ると、いいねが消えずに値下がり通知も受け取れます。</p>'
+    + '<button type="button" class="pbtn solid" id="smGuestRegister">アカウントを作る</button>';
+  document.getElementById('smGuestRegister').addEventListener('click', () => { closeSettings(); openLogin('register'); });
+  smModal.classList.add('open');
+  renderGuestLikesList();
+}
+async function renderGuestLikesList() {
+  const box = document.getElementById('smLikes');
+  if (!box) return;
+  const likes = guestLikes();
+  if (!likes.length) { box.innerHTML = '<p>まだいいねした商品はありません。気になる商品を ♡ すると、ここに一覧表示されます。</p>'; return; }
+  const rows = [];
+  for (const lk of likes) {
+    const d = await smTenantData(lk.tenant);
+    const prod = d && Array.isArray(d.products) ? d.products.find(p => p && p.id === lk.product_id) : null;
+    rows.push({ lk, name: (prod && prod.name) || lk.product_id, tname: (d && d.profile && d.profile.name) || lk.tenant });
+  }
+  box.innerHTML = rows.map(({ lk, name, tname }) => `
+    <div style="display:flex;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid #F0E0D2">
+      <div style="flex:1;min-width:0">
+        <div style="font-size:14px;font-weight:700">${esc(name)}</div>
+        <div style="font-size:11px;opacity:.6">${esc(tname)}（${esc(lk.product_id)}）</div>
+      </div>
+      <a class="pbtn" href="/${esc(lk.tenant)}/?q=${encodeURIComponent(lk.product_id)}" style="width:auto;margin:0;padding:8px 12px;font-size:12px;text-decoration:none;text-align:center">見る</a>
+      <button class="pbtn" data-glkdel="${esc(lk.tenant)}|${esc(lk.product_id)}" style="width:auto;margin:0;padding:8px 12px;font-size:12px">解除</button>
+    </div>`).join('');
+  box.querySelectorAll('[data-glkdel]').forEach(b => b.addEventListener('click', () => {
+    const parts = b.getAttribute('data-glkdel').split('|');
+    setGuestLikes(guestLikes().filter(x => !(x.tenant === parts[0] && x.product_id === parts[1])));
+    renderGuestLikesList();
+  }));
 }
 document.getElementById('navLikes').addEventListener('click', () => navOpenSettingsSection('smLikes'));
 document.getElementById('navNotifs').addEventListener('click', () => navOpenSettingsSection('smNotifs'));
@@ -1008,7 +1065,10 @@ loadMe().then(renderAcctNav);
         }, 400);
       } else if (waited >= 4000) {
         clearInterval(iv2);
-        if (typeof ME !== 'undefined' && !ME && typeof openLogin === 'function') openLogin();
+        if (typeof ME !== 'undefined' && !ME) {
+          if (h === '#likes' && typeof openGuestLikes === 'function') openGuestLikes();
+          else if (typeof openLogin === 'function') openLogin();
+        }
       }
     }, 250);
   }
