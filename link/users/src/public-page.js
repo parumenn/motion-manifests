@@ -672,7 +672,7 @@ ${deckHtml}
     isOpen = false;
     overlay.hidden = true;
     document.body.style.overflow = '';
-    if (/^#post\//.test(location.hash)) {
+    if (location.hash.indexOf('#post/') === 0) {
       history.replaceState(null, '', location.pathname + location.search);
     }
   }
@@ -691,9 +691,9 @@ ${deckHtml}
     });
   });
   function openFromHash() {
-    var m = location.hash.match(/^#post\/(.+)$/);
-    if (!m) return;
-    var key = m[1];
+    if (location.hash.indexOf('#post/') !== 0) return;
+    var key = location.hash.slice('#post/'.length);
+    if (!key) return;
     try { key = decodeURIComponent(key); } catch (e) { /* keep raw */ }
     if (Object.prototype.hasOwnProperty.call(startByKey, key)) {
       if (!isOpen) openDeck(startByKey[key]);
