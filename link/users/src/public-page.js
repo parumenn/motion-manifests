@@ -401,7 +401,7 @@ function createPublicPages({ pool }) {
     const productCard = (pr) => {
       const img = safeUrl(pr.image_url);
       const buyHref = pr.redirect_mode === 'direct'
-        ? safeUrl(pr.affiliate_url)
+        ? safeUrl(pr.affiliate_url || pr.item_url)
         : `/${slugPath(poster.slug)}/out/${esc(pr.product_code)}`;
       const buyAttrs = pr.redirect_mode === 'direct'
         ? ` target="_blank" rel="${REL}"`
@@ -1676,7 +1676,7 @@ ${deckHtml}
       ? (product.amazon_redirect_mode || 'interstitial')
       : (product.redirect_mode || 'interstitial');
     if (mode === 'blocked') return null;
-    const target = safeUrl(isAmazon ? product.amazon_url : product.affiliate_url);
+    const target = safeUrl(isAmazon ? product.amazon_url : (product.affiliate_url || product.item_url));
     if (!target) return null;
     // Direct-verdict links skip the interstitial page entirely. This is
     // what makes the /<slug>/r/<code> short links behave like the tenant

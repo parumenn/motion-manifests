@@ -153,6 +153,11 @@ ALTER TABLE reports ADD COLUMN IF NOT EXISTS resolved_by text;
 ALTER TABLE reports ADD COLUMN IF NOT EXISTS resolution text;
 -- Phase 3: second purchase link (amazon_url) with its own redirect verdict.
 ALTER TABLE poster_products ADD COLUMN IF NOT EXISTS amazon_url text;
+-- Phase 4 (data.json retirement): affiliate_url becomes optional.
+-- Agents register a product with item_url first and fill affiliate_url
+-- in once their affiliate link is issued, so the column must accept NULL
+-- (the public page falls back to item_url as the buy link until then).
+ALTER TABLE poster_products ALTER COLUMN affiliate_url DROP NOT NULL;
 ALTER TABLE poster_products ADD COLUMN IF NOT EXISTS amazon_redirect_mode text NOT NULL DEFAULT 'interstitial';
 ALTER TABLE poster_products ADD COLUMN IF NOT EXISTS amazon_redirect_reasons jsonb NOT NULL DEFAULT '[]';
 ALTER TABLE poster_products ADD COLUMN IF NOT EXISTS amazon_redirect_checked_at timestamptz;
@@ -1274,7 +1279,7 @@ function createPlatformHandler({ pool, sha256, sendJson, readJsonBody }) {
       const name = optStr(body.name, 300);
       if (!name) { sendJson(res, 400, { error: 'Invalid name' }); return true; }
       const affiliateUrl = optUrl(body.affiliate_url);
-      if (!affiliateUrl) { sendJson(res, 400, { error: 'Invalid affiliate_url' }); return true; }
+      if (affiliateUrl === undefined) { sendJson(res, 400, { error: 'Invalid affiliate_url' }); return true; }
       const amazonUrl = optUrl(body.amazon_url); if (amazonUrl === undefined) { sendJson(res, 400, { error: 'Invalid amazon_url' }); return true; }
       const itemUrl = optUrl(body.item_url); if (itemUrl === undefined) { sendJson(res, 400, { error: 'Invalid item_url' }); return true; }
       const imageUrl = optUrl(body.image_url); if (imageUrl === undefined) { sendJson(res, 400, { error: 'Invalid image_url' }); return true; }
@@ -1357,7 +1362,10 @@ function createPlatformHandler({ pool, sha256, sendJson, readJsonBody }) {
       const fields = []; const values = [];
       const set = (col, val) => { values.push(val); fields.push(`${col} = $${values.length}`); };
       if (body.name !== undefined) { const v = optStr(body.name, 300); if (!v) { sendJson(res, 400, { error: 'Invalid name' }); return true; } set('name', v); }
-      if (body.affiliate_url !== undefined) { const v = optUrl(body.affiliate_url); if (!v) { sendJson(res, 400, { error: 'Invalid affiliate_url' }); return true; } set('affiliate_url', v); }
+      if (body.affiliate_url !== undefined) {
+        if (body.affiliate_url === null) set('affiliate_url', null);
+        else { const v = optUrl(body.affiliate_url); if (!v) { sendJson(res, 400, { error: 'Invalid affiliate_url' }); return true; } set('affiliate_url', v); }
+      }
       if (body.amazon_url !== undefined) { const v = optUrl(body.amazon_url); if (v === undefined) { sendJson(res, 400, { error: 'Invalid amazon_url' }); return true; } set('amazon_url', v); }
       if (body.item_url !== undefined) { const v = optUrl(body.item_url); if (v === undefined) { sendJson(res, 400, { error: 'Invalid item_url' }); return true; } set('item_url', v); set('asin', extractAsin(v)); }
       if (body.image_url !== undefined) { const v = optUrl(body.image_url); if (v === undefined) { sendJson(res, 400, { error: 'Invalid image_url' }); return true; } set('image_url', v); }
