@@ -14,7 +14,13 @@ Checks:
        status, when present, must be a string (missing status is OK
        for backward compatibility)
      - products: list of objects, each with non-empty string
-       id, name and affiliate_url
+       id and name, and at least one usable buy URL
+       (affiliate_url or item_url). The site renders the buy
+       link as affiliate_url || item_url, and agents register
+       a product with item_url first and fill affiliate_url
+       in later, once their affiliate link has been issued --
+       so an empty/missing affiliate_url alone is NOT an
+       error, but a product with no buy URL at all is.
      - profile, when present, must be an object
   2. Every *.yaml / *.yml in the repo parses as YAML
      (skipped with a warning when PyYAML is unavailable)
@@ -79,11 +85,26 @@ def check_data_json(path):
                 if not isinstance(product, dict):
                     err("%s: products[%d] must be an object" % (rel, i))
                     continue
-                for field in ("id", "name", "affiliate_url"):
+                for field in ("id", "name"):
                     value = product.get(field)
                     if not isinstance(value, str) or not value:
                         err("%s: products[%d].%s must be a non-empty string"
                             % (rel, i, field))
+                # affiliate_url may legitimately be empty or missing
+                # (see module docstring); when present it must be a
+                # string, and the product must carry at least one
+                # usable buy URL (affiliate_url or item_url).
+                for field in ("affiliate_url", "item_url"):
+                    value = product.get(field)
+                    if value is not None and not isinstance(value, str):
+                        err("%s: products[%d].%s must be a string"
+                            % (rel, i, field))
+                aff = product.get("affiliate_url")
+                item = product.get("item_url")
+                if not (isinstance(aff, str) and aff) \
+                        and not (isinstance(item, str) and item):
+                    err("%s: products[%d] must have a non-empty "
+                        "affiliate_url or item_url" % (rel, i))
 
     profile = data.get("profile")
     if profile is not None and not isinstance(profile, dict):
