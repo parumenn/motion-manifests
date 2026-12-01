@@ -570,6 +570,44 @@ return applyFlag(entry);
 return sendJson(res, 400, { error: 'bad_scope', message: 'scopeが不正です'});
 }
 
+      // Post-now status relayed by the bridge hub (agent side), same
+      // auth pattern as /internal/fb-flag: the hub authenticates the
+      // agent with its own site token and calls this with the common
+      // bridge token; no admin session is involved.
+      // flag 'read' = agent saw the request (sent before starting the
+      // post), 'done' = posting finished. Transitions are monotonic
+      // (requested -> read -> done) and idempotent.
+      if (p === '/internal/postnow-flag') {
+        const hdr = req.headers.authorization || '';
+        const tok = hdr.startsWith('Bearer ') ? hdr.slice(7) : '';
+        const expected = Buffer.from(BRIDGE_TOKEN || '');
+        const given = Buffer.from(tok);
+        if (!BRIDGE_TOKEN || given.length !== expected.length || !crypto.timingSafeEqual(given, expected)) {
+          return sendJson(res, 401, { error: 'unauthorized' });
+        }
+        const tenant = typeof body.tenant === 'string' ? body.tenant : '';
+        if (!FB_TENANTS.includes(tenant)) return sendJson(res, 404, { error: 'unknown_tenant', message: '対象アカウントが見つかりません' });
+        const postId = body.post_id;
+        if (typeof postId !== 'string' || !FB_POST_ID_RE.test(postId)) {
+          return sendJson(res, 400, { error: 'bad_post_id', message: '投稿IDが不正です' });
+        }
+        const flag = body.flag;
+        if (!['read', 'done'].includes(flag)) {
+          return sendJson(res, 400, { error: 'bad_flag', message: 'flagが不正です' });
+        }
+        const entry = state.postnow && state.postnow[tenant] && state.postnow[tenant][postId];
+        if (!entry) return sendJson(res, 404, { error: 'postnow_not_found', message: '対象の今すぐ投稿リクエストが見つかりません' });
+        const rank = { requested: 0, read: 1, done: 2 };
+        const cur = ['requested', 'read', 'done'].includes(entry.status) ? entry.status : 'requested';
+        if (rank[flag] > rank[cur]) {
+          entry.status = flag;
+          if (flag === 'read' && !entry.read_at) entry.read_at = nowIso();
+          if (flag === 'done' && !entry.done_at) entry.done_at = nowIso();
+          saveState();
+        }
+        return sendJson(res, 200, { ok: true, tenant, post_id: postId, status: entry.status || 'requested' });
+      }
+
 // ここから先はセッション必須
 const auth = requireSession(req);
       if (!auth) return sendJson(res, 401, { error: 'unauthorized' });
@@ -599,7 +637,7 @@ const auth = requireSession(req);
           return sendJson(res, 409, { error: 'already_requested', message: 'この投稿は既にリクエスト済みです（30分以内）', requested_at: prev.requested_at });
         }
         if (!BRIDGE_TOKEN) return sendJson(res, 503, { error: 'bridge_not_configured', message: 'bridge連携が未設定です' });
-        const text = `【管理コンソールからの今すぐ投稿リクエスト】まさきが管理画面で「今すぐ投稿」を押した。投稿 ${postId}（${post.theme || ''}、${post.date || '日付未定'}）を、公開前ゲートを確認のうえ通常フローで今すぐ投稿してくれ。完了したらいつも通り3点セットで報告を。`;
+        const text = `【管理コンソールからの今すぐ投稿リクエスト】まさきが管理画面で「今すぐ投稿」を押した。投稿 ${postId}（${post.theme || ''}、${post.date || '日付未定'}）を、公開前ゲートを確認のうえ通常フローで今すぐ投稿してくれ。受け取ったら、着手する前にまず既読を送ること（PUT https://bridge.parumenn.com/site/postnow-status、自分のサイトトークンで認証、body は {"post_id": "${postId}", "flag": "read"}）。投稿が完了したら同じAPIで {"post_id": "${postId}", "flag": "done"} を送り、いつも通り3点セットで報告を。`;
         let hubRes;
         try {
           hubRes = await fetch(`${BRIDGE_API_URL}/threads/${threadId}/messages`, {
@@ -617,7 +655,7 @@ const auth = requireSession(req);
         }
         if (!state.postnow) state.postnow = {};
         if (!state.postnow[tenant]) state.postnow[tenant] = {};
-        state.postnow[tenant][postId] = { requested_at: nowIso() };
+        state.postnow[tenant][postId] = { requested_at: nowIso(), status: 'requested' };
         saveState();
         return sendJson(res, 200, { ok: true, tenant, post_id: postId });
       }
@@ -1058,6 +1096,28 @@ message: hubRes.status === 404? '対象の投稿が見つかりません': 'キ�
 }
 return sendJson(res, 200, { ok: true, tenant, post_id: postId, caption: hj.caption, changed: hj.changed});
 }
+
+    // ---------- Post-now status (管理ページのポーリング用) ----------
+    // コンソールが依頼の状態 (未読/既読/完了) をリロードなしで受け取るための読み取りAPI。
+    if (req.method === 'GET' && p.startsWith('/post-now/')) {
+      const auth = requireSession(req);
+      if (!auth) return sendJson(res, 401, { error: 'unauthorized' });
+      const parts = p.split('/').filter(Boolean).map(decodeURIComponent);
+      const tenant = parts[1] || '';
+      if (!FB_TENANTS.includes(tenant)) return sendJson(res, 404, { error: 'unknown_tenant' });
+      const entries = (state.postnow && state.postnow[tenant]) || {};
+      const postnow = {};
+      for (const [pid, v] of Object.entries(entries)) {
+        if (!v) continue;
+        postnow[pid] = {
+          requested_at: v.requested_at || null,
+          status: ['requested', 'read', 'done'].includes(v.status) ? v.status : 'requested',
+          read_at: v.read_at || null,
+          done_at: v.done_at || null,
+        };
+      }
+      return sendJson(res, 200, { ok: true, tenant, postnow });
+    }
 
 // ---------- FB (管理ページのフィードバック) ----------
     // 保存先は state.fb[tenant][post_id] = { text, updated_at }。

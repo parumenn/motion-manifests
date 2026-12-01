@@ -40,6 +40,8 @@ button.postnow { background:#c2603e; color:#fff; font-weight:700; font-size:13px
 button.postnow:active { opacity:.75;}
 button.postnow:disabled { background:#b9ab9c; cursor:default;}
 .pnstatus { font-size:11px; opacity:.75;}
+.pnstatus.read { color:#1c7c3c; font-weight:700; opacity:1;}
+.pnstatus.done { color:#1c7c3c; font-weight:700; opacity:1;}
 .fb textarea { width:100%; min-height:64px; border:1px solid var(--line); border-radius:10px; padding:9px 10px; font-size:13px; font-family:inherit; color:var(--brown); background:var(--bg); resize:vertical; outline:none;}
 .fb textarea:focus { border-color:var(--sage);}
 .fb .fbsent { margin-top:10px; border-top:1px dashed var(--line); padding-top:8px;}
@@ -240,11 +242,11 @@ const app = document.getElementById('app');
 const toastEl = document.getElementById('toast');
 let toastTimer = null;
 
-function showToast(msg) {
+function showToast(msg, ms) {
 toastEl.textContent = msg;
 toastEl.classList.add('show');
 if (toastTimer) clearTimeout(toastTimer);
-toastTimer = setTimeout(() => toastEl.classList.remove('show'), 1800);
+toastTimer = setTimeout(() => toastEl.classList.remove('show'), ms || 1800);
 }
 
 async function copyText(text) {
@@ -558,6 +560,48 @@ if (st) st.textContent = '失敗：通信エラー';
 });
 });
 }
+
+// 今すぐ投稿の状態ポーリング: エージェント側の既読/完了をリロードなしで画面へ反映する。
+// 状態の正は link-auth (GET /post-now/<tenant>)。遷移を検知したら画面下トーストで知らせる。
+let pnKnown = {};
+let pnBaselineTenant = null;
+function pnStatusText(st) {
+if (st === 'read') return 'エージェントが確認しました（既読・対応中）';
+if (st === 'done') return '投稿が完了しました';
+return 'リクエスト送信済み（未読）';
+}
+function paintPostNow(pid, st) {
+const span = document.querySelector(`[data-pnstatus="${CSS.escape(pid)}"]`);
+if (span) { span.textContent = pnStatusText(st); span.className = 'pnstatus ' + st; }
+const btn = document.querySelector(`button[data-postnow="${CSS.escape(pid)}"]`);
+if (btn) { btn.disabled = true; btn.textContent = st === 'done' ? '投稿完了' : 'リクエスト送信済み'; }
+}
+async function pollPostNow() {
+if (typeof section !== 'undefined' && section !== 'agent') return;
+const tid = current;
+let postnow;
+try {
+const r = await apiJson('/post-now/' + tid);
+if (tid !== current || !r.json || !r.json.postnow) return;
+postnow = r.json.postnow;
+} catch (e) { return; }
+const first = pnBaselineTenant !== tid;
+for (const [pid, entry] of Object.entries(postnow)) {
+const st = (entry && entry.status) || 'requested';
+const key = tid + '/' + pid;
+const prev = pnKnown[key];
+pnKnown[key] = st;
+paintPostNow(pid, st);
+if (!first && prev && prev !== st) {
+const post = (store[tid] && store[tid].data && (store[tid].data.posts || []).find(x => x.post_id === pid)) || null;
+const theme = post ? `「${post.theme}」` : `投稿 ${pid}`;
+if (st === 'read') showToast(`担当エージェントが${theme}の投稿リクエストを確認しました`, 5000);
+if (st === 'done') { showToast(`${theme}の投稿が完了しました`, 5000); setTimeout(() => refreshTenant(tid), 1200); }
+}
+}
+pnBaselineTenant = tid;
+}
+setInterval(pollPostNow, 10000);
 
 const KIND_LABEL = { request: '改修依頼', praise: 'いいね', caution: '留意' };
 const KIND_TAGCLS = { request: 'req', praise: 'praise', caution: 'caution' };
@@ -1016,6 +1060,7 @@ if (activeTab === 'fb-general') {
 wireFbGeneral();
 } else if (activeTab !== 'products') {
 wirePostNow(data);
+pollPostNow();
 wireCaptions(data);
 const allOrdered = [...[...s.scheduled].sort(byDateAsc), ...[...s.published].sort(byDateDesc)].map(x => x.post);
 if (fbLoaded[current]) wireFb(data, allOrdered);
