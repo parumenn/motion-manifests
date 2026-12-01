@@ -216,6 +216,102 @@ function readJsonBody(req) {
 
 function createApp({ pool, mailer }) {
   const platformHandler = createPlatformHandler({ pool, sha256, sendJson, readJsonBody });
+
+  // Assemble the legacy data.json-shaped document for one tenant from the
+  // platform DB (the source of truth). The data.json files themselves are
+  // retired: the admin console (via link-auth), the bridge hub, the go top
+  // page and the price-check batch all read through this builder instead.
+  // Product ids restore the pre-platform id from poster_product_aliases
+  // when one exists (e.g. siromiya's slug-style ids), else the product
+  // code. Image URLs stored absolute under the tenant base are relativized
+  // back to "assets/..." paths, matching the old document shape.
+  async function buildTenantData(slug, { publicOnly = false } = {}) {
+    const { rows: posters } = await pool.query(
+      `SELECT * FROM posters WHERE slug = $1 AND status = 'active'`, [slug]);
+    if (!posters.length) return null;
+    const poster = posters[0];
+    const base = `https://go.parumenn.com/${slug}/`;
+    const rel = (u) => (u && u.startsWith(base) ? u.slice(base.length) : u);
+    const { rows: aliasRows } = await pool.query(
+      `SELECT alias, product_id FROM poster_product_aliases WHERE poster_id = $1`, [poster.id]);
+    const aliasByProduct = new Map(aliasRows.map((r) => [r.product_id, r.alias]));
+    const { rows: prodRows } = await pool.query(
+      `SELECT * FROM poster_products WHERE poster_id = $1 AND status <> 'deleted' ORDER BY created_at`, [poster.id]);
+    const { rows: postRows } = await pool.query(
+      `SELECT * FROM poster_posts WHERE poster_id = $1 AND status <> 'deleted' ORDER BY created_at`, [poster.id]);
+    const postIds = postRows.map((p) => p.id);
+    let linkRows = [], slideRows = [];
+    if (postIds.length) {
+      ({ rows: linkRows } = await pool.query(
+        `SELECT post_id, product_id FROM poster_post_products WHERE post_id = ANY($1) ORDER BY position`, [postIds]));
+      ({ rows: slideRows } = await pool.query(
+        `SELECT post_id, src, product_id FROM poster_post_slides WHERE post_id = ANY($1) ORDER BY position`, [postIds]));
+    }
+    const prodByUuid = new Map(prodRows.map((p) => [p.id, p]));
+    const dispId = (uuid) => {
+      const pr = prodByUuid.get(uuid);
+      return pr ? (aliasByProduct.get(uuid) || pr.product_code) : null;
+    };
+    const linksByPost = new Map();
+    const postKeyByProduct = new Map();
+    const postKeyByUuid = new Map(postRows.map((p) => [p.id, p.post_key]));
+    for (const l of linkRows) {
+      if (!linksByPost.has(l.post_id)) linksByPost.set(l.post_id, []);
+      const id = dispId(l.product_id);
+      if (id) linksByPost.get(l.post_id).push(id);
+      if (!postKeyByProduct.has(l.product_id)) postKeyByProduct.set(l.product_id, postKeyByUuid.get(l.post_id));
+    }
+    const slidesByPost = new Map();
+    for (const s of slideRows) {
+      if (!slidesByPost.has(s.post_id)) slidesByPost.set(s.post_id, []);
+      slidesByPost.get(s.post_id).push(s);
+    }
+    const products = prodRows.map((p) => {
+      const out = { id: aliasByProduct.get(p.id) || p.product_code, name: p.name, price: p.price };
+      if (p.shop) out.shop = p.shop;
+      out.item_url = p.item_url;
+      out.affiliate_url = p.affiliate_url;
+      if (p.amazon_url) out.amazon_url = p.amazon_url;
+      if (p.image_url) out.image = rel(p.image_url);
+      const pk = postKeyByProduct.get(p.id);
+      if (pk) out.post_id = pk;
+      return out;
+    });
+    let posts = postRows.map((p) => {
+      const slides = (slidesByPost.get(p.id) || []).map((s) => ({
+        src: rel(s.src),
+        product_id: s.product_id ? dispId(s.product_id) : null,
+      }));
+      const out = { post_id: p.post_key, status: p.status, theme: p.theme };
+      if (p.date) out.date = typeof p.date === 'string' ? p.date.slice(0, 10) : new Date(p.date).toISOString().slice(0, 10);
+      out.product_ids = linksByPost.get(p.id) || [];
+      out.images = slides.map((s) => s.src).filter(Boolean);
+      if (slides.length) out.slides = slides;
+      if (p.body) out.caption = p.body;
+      if (p.instagram_url) out.instagram_url = p.instagram_url;
+      return out;
+    });
+    if (publicOnly) posts = posts.filter((p) => p.status === 'published');
+    const ig = (poster.sns_links || []).find((x) => x && x.type === 'instagram');
+    const igHandle = ig && ig.url ? ig.url.replace(/\/+$/, '').split('/').pop() : '';
+    const profile = {
+      name: poster.display_name || '',
+      bio: poster.bio || '',
+      icon: rel(poster.icon_url) || '',
+      id: igHandle || '',
+    };
+    // assets_version is only a cache-buster for console/top-page images;
+    // derive it from the newest content change (YYYYMMDDHHMM).
+    let maxUpd = poster.updated_at || null;
+    for (const r of [...prodRows, ...postRows]) {
+      if (r.updated_at && (!maxUpd || r.updated_at > maxUpd)) maxUpd = r.updated_at;
+    }
+    const d = maxUpd ? new Date(maxUpd) : new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    const assetsVersion = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}${pad(d.getHours())}${pad(d.getMinutes())}`;
+    return { assets_version: assetsVersion, profile, products, posts };
+  }
+
   return http.createServer(async (req, res) => {
     try {
       const urlObj = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
@@ -1421,6 +1517,35 @@ function createApp({ pool, mailer }) {
         return sendJson(res, 200, { items });
       }
 
+      // 19b. GET /api/v1/tenant-data/:slug — public tenant document
+      // (data.json shape, published posts only). Feeds the go top page
+      // (new-posts feed, like-name resolution) now that the static
+      // data.json files are retired.
+      const tenantDataMatch = pathname.match(/^\/api\/v1\/tenant-data\/([^/]+)$/);
+      if (method === 'GET' && tenantDataMatch) {
+        let slug = tenantDataMatch[1];
+        try { slug = decodeURIComponent(slug); } catch (e) { /* keep raw */ }
+        const data = await buildTenantData(slug, { publicOnly: true });
+        if (!data) return sendJson(res, 404, { error: 'Tenant not found' });
+        return sendJson(res, 200, data);
+      }
+
+      // 19c. GET /api/v1/internal/tenant-data?tenant= — full tenant
+      // document (all post statuses, captions) for server-to-server
+      // consumers: link-auth (admin console, post-now / fb lookups) and,
+      // through link-auth, the bridge hub. Internal token only.
+      if (method === 'GET' && pathname === '/api/v1/internal/tenant-data') {
+        const token = process.env.INTERNAL_TOKEN;
+        if (!token || !hashEqual(req.headers['x-internal-token'] || '', token)) {
+          return sendJson(res, 403, { error: 'Forbidden' });
+        }
+        const tenant = urlObj.searchParams.get('tenant');
+        if (!tenant) return sendJson(res, 400, { error: 'Missing tenant query parameter' });
+        const data = await buildTenantData(tenant);
+        if (!data) return sendJson(res, 404, { error: 'Tenant not found' });
+        return sendJson(res, 200, data);
+      }
+
       // 20. POST /api/v1/internal/price-check — daily batch (CronJob).
       // Restores the price-drop check that the password-auth rewrite dropped,
       // extended with: price history recording, sold-out detection (only a
@@ -1447,21 +1572,31 @@ function createApp({ pool, mailer }) {
         const tenants = new Set([...Object.keys(watchesByTenant), ...Object.keys(followersByTenant)]);
         let checked = 0, baselined = 0, notified = 0, emails = 0, newPosts = 0, stockOut = 0;
         for (const tenant of tenants) {
-          let data = null;
-          try {
-            const r = await fetch('https://go.parumenn.com/' + tenant + '/data.json', {
-              headers: { 'User-Agent': 'item-users-pricecheck/1.0' },
-            });
-            if (r.ok) data = await r.json();
-          } catch (e) { /* skip tenant on fetch failure */ }
-          if (!data) continue;
+          // Product/post state comes straight from the platform DB (the
+          // source of truth); the legacy data.json files are retired.
+          // Products are keyed by product_code, and also by their
+          // pre-platform alias id when one exists, so price watches
+          // recorded under either id keep matching.
+          const { rows: prodRows } = await pool.query(
+            `SELECT pp.product_code, pp.name, pp.price, pp.item_url, al.alias
+               FROM poster_products pp
+               JOIN posters po ON po.id = pp.poster_id
+               LEFT JOIN poster_product_aliases al ON al.product_id = pp.id
+              WHERE po.slug = $1 AND pp.status <> 'deleted'`, [tenant]);
           const priceMap = new Map();
-          for (const p of (data.products || [])) {
-            if (p && p.id && typeof p.price === 'number') priceMap.set(p.id, p);
+          for (const p of prodRows) {
+            if (typeof p.price !== 'number') continue;
+            const entry = { id: p.product_code, name: p.name, price: p.price, item_url: p.item_url };
+            priceMap.set(p.product_code, entry);
+            if (p.alias) priceMap.set(p.alias, entry);
           }
 
           // --- new published posts -> notify followers ---
-          const published = (data.posts || []).filter((p) => p && p.post_id && p.status === 'published');
+          const { rows: pubRows } = await pool.query(
+            `SELECT pst.post_key, pst.theme
+               FROM poster_posts pst JOIN posters po ON po.id = pst.poster_id
+              WHERE po.slug = $1 AND pst.status = 'published'`, [tenant]);
+          const published = pubRows.map((p) => ({ post_id: p.post_key, theme: p.theme || '' }));
           if (published.length > 0) {
             const { rows: known } = await pool.query(
               'SELECT post_id FROM known_posts WHERE tenant = $1',
