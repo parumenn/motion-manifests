@@ -1,0 +1,1923 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>にこ管理ページ</title>
+<style>
+:root { --brown:#5B4636; --sage:#7A8F6E; --line:#e5ded6; --bg:#fffdf9;}
+* { box-sizing:border-box; margin:0; padding:0;}
+body { font-family:"Hiragino Maru Gothic ProN","Hiragino Sans",sans-serif; background:var(--bg); color:var(--brown);}
+.wrap { max-width:560px; margin:0 auto; padding:20px 14px 48px;}
+.wrap.wide { max-width:1180px;}
+h1 { font-size:19px; margin-bottom:4px;}
+.sub { font-size:12px; opacity:.7; margin-bottom:14px;}
+.summary { display:flex; gap:10px; flex-wrap:wrap; align-items:center; background:#fff; border:1px solid var(--line); border-radius:14px; padding:12px 14px; margin-bottom:18px;}
+.summary.num { font-size:15px; font-weight:700;}
+.summary.num b { font-size:19px;}
+button.copy { background:var(--sage); color:#fff; font-weight:700; font-size:13px; border:none; padding:9px 14px; border-radius:999px; cursor:pointer;}
+button.copy:active { opacity:.75;}
+button.copy.small { background:var(--brown); font-size:12px; padding:7px 12px;}
+.card { position:relative; background:#fff; border:1px solid var(--line); border-radius:16px; padding:14px; margin-bottom:16px; box-shadow:0 4px 14px rgba(91,70,54,.06);}
+.card.theme { font-size:16px; font-weight:700; margin:2px 90px 4px 0; line-height:1.4;}
+.card.meta { font-size:12px; opacity:.8; margin-bottom:8px;}
+.cbadge { position:absolute; top:12px; right:12px; font-size:12px; font-weight:700; color:#fff; padding:4px 11px; border-radius:999px; white-space:nowrap;}
+.cbadge.today { background:#c2603e;}
+.cbadge.future { background:var(--sage);}
+.cbadge.overdue { background:#a33b3b;}
+.cbadge.done { background:#b9ab9c;}
+  .cbadge.idea { background:#8a7a9e;}
+  .placeholder { display:flex; align-items:center; justify-content:center; width:62%; max-width:280px; aspect-ratio:4/5; background:#f3ede4; border:1px dashed var(--sage); border-radius:12px; color:var(--brown); font-weight:700; font-size:15px; text-align:center; padding:16px; line-height:1.5; margin-bottom:8px;}
+.slides { display:flex; gap:8px; overflow-x:auto; padding-bottom:8px;}
+.slides img { width:62%; max-width:280px; aspect-ratio:4/5; object-fit:cover; border-radius:12px; flex:none; display:block;}
+.pids { display:flex; gap:6px; flex-wrap:wrap; margin:8px 0 2px;}
+.pids.badge { display:inline-block; background:var(--brown); color:#fff; font-weight:700; font-size:12px; padding:2px 9px; border-radius:999px; letter-spacing:.08em;}
+.fb { margin-top:10px; border-top:1px dashed var(--line); padding-top:10px;}
+.fb label { font-size:12px; font-weight:700; display:block; margin-bottom:6px;}
+.postnow-row { display:flex; gap:8px; align-items:center; margin-top:10px;}
+button.postnow { background:#c2603e; color:#fff; font-weight:700; font-size:13px; border:none; padding:9px 16px; border-radius:999px; cursor:pointer;}
+button.postnow:active { opacity:.75;}
+button.postnow:disabled { background:#b9ab9c; cursor:default;}
+.pnstatus { font-size:11px; opacity:.75;}
+.pnstatus.read { color:#1c7c3c; font-weight:700; opacity:1;}
+.pnstatus.done { color:#1c7c3c; font-weight:700; opacity:1;}
+.fb textarea { width:100%; min-height:64px; border:1px solid var(--line); border-radius:10px; padding:9px 10px; font-size:13px; font-family:inherit; color:var(--brown); background:var(--bg); resize:vertical; outline:none;}
+.fb textarea:focus { border-color:var(--sage);}
+.fb .fbsent { margin-top:10px; border-top:1px dashed var(--line); padding-top:8px;}
+.fb .fbsent-title { font-size:11px; font-weight:800; opacity:.65; margin-bottom:2px;}
+.fb .fbsent .hrow { padding:5px 0; border-bottom:1px dashed var(--line); font-size:12px; line-height:1.5; word-break:break-all;}
+.fb .fbsent .hrow:last-child { border-bottom:none;}
+.fb .fbsent .hwhen { opacity:.65; font-size:11px;}
+.fb.row { display:flex; justify-content:space-between; align-items:center; margin-top:7px;}
+.fb.saved { font-size:11px; opacity:.6;}
+.toast { position:fixed; left:50%; bottom:22px; transform:translateX(-50%) translateY(20px); background:var(--brown); color:#fff; font-size:13px; font-weight:700; padding:10px 18px; border-radius:999px; opacity:0; pointer-events:none; transition:opacity.25s ease, transform.25s ease; z-index:50;}
+.toast.show { opacity:1; transform:translateX(-50%) translateY(0);}
+.modal-overlay { position:fixed; inset:0; background:rgba(60,45,35,.45); display:none; align-items:center; justify-content:center; padding:20px; z-index:60;}
+.modal-overlay.show { display:flex;}
+.modal-card { background:#fff; border:1px solid var(--line); border-radius:16px; padding:20px 18px; width:100%; max-width:420px; box-shadow:0 10px 30px rgba(91,70,54,.18);}
+.modal-msg { font-size:14px; line-height:1.6; margin-bottom:16px;}
+.modal-btns { display:flex; gap:8px; justify-content:flex-end;}
+button.modal-cancel { background:#fff; color:var(--brown); font-family:inherit; font-weight:700; font-size:13px; border:1px solid var(--line); padding:9px 16px; border-radius:999px; cursor:pointer;}
+.acctlinks { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px;}
+.iglink { margin-top:8px;}
+.empty { font-size:13px; opacity:.7; padding:8px 4px;}
+  .rowbtns { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:8px; }
+  .rowbtns input { flex:1; min-width:140px; padding:9px 10px; border:1px solid var(--line); border-radius:10px; font-size:13px; font-family:inherit; color:var(--brown); background:var(--bg); outline:none; }
+  .rowbtns input:focus { border-color:var(--sage); }
+  button.copy.danger { background:#a33b3b; }
+  .msg { font-size:12px; margin-top:8px; min-height:15px; line-height:1.5; }
+  .msg.error { color:#a33b3b; }
+  .pkrow { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:6px 0; border-bottom:1px dashed var(--line); font-size:13px; }
+  .pkrow .dates { font-size:11px; opacity:.65; }
+footer { margin-top:30px; font-size:11px; opacity:.6; text-align:center; line-height:1.6;}
+/* ---- 統合ビュー（アカウント切替・タブ・グリッド） ---- */
+.accounts { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px;}
+.acct { display:flex; flex-direction:column; align-items:flex-start; gap:3px; background:#fff; border:1px solid var(--line); border-radius:14px; padding:8px 12px; cursor:pointer; font-family:inherit; color:var(--brown); text-align:left;}
+.acct .aname { font-size:14px; font-weight:700; line-height:1.3;}
+.acct .cnt { font-size:11px; opacity:.75;}
+.acct .alert { background:#a33b3b; color:#fff; font-size:11px; font-weight:700; padding:1px 8px; border-radius:999px;}
+.acct.active { background:var(--brown); color:#fff; border-color:var(--brown);}
+.acct.active .cnt { opacity:.85;}
+.dashinfo { background:#fff; border:1px solid var(--line); border-radius:14px; padding:10px 14px; font-size:12px; margin-bottom:14px; line-height:1.7;}
+.dashinfo b { font-weight:700;}
+.dashinfo .ng { color:#a33b3b; font-weight:700;}
+.tabs { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px;}
+.tab { background:#fff; border:1px solid var(--line); color:var(--brown); font-family:inherit; font-size:13px; font-weight:700; padding:8px 16px; border-radius:999px; cursor:pointer;}
+.tab.active { background:var(--sage); color:#fff; border-color:var(--sage);}
+.membertable { width:100%; border-collapse:collapse; background:#fff; border:1px solid var(--line); border-radius:12px; font-size:13px; }
+.membertable th, .membertable td { padding:8px 10px; border-bottom:1px solid var(--line); text-align:left; white-space:nowrap; }
+.membertable th { background:var(--bg); font-weight:800; }
+.grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(320px,1fr)); gap:16px; align-items:start;}
+.grid .card { margin-bottom:0;}
+@media (max-width:480px) { .grid { grid-template-columns:1fr; } }
+.warnhead { font-size:14px; font-weight:700; color:#a33b3b; margin:2px 0 10px;}
+.card.overdue { border-color:#a33b3b; box-shadow:0 0 0 2px rgba(163,59,59,.14);}
+.extnote { display:flex; gap:10px; flex-wrap:wrap; align-items:center; background:#fdf6ec; border:1px solid var(--line); border-radius:14px; padding:10px 14px; font-size:12px; margin-bottom:14px; line-height:1.6;}
+a.btnlink { background:var(--brown); color:#fff; font-weight:700; font-size:12px; padding:7px 12px; border-radius:999px; text-decoration:none; white-space:nowrap;}
+.prodsearch { width:100%; padding:10px 12px; border:1px solid var(--line); border-radius:10px; font-size:14px; font-family:inherit; color:var(--brown); background:#fff; outline:none; margin-bottom:12px;}
+.prodsearch:focus { border-color:var(--sage);}
+.prow { display:flex; gap:12px; background:#fff; border:1px solid var(--line); border-radius:14px; padding:10px 12px; margin-bottom:10px; align-items:flex-start;}
+.prow img.pthumb { width:64px; height:80px; object-fit:cover; border-radius:10px; flex:none; background:#f3ede4; display:block;}
+.prow .pthumbph { width:64px; height:80px; border-radius:10px; flex:none; background:#f3ede4; display:flex; align-items:center; justify-content:center; font-size:10px; opacity:.6; text-align:center;}
+.prow .pmain { flex:1; min-width:0;}
+.prow .pname { font-size:14px; font-weight:700; line-height:1.45;}
+.prow .pmeta { font-size:12px; opacity:.8; margin-top:3px; line-height:1.5;}
+.prow .plinks { margin-top:5px; font-size:12px; display:flex; gap:12px; flex-wrap:wrap;}
+.prow .plinks a { color:var(--sage); font-weight:700;}
+.idb { display:inline-block; background:var(--brown); color:#fff; font-weight:700; font-size:11px; padding:2px 8px; border-radius:999px; letter-spacing:.06em; margin-right:6px; vertical-align:1px;}
+/* ---- 階層構造（グローバルナビ／概要／設定モーダル） ---- */
+.topbar { display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:12px;}
+.apptitle { font-size:17px; font-weight:800;}
+.gearbtn { background:#fff; border:1px solid var(--line); color:var(--brown); font-family:inherit; font-size:13px; font-weight:700; padding:8px 14px; border-radius:999px; cursor:pointer; white-space:nowrap;}
+.gearbtn:active { opacity:.75;}
+.gnav { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:16px; padding:10px; background:#fff; border:1px solid var(--line); border-radius:14px;}
+.gnav button { background:var(--bg); border:1px solid var(--line); color:var(--brown); font-family:inherit; font-size:14px; font-weight:800; padding:9px 18px; border-radius:999px; cursor:pointer;}
+.gnav button.active { background:var(--brown); color:#fff; border-color:var(--brown);}
+.ovgrid { display:grid; grid-template-columns:repeat(auto-fill,minmax(240px,1fr)); gap:12px;}
+.ovcard { display:flex; flex-direction:column; align-items:flex-start; gap:4px; background:#fff; border:1px solid var(--line); border-radius:14px; padding:12px 14px; cursor:pointer; font-family:inherit; color:var(--brown); text-align:left; box-shadow:0 4px 14px rgba(91,70,54,.06);}
+.ovcard .aname { font-size:15px; font-weight:800;}
+.ovcard .cnt { font-size:12px; opacity:.8;}
+.ovcard .alert { background:#a33b3b; color:#fff; font-size:11px; font-weight:700; padding:1px 8px; border-radius:999px;}
+.ovcard .ovstatus { font-size:11px; opacity:.75; line-height:1.6;}
+.ovcard .ng { color:#a33b3b; font-weight:700;}
+.settings-card { max-width:560px; max-height:88vh; overflow-y:auto;}
+.settings-head { display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;}
+.settings-head .stitle { font-size:16px; font-weight:800;}
+.modal-card .theme { font-size:16px; font-weight:700; margin-bottom:4px;}
+.modal-card .meta { font-size:12px; opacity:.8; margin-bottom:8px;}
+.fbgen-text { width:100%; min-height:90px; border:1px solid var(--line); border-radius:10px; padding:9px 10px; font-size:13px; font-family:inherit; color:var(--brown); background:var(--bg); resize:vertical; outline:none;}
+.fbgen-text:focus { border-color:var(--sage);}
+.fbgen-history { font-size:12px; margin-top:12px; border-top:1px dashed var(--line); padding-top:8px; line-height:1.5;}
+.fbgen-history .hrow { padding:5px 0; border-bottom:1px dashed var(--line); word-break:break-all;}
+.fbgen-history .hwhen { opacity:.65; font-size:11px;}
+.fbkindsel { font-family:inherit; font-size:12px; font-weight:700; color:var(--brown); border:1px solid var(--line); border-radius:999px; padding:4px 8px; background:#fff; }
+.kindtag { font-size:10.5px; font-weight:800; border-radius:999px; padding:2px 8px; white-space:nowrap; }
+.kindtag.req { background:#f9e3e3; color:#a33b3b; }
+.kindtag.praise { background:#fbe3ec; color:#b03a63; }
+.kindtag.caution { background:#fdf3d7; color:#8a6d1a; }
+.fbkindsel.kind-request { background:#f9e3e3; border-color:#d9a0a0; color:#a33b3b; }
+.fbkindsel.kind-praise { background:#fbe3ec; border-color:#e3a7bf; color:#b03a63; }
+.fbkindsel.kind-caution { background:#fdf3d7; border-color:#ddc477; color:#8a6d1a; }
+.fbflag { font-size:10.5px; font-weight:800; border-radius:999px; padding:2px 8px; white-space:nowrap; }
+.fbflag.unread { background:#a33b3b; color:#fff; }
+.fbflag.working { background:#fdf3d7; color:#8a6d1a; border:1px solid #ddc477; }
+.fbflag.done { background:#e7eee1; color:#5f7052; }
+.cap { margin-top:10px; border-top:1px dashed var(--line); padding-top:10px; }
+.cap label { font-size:12px; font-weight:700; display:block; margin-bottom:6px; }
+.cap textarea { width:100%; min-height:88px; border:1px solid var(--line); border-radius:10px; padding:9px 10px; font-size:13px; font-family:inherit; color:var(--brown); background:var(--bg); resize:vertical; outline:none; }
+.cap textarea:focus { border-color:var(--sage); }
+.cap .row { display:flex; justify-content:space-between; align-items:center; margin-top:7px; }
+.cap .saved { font-size:11px; opacity:.6; }
+.affb { font-size:10.5px; font-weight:800; border-radius:999px; padding:2px 8px; white-space:nowrap; display:inline-block; }
+.affb.ok { background:#e7eee1; color:#4c6b3c; }
+.affb.none { background:#f9e3e3; color:#a33b3b; }
+.affb.sus { background:#fdf3d7; color:#8a6d1a; }
+.prow .affrow { margin-top:5px; display:flex; gap:6px; flex-wrap:wrap; }
+.prow .affurl { font-size:11px; margin-top:3px; word-break:break-all; line-height:1.5; }
+.prow .affurl a { color:var(--sage); font-weight:700; }
+/* ---- 分析タブ ---- */
+.ana-controls { background:#fff; border:1px solid var(--line); border-radius:14px; padding:12px 14px; margin-bottom:14px;}
+.ana-row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:8px;}
+.ana-row:last-child { margin-bottom:0;}
+.ana-label { font-size:12px; font-weight:700; opacity:.75; min-width:64px;}
+.seg { display:flex; gap:6px; flex-wrap:wrap;}
+.seg button { background:#fff; border:1px solid var(--line); color:var(--brown); font-family:inherit; font-size:12px; font-weight:700; padding:6px 12px; border-radius:999px; cursor:pointer;}
+.seg button.active { background:var(--sage); color:#fff; border-color:var(--sage);}
+.ana-check { font-size:12px; font-weight:700; display:flex; gap:6px; align-items:center; cursor:pointer;}
+.ana-check input { width:16px; height:16px;}
+.ana-chip { display:inline-flex; gap:6px; align-items:center; background:#fff; border:1px solid var(--line); border-radius:999px; padding:5px 11px; font-size:12px; font-weight:700; cursor:pointer;}
+.ana-chip input { width:15px; height:15px;}
+.dot { width:10px; height:10px; border-radius:50%; display:inline-block; flex:none;}
+.ana-kpis { display:grid; grid-template-columns:repeat(4,1fr); gap:10px; margin-bottom:14px;}
+@media (max-width:640px) { .ana-kpis { grid-template-columns:repeat(2,1fr); } }
+.kpi { background:#fff; border:1px solid var(--line); border-radius:14px; padding:10px 12px;}
+.kpi .kl { font-size:11px; opacity:.7; font-weight:700;}
+.kpi .kv { font-size:20px; font-weight:800; margin-top:2px;}
+.kpi .ks { font-size:11px; opacity:.75; margin-top:2px; line-height:1.5;}
+.ana-chart-card { padding:14px 10px 10px;}
+.ana-chart-wrap { position:relative;}
+.ana-chart-wrap svg { width:100%; height:auto; display:block; touch-action:pan-y;}
+.ana-tip { position:absolute; pointer-events:none; background:rgba(91,70,54,.94); color:#fff; font-size:11px; line-height:1.55; border-radius:10px; padding:7px 10px; display:none; z-index:5; max-width:240px; white-space:nowrap;}
+.ana-legend { display:flex; gap:6px; flex-wrap:wrap; margin-top:8px; padding:0 4px;}
+.ana-leg { display:inline-flex; gap:6px; align-items:center; border:1px solid var(--line); background:#fff; border-radius:999px; padding:4px 10px; font-size:12px; font-weight:700; cursor:pointer; font-family:inherit; color:var(--brown);}
+.ana-leg.off { opacity:.38;}
+.ana-leg.hl { border-color:var(--brown); box-shadow:0 0 0 2px rgba(91,70,54,.35); background:#fdf6ec;}
+.ana-leg.dim { opacity:.4;}
+.ana-tip .ana-tip-main { font-size:13px; font-weight:800;}
+.ana-tip .ana-tip-sub { opacity:.62;}
+.ana-note { font-size:12px; opacity:.85; margin-top:8px; padding:0 4px; line-height:1.6;}
+.ana-h { font-size:14px; font-weight:700; margin-bottom:8px;}
+.ana-status-row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; padding:6px 0; border-bottom:1px dashed var(--line); font-size:13px;}
+.ana-status-row:last-child { border-bottom:none;}
+.ana-badge-ng { background:#a33b3b; color:#fff; font-size:11px; font-weight:700; padding:2px 9px; border-radius:999px;}
+.ana-alert { background:#fdf1ec; border:1px solid #e3b7a7; color:#8c3b22; border-radius:12px; padding:9px 12px; font-size:12px; line-height:1.6; margin-bottom:12px;}
+.ana-goal-row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; padding:6px 0; border-bottom:1px dashed var(--line); font-size:13px;}
+.ana-goal-row:last-child { border-bottom:none;}
+.ana-goal-row input { width:110px; padding:7px 9px; border:1px solid var(--line); border-radius:10px; font-size:13px; font-family:inherit; color:var(--brown); background:var(--bg); outline:none;}
+.ana-tablewrap { overflow-x:auto;}
+.ana-tablewrap .membertable td.num, .ana-tablewrap .membertable th.num { text-align:right;}
+.ana-tablewrap td.miss { color:#b0a696; font-size:11px;}
+.ana-datein { padding:7px 9px; border:1px solid var(--line); border-radius:10px; font-size:13px; font-family:inherit; color:var(--brown); background:#fff;}
+</style>
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" href="/favicon.png">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+</head>
+<body>
+<div class="modal-overlay" id="settingsModal">
+<div class="modal-card settings-card" role="dialog" aria-modal="true" aria-label="設定">
+<div class="settings-head"><div class="stitle">設定</div><button type="button" class="modal-cancel" id="settingsClose">閉じる</button></div>
+
+    <div class="theme" style="margin-right:0">管理者メニュー</div>
+    <div class="meta" id="authInfo">ログイン情報を確認中…</div>
+    <div class="rowbtns">
+      <button type="button" class="copy small" id="logoutBtn">ログアウト</button>
+    </div>
+    <div class="fb">
+      <label>パスキー管理</label>
+      <div id="pkList"><span class="saved">読み込み中…</span></div>
+      <div class="rowbtns">
+        <input type="text" id="pkName" placeholder="パスキーの名前（例：iPhone）" maxlength="50">
+        <button type="button" class="copy small" id="pkAdd">パスキーを追加</button>
+      </div>
+      <div class="msg" id="pkMsg"></div>
+    </div>
+    <div class="fb" id="stepupBox" hidden>
+      <label>再認証が必要です（パスキーの追加・削除の前に確認します）</label>
+      <div class="rowbtns">
+        <input type="password" id="stepupPw" placeholder="パスワード" autocomplete="current-password">
+        <button type="button" class="copy small" id="stepupPwBtn">パスワードで再認証</button>
+        <button type="button" class="copy small" id="stepupPkBtn">パスキーで再認証</button>
+      </div>
+      <div class="msg" id="stepupMsg"></div>
+    </div>
+  
+</div>
+</div>
+<div class="wrap wide" id="app">読み込み中…</div>
+<div class="toast" id="toast">コピーしました</div>
+<script>
+const app = document.getElementById('app');
+const toastEl = document.getElementById('toast');
+let toastTimer = null;
+
+function showToast(msg, ms) {
+toastEl.textContent = msg;
+toastEl.classList.add('show');
+if (toastTimer) clearTimeout(toastTimer);
+toastTimer = setTimeout(() => toastEl.classList.remove('show'), ms || 1800);
+}
+
+async function copyText(text) {
+try {
+await navigator.clipboard.writeText(text);
+return true;
+} catch (e) {
+const ta = document.createElement('textarea');
+ta.value = text;
+ta.style.position = 'fixed';
+ta.style.opacity = '0';
+document.body.appendChild(ta);
+ta.select();
+let ok = false;
+try { ok = document.execCommand('copy');} catch (_) {}
+document.body.removeChild(ta);
+return ok;
+}
+}
+
+function parseLocalDate(s) {
+const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s || '');
+if (!m) return null;
+return new Date(+m[1], +m[2] - 1, +m[3]);
+}
+
+function todayLocal() {
+const t = new Date();
+t.setHours(0, 0, 0, 0);
+return t;
+}
+
+// 投稿の公開状態とバッジを決める
+// status: 'published'=投稿済み / 'scheduled'=投稿予定(制作済み) / 'idea'=企画段階
+// status が無い既存データは date が今日以前なら投稿済み、未来日付なら未投稿として扱う
+function resolvePost(post, today) {
+const d = parseLocalDate(post.date);
+const diff = d? Math.round((d - today) / 86400000): null;
+const isIdea = post.status === 'idea';
+let published;
+if (post.status === 'published') published = true;
+else if (post.status === 'scheduled' || isIdea) published = false;
+else published = diff === null? true: diff <= 0;
+let badge;
+if (published) badge = { text: '投稿済み', cls: 'done'};
+else if (isIdea) {
+let text = '企画中';
+if (diff === 0) text += '・今日';
+else if (diff!== null && diff > 0) text += `・あと${diff}日`;
+else if (diff!== null && diff < 0) text += '・日付経過';
+badge = { text, cls: 'idea'};
+}
+else if (diff === 0) badge = { text: '今日', cls: 'today'};
+else if (diff!== null && diff > 0) badge = { text: `あと${diff}日`, cls: 'future'};
+else badge = { text: '未投稿（日付経過）', cls: 'overdue'};
+return { published, isIdea, diff, badge, dateObj: d};
+}
+
+// ---- 全アカウント統合ビュー ----
+const SELF_ID = 'nico';
+const TENANTS = [
+{ id: 'kokonyasu', name: 'ここにゃす', ig: 'coco.nyas' },
+{ id: 'mugi', name: 'むぎ', ig: 'mugi.outi' },
+{ id: 'nemu', name: 'ねむ', ig: 'soruto_0011' },
+{ id: 'soruto', name: 'そると', ig: 'soruto.dog' },
+{ id: 'tsuku', name: 'つく', ig: 'yuki.pink_919' },
+{ id: 'siromiya', name: 'しろみや', ig: 'siromiya_555' },
+{ id: 'otel', name: 'お～てる', ig: 'otel.666' },
+{ id: 'crache', name: 'ほーむどあ', ig: 'crache_777' },
+{ id: 'romu', name: 'ろむ', ig: 'romu.8888' },
+{ id: 'nico', name: 'にこ', ig: 'nicospace.111111' }
+];
+const dataUrl = id => '/' + id + '/data.json';
+const tenantBase = id => '/' + id;
+const adminPageUrl = id => '/' + id + '/admin.html';
+const store = {};
+let current = SELF_ID;
+let activeTab = 'scheduled';
+let section = 'overview';
+let renderedSection = null;
+let prodQuery = '';
+let dashAgents = null;
+
+function tenantName(id) {
+const s = store[id];
+if (s && s.data && s.data.profile && s.data.profile.name) return s.data.profile.name;
+const t = TENANTS.find(x => x.id === id);
+return t? t.name: id;
+}
+
+function imgSrc(tid, data, src) {
+if (!src) return src;
+const v = data && data.assets_version && src.startsWith('assets/') ? '?v=' + data.assets_version : '';
+return tenantBase(tid) + '/' + src + v;
+}
+
+const FB_LEGACY_TENANT = 'kokonyasu';
+const fbLocalKeys = (tid, postId) => {
+const keys = ['adminfb:' + tid + ':' + postId];
+if (tid === FB_LEGACY_TENANT) keys.push('adminfb:' + postId);
+return keys;
+};
+const fbLocalGet = (tid, postId) => {
+for (const k of fbLocalKeys(tid, postId)) {
+const v = localStorage.getItem(k);
+if (v) return v;
+}
+return '';
+};
+let fbStore = {};
+let fbSentStore = {};
+let fbHistoryStore = {};
+let fbKindStore = {};
+let fbLoaded = {};
+let fbRequested = {};
+const fbGet = (tid, postId) => (fbStore[tid] && fbStore[tid][postId]) || '';
+const fmtSentAt = iso => {
+if (!iso) return '';
+const d = new Date(iso);
+if (isNaN(d)) return '';
+const hh = String(d.getHours()).padStart(2, '0');
+const mm = String(d.getMinutes()).padStart(2, '0');
+return `${d.getMonth() + 1}月${d.getDate()}日 ${hh}:${mm}`;
+};
+const fbText = post => `${post.post_id}（${post.theme}）：${fbGet(current, post.post_id).trim()}`;
+async function loadFb(tid) {
+if (fbLoaded[tid]) return;
+fbLoaded[tid] = true;
+try {
+const { status, json } = await apiJson('/fb/' + tid);
+if (status !== 200 || !json || typeof json.fb !== 'object' || !json.fb) throw new Error('fb load failed');
+fbStore[tid] = json.fb;
+fbSentStore[tid] = json.fb_requests || {};
+fbHistoryStore[tid] = json.fb_history || {};
+fbKindStore[tid] = json.fb_kinds || {};
+const s = store[tid];
+if (s && s.data) {
+for (const p of (s.data.posts || [])) {
+if (!fbGet(tid, p.post_id).trim()) {
+const local = fbLocalGet(tid, p.post_id);
+const sentEntry = fbSentStore[tid] && fbSentStore[tid][p.post_id];
+if (local.trim() && !(sentEntry && sentEntry.text === local)) {
+fbStore[tid][p.post_id] = local;
+apiJson('/fb/' + tid + '/' + encodeURIComponent(p.post_id), 'PUT', { text: local }).catch(() => {});
+}
+}
+}
+}
+} catch (e) {
+fbLoaded[tid] = false;
+if (!fbStore[tid]) fbStore[tid] = {};
+}
+if (tid === current) renderMain();
+}
+
+function computeItems(data) {
+const today = todayLocal();
+const items = (data.posts || []).map(p => ({ post: p, info: resolvePost(p, today)}));
+const scheduled = items.filter(x =>!x.info.published);
+const published = items.filter(x => x.info.published);
+return {
+items, scheduled, published,
+pub: published.length,
+stock: scheduled.filter(x =>!x.info.isIdea).length,
+idea: scheduled.filter(x => x.info.isIdea).length
+};
+}
+
+function fbBlockHtml(post) {
+return `
+<div class="fb">
+<label>フィードバック（サーバに自動保存）</label>
+<textarea data-fb="${post.post_id}" placeholder="画像の直してほしい点など"></textarea>
+<div class="row">
+<span class="saved" data-saved="${post.post_id}"></span>
+<select class="fbkindsel" data-fbkind="${post.post_id}" aria-label="FBの種別"><option value="request">改修依頼</option><option value="praise">いいね（改修不要）</option><option value="caution">留意（修正不要・今後気をつけて）</option></select>
+<button type="button" class="copy small" data-fbsend="${post.post_id}">FBを送信</button>
+</div>
+<div class="fbsent" data-fbsentlist="${post.post_id}" hidden>
+<div class="fbsent-title">送信済み</div>
+<div data-fbsentrows="${post.post_id}"></div>
+</div>
+</div>`;
+}
+
+function capBlockHtml(post) {
+const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+return `
+<div class="cap">
+<label>キャプション（サイトがマスタ：投稿時はこの文が使われます）</label>
+<textarea data-cap="${post.post_id}" placeholder="Instagram投稿のキャプション">${esc(post.caption || '')}</textarea>
+<div class="row">
+<span class="saved" data-capsaved="${post.post_id}"></span>
+<button type="button" class="copy small" data-capsave="${post.post_id}">キャプションを保存</button>
+</div>
+</div>`;
+}
+
+function cardHtml(post, info, tid, data, isOwn) {
+const dateLabel = post.date? post.date.replace(/-/g, '/'): '未定';
+const kind = info.published? '投稿日': '投稿予定日';
+const slidesHtml = post.images && post.images.length
+? `<div class="slides">${post.images.map(src => `<img src="${imgSrc(tid, data, src)}" alt="" loading="lazy">`).join('')}</div>`
+: `<div class="placeholder"><span>${post.theme}</span></div>`;
+const igHtml = (info.published && post.instagram_url) ? `
+<div class="iglink"><a class="btnlink" href="${post.instagram_url}" target="_blank" rel="noopener">Instagramで見る</a></div>` : '';
+const postNowHtml = !info.published ? `
+<div class="postnow-row">
+<button type="button" class="postnow" data-postnow="${post.post_id}">今すぐ投稿</button>
+<span class="pnstatus" data-pnstatus="${post.post_id}"></span>
+</div>` : '';
+
+const overdueCls = (!info.published && info.diff!== null && info.diff < 0)? ' overdue': '';
+return `<div class="card${overdueCls}" data-post-id="${post.post_id}">
+<span class="cbadge ${info.badge.cls}">${info.badge.text}</span>
+<div class="theme">${post.theme}</div>
+<div class="meta">${kind}：${dateLabel} ／ ${post.post_id}</div>
+${slidesHtml}
+<div class="pids">${(post.product_ids || []).map(id => `<span class="badge">${id}</span>`).join('')}</div>
+${capBlockHtml(post)}
+${postNowHtml}
+${igHtml}
+${fbBlockHtml(post)}
+</div>`;
+}
+
+function fbGeneralCardHtml() {
+const tt = TENANTS.find(x => x.id === current);
+return `<div class="card">
+<div class="theme" style="margin-right:0">全体フィードバック</div>
+<div class="meta">宛先：<b>${tenantName(current)}</b>${tt && tt.ig? '（@' + tt.ig + '）': ''} ／ 特定の投稿ではなく、アカウント全体へのフィードバックです</div>
+<div class="rowbtns">
+<button type="button" class="copy" id="fbGeneralBtn">全体フィードバックを書く</button>
+<span class="saved" id="fbGeneralLast"></span>
+</div>
+</div>`;
+}
+
+let confirmResolve = null;
+function closeConfirmDialog(val) {
+const ov = document.getElementById('confirmModal');
+if (ov) ov.classList.remove('show');
+if (confirmResolve) { const r = confirmResolve; confirmResolve = null; r(val); }
+}
+function showConfirmDialog(message) {
+return new Promise(resolve => {
+let ov = document.getElementById('confirmModal');
+if (!ov) {
+ov = document.createElement('div');
+ov.id = 'confirmModal';
+ov.className = 'modal-overlay';
+ov.innerHTML = `<div class="modal-card" role="dialog" aria-modal="true"><div class="modal-msg"></div><div class="modal-btns"><button type="button" class="modal-cancel">キャンセル</button><button type="button" class="postnow modal-ok">リクエストを送る</button></div></div>`;
+document.body.appendChild(ov);
+ov.addEventListener('click', e => { if (e.target === ov) closeConfirmDialog(false); });
+ov.querySelector('.modal-cancel').addEventListener('click', () => closeConfirmDialog(false));
+ov.querySelector('.modal-ok').addEventListener('click', () => closeConfirmDialog(true));
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && confirmResolve) closeConfirmDialog(false); });
+}
+ov.querySelector('.modal-msg').textContent = message;
+confirmResolve = resolve;
+ov.classList.add('show');
+});
+}
+
+function wirePostNow(data) {
+document.querySelectorAll('button[data-postnow]').forEach(btn => {
+btn.addEventListener('click', async () => {
+const pid = btn.getAttribute('data-postnow');
+const post = (data.posts || []).find(p => p.post_id === pid);
+if (!post) return;
+const dateLabel = post.date? post.date.replace(/-/g, '/'): '未定';
+if (!(await showConfirmDialog(`「${post.theme}」（${dateLabel}）を今すぐ投稿するよう、担当エージェントにリクエストしますか？`))) return;
+const st = document.querySelector(`[data-pnstatus="${CSS.escape(pid)}"]`);
+btn.disabled = true;
+btn.textContent = '送信中…';
+try {
+const { status, json } = await apiJson('/post-now/' + current, 'POST', { post_id: pid });
+if (status === 200) {
+btn.textContent = 'リクエスト送信済み';
+if (st) st.textContent = '担当エージェントに送信しました';
+showToast('今すぐ投稿リクエストを送信しました');
+setTimeout(() => refreshTenant(current), 1500);
+} else if (status === 409) {
+btn.textContent = 'リクエスト送信済み';
+if (st) st.textContent = '既にリクエスト済みです（30分以内）';
+setTimeout(() => refreshTenant(current), 1500);
+} else if (json && json.error === 'not_scheduled') {
+btn.disabled = false;
+btn.textContent = '今すぐ投稿';
+await refreshTenant(current);
+const fresh = (store[current] && store[current].data && (store[current].data.posts || []).find(p => p.post_id === pid)) || post;
+if (fresh && fresh.status === 'published') {
+showToast('すでに投稿済みです');
+const st2 = document.querySelector(`[data-pnstatus="${CSS.escape(pid)}"]`);
+if (st2) st2.textContent = 'すでに投稿済みです';
+} else {
+const st2 = document.querySelector(`[data-pnstatus="${CSS.escape(pid)}"]`);
+if (st2) st2.textContent = '失敗：投稿予定の投稿だけリクエストできます';
+}
+} else {
+btn.disabled = false;
+btn.textContent = '今すぐ投稿';
+const msg = (json && json.message) || (json && json.error) || '送信に失敗しました';
+if (st) st.textContent = '失敗：' + msg;
+refreshTenant(current);
+}
+} catch (e) {
+btn.disabled = false;
+btn.textContent = '今すぐ投稿';
+if (st) st.textContent = '失敗：通信エラー';
+}
+});
+});
+}
+
+// 今すぐ投稿の状態ポーリング: エージェント側の既読/完了をリロードなしで画面へ反映する。
+// 状態の正は link-auth (GET /post-now/<tenant>)。遷移を検知したら画面下トーストで知らせる。
+let pnKnown = {};
+let pnBaselineTenant = null;
+function pnStatusText(st) {
+if (st === 'read') return 'エージェントが確認しました（既読・対応中）';
+if (st === 'done') return '投稿が完了しました';
+return 'リクエスト送信済み（未読）';
+}
+function paintPostNow(pid, st) {
+const span = document.querySelector(`[data-pnstatus="${CSS.escape(pid)}"]`);
+if (span) { span.textContent = pnStatusText(st); span.className = 'pnstatus ' + st; }
+const btn = document.querySelector(`button[data-postnow="${CSS.escape(pid)}"]`);
+if (btn) { btn.disabled = true; btn.textContent = st === 'done' ? '投稿完了' : 'リクエスト送信済み'; }
+}
+async function pollPostNow() {
+if (typeof section !== 'undefined' && section !== 'agent') return;
+const tid = current;
+let postnow;
+try {
+const r = await apiJson('/post-now/' + tid);
+if (tid !== current || !r.json || !r.json.postnow) return;
+postnow = r.json.postnow;
+} catch (e) { return; }
+const first = pnBaselineTenant !== tid;
+for (const [pid, entry] of Object.entries(postnow)) {
+const st = (entry && entry.status) || 'requested';
+const key = tid + '/' + pid;
+const prev = pnKnown[key];
+pnKnown[key] = st;
+paintPostNow(pid, st);
+if (!first && prev && prev !== st) {
+const post = (store[tid] && store[tid].data && (store[tid].data.posts || []).find(x => x.post_id === pid)) || null;
+const theme = post ? `「${post.theme}」` : `投稿 ${pid}`;
+if (st === 'read') showToast(`担当エージェントが${theme}の投稿リクエストを確認しました`, 5000);
+if (st === 'done') { showToast(`${theme}の投稿が完了しました`, 5000); setTimeout(() => refreshTenant(tid), 1200); }
+}
+}
+pnBaselineTenant = tid;
+}
+setInterval(pollPostNow, 10000);
+
+const KIND_LABEL = { request: '改修依頼', praise: 'いいね', caution: '留意' };
+const KIND_TAGCLS = { request: 'req', praise: 'praise', caution: 'caution' };
+const kindOfReq = e => (e && (e.kind === 'praise' || e.kind === 'caution')) ? e.kind : 'request';
+const FLAG_LABEL = { unread: '未読', working: '対応中', done: '対応済み' };
+const flagOfReq = e => { if (!e) return null; if (kindOfReq(e) !== 'request') return 'done'; return ['unread', 'working', 'done'].includes(e.flag) ? e.flag : 'unread'; };
+function paintKindSel(sel) {
+if (!sel) return;
+sel.classList.remove('kind-request', 'kind-praise', 'kind-caution');
+sel.classList.add('kind-' + sel.value);
+}
+function paintFbSentList(tid, pid) {
+const wrap = document.querySelector(`[data-fbsentlist="${CSS.escape(pid)}"]`);
+if (!wrap) return;
+const rows = wrap.querySelector(`[data-fbsentrows="${CSS.escape(pid)}"]`);
+let hist = (fbHistoryStore[tid] && fbHistoryStore[tid][pid]) || [];
+if (!hist.length) {
+const e = fbSentStore[tid] && fbSentStore[tid][pid];
+if (e) hist = [e];
+}
+if (!hist.length) { wrap.hidden = true; if (rows) rows.innerHTML = ''; return; }
+wrap.hidden = false;
+const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const h = [...hist].reverse();
+if (rows) rows.innerHTML = h.map(e => { const k = kindOfReq(e); const f = flagOfReq(e); return `<div class="hrow"><span class="hwhen">${fmtSentAt(e.sent_at)}</span> <span class="kindtag ${KIND_TAGCLS[k]}">${KIND_LABEL[k]}</span> <span class="fbflag ${f}">${FLAG_LABEL[f]}</span><br>${esc(e.text)}</div>`; }).join('');
+}
+function paintFbFlag(tid, pid) { paintFbSentList(tid, pid); }
+function paintKindTag(tid, pid) { paintFbSentList(tid, pid); }
+
+function wireCaptions(data) {
+const tid = current;
+document.querySelectorAll('textarea[data-cap]').forEach(ta => {
+const pid = ta.getAttribute('data-cap');
+const st = document.querySelector(`[data-capsaved="${CSS.escape(pid)}"]`);
+ta.addEventListener('input', () => { if (st) st.textContent = '未保存'; });
+});
+document.querySelectorAll('button[data-capsave]').forEach(btn => {
+btn.addEventListener('click', async () => {
+const pid = btn.getAttribute('data-capsave');
+const ta = document.querySelector(`textarea[data-cap="${CSS.escape(pid)}"]`);
+const st = document.querySelector(`[data-capsaved="${CSS.escape(pid)}"]`);
+if (!ta) return;
+btn.disabled = true;
+if (st) st.textContent = '保存中…';
+try {
+const { status, json } = await apiJson('/caption/' + tid + '/' + encodeURIComponent(pid), 'PUT', { caption: ta.value });
+if (status === 200) {
+const post = (data.posts || []).find(p => p.post_id === pid);
+if (post) post.caption = ta.value;
+if (st) st.textContent = '保存しました（サイトに反映済み）';
+showToast('キャプションを保存しました');
+} else {
+if (st) st.textContent = '保存に失敗しました';
+showToast('失敗：' + ((json && (json.message || json.error)) || '保存に失敗しました'));
+}
+} catch (e) {
+if (st) st.textContent = '保存に失敗しました';
+showToast('失敗：通信エラー');
+}
+btn.disabled = false;
+});
+});
+}
+
+function wireFb(data, orderedPosts) {
+const tid = current;
+// FBの復元と自動保存（サーバ保存・全テナント共通）
+document.querySelectorAll('textarea[data-fb]').forEach(ta => {
+const pid = ta.getAttribute('data-fb');
+ta.value = fbGet(tid, pid);
+const sentEl0 = document.querySelector(`[data-fbsent="${CSS.escape(pid)}"]`);
+if (sentEl0 && fbSentStore[tid] && fbSentStore[tid][pid]) sentEl0.textContent = '送信済み ' + fmtSentAt(fbSentStore[tid][pid].sent_at);
+const savedEl = document.querySelector(`[data-saved="${CSS.escape(pid)}"]`);
+const sel0 = document.querySelector(`[data-fbkind="${CSS.escape(pid)}"]`);
+if (sel0) {
+sel0.value = (fbKindStore[tid] && fbKindStore[tid][pid]) || (fbSentStore[tid] && fbSentStore[tid][pid] ? kindOfReq(fbSentStore[tid][pid]) : 'request');
+paintKindSel(sel0);
+sel0.addEventListener('change', () => {
+paintKindSel(sel0);
+if (!fbKindStore[tid]) fbKindStore[tid] = {};
+fbKindStore[tid][pid] = sel0.value;
+if (savedEl) savedEl.textContent = '保存中…';
+apiJson('/fb/' + tid + '/' + encodeURIComponent(pid), 'PUT', { text: ta.value, kind: sel0.value })
+.then(({ status }) => { if (savedEl) savedEl.textContent = status === 200? '保存しました': '保存に失敗しました'; })
+.catch(() => { if (savedEl) savedEl.textContent = '保存に失敗しました'; });
+});
+}
+paintKindTag(tid, pid);
+paintFbFlag(tid, pid);
+let timer = null;
+ta.addEventListener('input', () => {
+if (!fbStore[tid]) fbStore[tid] = {};
+fbStore[tid][pid] = ta.value;
+if (savedEl) savedEl.textContent = '保存中…';
+if (timer) clearTimeout(timer);
+timer = setTimeout(async () => {
+try {
+const sel1 = document.querySelector(`[data-fbkind="${CSS.escape(pid)}"]`);
+const { status } = await apiJson('/fb/' + tid + '/' + encodeURIComponent(pid), 'PUT', { text: ta.value, kind: sel1 ? sel1.value : 'request' });
+if (savedEl) savedEl.textContent = status === 200? '保存しました': '保存に失敗しました';
+} catch (e) {
+if (savedEl) savedEl.textContent = '保存に失敗しました';
+}
+}, 600);
+});
+});
+// FB送信（現在の入力で送信。未保存なら保存も兼ねる）
+document.querySelectorAll('button[data-fbsend]').forEach(btn => {
+btn.addEventListener('click', async () => {
+const pid = btn.getAttribute('data-fbsend');
+const ta2 = document.querySelector(`textarea[data-fb="${CSS.escape(pid)}"]`);
+const sentEl = document.querySelector(`[data-fbsent="${CSS.escape(pid)}"]`);
+const text = ta2 ? ta2.value : fbGet(tid, pid);
+const sel2 = document.querySelector(`[data-fbkind="${CSS.escape(pid)}"]`);
+const kind = sel2 ? sel2.value : 'request';
+if (!text.trim()) { showToast('FBが未入力です'); return; }
+btn.disabled = true;
+try {
+if (text !== fbGet(tid, pid)) {
+await apiJson('/fb/' + tid + '/' + encodeURIComponent(pid), 'PUT', { text, kind });
+if (!fbStore[tid]) fbStore[tid] = {};
+fbStore[tid][pid] = text;
+}
+const { status, json } = await apiJson('/fb-request/' + tid, 'POST', { post_id: pid, text, kind });
+if (status === 200) {
+if (!fbSentStore[tid]) fbSentStore[tid] = {};
+fbSentStore[tid][pid] = { text, sent_at: json.sent_at, kind, flag: kind === 'request' ? 'unread' : 'done' };
+if (!fbHistoryStore[tid]) fbHistoryStore[tid] = {};
+if (!Array.isArray(fbHistoryStore[tid][pid])) fbHistoryStore[tid][pid] = [];
+fbHistoryStore[tid][pid].push({ text, sent_at: json.sent_at, kind, flag: kind === 'request' ? 'unread' : 'done' });
+// 送信済みの本文は入力欄に残さない（下書きはサーバ側でも消える。ローカルの残りも消す）
+if (!fbStore[tid]) fbStore[tid] = {};
+fbStore[tid][pid] = '';
+if (ta2) ta2.value = '';
+for (const k of fbLocalKeys(tid, pid)) { try { localStorage.removeItem(k); } catch (e) {} }
+const savedEl3 = document.querySelector(`[data-saved="${CSS.escape(pid)}"]`);
+if (savedEl3) savedEl3.textContent = '';
+paintKindTag(tid, pid);
+paintFbFlag(tid, pid);
+showToast('FBを送信しました');
+} else if (status === 409) {
+if (sentEl) sentEl.textContent = '送信済み（連送防止中）';
+showToast('同じ内容を送信済みです');
+} else {
+const msg = (json && json.message) || (json && json.error) || '送信に失敗しました';
+showToast('失敗：' + msg);
+}
+} catch (e) {
+showToast('失敗：通信エラー');
+}
+refreshTenant(tid);
+btn.disabled = false;
+});
+});
+}
+
+// ---------- 全体フィードバック ----------
+let fbGeneralStore = {};
+let fbGeneralLoaded = {};
+function fbGeneralLastText(tid) {
+const h = fbGeneralStore[tid] || [];
+if (!h.length) return '';
+const lastE = h[h.length - 1];
+return '送信済み ' + fmtSentAt(lastE.sent_at) + '（' + KIND_LABEL[kindOfReq(lastE)] + '）';
+}
+async function loadFbGeneral(tid) {
+try {
+const { status, json } = await apiJson('/fb-general/' + tid);
+if (status === 200 && json && Array.isArray(json.history)) fbGeneralStore[tid] = json.history;
+} catch (e) { /* 履歴が取れなくても送信は可能 */ }
+fbGeneralLoaded[tid] = true;
+if (tid === current) {
+const last = document.getElementById('fbGeneralLast');
+if (last) last.textContent = fbGeneralLastText(tid);
+renderFbGenHistory();
+}
+}
+function renderFbGenHistory() {
+const box = document.getElementById('fbGenHistory');
+if (!box) return;
+const h = [...(fbGeneralStore[current] || [])].reverse();
+const esc = s => String(s == null? '': s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+box.innerHTML = h.length? '<b>送信履歴</b>' + h.map(e => { const k = kindOfReq(e); const f = flagOfReq(e); return `<div class="hrow"><span class="hwhen">${fmtSentAt(e.sent_at)}</span> <span class="kindtag ${KIND_TAGCLS[k]}">${KIND_LABEL[k]}</span> <span class="fbflag ${f}">${FLAG_LABEL[f]}</span><br>${esc(e.text).slice(0, 160)}</div>`; }).join(''): 'まだ送信履歴はありません。';
+}
+function wireFbGeneral() {
+const last = document.getElementById('fbGeneralLast');
+if (last) last.textContent = fbGeneralLastText(current);
+loadFbGeneral(current);
+const btn = document.getElementById('fbGeneralBtn');
+if (btn) btn.addEventListener('click', openFbGeneral);
+}
+function closeFbGeneral() {
+const ov = document.getElementById('fbGenModal');
+if (ov) ov.classList.remove('show');
+}
+function openFbGeneral() {
+let ov = document.getElementById('fbGenModal');
+if (!ov) {
+ov = document.createElement('div');
+ov.id = 'fbGenModal';
+ov.className = 'modal-overlay';
+ov.innerHTML = `<div class="modal-card" role="dialog" aria-modal="true">
+<div class="theme">全体フィードバック</div>
+<div class="meta" id="fbGenDest"></div>
+<textarea class="fbgen-text" id="fbGenText" placeholder="アカウント全体へのフィードバックを書いてください"></textarea>
+<div style="margin-top:10px"><label style="font-size:12px;font-weight:700">種別：</label><select class="fbkindsel kind-request" id="fbGenKind"><option value="request">改修依頼</option><option value="praise">いいね（改修不要）</option><option value="caution">留意（修正不要・今後気をつけて）</option></select></div>
+<div class="fbgen-history" id="fbGenHistory"></div>
+<div class="modal-btns" style="margin-top:14px">
+<button type="button" class="modal-cancel" id="fbGenCancel">キャンセル</button>
+<button type="button" class="postnow" id="fbGenSend">送信する</button>
+</div></div>`;
+document.body.appendChild(ov);
+ov.addEventListener('click', e => { if (e.target === ov) closeFbGeneral(); });
+ov.querySelector('#fbGenCancel').addEventListener('click', closeFbGeneral);
+ov.querySelector('#fbGenSend').addEventListener('click', sendFbGeneral);
+const gkSel = ov.querySelector('#fbGenKind');
+if (gkSel) gkSel.addEventListener('change', () => paintKindSel(gkSel));
+}
+const tt = TENANTS.find(x => x.id === current);
+ov.querySelector('#fbGenDest').innerHTML = `宛先：<b>${tenantName(current)}</b>${tt && tt.ig? '（@' + tt.ig + '）': ''} ／ 特定の投稿へのFBではありません`;
+renderFbGenHistory();
+loadFbGeneral(current);
+ov.classList.add('show');
+}
+async function sendFbGeneral() {
+const ta = document.getElementById('fbGenText');
+const text = ta? ta.value: '';
+if (!text.trim()) { showToast('FBが未入力です'); return; }
+const btn = document.getElementById('fbGenSend');
+btn.disabled = true;
+try {
+const kindSel = document.getElementById('fbGenKind');
+const kind = kindSel ? kindSel.value : 'request';
+const { status, json } = await apiJson('/fb-general/' + current, 'POST', { text, kind });
+if (status === 200) {
+if (!fbGeneralStore[current]) fbGeneralStore[current] = [];
+fbGeneralStore[current].push({ text, sent_at: json.sent_at, kind, flag: kind === 'request' ? 'unread' : 'done' });
+const last = document.getElementById('fbGeneralLast');
+if (last) last.textContent = fbGeneralLastText(current);
+if (ta) ta.value = '';
+showToast('全体FBを送信しました');
+closeFbGeneral();
+} else if (status === 409) {
+showToast('同じ内容を送信済みです（連送防止）');
+} else {
+showToast('失敗：' + ((json && (json.message || json.error)) || '送信に失敗しました'));
+}
+} catch (e) {
+showToast('失敗：通信エラー');
+}
+btn.disabled = false;
+}
+
+function renderSwitcher() {
+const bar = document.getElementById('acctBar');
+if (!bar) return;
+bar.innerHTML = TENANTS.map(t => {
+const s = store[t.id];
+let badges;
+if (!s) badges = '<span class="cnt">読込中…</span>';
+else if (s.error) badges = '<span class="cnt">取得失敗</span>';
+else {
+badges = `<span class="cnt">公開${s.pub}・ストック${s.stock}</span>`;
+if (s.stock <= 3) badges += `<span class="alert">あと${s.stock}日で枯渇</span>`;
+}
+return `<button type="button" class="acct${t.id === current? ' active': ''}" data-acct="${t.id}"><span class="aname">${tenantName(t.id)}</span>${badges}</button>`;
+}).join('');
+bar.querySelectorAll('[data-acct]').forEach(b => b.addEventListener('click', () => {
+current = b.getAttribute('data-acct');
+prodQuery = '';
+renderAll();
+}));
+}
+
+function renderDash() {
+const el = document.getElementById('dashInfo');
+if (!el) return;
+if (!dashAgents) { el.innerHTML = ''; return; }
+const a = dashAgents[current];
+if (!a) { el.innerHTML = ''; return; }
+const okHtml = v => v === true? 'OK': (v === false? '<span class="ng">NG</span>': '未報告');
+const atLabel = iso => iso? `（${iso.slice(5, 10).replace('-', '/')} ${iso.slice(11, 16)}）`: '';
+el.innerHTML = `<div class="dashinfo"><b>${tenantName(current)}</b>の運用状態： Instagramログイン ${okHtml(a.ig && a.ig.ok)}${a.ig? atLabel(a.ig.at): ''} ／ 楽天ログイン ${okHtml(a.rakuten && a.rakuten.ok)}${a.rakuten? atLabel(a.rakuten.at): ''} ／ 最終投稿日 ${a.last_post_date || '—'} ／ 今日の投稿 ${(a.post_today && a.post_today.done)? '済': '未'}</div>`;
+}
+
+function prodThemes(data, pr) {
+const themes = new Set();
+const posts = data.posts || [];
+const byId = {};
+posts.forEach(p => { byId[p.post_id] = p; });
+if (pr.post_id && byId[pr.post_id]) themes.add(byId[pr.post_id].theme);
+posts.forEach(p => { if ((p.product_ids || []).includes(pr.id)) themes.add(p.theme); });
+return [...themes];
+}
+
+function productRowHtml(data, pr, tid) {
+const themes = prodThemes(data, pr);
+const price = (pr.price!== undefined && pr.price!== null)? `¥${Number(pr.price).toLocaleString()}`: '';
+const meta = [price, pr.shop || '', themes.length? 'テーマ：' + themes.join(' ／ '): ''].filter(Boolean).join(' ／ ');
+const links = [];
+if (pr.affiliate_url) links.push(`<a href="${pr.affiliate_url}" target="_blank" rel="noopener">楽天（アフィリ）</a>`);
+if (pr.amazon_url) links.push(`<a href="${pr.amazon_url}" target="_blank" rel="noopener">Amazon</a>`);
+if (pr.item_url) links.push(`<a href="${pr.item_url}" target="_blank" rel="noopener">商品ページ</a>`);
+const thumb = pr.image? `<img class="pthumb" src="${imgSrc(tid, data, pr.image)}" alt="" loading="lazy">`: '<div class="pthumbph">画像なし</div>';
+const escU = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const affBadge = (url, isAmz) => {
+if (!url) return '<span class="affb none">アフィリ未発行</span>';
+if (!isAmz && /hb\.afl\.rakuten\.co\.jp|a\.r10\.to/.test(url)) return '<span class="affb ok">アフィリ発行済み（楽天）</span>';
+if (isAmz && /[?&]tag=[^&]+/.test(url)) return '<span class="affb ok">アフィリ発行済み（Amazon）</span>';
+return '<span class="affb sus">直リンク疑い</span>';
+};
+let affHtml = `<div class="affrow">${affBadge(pr.affiliate_url, false)}${pr.amazon_url ? affBadge(pr.amazon_url, true) : ''}</div>`;
+if (pr.affiliate_url) affHtml += `<div class="affurl">楽天アフィリ：<a href="${escU(pr.affiliate_url)}" target="_blank" rel="noopener">${escU(pr.affiliate_url)}</a></div>`;
+if (pr.amazon_url) affHtml += `<div class="affurl">Amazon：<a href="${escU(pr.amazon_url)}" target="_blank" rel="noopener">${escU(pr.amazon_url)}</a></div>`;
+return `<div class="prow">${thumb}<div class="pmain">
+<div class="pname"><span class="idb">${pr.id}</span>${pr.name || ''}</div>
+<div class="pmeta">${meta}</div>
+${links.length? `<div class="plinks">${links.join('')}</div>`: ''}
+${affHtml}
+</div></div>`;
+}
+
+function renderProducts(s) {
+const data = s.data;
+const prods = data.products || [];
+const q = prodQuery.trim().toLowerCase();
+const tokens = q? q.split(/\s+/): [];
+const hit = pr => {
+if (!tokens.length) return true;
+const themes = prodThemes(data, pr).join(' ');
+const hay = `${pr.id} ${pr.name || ''} ${pr.shop || ''} ${themes}`.toLowerCase();
+return tokens.every(tok => hay.includes(tok));
+};
+const list = prods.filter(hit);
+return `<input type="search" class="prodsearch" id="prodSearch" placeholder="商品ID・名前・テーマで検索" value="${prodQuery.replace(/"/g, '&quot;')}">
+<div id="prodList">${list.length? list.map(pr => productRowHtml(data, pr, current)).join(''): '<div class="empty">該当する商品がありません。</div>'}</div>
+<div class="empty">商品 ${list.length} / ${prods.length} 件</div>`;
+}
+
+
+// ---------- 会員一覧（全アカウント共通） ----------
+let membersCache = null;
+async function loadMembers() {
+const box = document.getElementById('membersBox');
+if (!box) return;
+if (membersCache) { box.innerHTML = membersHtml(membersCache); return; }
+try {
+const { status, json } = await apiJson('/members');
+if (status !== 200 || !json || !Array.isArray(json.members)) throw new Error('members load failed');
+membersCache = json.members;
+const b2 = document.getElementById('membersBox');
+if (b2) b2.innerHTML = membersHtml(membersCache);
+} catch (e) {
+const b3 = document.getElementById('membersBox');
+if (b3) b3.innerHTML = '<div class="empty">会員情報の読み込みに失敗しました。</div>';
+}
+}
+function membersHtml(list) {
+if (!list.length) return '<div class="empty">会員はまだいません。</div>';
+const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const fmt = t => { if (!t) return ''; const d = new Date(t); if (isNaN(d)) return ''; const p = n => String(n).padStart(2, '0'); return d.getFullYear() + '/' + p(d.getMonth() + 1) + '/' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()); };
+const rows = list.map(m => '<tr><td>' + esc(m.email) + '</td><td>' + fmt(m.created_at) + '</td><td>' + (m.pwa_installed_at ? 'あり（' + fmt(m.pwa_installed_at) + '）' : 'なし') + '</td><td>' + String(m.likes) + '</td></tr>').join('');
+return '<div class="empty" style="text-align:left">会員 ' + list.length + ' 人（全アカウント共通）</div>' +
+'<div style="overflow-x:auto"><table class="membertable"><thead><tr><th>メールアドレス</th><th>登録日</th><th>PWAインストール検知</th><th>いいね</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+}
+
+function renderMain() {
+const titleEl = document.getElementById('acctTitle');
+const sumEl = document.getElementById('summaryBar');
+const tabsEl = document.getElementById('tabsBar');
+const contentEl = document.getElementById('content');
+if (!titleEl) return;
+const s = store[current];
+const isOwn = current === SELF_ID;
+titleEl.textContent = `${tenantName(current)}管理ページ`;
+const linksEl = document.getElementById('acctLinks');
+if (linksEl) {
+const tt = TENANTS.find(x => x.id === current);
+linksEl.innerHTML = `<a class="btnlink" href="${tenantBase(current)}/" target="_blank" rel="noopener">公開ページを見る</a>` + (tt && tt.ig? `<a class="btnlink" href="https://www.instagram.com/${tt.ig}/" target="_blank" rel="noopener">Instagramプロフィール</a>`: '');
+}
+renderDash();
+if (!s) {
+sumEl.innerHTML = '';
+tabsEl.innerHTML = '';
+contentEl.innerHTML = '<div class="empty">読み込み中…</div>';
+return;
+}
+if (s.error) {
+sumEl.innerHTML = '';
+tabsEl.innerHTML = '';
+contentEl.innerHTML = '<div class="empty">data.json の読み込みに失敗しました。</div>';
+return;
+}
+const data = s.data;
+const extNote = '';
+sumEl.innerHTML = `<div class="summary">
+<span class="num">投稿済み <b>${s.pub}</b> 件</span>
+<span class="num">ストック（未投稿）<b>${s.scheduled.length}</b> 件（うち企画中 <b>${s.idea}</b> 件）</span>
+<span style="flex:1"></span>
+</div>`;
+const tabDefs = [
+{ key: 'scheduled', label: `投稿予定（${s.scheduled.length}）` },
+{ key: 'published', label: `投稿済み（${s.pub}）` },
+{ key: 'products', label: `商品（${(data.products || []).length}）` },
+{ key: 'fb-general', label: '全体FB' }
+];
+tabsEl.innerHTML = tabDefs.map(t => `<button type="button" class="tab${t.key === activeTab? ' active': ''}" data-tab="${t.key}">${t.label}</button>`).join('');
+tabsEl.querySelectorAll('[data-tab]').forEach(b => b.addEventListener('click', () => {
+activeTab = b.getAttribute('data-tab');
+renderMain();
+}));
+const byDateAsc = (a, b) => (a.info.dateObj || new Date(8640000000000000)) - (b.info.dateObj || new Date(8640000000000000));
+const byDateDesc = (a, b) => (b.info.dateObj || new Date(0)) - (a.info.dateObj || new Date(0));
+let html = extNote;
+let orderedPosts = [];
+if (activeTab === 'scheduled') {
+const over = s.scheduled.filter(x => x.info.diff!== null && x.info.diff < 0).sort(byDateAsc);
+const rest = s.scheduled.filter(x => !(x.info.diff!== null && x.info.diff < 0)).sort(byDateAsc);
+orderedPosts = [...over,...rest].map(x => x.post);
+if (over.length) html += `<div class="warnhead">⚠ 期限切れ未投稿（${over.length}件）</div><div class="grid" style="margin-bottom:16px">${over.map(x => cardHtml(x.post, x.info, current, data, isOwn)).join('')}</div>`;
+if (rest.length) html += `<div class="grid">${rest.map(x => cardHtml(x.post, x.info, current, data, isOwn)).join('')}</div>`;
+if (!over.length && !rest.length) html += '<div class="empty">投稿予定はありません。</div>';
+} else if (activeTab === 'published') {
+const pub = [...s.published].sort(byDateDesc);
+orderedPosts = pub.map(x => x.post);
+html += pub.length? `<div class="grid">${pub.map(x => cardHtml(x.post, x.info, current, data, isOwn)).join('')}</div>`: '<div class="empty">投稿済みはありません。</div>';
+} else if (activeTab === 'fb-general') {
+html += fbGeneralCardHtml();
+} else {
+html += renderProducts(s);
+}
+contentEl.innerHTML = html;
+if (activeTab === 'products') {
+const input = document.getElementById('prodSearch');
+if (input) {
+input.focus();
+input.setSelectionRange(input.value.length, input.value.length);
+input.addEventListener('input', () => {
+prodQuery = input.value;
+const s2 = store[current];
+const listEl = document.getElementById('prodList');
+if (s2 && listEl) {
+// 件数表示は再描画で更新するため、検索のたびに一覧部分だけ描き直す
+const wrap = document.createElement('div');
+wrap.innerHTML = renderProducts(s2);
+const newList = wrap.querySelector('#prodList');
+const newCount = wrap.querySelector('.empty');
+if (newList) listEl.innerHTML = newList.innerHTML;
+const countEl = contentEl.querySelector('#prodList + .empty');
+if (newCount && countEl) countEl.textContent = newCount.textContent;
+}
+});
+}
+}
+if (activeTab === 'fb-general') {
+wireFbGeneral();
+} else if (activeTab !== 'products') {
+wirePostNow(data);
+pollPostNow();
+wireCaptions(data);
+const allOrdered = [...[...s.scheduled].sort(byDateAsc), ...[...s.published].sort(byDateDesc)].map(x => x.post);
+if (fbLoaded[current]) wireFb(data, allOrdered);
+else if (!fbRequested[current]) { fbRequested[current] = true; loadFb(current); }
+else wireFb(data, allOrdered);
+}
+}
+
+const AGENT_SKELETON = `
+<div class="accounts" id="acctBar"></div>
+<div id="dashInfo"></div>
+<h1 id="acctTitle">管理ページ</h1>
+<div class="sub">投稿ストックの確認と画像フィードバック用（このページは公開ページからリンクされていません）</div>
+<div class="acctlinks" id="acctLinks"></div>
+<div id="summaryBar"></div>
+<div class="tabs" id="tabsBar"></div>
+<div id="content"><div class="empty">読み込み中…</div></div>`;
+
+function renderOverview() {
+const root = document.getElementById('overviewRoot');
+if (!root) return;
+const okHtml = v => v === true? 'OK': (v === false? '<span class="ng">NG</span>': '未報告');
+root.innerHTML = '<div class="ovgrid">' + TENANTS.map(tn => {
+const s = store[tn.id];
+const a = dashAgents? dashAgents[tn.id]: null;
+let counts, alert = '';
+if (!s) counts = '読込中…';
+else if (s.error) counts = '取得失敗';
+else {
+counts = `公開${s.pub}・ストック${s.stock}`;
+if (s.stock <= 3) alert = `<span class="alert">あと${s.stock}日で枯渇</span>`;
+}
+const status = a? `IG ${okHtml(a.ig && a.ig.ok)} ／ 楽天 ${okHtml(a.rakuten && a.rakuten.ok)}<br>最終投稿日 ${a.last_post_date || '—'} ／ 今日の投稿 ${(a.post_today && a.post_today.done)? '済': '未'}`: '運用状態 未取得';
+return `<button type="button" class="ovcard" data-ov="${tn.id}"><span class="aname">${tenantName(tn.id)}</span><span class="cnt">${counts}</span>${alert}<span class="ovstatus">${status}</span></button>`;
+}).join('') + '</div>';
+root.querySelectorAll('[data-ov]').forEach(b => b.addEventListener('click', () => {
+current = b.getAttribute('data-ov');
+prodQuery = '';
+section = 'agent';
+renderAll();
+}));
+}
+
+function renderAll() {
+document.querySelectorAll('#gnav [data-sec]').forEach(b => b.classList.toggle('active', b.getAttribute('data-sec') === section));
+const root = document.getElementById('secRoot');
+if (!root) return;
+if (renderedSection !== section) {
+renderedSection = section;
+if (section === 'agent') root.innerHTML = AGENT_SKELETON;
+else if (section === 'overview') root.innerHTML = '<h1>概要</h1><div class="sub">全アカウントの運用状態サマリー（カードを選ぶとそのアカウントのページへ）</div><div id="overviewRoot"><div class="empty">読み込み中…</div></div>';
+else if (section === 'members') root.innerHTML = '<h1>会員一覧</h1><div class="sub">全アカウント共通の会員一覧です</div><div id="membersBox"><div class="empty">会員情報を読み込み中…</div></div>';
+else if (section === 'analytics') root.innerHTML = '<div id="analyticsBox"><div class="empty">分析データを読み込み中…</div></div>';
+}
+if (section === 'agent') { renderSwitcher(); renderMain(); }
+else if (section === 'overview') renderOverview();
+else if (section === 'members') loadMembers();
+else if (section === 'analytics') loadAnalytics();
+}
+
+async function loadTenant(id) {
+if (store[id] && !store[id].error) return;
+try {
+const r = await fetch(dataUrl(id), { cache: 'no-store' });
+if (!r.ok) throw new Error('fetch failed');
+const d = await r.json();
+store[id] = Object.assign({ data: d }, computeItems(d));
+if (id === SELF_ID) window.ADMIN_DATA = d;
+} catch (e) {
+store[id] = { error: true };
+}
+renderSwitcher();
+renderAll();
+}
+
+async function refreshTenant(id) {
+try {
+const r = await fetch(dataUrl(id), { cache: 'no-store' });
+if (!r.ok) throw new Error('fetch failed');
+const d = await r.json();
+store[id] = Object.assign({ data: d }, computeItems(d));
+if (id === SELF_ID) window.ADMIN_DATA = d;
+} catch (e) { /* keep stale data on refresh failure */ }
+renderSwitcher();
+renderAll();
+}
+let lastFocusRefresh = 0;
+function refreshOnReturn() {
+const now = Date.now();
+if (now - lastFocusRefresh < 5000) return;
+lastFocusRefresh = now;
+refreshTenant(current);
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshOnReturn(); });
+window.addEventListener('focus', refreshOnReturn);
+
+app.innerHTML = `
+<div class="topbar"><div class="apptitle">リンクサイト管理コンソール</div><button type="button" class="gearbtn" id="settingsBtn">⚙ 設定</button></div>
+<nav class="gnav" id="gnav">
+<button type="button" data-sec="overview">概要</button>
+<button type="button" data-sec="agent">エージェント</button>
+<button type="button" data-sec="members">会員</button>
+<button type="button" data-sec="analytics">分析</button>
+</nav>
+<div id="secRoot"></div>
+<footer>FBはサーバに保存されます。どの端末からでも同じ内容が見られます。</footer>`;
+document.querySelectorAll('#gnav [data-sec]').forEach(b => b.addEventListener('click', () => { section = b.getAttribute('data-sec'); renderAll(); }));
+const settingsModalEl = document.getElementById('settingsModal');
+document.getElementById('settingsBtn').addEventListener('click', () => settingsModalEl.classList.add('show'));
+document.getElementById('settingsClose').addEventListener('click', () => settingsModalEl.classList.remove('show'));
+settingsModalEl.addEventListener('click', e => { if (e.target === settingsModalEl) settingsModalEl.classList.remove('show'); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !confirmResolve) settingsModalEl.classList.remove('show'); });
+renderAll();
+TENANTS.forEach(t => loadTenant(t.id));
+fetch('https://bridge.parumenn.com/status.json', { cache: 'no-store' })
+.then(r => r.json())
+.then(d => {
+dashAgents = {};
+(d.agents || []).forEach(a => { dashAgents[a.slug || a.agent_id] = a; });
+renderAll();
+})
+.catch(() => { /* 取得できない場合は運用状態を表示しない */ });
+</script>
+<script src="admin-common.js?v=20261201-nico1"></script>
+<script>
+// ---- 管理者メニュー（認証・パスキー管理） ----
+const authInfo = document.getElementById('authInfo');
+const pkList = document.getElementById('pkList');
+const pkMsg = document.getElementById('pkMsg');
+const stepupBox = document.getElementById('stepupBox');
+const stepupMsg = document.getElementById('stepupMsg');
+let pendingAction = null;
+
+function setMsg(el, text, isError) {
+  el.textContent = text || '';
+  el.className = 'msg' + (isError ? ' error' : '');
+}
+function fmtDate(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`;
+}
+
+async function loadPasskeys() {
+  const { status, json } = await apiJson('/passkeys');
+  if (status !== 200 || !Array.isArray(json)) {
+    pkList.innerHTML = '<span class="saved">読み込みに失敗しました</span>';
+    return;
+  }
+  if (!json.length) {
+    pkList.innerHTML = '<span class="saved">登録済みパスキーはありません。パスワードでログイン中に追加できます。</span>';
+    return;
+  }
+  pkList.innerHTML = '';
+  for (const pk of json) {
+    const row = document.createElement('div');
+    row.className = 'pkrow';
+    const left = document.createElement('div');
+    const nameDiv = document.createElement('div');
+    nameDiv.textContent = pk.name || 'パスキー';
+    const dates = document.createElement('div');
+    dates.className = 'dates';
+    dates.textContent = `登録：${fmtDate(pk.created_at)} ／ 最終使用：${fmtDate(pk.last_used_at)}`;
+    left.appendChild(nameDiv);
+    left.appendChild(dates);
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'copy small danger';
+    del.textContent = '削除';
+    del.addEventListener('click', () => withStepUp(() => doDeletePasskey(pk.credential_id)));
+    row.appendChild(left);
+    row.appendChild(del);
+    pkList.appendChild(row);
+  }
+}
+
+async function loadAuthInfo() {
+  const { status, json } = await apiJson('/me', 'POST', {});
+  if (status !== 200) {
+    authInfo.innerHTML = 'セッションが確認できません。<a href="/nico/admin-login.html">ログイン画面へ</a>';
+    return;
+  }
+  authInfo.textContent = `ログイン中（方式：${json.auth_method === 'passkey' ? 'パスキー' : 'パスワード'}）`;
+  loadPasskeys();
+}
+
+async function withStepUp(action) {
+  const me = await apiJson('/me', 'POST', {});
+  if (me.status === 200 && me.json.step_up_fresh) { action(); return; }
+  pendingAction = action;
+  stepupBox.hidden = false;
+  setMsg(stepupMsg, '再認証が完了すると、そのまま操作が続行されます。', false);
+  stepupBox.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+function runPending() {
+  stepupBox.hidden = true;
+  const action = pendingAction;
+  pendingAction = null;
+  if (action) action();
+}
+
+async function doRegisterPasskey() {
+  setMsg(pkMsg, '', false);
+  const name = document.getElementById('pkName').value.trim();
+  try {
+    const opt = await apiJson('/passkeys/register/options', 'POST', {});
+    if (opt.status === 403) { withStepUp(doRegisterPasskey); return; }
+    if (opt.status !== 200) { setMsg(pkMsg, '登録の開始に失敗しました', true); return; }
+    const cred = await navigator.credentials.create({ publicKey: prepareCreationOptions(opt.json) });
+    if (!cred) { setMsg(pkMsg, 'パスキーの作成がキャンセルされました', true); return; }
+    const ver = await apiJson('/passkeys/register/verify', 'POST', { response: serializeCredential(cred), name });
+    if (ver.status === 200) {
+      setMsg(pkMsg, 'パスキーを登録しました', false);
+      document.getElementById('pkName').value = '';
+      loadPasskeys();
+    } else if (ver.status === 403) {
+      withStepUp(doRegisterPasskey);
+    } else {
+      setMsg(pkMsg, (ver.json && ver.json.message) || 'パスキーの登録に失敗しました', true);
+    }
+  } catch (e) {
+    console.error('doRegisterPasskey', e);
+    if (e && e.name === 'InvalidStateError') {
+      setMsg(pkMsg, 'このブラウザ／アカウントには登録済みのパスキーがあるため追加できませんでした。登録済みのパスキーでログインできます', true);
+    } else {
+      setMsg(pkMsg, `パスキーの登録に失敗しました（${(e && e.name) || 'Error'}）`, true);
+    }
+  }
+}
+async function doDeletePasskey(credentialId) {
+  const { status, json } = await apiJson('/passkeys/' + encodeURIComponent(credentialId), 'DELETE');
+  if (status === 200) {
+    setMsg(pkMsg, 'パスキーを削除しました', false);
+    loadPasskeys();
+  } else if (status === 403) {
+    withStepUp(() => doDeletePasskey(credentialId));
+  } else {
+    setMsg(pkMsg, (json && json.message) || '削除に失敗しました', true);
+  }
+}
+
+document.getElementById('pkAdd').addEventListener('click', () => withStepUp(doRegisterPasskey));
+document.getElementById('logoutBtn').addEventListener('click', async () => {
+  await apiJson('/logout', 'POST', {});
+  location.href = '/nico/admin-login.html';
+});
+document.getElementById('stepupPwBtn').addEventListener('click', async () => {
+  const pw = document.getElementById('stepupPw').value;
+  const { status, json } = await apiJson('/stepup/password', 'POST', { password: pw });
+  if (status === 200) {
+    document.getElementById('stepupPw').value = '';
+    runPending();
+  } else if (status === 503) {
+    setMsg(stepupMsg, 'パスワード未設定のため、パスワード再認証は使えません', true);
+  } else {
+    setMsg(stepupMsg, (json && json.message) || '再認証に失敗しました', true);
+  }
+});
+document.getElementById('stepupPkBtn').addEventListener('click', async () => {
+  try {
+    const opt = await apiJson('/stepup/passkey/options', 'POST', {});
+    if (opt.status !== 200) { setMsg(stepupMsg, 'パスキーが登録されていません', true); return; }
+    const cred = await navigator.credentials.get({ publicKey: prepareRequestOptions(opt.json) });
+    if (!cred) return;
+    const ver = await apiJson('/stepup/passkey/verify', 'POST', { response: serializeCredential(cred) });
+    if (ver.status === 200) runPending();
+    else setMsg(stepupMsg, (ver.json && ver.json.message) || '再認証に失敗しました', true);
+  } catch (e) {
+    setMsg(stepupMsg, '再認証に失敗しました', true);
+  }
+});
+loadAuthInfo();
+</script>
+<script>
+// ---------- 分析タブ ----------
+const ANA_START = '2026-11-29';
+const ANA_COLORS = { kokonyasu: '#B07B4F', mugi: '#BC6A86', nemu: '#555555', soruto: '#C96A28', tsuku: '#CE5F88', siromiya: '#C9A227', otel: '#3E5C76', crache: '#7A8F6E', romu: '#6FA287', nico: '#2F4858' };
+const anaColor = slug => ANA_COLORS[slug] || '#5B4636';
+const anaEsc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+let anaData = null;
+let anaDataKey = '';
+let anaDataAt = 0;
+let anaSelMode = 'all';       // 'total' | 'all' | 'custom'
+let anaSelCustom = null;      // Set<slug>（custom時）
+let anaPreset = '30d';
+let anaFrom = '';
+let anaTo = '';
+let anaView = 'raw';          // 'raw' | 'delta' | 'rate'
+let anaShowFollowing = false;
+let anaHidden = {};           // slug -> true（凡例で非表示）
+let anaGeom = null;           // グラフのツールチップ用ジオメトリ
+
+const anaPad = n => String(n).padStart(2, '0');
+const anaFmtD = d => d.getFullYear() + '-' + anaPad(d.getMonth() + 1) + '-' + anaPad(d.getDate());
+const anaParse = s => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s || ''); return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null; };
+const anaAddDays = (s, n) => { const d = anaParse(s); if (!d) return s; d.setDate(d.getDate() + n); return anaFmtD(d); };
+const anaDaysBetween = (a, b) => { const da = anaParse(a), db = anaParse(b); return (da && db) ? Math.round((db - da) / 86400000) : 0; };
+const anaToday = () => anaFmtD(new Date());
+const anaShort = s => { const d = anaParse(s); return d ? (d.getMonth() + 1) + '/' + d.getDate() : s; };
+
+function anaRange() {
+  const today = anaToday();
+  switch (anaPreset) {
+    case '7d': return { from: anaAddDays(today, -6), to: today };
+    case '30d': return { from: anaAddDays(today, -29), to: today };
+    case '90d': return { from: anaAddDays(today, -89), to: today };
+    case '6m': return { from: anaAddDays(today, -182), to: today };
+    case '1y': return { from: anaAddDays(today, -364), to: today };
+    case 'ytd': return { from: today.slice(0, 4) + '-01-01', to: today };
+    case 'all': return { from: ANA_START, to: today };
+    case 'custom': {
+      let f = anaFrom || ANA_START, t = anaTo || today;
+      if (f > t) { const tmp = f; f = t; t = tmp; }
+      return { from: f, to: t };
+    }
+  }
+  return { from: ANA_START, to: today };
+}
+function anaDates(from, to) {
+  const out = [];
+  let d = from;
+  while (d <= to && out.length < 800) { out.push(d); d = anaAddDays(d, 1); }
+  return out;
+}
+function anaAccounts() { return anaData ? anaData.accounts : []; }
+function anaCustomSet() {
+  if (!anaSelCustom) anaSelCustom = new Set([SELF_ID]);
+  return anaSelCustom;
+}
+function anaSelected() {
+  const all = anaAccounts();
+  if (anaSelMode === 'custom') { const set = anaCustomSet(); return all.filter(a => set.has(a.slug) && !anaHidden[a.slug]); }
+  if (anaSelMode === 'all') return all.filter(a => !anaHidden[a.slug]);
+  return all;
+}
+function anaSelectedForKpi() {
+  const all = anaAccounts();
+  if (anaSelMode === 'custom') { const set = anaCustomSet(); return all.filter(a => set.has(a.slug)); }
+  return all;
+}
+function anaPoints(acct, metric) {
+  const m = new Map();
+  for (const r of (acct.series || [])) {
+    if (r[metric] !== null && r[metric] !== undefined) m.set(r.date, r[metric]);
+  }
+  return m;
+}
+function anaViewPoints(acct, metric) {
+  const raw = anaPoints(acct, metric);
+  const dates = [...raw.keys()].sort();
+  if (anaView === 'raw') return dates.map(d => ({ date: d, value: raw.get(d) }));
+  const out = [];
+  for (let i = 1; i < dates.length; i++) {
+    const prev = raw.get(dates[i - 1]), cur = raw.get(dates[i]);
+    if (anaView === 'delta') out.push({ date: dates[i], value: cur - prev });
+    else if (prev) out.push({ date: dates[i], value: (cur - prev) / prev * 100 });
+  }
+  return out;
+}
+function anaTotalRaw(metric) {
+  const { from, to } = anaRange();
+  const dates = anaDates(from, to);
+  const maps = anaAccounts().map(a => anaPoints(a, metric));
+  const last = maps.map(() => null);
+  const out = [];
+  for (const d of dates) {
+    let any = false, sum = 0;
+    maps.forEach((m, i) => { if (m.has(d)) last[i] = m.get(d); if (last[i] !== null) { sum += last[i]; any = true; } });
+    if (any) out.push({ date: d, value: sum });
+  }
+  return out;
+}
+function anaTotalPoints(metric) {
+  const raw = anaTotalRaw(metric);
+  if (anaView === 'raw') return raw;
+  const out = [];
+  for (let i = 1; i < raw.length; i++) {
+    if (anaView === 'delta') out.push({ date: raw[i].date, value: raw[i].value - raw[i - 1].value });
+    else if (raw[i - 1].value) out.push({ date: raw[i].date, value: (raw[i].value - raw[i - 1].value) / raw[i - 1].value * 100 });
+  }
+  return out;
+}
+function anaChartSeries() {
+  const list = [];
+  if (anaSelMode === 'total') {
+    list.push({ slug: '__total', name: '合計', color: '#5B4636', points: anaTotalPoints('followers'), posts: anaAccounts().flatMap(a => a.posts_in_period || []), acct: null });
+    return list;
+  }
+  for (const a of anaSelected()) {
+    list.push({ slug: a.slug, name: a.name, color: anaColor(a.slug), points: anaViewPoints(a, 'followers'), posts: a.posts_in_period || [], acct: a });
+    if (anaShowFollowing && anaView === 'raw') {
+      list.push({ slug: a.slug + ':following', name: a.name + '（フォロー中）', color: anaColor(a.slug), dashed: true, points: anaViewPoints(a, 'following'), posts: [], acct: a });
+    }
+  }
+  return list;
+}
+const anaFmtVal = v => {
+  if (v === null || v === undefined || isNaN(v)) return '—';
+  if (anaView === 'rate') return (v > 0 ? '+' : '') + v.toFixed(1) + '%';
+  if (anaView === 'delta') return (v > 0 ? '+' : '') + Math.round(v);
+  return String(Math.round(v));
+};
+
+function anaChartHtml(seriesList, dates) {
+  const W = 720, H = 300, PL = 46, PR = 12, PT = 18, PB = 26;
+  const iw = W - PL - PR, ih = H - PT - PB;
+  const allVals = [];
+  seriesList.forEach(s => s.points.forEach(p => allVals.push(p.value)));
+  let goalAcct = null;
+  if (anaView === 'raw' && seriesList.length === 1 && seriesList[0].acct && seriesList[0].acct.goal_followers) {
+    goalAcct = seriesList[0].acct;
+    allVals.push(goalAcct.goal_followers);
+  }
+  if (!allVals.length) {
+    anaGeom = null;
+    return '<div class="empty">この期間の報告データはまだありません。データは毎日蓄積されます（蓄積開始：2026年11月29日）。</div>';
+  }
+  let min = Math.min(...allVals), max = Math.max(...allVals);
+  if (anaView !== 'raw') { min = Math.min(min, 0); max = Math.max(max, 0); }
+  if (min === max) { max += 1; min -= 1; }
+  const padV = (max - min) * 0.08;
+  max += padV;
+  min = anaView === 'raw' ? Math.max(0, min - padV) : min - padV;
+  const n = dates.length;
+  const x = d => { const i = dates.indexOf(d); return PL + (n <= 1 ? iw / 2 : (i / (n - 1)) * iw); };
+  const y = v => PT + (1 - (v - min) / (max - min)) * ih;
+  let g = '';
+  // 横グリッド＋Yラベル
+  for (let i = 0; i <= 4; i++) {
+    const v = min + (max - min) * i / 4;
+    const yy = y(v);
+    g += `<line x1="${PL}" y1="${yy}" x2="${W - PR}" y2="${yy}" stroke="#e5ded6" stroke-width="1"/>`;
+    g += `<text x="${PL - 5}" y="${yy + 4}" font-size="10" fill="#8a7a6a" text-anchor="end">${anaFmtVal(v)}</text>`;
+  }
+  if (anaView !== 'raw') {
+    g += `<line x1="${PL}" y1="${y(0)}" x2="${W - PR}" y2="${y(0)}" stroke="#c9bcb0" stroke-width="1"/>`;
+  }
+  // Xラベル
+  const step = Math.max(1, Math.ceil(n / 6));
+  dates.forEach((d, i) => {
+    if (i % step === 0 || i === n - 1) g += `<text x="${x(d)}" y="${H - 8}" font-size="10" fill="#8a7a6a" text-anchor="middle">${anaShort(d)}</text>`;
+  });
+  // 投稿マーカー（上端）
+  const markerSeen = new Set();
+  for (const s of seriesList) {
+    for (const p of (s.posts || [])) {
+      if (!p.date || !dates.includes(p.date)) continue;
+      const key = s.slug + '|' + p.date;
+      if (markerSeen.has(key)) continue;
+      markerSeen.add(key);
+      const mx = x(p.date);
+      g += `<path d="M ${mx} ${PT - 14} l 5 8 h -10 z" fill="${s.color}"><title>${anaEsc(s.name)} 投稿：${anaEsc(p.theme || '')}（${p.date}）</title></path>`;
+    }
+  }
+  // 目標ライン＋ペース予測
+  let paceText = '';
+  if (goalAcct) {
+    const gv = goalAcct.goal_followers;
+    if (gv >= min && gv <= max) {
+      g += `<line x1="${PL}" y1="${y(gv)}" x2="${W - PR}" y2="${y(gv)}" stroke="#a33b3b" stroke-width="1.5" stroke-dasharray="6 4"/>`;
+      g += `<text x="${W - PR - 2}" y="${y(gv) - 5}" font-size="11" fill="#a33b3b" text-anchor="end" font-weight="700">目標 ${gv}</text>`;
+    }
+    const raw = anaPoints(goalAcct, 'followers');
+    const ds = [...raw.keys()].sort();
+    if (ds.length >= 2) {
+      const first = { date: ds[0], value: raw.get(ds[0]) };
+      const lastP = { date: ds[ds.length - 1], value: raw.get(ds[ds.length - 1]) };
+      const span = anaDaysBetween(first.date, lastP.date);
+      if (span > 0) {
+        const rate = (lastP.value - first.value) / span;
+        if (rate > 0 && lastP.value < gv) {
+          const reach = anaAddDays(lastP.date, Math.ceil((gv - lastP.value) / rate));
+          paceText = `現在のペース（+${rate.toFixed(1)}人/日）では、目標 ${gv} 人に ${anaShort(reach)} ごろ到達の見込みです。`;
+          const toD = dates[dates.length - 1];
+          const avail = anaDaysBetween(lastP.date, toD);
+          if (avail > 0 && dates.includes(lastP.date)) {
+            const projVal = lastP.value + rate * avail;
+            let ex, ey;
+            if (projVal >= gv) { ex = x(reach); ey = y(gv); }
+            else { ex = x(toD); ey = y(projVal); }
+            if (ey >= PT && ey <= PT + ih) {
+              g += `<line x1="${x(lastP.date)}" y1="${y(lastP.value)}" x2="${ex}" y2="${ey}" stroke="${seriesList[0].color}" stroke-width="1.5" stroke-dasharray="3 4" opacity="0.7"/>`;
+            }
+          }
+        } else if (lastP.value >= gv) {
+          paceText = `目標 ${gv} 人に到達しています。`;
+        }
+      }
+    }
+  }
+  // 系列（欠測日は線を繋がない）
+  const ptsPx = [];
+  for (const s of seriesList) {
+    const pts = [...s.points].sort((a, b) => a.date < b.date ? -1 : 1);
+    let dAttr = '';
+    let prev = null;
+    for (const p of pts) {
+      if (!dates.includes(p.date)) continue;
+      if (!prev || anaDaysBetween(prev, p.date) > 1) dAttr += `M ${x(p.date)} ${y(p.value)} `;
+      else dAttr += `L ${x(p.date)} ${y(p.value)} `;
+      prev = p.date;
+    }
+    if (dAttr) g += `<path class="ana-line" data-anaslug="${s.slug}" d="${dAttr}" fill="none" stroke="${s.color}" stroke-width="2" ${s.dashed ? 'stroke-dasharray="5 4" opacity="0.65"' : ''}/>`;
+    for (const p of pts) {
+      if (!dates.includes(p.date)) continue;
+      g += `<circle class="ana-pt" data-anaslug="${s.slug}" data-anadate="${p.date}" cx="${x(p.date)}" cy="${y(p.value)}" r="3" fill="${s.color}"/>`;
+      ptsPx.push({ slug: s.slug, date: p.date, cx: x(p.date), cy: y(p.value) });
+    }
+  }
+  g += `<line id="anaGuide" x1="0" y1="${PT}" x2="0" y2="${PT + ih}" stroke="#5B4636" stroke-width="1" opacity="0" stroke-dasharray="3 3"/>`;
+  anaGeom = { dates, seriesList, W, H, PL, iw, n, pts: ptsPx };
+  return `<div class="ana-chart-wrap" id="anaChartWrap"><svg id="anaSvg" viewBox="0 0 ${W} ${H}" role="img" aria-label="フォロワー推移グラフ">${g}</svg><div class="ana-tip" id="anaTip"></div></div>`
+    + (paceText ? `<div class="ana-note">${anaEsc(paceText)}</div>` : '')
+    + '<div class="ana-note">▼ は投稿した日です。報告の無い日は線を繋いでいません。</div>';
+}
+
+function anaKpiHtml() {
+  const accts = anaSelectedForKpi();
+  let cur = null, deltaSum = 0, deltaBase = 0, deltaAny = false, posts = 0, likes = 0, likesAny = false;
+  for (const a of accts) {
+    const raw = anaPoints(a, 'followers');
+    const ds = [...raw.keys()].sort();
+    if (ds.length) {
+      cur = (cur || 0) + raw.get(ds[ds.length - 1]);
+      if (ds.length >= 2) { deltaSum += raw.get(ds[ds.length - 1]) - raw.get(ds[0]); deltaBase += raw.get(ds[0]); deltaAny = true; }
+    }
+    posts += (a.posts_in_period || []).length;
+    if (a.likes_in_period !== null && a.likes_in_period !== undefined) { likes += a.likes_in_period; likesAny = true; }
+  }
+  const deltaHtml = deltaAny
+    ? `<div class="kv">${deltaSum > 0 ? '+' : ''}${deltaSum}</div><div class="ks">${deltaBase ? ((deltaSum > 0 ? '+' : '') + (deltaSum / deltaBase * 100).toFixed(1) + '%') : ''}（期間の最初と最後の報告の差）</div>`
+    : '<div class="kv">—</div><div class="ks">報告が2日分たまると表示されます</div>';
+  return `<div class="ana-kpis">
+<div class="kpi"><div class="kl">フォロワー数（現在）</div><div class="kv">${cur === null ? '—' : cur}</div><div class="ks">選択中アカウントの最新報告の合計</div></div>
+<div class="kpi"><div class="kl">期間の増減</div>${deltaHtml}</div>
+<div class="kpi"><div class="kl">期間内の投稿</div><div class="kv">${posts}</div><div class="ks">件（サイト公開分）</div></div>
+<div class="kpi"><div class="kl">期間内のサイト♡</div><div class="kv">${likesAny ? likes : '—'}</div><div class="ks">件</div></div>
+</div>`;
+}
+
+function anaStale(a) {
+  const today = anaToday();
+  if (!a.last_report_at) {
+    const age = anaDaysBetween(ANA_START, today);
+    return { ng: age >= 2, days: age, label: '未報告' };
+  }
+  const d = new Date(a.last_report_at);
+  if (isNaN(d)) return { ng: false, days: 0, label: '未報告' };
+  const lastDate = anaFmtD(d);
+  const diff = anaDaysBetween(lastDate, today);
+  const hh = anaPad(d.getHours()), mm = anaPad(d.getMinutes());
+  return { ng: diff >= 2, days: diff, label: `最終報告 ${anaShort(lastDate)} ${hh}:${mm}` };
+}
+function anaStatusHtml() {
+  return anaAccounts().map(a => {
+    const st = anaStale(a);
+    return `<div class="ana-status-row"><span class="dot" style="background:${anaColor(a.slug)}"></span><b>${anaEsc(a.name)}</b><span>${st.label}</span>${st.ng ? `<span class="ana-badge-ng">応答なし（${st.days}日未報告）</span>` : ''}</div>`;
+  }).join('');
+}
+function anaAlertsHtml() {
+  const alerts = [];
+  for (const a of anaAccounts()) {
+    const raw = anaPoints(a, 'followers');
+    const ds = [...raw.keys()].sort();
+    for (let i = 1; i < ds.length; i++) {
+      const prev = raw.get(ds[i - 1]), cur = raw.get(ds[i]);
+      const drop = prev - cur;
+      if (drop >= 5 || (prev > 0 && drop / prev >= 0.05)) {
+        alerts.push(`⚠ ${anaEsc(a.name)}：${anaShort(ds[i])} にフォロワーが ${drop} 人減少（${prev} → ${cur}）`);
+      }
+    }
+  }
+  if (!alerts.length) return '';
+  return `<div class="ana-alert">${alerts.slice(0, 5).join('<br>')}</div>`;
+}
+function anaGoalsHtml() {
+  return anaAccounts().map(a => {
+    const cur = a.goal_followers;
+    return `<div class="ana-goal-row"><span class="dot" style="background:${anaColor(a.slug)}"></span><b>${anaEsc(a.name)}</b>`
+      + `<span>現在：${cur === null || cur === undefined ? '未設定' : cur + ' 人'}</span>`
+      + `<input type="number" min="0" step="1" id="goal-in-${a.slug}" placeholder="目標人数" value="${cur === null || cur === undefined ? '' : cur}">`
+      + `<button type="button" class="copy small" data-goal-save="${a.slug}">保存</button>`
+      + (cur === null || cur === undefined ? '' : `<button type="button" class="copy small" data-goal-clear="${a.slug}">解除</button>`)
+      + `<span class="saved" data-goal-msg="${a.slug}"></span></div>`;
+  }).join('');
+}
+function anaTableHtml() {
+  const { from, to } = anaRange();
+  const allDates = anaDates(from, to);
+  const dates = [...allDates].reverse();
+  const accts = anaSelMode === 'custom' ? anaSelectedForKpi() : anaAccounts();
+  const maps = accts.map(a => anaPoints(a, 'followers'));
+  const fmaps = accts.map(a => anaPoints(a, 'following'));
+  const totalMap = new Map(anaTotalRaw('followers').map(p => [p.date, p.value]));
+  const showTotal = anaSelMode === 'total';
+  let head = '<tr><th>日付</th>' + accts.map(a => `<th class="num">${anaEsc(a.name)}</th>`).join('')
+    + (anaShowFollowing ? accts.map(a => `<th class="num">${anaEsc(a.name)} フォロー中</th>`).join('') : '')
+    + (showTotal ? '<th class="num">合計</th>' : '') + '</tr>';
+  const cap = 92;
+  const rows = dates.slice(0, cap).map(d => {
+    let tds = accts.map((a, i) => {
+      const v = maps[i].get(d);
+      return v === undefined ? '<td class="miss">未報告</td>' : `<td class="num">${v}</td>`;
+    }).join('');
+    if (anaShowFollowing) {
+      tds += accts.map((a, i) => {
+        const v = fmaps[i].get(d);
+        return v === undefined ? '<td class="miss">未報告</td>' : `<td class="num">${v}</td>`;
+      }).join('');
+    }
+    if (showTotal) {
+      const tv = totalMap.get(d);
+      tds += tv === undefined ? '<td class="miss">未報告</td>' : `<td class="num">${tv}</td>`;
+    }
+    return `<tr><td>${d.replace(/-/g, '/')}</td>${tds}</tr>`;
+  }).join('');
+  const note = dates.length > cap ? `<div class="ana-note">表は直近${cap}日分を表示しています（CSVは全期間分です）。</div>` : '';
+  return `<div class="ana-tablewrap"><table class="membertable"><thead>${head}</thead><tbody>${rows}</tbody></table></div>${note}`;
+}
+function anaCsvText() {
+  const accts = anaSelectedForKpi();
+  const rows = [['date', 'account', 'name', 'followers', 'following', 'posts_count']];
+  for (const a of accts) {
+    const sorted = [...(a.series || [])].sort((x, y) => x.date < y.date ? -1 : 1);
+    for (const r of sorted) {
+      rows.push([r.date, a.slug, a.name, r.followers === null || r.followers === undefined ? '' : r.followers, r.following === null || r.following === undefined ? '' : r.following, r.posts_count === null || r.posts_count === undefined ? '' : r.posts_count]);
+    }
+  }
+  const esc = c => { const s = String(c); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+  return rows.map(r => r.map(esc).join(',')).join('\n');
+}
+
+function renderAnalytics() {
+  const box = document.getElementById('analyticsBox');
+  if (!box || !anaData) return;
+  const { from, to } = anaRange();
+  const dates = anaDates(from, to);
+  const seriesList = anaChartSeries();
+  const anyData = anaAccounts().some(a => (a.series || []).length);
+  const presetDefs = [['7d', '7日'], ['30d', '30日'], ['90d', '90日'], ['6m', '6ヶ月'], ['1y', '1年'], ['ytd', '今年'], ['all', '全期間'], ['custom', 'カスタム']];
+  const modeDefs = [['total', '合計'], ['all', '全員個別'], ['custom', '選んで比較']];
+  const viewDefs = [['raw', '実数'], ['delta', '日次増減'], ['rate', '増加率']];
+  let html = '';
+  html += `<div class="ana-controls">
+<div class="ana-row"><span class="ana-label">アカウント</span><div class="seg">${modeDefs.map(([k, l]) => `<button type="button" data-anamode="${k}" class="${anaSelMode === k ? 'active' : ''}">${l}</button>`).join('')}</div></div>`;
+  if (anaSelMode === 'custom') {
+    const set = anaCustomSet();
+    html += `<div class="ana-row"><span class="ana-label">比較対象</span>${anaAccounts().map(a => `<label class="ana-chip"><input type="checkbox" data-anacustom="${a.slug}" ${set.has(a.slug) ? 'checked' : ''}><span class="dot" style="background:${anaColor(a.slug)}"></span>${anaEsc(a.name)}</label>`).join('')}</div>`;
+  }
+  html += `<div class="ana-row"><span class="ana-label">期間</span><div class="seg">${presetDefs.map(([k, l]) => `<button type="button" data-anapreset="${k}" class="${anaPreset === k ? 'active' : ''}">${l}</button>`).join('')}</div></div>`;
+  if (anaPreset === 'custom') {
+    html += `<div class="ana-row"><span class="ana-label">日付指定</span><input type="date" class="ana-datein" id="anaFromIn" value="${anaFrom || from}"> 〜 <input type="date" class="ana-datein" id="anaToIn" value="${anaTo || to}"><button type="button" class="copy small" id="anaDateApply">適用</button></div>`;
+  }
+  html += `<div class="ana-row"><span class="ana-label">表示</span><div class="seg">${viewDefs.map(([k, l]) => `<button type="button" data-anaview="${k}" class="${anaView === k ? 'active' : ''}">${l}</button>`).join('')}</div><label class="ana-check"><input type="checkbox" id="anaFollowing" ${anaShowFollowing ? 'checked' : ''}> フォロー中も表示</label></div>
+</div>`;
+  if (!anyData) {
+    html += '<div class="card"><div class="empty">データを蓄積中です（蓄積開始：2026年11月29日）。エージェントの毎日の報告が届くと、ここに推移グラフが表示されます。</div></div>';
+  } else {
+    html += anaKpiHtml();
+    html += `<div id="anaAlerts">${anaAlertsHtml()}</div>`;
+    html += `<div class="card ana-chart-card"><div class="ana-h" style="padding:0 4px">フォロワー推移（${from.replace(/-/g, '/')} 〜 ${to.replace(/-/g, '/')}）</div><div id="anaChart">${anaChartHtml(seriesList, dates)}</div><div class="ana-legend" id="anaLegend"></div></div>`;
+    html += `<div class="card"><div class="ana-h">日次データ</div><div id="anaTable">${anaTableHtml()}</div><div class="ana-row" style="margin-top:10px"><button type="button" class="copy small" id="anaCsv">CSVダウンロード</button></div></div>`;
+  }
+  html += `<div class="card"><div class="ana-h">アカウントの報告状況</div><div id="anaStatus">${anaStatusHtml()}</div></div>`;
+  html += `<div class="card"><div class="ana-h">目標フォロワー数</div><div id="anaGoals">${anaGoalsHtml()}</div></div>`;
+  box.innerHTML = html;
+  // ---- イベント配線 ----
+  box.querySelectorAll('[data-anamode]').forEach(b => b.addEventListener('click', () => { anaSelMode = b.getAttribute('data-anamode'); renderAnalytics(); }));
+  box.querySelectorAll('[data-anacustom]').forEach(cb => cb.addEventListener('change', () => {
+    const set = anaCustomSet();
+    if (cb.checked) set.add(cb.getAttribute('data-anacustom')); else set.delete(cb.getAttribute('data-anacustom'));
+    renderAnalytics();
+  }));
+  box.querySelectorAll('[data-anapreset]').forEach(b => b.addEventListener('click', () => {
+    anaPreset = b.getAttribute('data-anapreset');
+    loadAnalytics();
+  }));
+  const applyBtn = document.getElementById('anaDateApply');
+  if (applyBtn) applyBtn.addEventListener('click', () => {
+    anaFrom = document.getElementById('anaFromIn').value || '';
+    anaTo = document.getElementById('anaToIn').value || '';
+    loadAnalytics(true);
+  });
+  box.querySelectorAll('[data-anaview]').forEach(b => b.addEventListener('click', () => { anaView = b.getAttribute('data-anaview'); renderAnalytics(); }));
+  const fol = document.getElementById('anaFollowing');
+  if (fol) fol.addEventListener('change', () => { anaShowFollowing = fol.checked; renderAnalytics(); });
+  // 凡例（表示ON/OFF）
+  const legend = document.getElementById('anaLegend');
+  if (legend && anaSelMode !== 'total') {
+    const scope = anaSelMode === 'custom' ? anaAccounts().filter(a => anaCustomSet().has(a.slug)) : anaAccounts();
+    legend.innerHTML = scope.map(a => `<button type="button" class="ana-leg${anaHidden[a.slug] ? ' off' : ''}" data-analeg="${a.slug}"><span class="dot" style="background:${anaColor(a.slug)}"></span>${anaEsc(a.name)}</button>`).join('');
+    legend.querySelectorAll('[data-analeg]').forEach(b => b.addEventListener('click', () => {
+      const slug = b.getAttribute('data-analeg');
+      anaHidden[slug] = !anaHidden[slug];
+      renderAnalytics();
+    }));
+  }
+  // ツールチップ＋プロット強調（特定の点に乗ったら、そのアカウントを主役にする）
+  const svg = document.getElementById('anaSvg');
+  const tip = document.getElementById('anaTip');
+  const guide = document.getElementById('anaGuide');
+  if (svg && tip && anaGeom) {
+    const clearHi = () => {
+      svg.querySelectorAll('.ana-line').forEach(el => { el.style.opacity = ''; el.style.strokeWidth = ''; });
+      svg.querySelectorAll('.ana-pt').forEach(el => { el.style.opacity = ''; el.style.stroke = ''; el.style.strokeWidth = ''; el.setAttribute('r', '3'); });
+      document.querySelectorAll('#anaLegend .ana-leg').forEach(el => el.classList.remove('hl', 'dim'));
+    };
+    const applyHi = (slug, date) => {
+      const acct = slug.replace(/:following$/, '');
+      svg.querySelectorAll('.ana-line').forEach(el => {
+        const on = el.getAttribute('data-anaslug') === slug;
+        el.style.opacity = on ? '1' : '0.12';
+        el.style.strokeWidth = on ? '3.2' : '';
+      });
+      svg.querySelectorAll('.ana-pt').forEach(el => {
+        const on = el.getAttribute('data-anaslug') === slug;
+        el.style.opacity = on ? '1' : '0.12';
+        if (on && el.getAttribute('data-anadate') === date) { el.setAttribute('r', '5.5'); el.style.stroke = '#fff'; el.style.strokeWidth = '1.6'; }
+        else { el.setAttribute('r', '3'); el.style.stroke = ''; el.style.strokeWidth = ''; }
+      });
+      document.querySelectorAll('#anaLegend .ana-leg').forEach(el => {
+        const on = el.getAttribute('data-analeg') === acct;
+        el.classList.toggle('hl', on);
+        el.classList.toggle('dim', !on);
+      });
+    };
+    const onPoint = e => {
+      const rect = svg.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const px = (e.clientX - rect.left) / rect.width * anaGeom.W;
+      const py = (e.clientY - rect.top) / rect.height * anaGeom.H;
+      const n = anaGeom.n;
+      // 最も近いプロット点を探す（しきい値内なら、そのアカウントを主役にする）
+      let focus = null, best = 16 * 16;
+      for (const q of (anaGeom.pts || [])) {
+        const dx = q.cx - px, dy = q.cy - py, d2 = dx * dx + dy * dy;
+        if (d2 < best) { best = d2; focus = q; }
+      }
+      let idx;
+      if (focus) {
+        idx = anaGeom.dates.indexOf(focus.date);
+        if (idx < 0) idx = 0;
+      } else {
+        idx = n <= 1 ? 0 : Math.round((px - anaGeom.PL) / anaGeom.iw * (n - 1));
+        idx = Math.max(0, Math.min(n - 1, idx));
+      }
+      const date = anaGeom.dates[idx];
+      const gx = anaGeom.PL + (n <= 1 ? anaGeom.iw / 2 : (idx / (n - 1)) * anaGeom.iw);
+      if (guide) { guide.setAttribute('x1', gx); guide.setAttribute('x2', gx); guide.setAttribute('opacity', '0.5'); }
+      let rows = `<b>${date.replace(/-/g, '/')}</b>`;
+      if (focus) {
+        applyHi(focus.slug, date);
+        const fs = anaGeom.seriesList.find(s => s.slug === focus.slug);
+        if (fs) {
+          const p = fs.points.find(pt => pt.date === date);
+          rows += `<br><span class="ana-tip-main"><span style="color:${fs.color}">●</span> ${anaEsc(fs.name)}：${p ? anaFmtVal(p.value) : '未報告'}</span>`;
+        }
+        for (const s of anaGeom.seriesList) {
+          if (s.slug === focus.slug) continue;
+          const p = s.points.find(pt => pt.date === date);
+          rows += `<br><span class="ana-tip-sub"><span style="color:${s.color}">●</span> ${anaEsc(s.name)}：${p ? anaFmtVal(p.value) : '未報告'}</span>`;
+        }
+      } else {
+        clearHi();
+        for (const s of anaGeom.seriesList) {
+          const p = s.points.find(pt => pt.date === date);
+          rows += `<br><span style="color:${s.color}">●</span> ${anaEsc(s.name)}：${p ? anaFmtVal(p.value) : '未報告'}`;
+        }
+      }
+      tip.innerHTML = rows;
+      tip.style.display = 'block';
+      const wrap = document.getElementById('anaChartWrap');
+      const ww = wrap ? wrap.clientWidth : rect.width;
+      let left = gx / anaGeom.W * ww + 10;
+      if (left > ww - 190) left = Math.max(0, ww - 190);
+      tip.style.left = left + 'px';
+      tip.style.top = '4px';
+    };
+    svg.addEventListener('pointermove', onPoint);
+    svg.addEventListener('pointerdown', onPoint);
+    svg.addEventListener('pointerleave', () => { tip.style.display = 'none'; if (guide) guide.setAttribute('opacity', '0'); clearHi(); });
+  }
+  // CSV
+  const csvBtn = document.getElementById('anaCsv');
+  if (csvBtn) csvBtn.addEventListener('click', () => {
+    const { from: f, to: t } = anaRange();
+    const blob = new Blob(['\ufeff' + anaCsvText()], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `analytics-${f}-${t}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    showToast('CSVをダウンロードしました');
+  });
+  // 目標保存・解除
+  box.querySelectorAll('[data-goal-save]').forEach(b => b.addEventListener('click', async () => {
+    const slug = b.getAttribute('data-goal-save');
+    const input = document.getElementById('goal-in-' + slug);
+    const msg = box.querySelector(`[data-goal-msg="${CSS.escape(slug)}"]`);
+    const v = input ? input.value.trim() : '';
+    if (!/^\d+$/.test(v)) { if (msg) msg.textContent = '0以上の整数を入力してください'; return; }
+    b.disabled = true;
+    try {
+      const { status, json } = await apiJson('/analytics/goal', 'PUT', { tenant: slug, goal_followers: parseInt(v, 10) });
+      if (status === 200 && json) {
+        const a = anaAccounts().find(x => x.slug === slug);
+        if (a) a.goal_followers = json.goal_followers;
+        showToast('目標を保存しました');
+        renderAnalytics();
+      } else {
+        if (msg) msg.textContent = '保存に失敗しました';
+      }
+    } catch (e) {
+      if (msg) msg.textContent = '保存に失敗しました';
+    }
+    b.disabled = false;
+  }));
+  box.querySelectorAll('[data-goal-clear]').forEach(b => b.addEventListener('click', async () => {
+    const slug = b.getAttribute('data-goal-clear');
+    b.disabled = true;
+    try {
+      const { status } = await apiJson('/analytics/goal', 'PUT', { tenant: slug, goal_followers: null });
+      if (status === 200) {
+        const a = anaAccounts().find(x => x.slug === slug);
+        if (a) a.goal_followers = null;
+        showToast('目標を解除しました');
+        renderAnalytics();
+      }
+    } catch (e) { /* noop */ }
+    b.disabled = false;
+  }));
+}
+
+async function loadAnalytics(force) {
+  const box = document.getElementById('analyticsBox');
+  if (!box) return;
+  const { from, to } = anaRange();
+  const key = from + '|' + to;
+  if (!force && anaData && anaDataKey === key && Date.now() - anaDataAt < 60000) { renderAnalytics(); return; }
+  try {
+    const { status, json } = await apiJson('/analytics?from=' + encodeURIComponent(from) + '&to=' + encodeURIComponent(to));
+    if (status !== 200 || !json || !Array.isArray(json.accounts)) throw new Error('analytics load failed');
+    anaData = json;
+    anaDataKey = key;
+    anaDataAt = Date.now();
+  } catch (e) {
+    const b2 = document.getElementById('analyticsBox');
+    if (b2) b2.innerHTML = '<div class="empty">分析データの読み込みに失敗しました。</div>';
+    return;
+  }
+  renderAnalytics();
+}
+</script>
+
+</body>
+</html>
