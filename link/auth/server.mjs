@@ -477,6 +477,38 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { password_set: !!PASSWORD_HASH, passkeys_registered: state.passkeys.length });
     }
 
+    // Tenant data relayed by the bridge hub (agent side), same auth
+    // pattern as /internal/fb-flag. The hub's GET /site/data serves
+    // this document to the tenant agent; the data itself comes from
+    // item-users (platform DB), never from data.json files.
+    if (req.method === 'GET' && p.startsWith('/internal/tenant-data/')) {
+      const hdr = req.headers.authorization || '';
+      const tok = hdr.startsWith('Bearer ') ? hdr.slice(7) : '';
+      const expected = Buffer.from(BRIDGE_TOKEN || '');
+      const given = Buffer.from(tok);
+      if (!BRIDGE_TOKEN || given.length !== expected.length || !crypto.timingSafeEqual(given, expected)) {
+        return sendJson(res, 401, { error: 'unauthorized' });
+      }
+      const tenant = decodeURIComponent(p.slice('/internal/tenant-data/'.length));
+      if (!FB_TENANTS.includes(tenant)) return sendJson(res, 404, { error: 'unknown_tenant', message: '対象アカウントが見つかりません' });
+      const data = await fetchTenantData(tenant);
+      if (!data) return sendJson(res, 502, { error: 'tenant_data_unavailable', message: 'テナントデータを取得できませんでした' });
+      return sendJson(res, 200, data);
+    }
+
+    // Tenant data for the admin console: the console reads the full
+    // tenant document (all post statuses) through this session-checked
+    // proxy instead of the retired static data.json files.
+    if (req.method === 'GET' && p.startsWith('/tenant-data/')) {
+      const auth = requireSession(req);
+      if (!auth) return sendJson(res, 401, { error: 'unauthorized' });
+      const tenant = decodeURIComponent(p.slice('/tenant-data/'.length));
+      if (!FB_TENANTS.includes(tenant)) return sendJson(res, 404, { error: 'unknown_tenant', message: '対象アカウントが見つかりません' });
+      const data = await fetchTenantData(tenant);
+      if (!data) return sendJson(res, 502, { error: 'tenant_data_unavailable', message: 'テナントデータを取得できませんでした' });
+      return sendJson(res, 200, data);
+    }
+
     if (req.method === 'POST') {
       if (!checkOriginHeader(req)) return sendJson(res, 403, { error: 'forbidden_origin' });
       const body = await readBody(req).catch(() => null);
@@ -619,39 +651,9 @@ return sendJson(res, 400, { error: 'bad_scope', message: 'scopeが不正です'}
         return sendJson(res, 200, { ok: true, tenant, post_id: postId, status: entry.status || 'requested' });
       }
 
-      // Tenant data relayed by the bridge hub (agent side), same auth
-      // pattern as /internal/fb-flag. The hub's GET /site/data serves
-      // this document to the tenant agent; the data itself comes from
-      // item-users (platform DB), never from data.json files.
-      if (req.method === 'GET' && p.startsWith('/internal/tenant-data/')) {
-        const hdr = req.headers.authorization || '';
-        const tok = hdr.startsWith('Bearer ') ? hdr.slice(7) : '';
-        const expected = Buffer.from(BRIDGE_TOKEN || '');
-        const given = Buffer.from(tok);
-        if (!BRIDGE_TOKEN || given.length !== expected.length || !crypto.timingSafeEqual(given, expected)) {
-          return sendJson(res, 401, { error: 'unauthorized' });
-        }
-        const tenant = decodeURIComponent(p.slice('/internal/tenant-data/'.length));
-        if (!FB_TENANTS.includes(tenant)) return sendJson(res, 404, { error: 'unknown_tenant', message: '対象アカウントが見つかりません' });
-        const data = await fetchTenantData(tenant);
-        if (!data) return sendJson(res, 502, { error: 'tenant_data_unavailable', message: 'テナントデータを取得できませんでした' });
-        return sendJson(res, 200, data);
-      }
-
 // ここから先はセッション必須
 const auth = requireSession(req);
       if (!auth) return sendJson(res, 401, { error: 'unauthorized' });
-
-      // Tenant data for the admin console: the console reads the full
-      // tenant document (all post statuses) through this session-checked
-      // proxy instead of the retired static data.json files.
-      if (req.method === 'GET' && p.startsWith('/tenant-data/')) {
-        const tenant = decodeURIComponent(p.slice('/tenant-data/'.length));
-        if (!FB_TENANTS.includes(tenant)) return sendJson(res, 404, { error: 'unknown_tenant', message: '対象アカウントが見つかりません' });
-        const data = await fetchTenantData(tenant);
-        if (!data) return sendJson(res, 502, { error: 'tenant_data_unavailable', message: 'テナントデータを取得できませんでした' });
-        return sendJson(res, 200, data);
-      }
 
       // Post-now: verify the post is scheduled or idea in the tenant data,
       // then post the instruction to the agent's bridge thread as kokonyasu.
