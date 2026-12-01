@@ -75,6 +75,7 @@ footer { margin-top:30px; font-size:11px; opacity:.6; text-align:center; line-he
 .accounts { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px;}
 .acct { display:flex; flex-direction:column; align-items:flex-start; gap:3px; background:#fff; border:1px solid var(--line); border-radius:14px; padding:8px 12px; cursor:pointer; font-family:inherit; color:var(--brown); text-align:left;}
 .acct .aname { font-size:14px; font-weight:700; line-height:1.3;}
+.aname .museno { font-size:10px; font-weight:600; opacity:.5; margin-left:6px; letter-spacing:.03em; }
 .acct .cnt { font-size:11px; opacity:.75;}
 .acct .alert { background:#a33b3b; color:#fff; font-size:11px; font-weight:700; padding:1px 8px; border-radius:999px;}
 .acct.active { background:var(--brown); color:#fff; border-color:var(--brown);}
@@ -322,6 +323,7 @@ const TENANTS = [
 { id: 'yoi', name: 'よい', ig: 'kotoko.999' },
 { id: 'nico', name: 'にこ', ig: 'nicospace.111111' }
 ];
+const MUSE_NO = { kokonyasu: 'muse0', mugi: 'muse1', nemu: 'muse2', soruto: 'muse3', tsuku: 'muse4', siromiya: 'muse5', otel: 'muse6', crache: 'muse7', romu: 'muse8', yoi: 'muse9', yusakura: 'muse10', nico: 'muse11', biyori: 'muse12' };
 const dataUrl = id => '/' + id + '/data.json';
 const tenantBase = id => '/' + id;
 const adminPageUrl = id => '/' + id + '/admin.html';
@@ -338,6 +340,11 @@ const s = store[id];
 if (s && s.data && s.data.profile && s.data.profile.name) return s.data.profile.name;
 const t = TENANTS.find(x => x.id === id);
 return t? t.name: id;
+}
+
+function museBadge(id) {
+const m = MUSE_NO[id];
+return m? `<span class="museno">${m}</span>`: '';
 }
 
 function imgSrc(tid, data, src) {
@@ -871,7 +878,7 @@ else {
 badges = `<span class="cnt">公開${s.pub}・ストック${s.stock}</span>`;
 if (s.stock <= 3) badges += `<span class="alert">あと${s.stock}日で枯渇</span>`;
 }
-return `<button type="button" class="acct${t.id === current? ' active': ''}" data-acct="${t.id}"><span class="aname">${tenantName(t.id)}</span>${badges}</button>`;
+return `<button type="button" class="acct${t.id === current? ' active': ''}" data-acct="${t.id}"><span class="aname">${tenantName(t.id)}${museBadge(t.id)}</span>${badges}</button>`;
 }).join('');
 bar.querySelectorAll('[data-acct]').forEach(b => b.addEventListener('click', () => {
 current = b.getAttribute('data-acct');
@@ -1098,7 +1105,7 @@ counts = `公開${s.pub}・ストック${s.stock}`;
 if (s.stock <= 3) alert = `<span class="alert">あと${s.stock}日で枯渇</span>`;
 }
 const status = a? `IG ${okHtml(a.ig && a.ig.ok)} ／ 楽天 ${okHtml(a.rakuten && a.rakuten.ok)}<br>最終投稿日 ${a.last_post_date || '—'} ／ 今日の投稿 ${(a.post_today && a.post_today.done)? '済': '未'}`: '運用状態 未取得';
-return `<button type="button" class="ovcard" data-ov="${tn.id}"><span class="aname">${tenantName(tn.id)}</span><span class="cnt">${counts}</span>${alert}<span class="ovstatus">${status}</span></button>`;
+return `<button type="button" class="ovcard" data-ov="${tn.id}"><span class="aname">${tenantName(tn.id)}${museBadge(tn.id)}</span><span class="cnt">${counts}</span>${alert}<span class="ovstatus">${status}</span></button>`;
 }).join('') + '</div>';
 root.querySelectorAll('[data-ov]').forEach(b => b.addEventListener('click', () => {
 current = b.getAttribute('data-ov');
