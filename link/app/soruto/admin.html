@@ -452,7 +452,7 @@ const slidesHtml = post.images && post.images.length
 : `<div class="placeholder"><span>${post.theme}</span></div>`;
 const igHtml = (info.published && post.instagram_url) ? `
 <div class="iglink"><a class="btnlink" href="${post.instagram_url}" target="_blank" rel="noopener">Instagramで見る</a></div>` : '';
-const postNowHtml = (!info.published && !info.isIdea) ? `
+const postNowHtml = !info.published ? `
 <div class="postnow-row">
 <button type="button" class="postnow" data-postnow="${post.post_id}">今すぐ投稿</button>
 <span class="pnstatus" data-pnstatus="${post.post_id}"></span>

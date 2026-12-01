@@ -612,7 +612,7 @@ return sendJson(res, 400, { error: 'bad_scope', message: 'scopeが不正です'}
 const auth = requireSession(req);
       if (!auth) return sendJson(res, 401, { error: 'unauthorized' });
 
-      // Post-now: verify the post is scheduled in the tenant data.json,
+      // Post-now: verify the post is scheduled or idea in the tenant data.json,
       // then post the instruction to the agent's bridge thread as kokonyasu.
       if (p.startsWith('/post-now/')) {
         const parts = p.split('/').filter(Boolean).map(decodeURIComponent);
@@ -629,15 +629,18 @@ const auth = requireSession(req);
           post = (data.posts || []).find(x => x.post_id === postId) || null;
         } catch { post = null; }
         if (!post) return sendJson(res, 404, { error: 'post_not_found', message: '投稿が見つかりません' });
-        if (post.status !== 'scheduled') {
-          return sendJson(res, 400, { error: 'not_scheduled', message: '投稿予定（scheduled）の投稿だけリクエストできます' });
+        if (post.status !== 'scheduled' && post.status !== 'idea') {
+          return sendJson(res, 400, { error: 'not_scheduled', message: '投稿予定（scheduled）または企画中（idea）の投稿だけリクエストできます' });
         }
         const prev = state.postnow && state.postnow[tenant] && state.postnow[tenant][postId];
         if (prev && Date.now() - Date.parse(prev.requested_at) < POSTNOW_WINDOW_MS) {
           return sendJson(res, 409, { error: 'already_requested', message: 'この投稿は既にリクエスト済みです（30分以内）', requested_at: prev.requested_at });
         }
         if (!BRIDGE_TOKEN) return sendJson(res, 503, { error: 'bridge_not_configured', message: 'bridge連携が未設定です' });
-        const text = `【管理コンソールからの今すぐ投稿リクエスト】まさきが管理画面で「今すぐ投稿」を押した。投稿 ${postId}（${post.theme || ''}、${post.date || '日付未定'}）を、公開前ゲートを確認のうえ通常フローで今すぐ投稿してくれ。受け取ったら、着手する前にまず既読を送ること（PUT https://bridge.parumenn.com/site/postnow-status、自分のサイトトークンで認証、body は {"post_id": "${postId}", "flag": "read"}）。投稿が完了したら同じAPIで {"post_id": "${postId}", "flag": "done"} を送り、いつも通り3点セットで報告を。`;
+        const ideaNote = post.status === 'idea'
+          ? 'この投稿は企画中（idea）のキャンペーン投稿で、サイトには公開しない。Instagramへ投稿した後もサイト上のステータスは企画中（idea）のまま変更しないこと。'
+          : '';
+        const text = `【管理コンソールからの今すぐ投稿リクエスト】まさきが管理画面で「今すぐ投稿」を押した。投稿 ${postId}（${post.theme || ''}、${post.date || '日付未定'}）を、公開前ゲートを確認のうえ通常フローで今すぐ投稿してくれ。${ideaNote}受け取ったら、着手する前にまず既読を送ること（PUT https://bridge.parumenn.com/site/postnow-status、自分のサイトトークンで認証、body は {"post_id": "${postId}", "flag": "read"}）。投稿が完了したら同じAPIで {"post_id": "${postId}", "flag": "done"} を送り、いつも通り3点セットで報告を。`;
         let hubRes;
         try {
           hubRes = await fetch(`${BRIDGE_API_URL}/threads/${threadId}/messages`, {
