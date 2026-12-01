@@ -50,7 +50,7 @@ spec:
         app: link-auth
       annotations:
         # server.mjs を差し替えたらこの値を更新して Pod をロールさせる（値は link/auth/server.mjs の sha256 先頭16桁）
-        link-auth/src-sha256: "8bccee253be963f6"
+        link-auth/src-sha256: "d6de7e42aa591c99"
     spec:
       containers:
       - name: git-sync
@@ -92,11 +92,9 @@ spec:
             secretKeyRef:
               name: item-users-secret
               key: INTERNAL_TOKEN
-        # data.json lookup for post-now / fb-request: always through the
-        # git-sync "linkcurrent" symlink so reads follow worktree swaps
-        # (a realpath cached at process start goes stale and breaks reads)
-        - name: SITE_APP_DIR
-          value: "/git/linkcurrent/link/app"
+        # post-now / fb-request / tenant-data: post lookups go to
+        # item-users (platform DB) via ITEM_USERS_API_URL + INTERNAL_TOKEN;
+        # the legacy data.json files are retired and no longer read.
         # post-now: public slug -> bridge thread id (source: hub DB threads, each agent's main channel)
         - name: BRIDGE_THREADS
           value: '{"kokonyasu":"th_400ad56b2c74","mugi":"th_87a3aec5c420","nemu":"th_60b11bbdabb1","soruto":"th_aaf045e59f39","tsuku":"th_caa5950d1a8d","siromiya":"th_ea8ed7362e22","otel":"th_897be6350d7e","crache":"th_fe9f37846f25","romu":"th_cb841690da11","muse5":"th_ea8ed7362e22","muse6":"th_897be6350d7e","muse7":"th_fe9f37846f25","muse8":"th_cb841690da11","yusakura":"th_94921a1c81b1","biyori":"th_1b60d1cf8797","yoi":"th_24f43ec01c00","nico":"th_6120712927e7"}'

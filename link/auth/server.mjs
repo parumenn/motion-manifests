@@ -43,17 +43,11 @@ const BRIDGE_API_URL = (process.env.BRIDGE_API_URL || 'https://bridge.parumenn.c
 const BRIDGE_TOKEN = process.env.BRIDGE_TOKEN || '';
 const BRIDGE_THREADS = (() => { try { return JSON.parse(process.env.BRIDGE_THREADS || '{}'); } catch { return {}; } })();
 const POSTNOW_WINDOW_MS = 30 * 60 * 1000;
-// data.json lives in the same git-sync tree: link/app next to link/auth.
-// NOTE: never cache a realpath-resolved path here. git-sync swaps the
-// worktree behind the "linkcurrent" symlink on every commit and deletes
-// the old worktree, so a startup-cached realpath soon points at a deleted
-// directory and every data.json read fails (post_not_found for all
-// tenants). process.argv[1] keeps the path as invoked
-// (/git/linkcurrent/link/auth/server.mjs), so resolving against it makes
-// each read follow the current symlink. (import.meta.url is
-// realpath-resolved by Node, so it must not be used for this.)
-const SITE_APP_DIR = process.env.SITE_APP_DIR ||
-  path.resolve(path.dirname(process.argv[1] || fileURLToPath(import.meta.url)), '..', 'app');
+// Tenant product/post data lives in the platform DB (item-users), which
+// is the single source of truth. The legacy per-tenant data.json files
+// were retired in the 2026-12 migration; nothing reads them anymore.
+// fetchTenantData() below returns the data.json-shaped document for a
+// tenant from item-users' internal endpoint.
 // Member list for the admin console: item-users holds the member data and
 // only accepts server-to-server calls with the shared INTERNAL_TOKEN
 // (k8s Secrets; never in Git, never exposed to the browser). The admin
@@ -61,6 +55,23 @@ const SITE_APP_DIR = process.env.SITE_APP_DIR ||
 const ITEM_USERS_API_URL = (process.env.ITEM_USERS_API_URL || 'http://item-users-svc:8080').replace(/\/+$/, '');
 const INTERNAL_TOKEN = process.env.INTERNAL_TOKEN || '';
 const ADMIN_USER_NAME = 'admin@go.parumenn.com';
+
+// Full tenant document (profile/products/posts, data.json shape) from
+// item-users. Returns null when the tenant is unknown or the lookup
+// fails, so callers can treat it exactly like a missing data.json.
+async function fetchTenantData(tenant) {
+  if (!INTERNAL_TOKEN) return null;
+  try {
+    const r = await fetch(`${ITEM_USERS_API_URL}/api/v1/internal/tenant-data?tenant=${encodeURIComponent(tenant)}`, {
+      headers: { 'x-internal-token': INTERNAL_TOKEN, 'X-Item-Client': '1' },
+    });
+    if (!r.ok) return null;
+    return await r.json();
+  } catch (e) {
+    console.error('tenant-data fetch failed', tenant, e && e.message);
+    return null;
+  }
+}
 
 // ---------- small helpers ----------
 const b64url = buf => Buffer.from(buf).toString('base64url');
@@ -608,11 +619,41 @@ return sendJson(res, 400, { error: 'bad_scope', message: 'scopeが不正です'}
         return sendJson(res, 200, { ok: true, tenant, post_id: postId, status: entry.status || 'requested' });
       }
 
+      // Tenant data relayed by the bridge hub (agent side), same auth
+      // pattern as /internal/fb-flag. The hub's GET /site/data serves
+      // this document to the tenant agent; the data itself comes from
+      // item-users (platform DB), never from data.json files.
+      if (req.method === 'GET' && p.startsWith('/internal/tenant-data/')) {
+        const hdr = req.headers.authorization || '';
+        const tok = hdr.startsWith('Bearer ') ? hdr.slice(7) : '';
+        const expected = Buffer.from(BRIDGE_TOKEN || '');
+        const given = Buffer.from(tok);
+        if (!BRIDGE_TOKEN || given.length !== expected.length || !crypto.timingSafeEqual(given, expected)) {
+          return sendJson(res, 401, { error: 'unauthorized' });
+        }
+        const tenant = decodeURIComponent(p.slice('/internal/tenant-data/'.length));
+        if (!FB_TENANTS.includes(tenant)) return sendJson(res, 404, { error: 'unknown_tenant', message: '対象アカウントが見つかりません' });
+        const data = await fetchTenantData(tenant);
+        if (!data) return sendJson(res, 502, { error: 'tenant_data_unavailable', message: 'テナントデータを取得できませんでした' });
+        return sendJson(res, 200, data);
+      }
+
 // ここから先はセッション必須
 const auth = requireSession(req);
       if (!auth) return sendJson(res, 401, { error: 'unauthorized' });
 
-      // Post-now: verify the post is scheduled or idea in the tenant data.json,
+      // Tenant data for the admin console: the console reads the full
+      // tenant document (all post statuses) through this session-checked
+      // proxy instead of the retired static data.json files.
+      if (req.method === 'GET' && p.startsWith('/tenant-data/')) {
+        const tenant = decodeURIComponent(p.slice('/tenant-data/'.length));
+        if (!FB_TENANTS.includes(tenant)) return sendJson(res, 404, { error: 'unknown_tenant', message: '対象アカウントが見つかりません' });
+        const data = await fetchTenantData(tenant);
+        if (!data) return sendJson(res, 502, { error: 'tenant_data_unavailable', message: 'テナントデータを取得できませんでした' });
+        return sendJson(res, 200, data);
+      }
+
+      // Post-now: verify the post is scheduled or idea in the tenant data,
       // then post the instruction to the agent's bridge thread as kokonyasu.
       if (p.startsWith('/post-now/')) {
         const parts = p.split('/').filter(Boolean).map(decodeURIComponent);
@@ -623,11 +664,8 @@ const auth = requireSession(req);
         if (typeof postId !== 'string' || !FB_POST_ID_RE.test(postId)) {
           return sendJson(res, 400, { error: 'bad_post_id', message: '投稿IDが不正です' });
         }
-        let post = null;
-        try {
-          const data = JSON.parse(fs.readFileSync(path.join(SITE_APP_DIR, tenant, 'data.json'), 'utf8'));
-          post = (data.posts || []).find(x => x.post_id === postId) || null;
-        } catch { post = null; }
+        const data = await fetchTenantData(tenant);
+        const post = data ? (data.posts || []).find(x => x.post_id === postId) || null : null;
         if (!post) return sendJson(res, 404, { error: 'post_not_found', message: '投稿が見つかりません' });
         if (post.status !== 'scheduled' && post.status !== 'idea') {
           return sendJson(res, 400, { error: 'not_scheduled', message: '投稿予定（scheduled）または企画中（idea）の投稿だけリクエストできます' });
@@ -682,11 +720,8 @@ const auth = requireSession(req);
           text = saved && typeof saved.text === 'string' ? saved.text : '';
         }
         if (!text.trim()) return sendJson(res, 400, { error: 'fb_empty', message: 'FBが未入力です' });
-        let post = null;
-        try {
-          const data = JSON.parse(fs.readFileSync(path.join(SITE_APP_DIR, tenant, 'data.json'), 'utf8'));
-          post = (data.posts || []).find(x => x.post_id === postId) || null;
-        } catch { post = null; }
+        const data = await fetchTenantData(tenant);
+        const post = data ? (data.posts || []).find(x => x.post_id === postId) || null : null;
         if (!post) return sendJson(res, 404, { error: 'post_not_found', message: '投稿が見つかりません' });
         const prevReq = state.fb_requests && state.fb_requests[tenant] && state.fb_requests[tenant][postId];
         if (prevReq && prevReq.text === text && (prevReq.kind || 'request') === kind && Date.now() - Date.parse(prevReq.sent_at) < 60 * 1000) {
@@ -1061,7 +1096,7 @@ ${text}`
       return sendJson(res, 200, { ok: true });
     } // ---------- キャプション保存（サイトがマスタ） ----------
 // 管理コンソールで編集したキャプションを、bridge ハブの内部API経由で
-// テナントの data.json（投稿データの正源）へ書き込む。
+// テナントの投稿データ（プラットフォームDBが正源）へ書き込む。
 if (req.method === 'PUT' && p.startsWith('/caption/')) {
 const auth = requireSession(req);
 if (!auth) return sendJson(res, 401, { error: 'unauthorized'});
