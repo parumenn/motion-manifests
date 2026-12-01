@@ -588,6 +588,11 @@ data:
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_intercept_errors on;
       }
+      # Legacy tenant data.json must not be publicly readable after the
+      # platform DB migration (files stay on disk as the hub sync input).
+      location ~ "^/(kokonyasu|mugi|nemu|soruto|tsuku|siromiya|otel|crache|romu)/data\.json$" {
+        return 404;
+      }
       location / {
         try_files $uri $uri/ @poster;
       }
@@ -637,7 +642,7 @@ spec:
         app: link-app
       annotations:
         # ConfigMap(default.conf) の sha256。conf 変更時は必ず更新し Pod をロールさせる。
-        checksum/link-nginx-conf: "db1a5dbb21438da9eceb348e33cb72be89ff80e6a264998b9e9ba49d75288a0f"
+        checksum/link-nginx-conf: "8e3e8b0de90d9360b4678c97af72d819ad564b839829721f3c5c2bf9fa5c872f"
     spec:
       containers:
       - name: git-sync
