@@ -157,6 +157,9 @@ a.btnlink { background:var(--brown); color:#fff; font-weight:700; font-size:12px
 .prow .affrow { margin-top:5px; display:flex; gap:6px; flex-wrap:wrap; }
 .prow .affurl { font-size:11px; margin-top:3px; word-break:break-all; line-height:1.5; }
 .prow .affurl a { color:var(--sage); font-weight:700; }
+.affbox { margin:6px 0 2px; }
+.affbox .affrow { display:flex; gap:6px; flex-wrap:wrap; align-items:center; font-size:11px; margin-top:4px; }
+.affbox .affrow a { color:var(--sage); font-weight:700; }
 /* ---- 分析タブ ---- */
 .ana-controls { background:#fff; border:1px solid var(--line); border-radius:14px; padding:12px 14px; margin-bottom:14px;}
 .ana-row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:8px;}
@@ -324,7 +327,7 @@ const TENANTS = [
 { id: 'nico', name: 'にこ', ig: 'nicospace.111111' }
 ];
 const MUSE_NO = { kokonyasu: 'muse0', mugi: 'muse1', nemu: 'muse2', soruto: 'muse3', tsuku: 'muse4', siromiya: 'muse5', otel: 'muse6', crache: 'muse7', romu: 'muse8', yoi: 'muse9', yusakura: 'muse10', nico: 'muse11', biyori: 'muse12' };
-const dataUrl = id => '/' + id + '/data.json';
+const dataUrl = id => '/' + SELF_ID + '/auth-api/tenant-data/' + id;
 const tenantBase = id => '/' + id;
 const adminPageUrl = id => '/' + id + '/admin.html';
 const store = {};
@@ -469,6 +472,21 @@ const postNowHtml = !info.published ? `
 <span class="pnstatus" data-pnstatus="${post.post_id}"></span>
 </div>` : '';
 
+const prodById = {};
+(data.products || []).forEach(p => { prodById[p.id] = p; });
+const escU = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const affState = (url, isAmz) => {
+if (!url) return '<span class="affb none">未発行</span>';
+const ok = isAmz ? /[?&]tag=[^&]+/.test(url) : /hb\.afl\.rakuten\.co\.jp|a\.r10\.to/.test(url);
+return ok ? '<span class="affb ok">発行済み</span>' : '<span class="affb sus">直リンク疑い</span>';
+};
+const affBlock = (!info.published && (post.product_ids || []).length) ? `<div class="affbox">${(post.product_ids || []).map(id => {
+const pr = prodById[id];
+if (!pr) return `<div class="affrow"><span class="idb">${id}</span><span class="affb none">商品データなし</span></div>`;
+const rak = pr.affiliate_url ? ` <a href="${escU(pr.affiliate_url)}" target="_blank" rel="noopener">楽天リンク</a>` : '';
+const amz = pr.amazon_url ? ` <a href="${escU(pr.amazon_url)}" target="_blank" rel="noopener">Amazonリンク</a>` : '';
+return `<div class="affrow"><span class="idb">${id}</span><span>楽天：</span>${affState(pr.affiliate_url, false)}${rak}<span> ／ Amazon：</span>${affState(pr.amazon_url, true)}${amz}</div>`;
+}).join('')}</div>` : '';
 const overdueCls = (!info.published && info.diff!== null && info.diff < 0)? ' overdue': '';
 return `<div class="card${overdueCls}" data-post-id="${post.post_id}">
 <span class="cbadge ${info.badge.cls}">${info.badge.text}</span>
@@ -476,6 +494,7 @@ return `<div class="card${overdueCls}" data-post-id="${post.post_id}">
 <div class="meta">${kind}：${dateLabel} ／ ${post.post_id}</div>
 ${slidesHtml}
 <div class="pids">${(post.product_ids || []).map(id => `<span class="badge">${id}</span>`).join('')}</div>
+${affBlock}
 ${capBlockHtml(post)}
 ${postNowHtml}
 ${igHtml}
