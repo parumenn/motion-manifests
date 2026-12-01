@@ -914,7 +914,7 @@ const a = dashAgents[current];
 if (!a) { el.innerHTML = ''; return; }
 const okHtml = v => v === true? 'OK': (v === false? '<span class="ng">NG</span>': '未報告');
 const atLabel = iso => iso? `（${iso.slice(5, 10).replace('-', '/')} ${iso.slice(11, 16)}）`: '';
-el.innerHTML = `<div class="dashinfo"><b>${tenantName(current)}</b>の運用状態： Instagramログイン ${okHtml(a.ig && a.ig.ok)}${a.ig? atLabel(a.ig.at): ''} ／ 楽天ログイン ${okHtml(a.rakuten && a.rakuten.ok)}${a.rakuten? atLabel(a.rakuten.at): ''} ／ 最終投稿日 ${a.last_post_date || '—'} ／ 今日の投稿 ${(a.post_today && a.post_today.done)? '済': '未'}</div>`;
+el.innerHTML = `<div class="dashinfo"><b>${MUSE_NO[current] ? MUSE_NO[current] + ' ' : ''}${tenantName(current)}</b>の運用状態： Instagramログイン ${okHtml(a.ig && a.ig.ok)}${a.ig? atLabel(a.ig.at): ''} ／ 楽天ログイン ${okHtml(a.rakuten && a.rakuten.ok)}${a.rakuten? atLabel(a.rakuten.at): ''} ／ 最終投稿日 ${a.last_post_date || '—'} ／ 今日の投稿 ${(a.post_today && a.post_today.done)? '済': '未'}</div>`;
 }
 
 function prodThemes(data, pr) {
@@ -1936,6 +1936,7 @@ async function loadAnalytics(force) {
   try {
     const { status, json } = await apiJson('/analytics?from=' + encodeURIComponent(from) + '&to=' + encodeURIComponent(to));
     if (status !== 200 || !json || !Array.isArray(json.accounts)) throw new Error('analytics load failed');
+    json.accounts.forEach(a => { if (a.code) a.name = a.code + ' ' + a.name; });
     anaData = json;
     anaDataKey = key;
     anaDataAt = Date.now();
