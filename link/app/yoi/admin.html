@@ -317,7 +317,10 @@ const TENANTS = [
 { id: 'otel', name: 'お～てる', ig: 'otel.666' },
 { id: 'crache', name: 'ほーむどあ', ig: 'crache_777' },
 { id: 'romu', name: 'ろむ', ig: 'romu.8888' },
-{ id: 'yoi', name: 'よい', ig: 'kotoko.999' }
+{ id: 'yusakura', name: 'ゆさくら', ig: 'yusakura.101010' },
+{ id: 'biyori', name: 'びより', ig: 'takespace.121212' },
+{ id: 'yoi', name: 'よい', ig: 'kotoko.999' },
+{ id: 'nico', name: 'にこ', ig: 'nicospace.111111' }
 ];
 const dataUrl = id => '/' + id + '/data.json';
 const tenantBase = id => '/' + id;
@@ -1338,7 +1341,7 @@ loadAuthInfo();
 <script>
 // ---------- 分析タブ ----------
 const ANA_START = '2026-11-29';
-const ANA_COLORS = { kokonyasu: '#B07B4F', mugi: '#BC6A86', nemu: '#555555', soruto: '#C96A28', tsuku: '#CE5F88', siromiya: '#C9A227', otel: '#3E5C76', crache: '#7A8F6E', romu: '#6FA287', yoi: '#A83E32' };
+const ANA_COLORS = { kokonyasu: '#B07B4F', mugi: '#BC6A86', nemu: '#555555', soruto: '#C96A28', tsuku: '#CE5F88', siromiya: '#C9A227', otel: '#3E5C76', crache: '#7A8F6E', romu: '#6FA287', yoi: '#A83E32', yusakura: '#8A6FA8', biyori: '#8A6FA8', nico: '#2F4858' };
 const anaColor = slug => ANA_COLORS[slug] || '#5B4636';
 const anaEsc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 let anaData = null;
