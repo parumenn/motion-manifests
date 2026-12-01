@@ -1,0 +1,21 @@
+# 全サービス俯瞰 Grafana ダッシュボード専用 ArgoCD Application
+# motion-app（path=.）がこのマニフェストを適用して monitoring-dashboards アプリを登録する（app-of-apps）。
+# monitoring-dashboards は monitoring-dashboards/manifests/ 配下（Grafana ダッシュボード ConfigMap）だけを管理する。
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: monitoring-dashboards
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/parumenn/motion-manifests
+    targetRevision: HEAD
+    path: monitoring-dashboards/manifests
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
