@@ -403,7 +403,10 @@ def main():
         glob.glob(os.path.join(ROOT, "link", "app", "data.json"))
         + glob.glob(os.path.join(ROOT, "link", "app", "*", "data.json")))
     if not targets:
-        err("no link/app data.json files found")
+        # data.json was retired on 2026-12-01: tenant content now lives
+        # only in the platform DB and is validated at write time by the
+        # agent-bridge hub. Zero files is the expected steady state.
+        print("no link/app data.json files found (retired; skipped)")
     for path in targets:
         check_data_json(path)
 
