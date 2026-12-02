@@ -28,6 +28,7 @@ data:
         return 302 /mugi/out/$1;
       }
       location = /mugi/admin.html {
+        add_header Cache-Control "no-store" always;
         auth_request /__auth_mugi/check;
         error_page 401 = @mugi_admin_login_redirect;
         try_files $uri =404;
@@ -57,6 +58,7 @@ data:
         return 302 /nemu/out/$1;
       }
       location = /nemu/admin.html {
+        add_header Cache-Control "no-store" always;
         auth_request /__auth_nemu/check;
         error_page 401 = @nemu_admin_login_redirect;
         try_files $uri =404;
@@ -86,6 +88,7 @@ data:
         return 302 /soruto/out/$1;
       }
       location = /soruto/admin.html {
+        add_header Cache-Control "no-store" always;
         auth_request /__auth_soruto/check;
         error_page 401 = @soruto_admin_login_redirect;
         try_files $uri =404;
@@ -115,6 +118,7 @@ data:
         return 302 /tsuku/out/$1;
       }
       location = /tsuku/admin.html {
+        add_header Cache-Control "no-store" always;
         auth_request /__auth_tsuku/check;
         error_page 401 = @tsuku_admin_login_redirect;
         try_files $uri =404;
@@ -144,6 +148,7 @@ data:
         return 302 /kokonyasu/out/$1;
       }
       location = /kokonyasu/admin.html {
+        add_header Cache-Control "no-store" always;
         auth_request /__auth_kokonyasu/check;
         error_page 401 = @kokonyasu_admin_login_redirect;
         try_files $uri =404;
@@ -173,6 +178,7 @@ data:
         return 302 /siromiya/out/$1;
       }
       location = /siromiya/admin.html {
+        add_header Cache-Control "no-store" always;
         auth_request /__auth_siromiya/check;
         error_page 401 = @siromiya_admin_login_redirect;
         try_files $uri =404;
@@ -202,6 +208,7 @@ data:
         return 302 /crache/out/$1;
       }
       location = /crache/admin.html {
+        add_header Cache-Control "no-store" always;
         auth_request /__auth_crache/check;
         error_page 401 = @crache_admin_login_redirect;
         try_files $uri =404;
@@ -231,6 +238,7 @@ data:
         return 302 /otel/out/$1;
       }
       location = /otel/admin.html {
+        add_header Cache-Control "no-store" always;
         auth_request /__auth_otel/check;
         error_page 401 = @otel_admin_login_redirect;
         try_files $uri =404;
@@ -260,6 +268,7 @@ data:
         return 302 /romu/out/$1;
       }
       location = /romu/admin.html {
+        add_header Cache-Control "no-store" always;
         auth_request /__auth_romu/check;
         error_page 401 = @romu_admin_login_redirect;
         try_files $uri =404;
@@ -317,6 +326,7 @@ data:
         return 302 /yusakura/#r/$1;
       }
       location = /yusakura/admin.html {
+        add_header Cache-Control "no-store" always;
         auth_request /__auth_yusakura/check;
         error_page 401 = @yusakura_admin_login_redirect;
         try_files $uri =404;
@@ -346,6 +356,7 @@ data:
         return 302 /biyori/#r/$1;
       }
       location = /biyori/admin.html {
+        add_header Cache-Control "no-store" always;
         auth_request /__auth_biyori/check;
         error_page 401 = @biyori_admin_login_redirect;
         try_files $uri =404;
@@ -375,6 +386,7 @@ data:
         return 302 /yoi/#r/$1;
       }
       location = /yoi/admin.html {
+        add_header Cache-Control "no-store" always;
         auth_request /__auth_yoi/check;
         error_page 401 = @yoi_admin_login_redirect;
         try_files $uri =404;
@@ -404,6 +416,7 @@ data:
         return 302 /nico/#r/$1;
       }
       location = /nico/admin.html {
+        add_header Cache-Control "no-store" always;
         auth_request /__auth_nico/check;
         error_page 401 = @nico_admin_login_redirect;
         try_files $uri =404;
@@ -430,12 +443,19 @@ data:
       }
       # 管理ページは認証必須 (link-auth の /check に auth_request)
       location = /admin.html {
+        add_header Cache-Control "no-store" always;
         auth_request /__auth/check;
         error_page 401 = @admin_login_redirect;
         try_files $uri =404;
       }
       location @admin_login_redirect {
         return 302 https://$host/admin-login.html?next=$request_uri;
+      }
+      # 管理ページ用ファイルはキャッシュさせない（Cache-Control が無いと
+      # Cloudflare が既定の max-age=14400 を付け、古いコンソールが残り続ける）
+      location ~* "^/(?:[a-z0-9-]+/)?admin-(?:common\.js|login\.html)$" {
+        add_header Cache-Control "no-store" always;
+        try_files $uri =404;
       }
       location = /__auth/check {
         internal;
@@ -637,7 +657,7 @@ spec:
         app: link-app
       annotations:
         # ConfigMap(default.conf) の sha256。conf 変更時は必ず更新し Pod をロールさせる。
-        checksum/link-nginx-conf: "a3301657053af05b8ce6ff64a96e33cefd343bef97481fc1839646f351c54f37"
+        checksum/link-nginx-conf: "f4284c117e26681cdd14a67c6dc9c2be1d0636f904c347cd7f1aed61c5b866ef"
     spec:
       containers:
       - name: git-sync
