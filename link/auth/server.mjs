@@ -651,6 +651,34 @@ return sendJson(res, 400, { error: 'bad_scope', message: 'scopeが不正です'}
         return sendJson(res, 200, { ok: true, tenant, post_id: postId, status: entry.status || 'requested' });
       }
 
+      // Post-now state snapshot for the orchestrator watchdog (server
+      // side, same Bearer bridge-token auth as /internal/postnow-flag).
+      // Lets the watchdog detect requests stuck in requested/read and
+      // re-notify the agent + escalate to the orchestrator.
+      if (req.method === 'GET' && p === '/internal/postnow-state') {
+        const hdr = req.headers.authorization || '';
+        const tok = hdr.startsWith('Bearer ') ? hdr.slice(7) : '';
+        const expected = Buffer.from(BRIDGE_TOKEN || '');
+        const given = Buffer.from(tok);
+        if (!BRIDGE_TOKEN || given.length !== expected.length || !crypto.timingSafeEqual(given, expected)) {
+          return sendJson(res, 401, { error: 'unauthorized' });
+        }
+        const postnow = {};
+        for (const [tenant, entries] of Object.entries(state.postnow || {})) {
+          postnow[tenant] = {};
+          for (const [pid, v] of Object.entries(entries || {})) {
+            if (!v) continue;
+            postnow[tenant][pid] = {
+              requested_at: v.requested_at || null,
+              status: ['requested', 'read', 'done'].includes(v.status) ? v.status : 'requested',
+              read_at: v.read_at || null,
+              done_at: v.done_at || null,
+            };
+          }
+        }
+        return sendJson(res, 200, { ok: true, postnow });
+      }
+
 // ここから先はセッション必須
 const auth = requireSession(req);
       if (!auth) return sendJson(res, 401, { error: 'unauthorized' });
