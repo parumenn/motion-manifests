@@ -736,7 +736,7 @@ const auth = requireSession(req);
           ? `【留意】まさきから投稿 ${postId}（${post.theme || ''}、${post.date || '日付未定'}）への留意です。修正は不要です。今後の作成で気をつけてください（この場の対応・報告は不要です）。
 ----
 ${text}`
-          : `【管理コンソールからのFB】まさきから投稿 ${postId}（${post.theme || ''}、${post.date || '日付未定'}）へのフィードバックです。内容を確認して対応し、終わったら報告してください。\n----\n${text}`;
+          : `【管理コンソールからのFB】まさきから投稿 ${postId}（${post.theme || ''}、${post.date || '日付未定'}）へのフィードバックです。内容を確認して対応し、終わったら報告してください。受け取ったら、着手する前にまずFBステータスを「対応中」に更新すること（PUT https://bridge.parumenn.com/site/fb-status、自分のサイトトークンで認証、body は {"scope":"post","post_id":"${postId}","flag":"working"}）。対応が完了したら同じAPIで {"scope":"post","post_id":"${postId}","flag":"done"} を送ること。\n----\n${text}`;
         let hubRes;
         try {
           hubRes = await fetch(`${BRIDGE_API_URL}/threads/${threadId}/messages`, {
@@ -789,13 +789,16 @@ ${text}`
           return sendJson(res, 409, { error: 'already_sent', message: '同じ内容を送信済みです（1分以内）', sent_at: prev.sent_at });
         }
         if (!BRIDGE_TOKEN) return sendJson(res, 503, { error: 'bridge_not_configured', message: 'bridge連携が未設定です' });
+        // sent_at は配信メッセージ本文に含めてエージェントへ渡す（全体FBの
+        // ステータス更新は sent_at で対象を特定するため、送信前に確定させる）
+        const sentAt = nowIso();
         const msg = kind === 'praise'
           ? `【いいね】まさきからアカウント全体への「いいね」です（特定の投稿へのFBではありません）。改修不要・対応アクション不要です。作業タスクとして扱わず、報告も不要です。\n----\n${text}`
           : kind === 'caution'
           ? `【留意】まさきからアカウント全体への留意です（特定の投稿へのFBではありません）。修正は不要です。今後の作成で気をつけてください（この場の対応・報告は不要です）。
 ----
 ${text}`
-          : `【管理コンソールからの全体FB】まさきからアカウント全体へのフィードバックです（特定の投稿へのFBではありません）。内容を確認して対応し、終わったら報告してください。\n----\n${text}`;
+          : `【管理コンソールからの全体FB】まさきからアカウント全体へのフィードバックです（特定の投稿へのFBではありません）。内容を確認して対応し、終わったら報告してください。受け取ったら、着手する前にまずFBステータスを「対応中」に更新すること（PUT https://bridge.parumenn.com/site/fb-status、自分のサイトトークンで認証、body は {"scope":"general","sent_at":"${sentAt}","flag":"working"}）。対応が完了したら同じAPIで {"scope":"general","sent_at":"${sentAt}","flag":"done"} を送ること。\n----\n${text}`;
         let hubRes;
         try {
           hubRes = await fetch(`${BRIDGE_API_URL}/threads/${threadId}/messages`, {
@@ -811,7 +814,6 @@ ${text}`
           console.error('fb-general bridge post failed', hubRes.status);
           return sendJson(res, 502, { error: 'bridge_post_failed', message: 'bridgeへの投稿に失敗しました' });
         }
-        const sentAt = nowIso();
         if (!state.fb_general) state.fb_general = {};
         if (!state.fb_general[tenant]) state.fb_general[tenant] = [];
         state.fb_general[tenant].push({ text, sent_at: sentAt, kind, flag: kind === 'request'? 'unread': 'done'});
