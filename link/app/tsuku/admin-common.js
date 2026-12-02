@@ -43,6 +43,7 @@ function serializeCredential(cred) {
 async function apiJson(path, method = 'GET', body) {
   const res = await fetch('/tsuku/auth-api' + path, {
     method,
+    cache: 'no-store',
     headers: body ? { 'Content-Type': 'application/json' } : {},
     body: body ? JSON.stringify(body) : undefined,
   });

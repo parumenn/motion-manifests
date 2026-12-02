@@ -399,6 +399,27 @@ if (!fbStore[tid]) fbStore[tid] = {};
 if (tid === current) renderMain();
 }
 
+async function refreshFb(tid) {
+try {
+const { status, json } = await apiJson('/fb/' + tid);
+if (status !== 200 || !json || typeof json.fb !== 'object' || !json.fb) return;
+fbSentStore[tid] = json.fb_requests || {};
+fbHistoryStore[tid] = json.fb_history || {};
+fbKindStore[tid] = json.fb_kinds || {};
+if (!fbStore[tid]) fbStore[tid] = {};
+const ae = document.activeElement;
+const editingPid = ae && ae.getAttribute && ae.getAttribute('data-fb');
+for (const pid of Object.keys(json.fb)) {
+if (pid === editingPid) continue;
+fbStore[tid][pid] = json.fb[pid];
+}
+fbLoaded[tid] = true;
+if (tid === current && store[tid] && store[tid].data) {
+for (const p of (store[tid].data.posts || [])) paintFbSentList(tid, p.post_id);
+}
+} catch (e) { /* 取得失敗時は現在の表示を維持 */ }
+}
+
 function computeItems(data) {
 const today = todayLocal();
 const items = (data.posts || []).map(p => ({ post: p, info: resolvePost(p, today)}));
@@ -1108,9 +1129,45 @@ const now = Date.now();
 if (now - lastFocusRefresh < 5000) return;
 lastFocusRefresh = now;
 refreshTenant(current);
+refreshFb(current);
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshOnReturn(); });
 window.addEventListener('focus', refreshOnReturn);
+
+// ---- 自動更新（30秒間隔）: 投稿データとFBの変更をリロードなしで反映する。
+// 編集中（入力欄にフォーカスがある／キャプション未保存／モーダル表示中）は
+// 再描画を抑止して入力を消さない。データ自体は裏で最新化し、次の周期で描画する。
+function isEditingNow() {
+const ae = document.activeElement;
+const root = document.getElementById('secRoot');
+if (ae && root && root.contains(ae) && ['TEXTAREA', 'SELECT', 'INPUT'].includes(ae.tagName)) return true;
+if (typeof confirmResolve !== 'undefined' && confirmResolve) return true;
+const sm = document.getElementById('settingsModal');
+if (sm && sm.classList.contains('show')) return true;
+let dirty = false;
+document.querySelectorAll('[data-capsaved]').forEach(el => { if (el.textContent === '未保存' || el.textContent === '保存中…') dirty = true; });
+return dirty;
+}
+let autoRefreshBusy = false;
+async function autoRefresh() {
+if (document.hidden || autoRefreshBusy) return;
+autoRefreshBusy = true;
+try {
+await refreshFb(current);
+for (const t of TENANTS) {
+try {
+const r = await fetch(dataUrl(t.id), { cache: 'no-store' });
+if (!r.ok) continue;
+const d = await r.json();
+store[t.id] = Object.assign({ data: d }, computeItems(d));
+if (t.id === SELF_ID) window.ADMIN_DATA = d;
+} catch (e) { /* 取得失敗時は既存データを維持 */ }
+}
+if (!isEditingNow() && (section === 'agent' || section === 'overview')) renderAll();
+} finally { autoRefreshBusy = false; }
+}
+setInterval(autoRefresh, 30000);
+
 
 app.innerHTML = `
 <div class="topbar"><div class="apptitle">リンクサイト管理コンソール</div><button type="button" class="gearbtn" id="settingsBtn">⚙ 設定</button></div>
@@ -1139,7 +1196,7 @@ renderAll();
 })
 .catch(() => { /* 取得できない場合は運用状態を表示しない */ });
 </script>
-<script src="admin-common.js"></script>
+<script src="admin-common.js?v=20261202-fresh1"></script>
 <script>
 // ---- 管理者メニュー（認証・パスキー管理） ----
 const authInfo = document.getElementById('authInfo');
