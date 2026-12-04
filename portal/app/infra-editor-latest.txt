@@ -94,6 +94,9 @@
                  <button id="btn-export-pdf" class="w-full text-left px-4 py-2 hover:bg-primary hover:text-white transition-colors">
                      <i class="fa-regular fa-file-pdf w-5"></i> PDFとして保存
                  </button>
+                 <button id="btn-export-html" class="w-full text-left px-4 py-2 hover:bg-primary hover:text-white transition-colors">
+                     <i class="fa-regular fa-file-code w-5"></i> HTMLとして保存 (閲覧用・内部レイヤー対応)
+                 </button>
  
                  <div class="my-2 border-t border-panelBorder"></div>
                  <div class="px-4 py-1 text-xs text-textMuted uppercase">編集</div>
@@ -270,7 +273,8 @@
         </div>
     </aside>
  
-     <div id="viewport" class="absolute top-14 left-0 w-full h-[calc(100vh-3.5rem)] overflow-hidden cursor-default bg-appBg">
+     <div id="tab-bar" class="absolute top-14 left-0 w-full h-8 bg-panelBg border-b border-panelBorder flex items-center gap-1 px-2 z-40 overflow-x-auto"></div>
+     <div id="viewport" class="absolute top-[88px] left-0 w-full h-[calc(100vh-5.5rem)] overflow-hidden cursor-default bg-appBg">
         <div id="breadcrumb" class="hidden"></div>
          <div id="canvas-container" class="absolute top-0 left-0 w-full h-full transform-origin-top-left">
              <div id="world" class="absolute top-0 left-0 w-full h-full">
@@ -306,14 +310,14 @@
      <script>
          // ★修正: 明示的に window の直下に定義し、他のJSファイルから確実に参照できるようにする
          window.AppVersion = {
-             html: "1.6.3",
-             css: "1.6.3",
-             store: "1.6.3",
-             canvas: "1.6.3",
-             node: "1.6.3",
-             line: "1.6.3",
-             file: "1.6.3",
-             app: "1.6.3",
+             html: "1.7.0",
+             css: "1.7.0",
+             store: "1.7.0",
+             canvas: "1.7.0",
+             node: "1.7.0",
+             line: "1.7.0",
+             file: "1.7.0",
+             app: "1.7.0",
              getAll() {
                  return `[Version Info]\nHTML: ${this.html}\nCSS: ${this.css}\nStore: ${this.store}\nCanvas: ${this.canvas}\nNode: ${this.node}\nLine: ${this.line}\nFile: ${this.file}\nApp: ${this.app}`;
              }
@@ -334,6 +338,12 @@
         <h2 class="text-xs font-semibold text-textMuted uppercase tracking-wider mb-2">プロパティ</h2>
         <div id="prop-empty" class="text-textMuted text-xs">オブジェクトを選択すると、ここで色や線を編集できます。</div>
         <div id="prop-node" class="hidden flex-col gap-2">
+            <div id="pp-portlink" class="hidden flex-col gap-1 border border-sky-800 rounded p-2">
+                <label class="text-xs">リンク先オブジェクト (手動ポート)
+                    <select id="pp-linkto" class="mt-1 w-full bg-appBg border border-panelBorder rounded px-2 py-1.5 text-sm"></select>
+                </label>
+                <div class="text-[11px] text-textMuted">設定すると、このポートをクリックして相手の内部レイヤーへ移動できます</div>
+            </div>
             <div class="text-xs text-textMuted border-b border-panelBorder pb-1">図形・テキスト</div>
             <div class="grid grid-cols-2 gap-x-2 gap-y-1">
                 <label class="flex items-center justify-between gap-1 text-xs">X <input type="number" id="pp-x" step="1" class="w-20 bg-appBg border border-panelBorder rounded px-1 py-0.5"></label>
@@ -540,6 +550,9 @@
      text-align: center;
      width: 100%;
      word-wrap: break-word;
+     /* ★v1.7.0 (まさき指摘): 改行を保持して表示する。これが無いと \n が
+        空白に潰れて見え、編集確定時に innerText 経由で改行が消えていた */
+     white-space: pre-wrap;
      color: var(--text-main);
  }
  .canvas-node.editing { cursor: text; }
@@ -671,7 +684,7 @@ details.palette-group summary::-webkit-details-marker { color: var(--text-muted)
 #breadcrumb .crumb:hover { background: rgba(148, 163, 184, .25); }
 #breadcrumb .crumb-sep { opacity: .6; }
 .node-badges { position: absolute; display: flex; gap: 4px; transform: translateX(-100%); }
-.badge-btn { background: #0f172a; color: #fbbf24; border: 1px solid #f59e0b; border-radius: 999px; font-size: 10px; line-height: 1; padding: 3px 7px; cursor: pointer; pointer-events: auto; }
+.badge-btn { background: #0f172a; color: #fbbf24; border: 1px solid #f59e0b; border-radius: 999px; font-size: 12px; line-height: 1; padding: 7px 13px; cursor: pointer; pointer-events: auto; box-shadow: 0 2px 8px rgba(0,0,0,.6); }
 .badge-btn:hover { background: #78350f; color: #fff; }
 .ghost-frame { position: absolute; border: 2px dashed rgba(245, 158, 11, .55); border-radius: 10px; pointer-events: none; z-index: 0; }
 .ghost-frame-label { position: absolute; top: -22px; left: 0; font-size: 11px; color: #f59e0b; white-space: nowrap; }
@@ -735,10 +748,39 @@ body:has(#prop-panel:not(.hidden)) #viewport { width: calc(100% - 18rem); }
 
 /* ★v1.6.3 (まさき指摘): バッジ (開く/展開) 専用レイヤー。
    線 (SVG) より上に置き、矢印が重なってもクリックできるようにする */
-#badge-layer { position: absolute; inset: 0; pointer-events: none; z-index: 500; }
+#badge-layer { position: absolute; inset: 0; pointer-events: none; z-index: 900; }
 #badge-layer .badge-btn { pointer-events: auto; }
+
+
+/* ★v1.7.0: 境界ポートの状態表示 */
+.node-port.port-linked { box-shadow: 0 0 0 2px #22c55e, 0 0 12px rgba(34,197,94,.55); }
+.node-port.port-nav { cursor: pointer; }
+.node-port.port-nav:hover .node-text { text-decoration: underline; }
+.node-port.port-manual { border-style: dashed; }
+.crumb-add { margin-left: 12px; border: 1px dashed #38bdf8 !important; color: #7dd3fc !important; }
+
+
+/* ★v1.7.0: タブ (複数ファイルの並行編集) */
+.tab-chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 6px 3px 10px; border: 1px solid var(--panel-border, #334155); border-bottom: none; border-radius: 8px 8px 0 0; background: #1e293b; color: #cbd5e1; font-size: 12px; cursor: pointer; white-space: nowrap; max-width: 180px; }
+.tab-chip.active { background: var(--app-bg, #0f172a); color: #f1f5f9; border-color: #475569; font-weight: 600; }
+.tab-chip .tab-name { overflow: hidden; text-overflow: ellipsis; }
+.tab-chip .tab-close { border: none; background: none; color: #94a3b8; cursor: pointer; font-size: 14px; line-height: 1; padding: 0 2px; }
+.tab-chip .tab-close:hover { color: #fff; }
+.tab-add { border: 1px dashed #475569; background: none; color: #94a3b8; border-radius: 6px; padding: 2px 9px; cursor: pointer; font-size: 14px; }
+.tab-add:hover { color: #fff; border-color: #94a3b8; }
+.tab-rename { width: 120px; background: #0f172a; color: #f1f5f9; border: 1px solid #3b82f6; border-radius: 4px; font-size: 12px; padding: 1px 4px; outline: none; }
+
+
+/* ★v1.7.0: ファイルタブ */
+#tab-bar .tab-chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 6px 3px 10px; border: 1px solid var(--panel-border); border-radius: 6px; background: var(--panel-bg); color: var(--text-main); font-size: 12px; cursor: pointer; white-space: nowrap; flex: none; }
+#tab-bar .tab-chip.active { background: var(--primary); color: #fff; border-color: var(--primary); }
+#tab-bar .tab-chip .tab-x { opacity: .55; padding: 0 4px; border-radius: 4px; font-size: 13px; line-height: 1; }
+#tab-bar .tab-chip .tab-x:hover { opacity: 1; background: rgba(127,127,127,.25); }
+#tab-bar .tab-add { flex: none; border: 1px dashed var(--panel-border); background: transparent; color: var(--text-muted); border-radius: 6px; padding: 3px 10px; font-size: 12px; cursor: pointer; }
+#tab-bar .tab-add:hover { color: var(--text-main); border-color: var(--text-muted); }
+#tab-bar .tab-name-input { width: 110px; font-size: 12px; background: var(--bg-color); color: var(--text-main); border: 1px solid var(--primary); border-radius: 4px; padding: 1px 4px; }
 =====FILE: js/store.js=====
- // version: 1.6.3
+ // version: 1.7.0
  window.Store = {
      nodes: [],
      edges: [],
@@ -794,13 +836,15 @@ body:has(#prop-panel:not(.hidden)) #viewport { width: calc(100% - 18rem); }
          return JSON.stringify({ format: 'infra-editor', version: this.FORMAT_VERSION, nodes: doc.nodes, edges: doc.edges, view: v, edgeCategories: this.edgeCategories || [] }, null, 2);
      },
  
-     deserialize(jsonString) {
+     // ★v1.7.0: 正規化だけを行い、Store を変更しない版 (タブで複数文書を持つため)。
+     // 戻り値 { nodes, edges, view, edgeCategories } / 失敗時 null。
+     parseDoc(jsonString) {
          try {
              const data = JSON.parse(jsonString);
              // ★v1.3.5: 壊れた/古いデータでもアプリが落ちないよう正規化する。
              // id の無いノードは捨て、欠けた項目は既定値で埋める (従来は描画時に例外で停止した)
              const num = (v, d) => (typeof v === 'number' && Number.isFinite(v)) ? v : d;
-             this.nodes = (Array.isArray(data.nodes) ? data.nodes : []).filter(n => n && n.id).map(n => ({
+             const nodes = (Array.isArray(data.nodes) ? data.nodes : []).filter(n => n && n.id).map(n => ({
                  ...n,
                  type: n.type || 'rect',
                  text: typeof n.text === 'string' ? n.text : '',
@@ -815,13 +859,13 @@ body:has(#prop-panel:not(.hidden)) #viewport { width: calc(100% - 18rem); }
                 dash: ['solid', 'dash', 'dot'].includes(c.dash) ? c.dash : 'solid',
                 width: num(c.width, 2)
             } : null;
-            this.edgeCategories = (Array.isArray(data.edgeCategories) ? data.edgeCategories : []).map(saneCat).filter(Boolean);
-            const catIds = new Set(this.edgeCategories.map(c => c.id));
+            const edgeCategories = (Array.isArray(data.edgeCategories) ? data.edgeCategories : []).map(saneCat).filter(Boolean);
+            const catIds = new Set(edgeCategories.map(c => c.id));
             // 内部レイヤーのローカル分類も軽く正規化する
             const saneInner = (n) => { if (n && n.inner) { if (Array.isArray(n.inner.categories)) n.inner.categories = n.inner.categories.map(saneCat).filter(Boolean); (n.inner.nodes || []).forEach(saneInner); } };
-            this.nodes.forEach(saneInner);
-             const ids = new Set(this.nodes.map(n => n.id));
-             this.edges = (Array.isArray(data.edges) ? data.edges : []).filter(e => e && e.id).map(e => ({
+            nodes.forEach(saneInner);
+             const ids = new Set(nodes.map(n => n.id));
+             const edges = (Array.isArray(data.edges) ? data.edges : []).filter(e => e && e.id).map(e => ({
                  ...e,
                  sourceId: ids.has(e.sourceId) ? e.sourceId : null,
                  targetId: ids.has(e.targetId) ? e.targetId : null,
@@ -830,16 +874,26 @@ body:has(#prop-panel:not(.hidden)) #viewport { width: calc(100% - 18rem); }
                  targetPoint: e.targetPoint || null
              })).filter(e => (e.sourceId || e.sourcePoint) && (e.targetId || e.targetPoint));
              const v = data.view || {};
-             this.view = { x: num(v.x, 0), y: num(v.y, 0), scale: Math.min(5, Math.max(0.1, num(v.scale, 1))) };
-             this._doc = { nodes: this.nodes, edges: this.edges };
-             this.selectedNodes = [];
-             this.selectedEdgeId = null;
-             this.selectedEdgeIds = [];
-             return true;
+             const view = { x: num(v.x, 0), y: num(v.y, 0), scale: Math.min(5, Math.max(0.1, num(v.scale, 1))) };
+             return { nodes, edges, view, edgeCategories };
          } catch (e) {
              console.error("データの解析に失敗しました", e);
-             return false;
+             return null;
          }
+     },
+
+     deserialize(jsonString) {
+         const parsed = this.parseDoc(jsonString);
+         if (!parsed) return false;
+         this.nodes = parsed.nodes;
+         this.edges = parsed.edges;
+         this.view = parsed.view;
+         this.edgeCategories = parsed.edgeCategories;
+         this._doc = { nodes: this.nodes, edges: this.edges };
+         this.selectedNodes = [];
+         this.selectedEdgeId = null;
+         this.selectedEdgeIds = [];
+         return true;
      }
  };
 // Undo/Redo: 状態スナップショットの履歴。各 Manager が変更の節目で History.push() を呼ぶ。
@@ -889,7 +943,7 @@ document.addEventListener('keydown', (e) => {
     }
 });
 =====FILE: js/canvas.js=====
- // version: 1.6.3
+ // version: 1.7.0
  window.CanvasManager = {
      viewport: null,
      container: null,
@@ -1193,7 +1247,7 @@ document.addEventListener('keydown', (e) => {
     }
 };
 =====FILE: js/node.js=====
-// version: 1.6.3
+// version: 1.7.0
 window.NodeManager = {
     draggedType: null,
     nodeCounter: 0,
@@ -1500,6 +1554,23 @@ window.NodeManager = {
             el.classList.add('node-port');
             const rh = el.querySelector('.resize-handle');
             if (rh) rh.remove();
+            // ★v1.7.0: 手動ポート/接続済みポートの見た目と、クリックでの相手内部への遷移
+            if (data.manual) el.classList.add('port-manual');
+            if (data.deepLinked) el.classList.add('port-linked');
+            if (window.LayerNav && LayerNav.portTargetNode(data)) {
+                el.classList.add('port-nav');
+                el.title = 'クリックで相手の内部レイヤーへ移動';
+            }
+            el.addEventListener('mousedown', (ev) => { el._pDown = { x: ev.clientX, y: ev.clientY }; });
+            el.addEventListener('click', (ev) => {
+                if (el.classList.contains('editing')) return;
+                const d0 = el._pDown;
+                if (d0 && Math.hypot(ev.clientX - d0.x, ev.clientY - d0.y) > 5) return; // ドラッグだった
+                // ダブルクリック (名前編集) と競合させないため、少し待って遷移する
+                clearTimeout(el._navTimer);
+                el._navTimer = setTimeout(() => { if (window.LayerNav) LayerNav.followPort(data); }, 280);
+            });
+            el.addEventListener('dblclick', () => clearTimeout(el._navTimer));
         }
         // ★v1.4.0: 内部レイヤを持つノードにはバッジ (展開トグル + 開く) を付ける
         // ★v1.4.0: 展開中は内部の図を縮小プレビューとして中に描く (閲覧専用)
@@ -1918,10 +1989,18 @@ window.NodeManager = {
             sel.addRange(range);
         });
         textEl.addEventListener('blur', () => {
-            el.classList.remove('editing');
+            // ★v1.7.0: 確定は1ティック遅らせ、再描画で要素が差し替えられて
+            // いたら旧要素の内容で上書きしない (blur は除去前に発火するため
+            // isConnected では判定できない)。生きた要素と同一の時だけ確定する。
+            const captured = textEl.innerText;
+            setTimeout(() => {
+                const live = document.getElementById(data.id);
+                if (!live || live !== el) return;
+                el.classList.remove('editing');
             textEl.removeAttribute('contenteditable');
-            if (data.text !== textEl.innerText) {
-                data.text = textEl.innerText;
+            const newText = captured.replace(/\r\n?/g, '\n');
+            if (data.text !== newText) {
+                data.text = newText;
                 if (window.History) History.push();
                 // ★v1.5.1: 名前を変えたのに Layers 一覧が旧名のまま残る不整合を直す。
                 // 内部レイヤ編集中に親の名前を変えた場合はパンくず表示も更新する。
@@ -1931,6 +2010,7 @@ window.NodeManager = {
                 }
                 if (window.StylePanel) StylePanel.refresh();
             }
+        }, 0);
         });
         textEl.addEventListener('keydown', (e) => {
             if (e.key === 'Enter' && !e.shiftKey) {
@@ -2123,7 +2203,7 @@ window.NodeManager = {
     _placeBadge(cluster, data) {
         const vp = this.visPos(data), vs = this.visSize(data);
         cluster.style.left = `${vp.x + vs.w + 6}px`;
-        cluster.style.top = `${vp.y - 12}px`;
+        cluster.style.top = `${vp.y - 34}px`;
     },
     // ドラッグ等でノードだけ動いた後にバッジ位置を合わせ直す
     syncBadges() {
@@ -2264,7 +2344,7 @@ window.NodeManager = {
             // ★v1.4.6: 貼り付けでも内部レイヤの ID を全階層で振り直す
             // (従来は JSON 複製のままで、原典と内部 ID が重複していた)
             if (copy.inner) copy.inner = this._cloneInner(copy.inner);
-            if (copy.parentId && idMap[copy.parentId]) copy.parentId = idMap[copy.parentId];
+            if (copy.parentId) copy.parentId = idMap[copy.parentId] || null; // ★v1.7.0: 親が一緒にコピーされていない場合はぶら下がりを防ぐため外す
             Store.nodes.push(copy);
             newIds.push(copy.id);
         });
@@ -2285,7 +2365,7 @@ window.NodeManager = {
     cutSelection() { this.copySelection(); this.deleteSelected(); }
 };
 =====FILE: js/line.js=====
- // version: 1.6.3
+ // version: 1.7.0
  window.LineManager = {
      layer: null,
      tempPath: null,
@@ -2937,6 +3017,7 @@ window.NodeManager = {
          });
          // ★v1.6.3: ノード移動にバッジを追従させる
          if (window.NodeManager && NodeManager.syncBadges) NodeManager.syncBadges();
+         if (window.LayerNav && LayerNav.syncAllPorts) LayerNav.syncAllPorts();
      },
  
      // ★v1.5.0: 線ラベルのインライン編集 (ラベルをダブルクリックで開く)
@@ -3018,7 +3099,7 @@ window.NodeManager = {
     }
 };
 =====FILE: js/file.js=====
-// version: 1.6.3
+// version: 1.7.0
 window.FileManager = {
     init() {
         document.getElementById('btn-save').addEventListener('click', () => {
@@ -3028,7 +3109,8 @@ window.FileManager = {
             
             const a = document.createElement('a');
             a.href = url;
-            a.download = 'architecture.infra';
+            const tabName = (window.TabManager && TabManager.activeTab && TabManager.activeTab()) ? TabManager.activeTab().name : 'architecture';
+            a.download = (tabName.replace(/[\\/:*?"<>|]/g, '_') || 'architecture') + '.infra';
             a.click();
             URL.revokeObjectURL(url);
         });
@@ -3041,7 +3123,13 @@ window.FileManager = {
             if (!file) return;
             const reader = new FileReader();
             reader.onload = (event) => {
-                if (Store.deserialize(event.target.result)) {
+                // ★v1.7.0: 開いたファイルは新規タブで開く (既存タブはそのまま)
+                const parsed = Store.parseDoc(event.target.result);
+                if (parsed && window.TabManager) {
+                    const base = file.name.replace(/\.infra$/i, '');
+                    TabManager.addTab(base || '無題', parsed);
+                } else if (parsed) {
+                    Store.deserialize(event.target.result);
                     if (window.LayerNav) LayerNav.reset();
                     window.CanvasManager.updateTransform();
                     window.NodeManager.renderAll();
@@ -3081,6 +3169,7 @@ window.FileManager = {
 
         document.getElementById('btn-export-png').addEventListener('click', () => this.export('png'));
         document.getElementById('btn-export-pdf').addEventListener('click', () => this.export('pdf'));
+        const btnHtml = document.getElementById('btn-export-html'); if (btnHtml) btnHtml.addEventListener('click', () => this.exportHTML());
     },
 
     // ★修正(1.1.0) 課題2: 画像を「その瞬間の画面中央」に配置する。
@@ -3298,8 +3387,37 @@ window.FileManager.loadFromHash = function() {
         } catch (e) { console.warn('hash load failed', e); }
         return false;
     };
+
+
+// ★v1.7.0: HTML 閲覧用書き出し (内部レイヤーのドリルイン対応、編集機能なし)
+FileManager._viewerTmpl = "<!DOCTYPE html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>\u30b7\u30b9\u30c6\u30e0\u69cb\u6210\u56f3\uff08\u95b2\u89a7\u7528\uff09<\/title>\n<link rel=\"stylesheet\" href=\"https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css\">\n<style>\n  html,body{margin:0;height:100%;overflow:hidden;background:#0b0f14;color:#f1f5f9;font-family:\"Noto Sans JP\",sans-serif}\n  #topbar{height:40px;display:flex;align-items:center;gap:8px;padding:0 10px;background:#111827;border-bottom:1px solid #334155;position:relative;z-index:10}\n  #topbar button{background:#1e293b;color:#e2e8f0;border:1px solid #475569;border-radius:6px;padding:4px 10px;cursor:pointer;font-size:13px}\n  #topbar button:hover{background:#334155}\n  #crumbs{display:flex;align-items:center;gap:4px;font-size:13px;overflow:hidden}\n  #crumbs button{background:none;border:none;color:#93c5fd;cursor:pointer;font-size:13px;padding:2px 4px}\n  #crumbs button:hover{text-decoration:underline}\n  #crumbs span{color:#64748b}\n  #hint{margin-left:auto;font-size:11px;color:#94a3b8}\n  #vp{position:relative;width:100%;height:calc(100% - 40px);overflow:hidden;touch-action:none;\n      background-image:linear-gradient(#1e293b 1px,transparent 1px),linear-gradient(90deg,#1e293b 1px,transparent 1px);background-size:20px 20px}\n  #world{position:absolute;top:0;left:0;transform-origin:0 0}\n  #edges{position:absolute;top:0;left:0;overflow:visible;pointer-events:none}\n  #edges path{fill:none}\n  #edges text{fill:#f1f5f9;font-size:11px;paint-order:stroke;stroke:#0b0f14;stroke-width:3px}\n  #nodes{position:absolute;top:0;left:0}\n  .vnode{position:absolute;box-sizing:border-box;display:flex;flex-direction:column;align-items:center;justify-content:center;overflow:hidden}\n  .vnode .vtext{width:100%;white-space:pre-wrap;word-break:break-word;text-align:center}\n  .vnode .vicon{flex:none;pointer-events:none}\n  .vnode .vshape{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}\n  .vnode .vlabel{position:absolute;top:-9px;left:-6px;z-index:5;background:#b45309;color:#fff7ed;font-size:10px;font-weight:700;line-height:1;padding:3px 8px;border-radius:999px;white-space:nowrap;max-width:160px;overflow:hidden;text-overflow:ellipsis}\n  .vnode.port{overflow:visible}\n  .vnode.port.linked{box-shadow:0 0 0 2px #22c55e,0 0 12px rgba(34,197,94,.55)}\n  .vnode .vbadge{position:absolute;top:-12px;right:-6px;z-index:6;display:flex;gap:4px}\n  .vnode .vbadge button{background:#0f172a;color:#fbbf24;border:1px solid #f59e0b;border-radius:999px;font-size:10px;line-height:1;padding:3px 7px;cursor:pointer}\n  .vnode .vbadge button:hover{background:#78350f;color:#fff}\n  .ghost{position:absolute;border:2px dashed #f59e0b;border-radius:6px;pointer-events:none}\n  .ghost .glabel{position:absolute;top:-22px;left:0;font-size:11px;color:#f59e0b;white-space:nowrap}\n  .vnode img{width:100%;height:100%;object-fit:contain;pointer-events:none}\n<\/style>\n<\/head>\n<body>\n<div id=\"topbar\">\n  <button id=\"btn-fit\">\u5168\u4f53\u8868\u793a<\/button>\n  <button id=\"btn-zin\">\uff0b<\/button>\n  <button id=\"btn-zout\">\u2212<\/button>\n  <span id=\"crumbs\"><\/span>\n  <span id=\"hint\">\u30c9\u30e9\u30c3\u30b0\u3067\u79fb\u52d5\u30fb\u30db\u30a4\u30fc\u30eb\u3067\u62e1\u5927\u7e2e\u5c0f\u30fb\u300c\u958b\u304f\u300d\u3067\u5185\u90e8\u3078\u30fbEsc\u3067\u623b\u308b\uff08\u95b2\u89a7\u5c02\u7528\uff09<\/span>\n<\/div>\n<div id=\"vp\"><div id=\"world\"><svg id=\"edges\" width=\"10\" height=\"10\"><\/svg><div id=\"nodes\"><\/div><\/div><\/div>\n<script>\nvar DOC = __DOC_JSON__;\nvar ICONS = __ICONS_JSON__;\nvar SHAPES = __SHAPES_JSON__;\nvar path = [];\nvar view = { x: 0, y: 0, scale: 1 };\nvar vp = document.getElementById('vp'), world = document.getElementById('world');\nvar svg = document.getElementById('edges'), nodesEl = document.getElementById('nodes');\nvar NS = 'http://www.w3.org/2000/svg';\nfunction esc(s){ return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/<\/g,'&lt;').replace(/>/g,'&gt;').replace(/\"/g,'&quot;'); }\nfunction curLevel(){\n  var nodes = DOC.nodes, edges = DOC.edges, frame = null, cont = null;\n  path.forEach(function(id){\n    var n = nodes.filter(function(v){ return v.id === id; })[0];\n    if (!n || !n.inner) return;\n    cont = n; nodes = n.inner.nodes; edges = n.inner.edges; frame = n.inner.frame || null;\n  });\n  return { nodes: nodes, edges: edges, frame: frame, cont: cont };\n}\nfunction nodeById(nodes, id){ return nodes.filter(function(n){ return n.id === id; })[0] || null; }\nfunction anchorPt(L, edge, end){\n  var id = end === 'source' ? edge.sourceId : edge.targetId;\n  var anchor = end === 'source' ? edge.sourceAnchor : edge.targetAnchor;\n  var pt = end === 'source' ? edge.sourcePoint : edge.targetPoint;\n  if (id){\n    var node = nodeById(L.nodes, id);\n    if (!node) return { x: 0, y: 0, dir: 'none' };\n    var sibs = L.edges.filter(function(e2){\n      return (e2.sourceId === id && e2.sourceAnchor === anchor) || (e2.targetId === id && e2.targetAnchor === anchor);\n    });\n    var otherCoord = function(e2){\n      var isSrc = e2.sourceId === id && e2.sourceAnchor === anchor;\n      var oId = isSrc ? e2.targetId : e2.sourceId;\n      var oPt = isSrc ? e2.targetPoint : e2.sourcePoint;\n      if (oId){ var on = nodeById(L.nodes, oId); if (on){ return (anchor === 'left' || anchor === 'right') ? on.y + on.height / 2 : on.x + on.width / 2; } }\n      if (oPt) return (anchor === 'left' || anchor === 'right') ? oPt.y : oPt.x;\n      return (anchor === 'left' || anchor === 'right') ? node.y + node.height / 2 : node.x + node.width / 2;\n    };\n    var ordered = sibs.map(function(e2, i2){ return { e2: e2, i2: i2, c: otherCoord(e2) }; })\n      .sort(function(a, b){ return (a.c - b.c) || (a.i2 - b.i2); }).map(function(v){ return v.e2; });\n    var idx = Math.max(0, ordered.indexOf(edge));\n    var frac = sibs.length > 1 ? (idx + 1) / (sibs.length + 1) : 0.5;\n    var x = node.x, y = node.y;\n    if (anchor === 'top') x += node.width * frac;\n    else if (anchor === 'bottom'){ x += node.width * frac; y += node.height; }\n    else if (anchor === 'left') y += node.height * frac;\n    else if (anchor === 'right'){ x += node.width; y += node.height * frac; }\n    return { x: x, y: y, dir: anchor || 'none' };\n  }\n  if (pt) return { x: pt.x, y: pt.y, dir: 'none' };\n  return { x: 0, y: 0, dir: 'none' };\n}\nfunction pathFor(L, edge){\n  var s = anchorPt(L, edge, 'source'), t = anchorPt(L, edge, 'target');\n  if (edge.points && edge.points.length){\n    var pts = [s].concat(edge.points, [t]);\n    return 'M ' + pts.map(function(p){ return p.x + ' ' + p.y; }).join(' L ');\n  }\n  if (edge.lineType === 'straight') return 'M ' + s.x + ' ' + s.y + ' L ' + t.x + ' ' + t.y;\n  if (edge.lineType === 'orthogonal'){\n    var stub = 24;\n    var out = function(p){ return p.dir === 'right' ? { x: p.x + stub, y: p.y } : p.dir === 'left' ? { x: p.x - stub, y: p.y } : p.dir === 'top' ? { x: p.x, y: p.y - stub } : p.dir === 'bottom' ? { x: p.x, y: p.y + stub } : { x: p.x, y: p.y }; };\n    var sO = out(s), eO = out(t);\n    var sH = s.dir === 'left' || s.dir === 'right', eH = t.dir === 'left' || t.dir === 'right';\n    if (sH && eH){ var mx = (sO.x + eO.x) / 2; return 'M ' + s.x + ' ' + s.y + ' L ' + sO.x + ' ' + sO.y + ' L ' + mx + ' ' + sO.y + ' L ' + mx + ' ' + eO.y + ' L ' + eO.x + ' ' + eO.y + ' L ' + t.x + ' ' + t.y; }\n    if (sH && !eH) return 'M ' + s.x + ' ' + s.y + ' L ' + sO.x + ' ' + sO.y + ' L ' + sO.x + ' ' + eO.y + ' L ' + eO.x + ' ' + eO.y + ' L ' + t.x + ' ' + t.y;\n    if (!sH && eH) return 'M ' + s.x + ' ' + s.y + ' L ' + sO.x + ' ' + sO.y + ' L ' + eO.x + ' ' + sO.y + ' L ' + eO.x + ' ' + eO.y + ' L ' + t.x + ' ' + t.y;\n    var my = (sO.y + eO.y) / 2; return 'M ' + s.x + ' ' + s.y + ' L ' + sO.x + ' ' + sO.y + ' L ' + sO.x + ' ' + my + ' L ' + eO.x + ' ' + my + ' L ' + eO.x + ' ' + eO.y + ' L ' + t.x + ' ' + t.y;\n  }\n  var fan = null, fanEnd = false;\n  if ((s.dir === 'left' || s.dir === 'right') && (t.dir === 'left' || t.dir === 'right')){\n    var fE = edge.targetId ? L.edges.filter(function(e2){ return e2.targetId === edge.targetId && e2.targetAnchor === edge.targetAnchor; }) : [];\n    var fS = edge.sourceId ? L.edges.filter(function(e2){ return e2.sourceId === edge.sourceId && e2.sourceAnchor === edge.sourceAnchor; }) : [];\n    if (fE.length > 1){ fan = fE; fanEnd = true; } else if (fS.length > 1){ fan = fS; fanEnd = false; }\n    if (fan){\n      var minD = Infinity;\n      fan.forEach(function(e2){ var a2 = anchorPt(L, e2, 'source'), b2 = anchorPt(L, e2, 'target'); minD = Math.min(minD, Math.abs(b2.x - a2.x)); });\n      var reach = Math.max(50, Math.min(180, (isFinite(minD) ? minD : Math.abs(t.x - s.x)) * 0.3));\n      var bendX = fanEnd ? t.x - Math.sign(t.x - s.x || 1) * reach : s.x + Math.sign(t.x - s.x || 1) * reach;\n      return 'M ' + s.x + ' ' + s.y + ' C ' + bendX + ' ' + s.y + ', ' + bendX + ' ' + t.y + ', ' + t.x + ' ' + t.y;\n    }\n  }\n  if ((s.dir === 'top' || s.dir === 'bottom') && (t.dir === 'top' || t.dir === 'bottom')){\n    var gE = edge.targetId ? L.edges.filter(function(e2){ return e2.targetId === edge.targetId && e2.targetAnchor === edge.targetAnchor; }) : [];\n    var gS = edge.sourceId ? L.edges.filter(function(e2){ return e2.sourceId === edge.sourceId && e2.sourceAnchor === edge.sourceAnchor; }) : [];\n    if (gE.length > 1){ fan = gE; fanEnd = true; } else if (gS.length > 1){ fan = gS; fanEnd = false; }\n    if (fan){\n      var minD2 = Infinity;\n      fan.forEach(function(e2){ var a2 = anchorPt(L, e2, 'source'), b2 = anchorPt(L, e2, 'target'); minD2 = Math.min(minD2, Math.abs(b2.y - a2.y)); });\n      var reach2 = Math.max(50, Math.min(180, (isFinite(minD2) ? minD2 : Math.abs(t.y - s.y)) * 0.3));\n      var bendY = fanEnd ? t.y - Math.sign(t.y - s.y || 1) * reach2 : s.y + Math.sign(t.y - s.y || 1) * reach2;\n      return 'M ' + s.x + ' ' + s.y + ' C ' + s.x + ' ' + bendY + ', ' + t.x + ' ' + bendY + ', ' + t.x + ' ' + t.y;\n    }\n  }\n  var dist = Math.hypot(t.x - s.x, t.y - s.y);\n  var cs = Math.max(40, Math.min(320, dist * 0.45));\n  var c1x = s.x, c1y = s.y, c2x = t.x, c2y = t.y;\n  if (s.dir === 'right') c1x += cs; if (s.dir === 'left') c1x -= cs; if (s.dir === 'top') c1y -= cs; if (s.dir === 'bottom') c1y += cs;\n  if (t.dir === 'right') c2x += cs; if (t.dir === 'left') c2x -= cs; if (t.dir === 'top') c2y -= cs; if (t.dir === 'bottom') c2y += cs;\n  return 'M ' + s.x + ' ' + s.y + ' C ' + c1x + ' ' + c1y + ', ' + c2x + ' ' + c2y + ', ' + t.x + ' ' + t.y;\n}\nfunction render(){\n  var L = curLevel();\n  nodesEl.innerHTML = '';\n  svg.innerHTML = '<defs>'\n    + '<marker id=\"arr\" viewBox=\"0 0 10 10\" refX=\"9\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 0 L 10 5 L 0 10 z\" fill=\"#8b949e\"/><\/marker>'\n    + '<marker id=\"arrS\" viewBox=\"0 0 10 10\" refX=\"1\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 0 L 10 5 L 0 10 z\" fill=\"#8b949e\"/><\/marker>'\n    + '<\/defs>';\n  var parentIds = {};\n  L.nodes.forEach(function(n){ if (n.parentId) parentIds[n.parentId] = true; });\n  L.nodes.forEach(function(n){\n    var hasKid = L.nodes.some(function(m){ return m.id !== n.id && m.x >= n.x - 1 && m.y >= n.y - 1 && m.x + m.width <= n.x + n.width + 1 && m.y + m.height <= n.y + n.height + 1; });\n    if (hasKid) parentIds[n.id] = true;\n  });\n  var mz = 0;\n  L.nodes.forEach(function(n){ if (parentIds[n.id]) mz = Math.max(mz, n.z || 0); });\n  svg.style.zIndex = mz + 1;\n  if (L.frame && L.cont){\n    var g = document.createElement('div');\n    g.className = 'ghost';\n    g.style.left = L.frame.x + 'px'; g.style.top = L.frame.y + 'px';\n    g.style.width = L.frame.w + 'px'; g.style.height = L.frame.h + 'px';\n    g.innerHTML = '<span class=\"glabel\">' + esc(L.cont.text || L.cont.type) + ' \u306e\u5883\u754c<\/span>';\n    nodesEl.appendChild(g);\n  }\n  L.nodes.forEach(function(n){\n    var st = n.style || {};\n    var el = document.createElement('div');\n    el.className = 'vnode' + (n.type === 'port' ? ' port' : '');\n    if (n.type === 'port' && n.deepLinked) el.classList.add('linked');\n    el.style.left = n.x + 'px'; el.style.top = n.y + 'px';\n    el.style.width = n.width + 'px'; el.style.height = n.height + 'px';\n    el.style.zIndex = n.z || 0;\n    el.style.background = st.fill || '#1e293b';\n    el.style.border = (st.strokeWidth !== undefined ? st.strokeWidth : (n.type === 'text' ? 0 : 1)) + 'px solid ' + (st.stroke || '#334155');\n    el.style.borderRadius = n.type === 'ellipse' ? '50%' : n.type === 'rounded' ? '16px' : n.type === 'port' ? '999px' : '4px';\n    if (n.type === 'text'){ el.style.background = 'transparent'; el.style.border = 'none'; }\n    if (st.opacity !== undefined) el.style.opacity = st.opacity;\n    var jc = st.textVAlign === 'top' ? 'flex-start' : st.textVAlign === 'bottom' ? 'flex-end' : 'center';\n    var ai = st.textAlign === 'left' ? 'flex-start' : st.textAlign === 'right' ? 'flex-end' : 'center';\n    el.style.justifyContent = jc; el.style.alignItems = ai;\n    var inner = '';\n    if (n.type === 'image' && n.imgSrc) inner += '<img src=\"' + esc(n.imgSrc) + '\">';\n    else if (SHAPES[n.type]) inner += '<svg class=\"vshape\" viewBox=\"0 0 100 100\" preserveAspectRatio=\"none\"><g fill=\"' + esc(st.fill || '#1e293b') + '\" stroke=\"' + esc(st.stroke || '#334155') + '\" stroke-width=\"2\">' + SHAPES[n.type] + '<\/g><\/svg>';\n    else if (ICONS[n.type]){\n      var isz = Math.max(18, Math.min(140, Math.round(Math.min(n.width, n.height) * 0.48)));\n      inner += '<svg viewBox=\"0 0 48 48\" class=\"vicon\" style=\"width:' + isz + 'px;height:' + isz + 'px\">' + ICONS[n.type] + '<\/svg>';\n    }\n    var tfs = st.fontSize || 14;\n    var tstyle = 'font-size:' + tfs + 'px;color:' + esc(st.fontColor || '#f1f5f9') + ';text-align:' + (st.textAlign || 'center')\n      + (st.bold ? ';font-weight:700' : '') + (st.underline ? ';text-decoration:underline' : '') + (st.strike ? ';text-decoration:line-through' : '')\n      + (st.textBg ? ';background:' + esc(st.textBg) : '');\n    inner += '<div class=\"vtext\" style=\"' + tstyle + '\">' + esc(n.text || '') + '<\/div>';\n    if (n.label) inner += '<span class=\"vlabel\"' + (n.labelColor ? ' style=\"background:' + esc(n.labelColor) + '\"' : '') + '>' + esc(n.label) + '<\/span>';\n    if (n.inner){\n      var cnt = n.inner.nodes.filter(function(x){ return x.type !== 'port'; }).length;\n      inner += '<span class=\"vbadge\"><button data-enter=\"' + esc(n.id) + '\">\u2922 ' + cnt + '<\/button><button data-enter=\"' + esc(n.id) + '\">\u958b\u304f<\/button><\/span>';\n    }\n    el.innerHTML = inner;\n    nodesEl.appendChild(el);\n  });\n  L.edges.forEach(function(e){\n    var d = pathFor(L, e);\n    var p = document.createElementNS(NS, 'path');\n    p.setAttribute('d', d);\n    p.setAttribute('stroke', e.color || '#8b949e');\n    p.setAttribute('stroke-width', e.width || 2);\n    if (e.dash === 'dash') p.setAttribute('stroke-dasharray', '7 5');\n    else if (e.dash === 'dot'){ p.setAttribute('stroke-dasharray', '0.1 5'); p.setAttribute('stroke-linecap', 'round'); }\n    var arrows = e.arrows || 'end';\n    if (arrows === 'end' || arrows === 'both') p.setAttribute('marker-end', 'url(#arr)');\n    if (arrows === 'both' || arrows === 'start') p.setAttribute('marker-start', 'url(#arrS)');\n    svg.appendChild(p);\n    if (e.label){\n      try {\n        var len = p.getTotalLength(), mid = p.getPointAtLength(len / 2);\n        var tx = document.createElementNS(NS, 'text');\n        tx.setAttribute('x', mid.x); tx.setAttribute('y', mid.y - 6);\n        tx.setAttribute('text-anchor', 'middle');\n        tx.textContent = e.label;\n        svg.appendChild(tx);\n      } catch (err) {}\n    }\n  });\n  renderCrumbs();\n  applyView();\n}\nfunction renderCrumbs(){\n  var c = document.getElementById('crumbs');\n  c.innerHTML = '';\n  var mk = function(label, depth){\n    var b = document.createElement('button');\n    b.textContent = label;\n    b.addEventListener('click', function(){ path = path.slice(0, depth); render(); fit(); });\n    return b;\n  };\n  c.appendChild(mk('\u5168\u4f53', 0));\n  path.forEach(function(id, i){\n    var sep = document.createElement('span'); sep.textContent = '>';\n    c.appendChild(sep);\n    var n = null, nodes = DOC.nodes;\n    for (var k = 0; k <= i; k++){ n = nodeById(nodes, path[k]); nodes = n && n.inner ? n.inner.nodes : []; }\n    c.appendChild(mk(n ? (n.text || n.type) : id, i + 1));\n  });\n}\nfunction applyView(){ world.style.transform = 'translate(' + view.x + 'px,' + view.y + 'px) scale(' + view.scale + ')'; }\nfunction fit(){\n  var L = curLevel();\n  var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;\n  var add = function(x, y){ minX = Math.min(minX, x); minY = Math.min(minY, y); maxX = Math.max(maxX, x); maxY = Math.max(maxY, y); };\n  L.nodes.forEach(function(n){ add(n.x, n.y); add(n.x + n.width, n.y + n.height); });\n  L.edges.forEach(function(e){\n    ['source', 'target'].forEach(function(k){\n      var p = anchorPt(L, e, k); add(p.x, p.y);\n      if (e.points) e.points.forEach(function(pt){ add(pt.x, pt.y); });\n    });\n  });\n  if (L.frame){ add(L.frame.x, L.frame.y); add(L.frame.x + L.frame.w, L.frame.y + L.frame.h); }\n  if (!isFinite(minX)){ view = { x: 40, y: 40, scale: 1 }; applyView(); return; }\n  var w = vp.clientWidth, h = vp.clientHeight;\n  var sc = Math.min(1.5, Math.min((w - 80) / Math.max(1, maxX - minX), (h - 80) / Math.max(1, maxY - minY)));\n  view.scale = sc;\n  view.x = (w - (maxX - minX) * sc) / 2 - minX * sc;\n  view.y = (h - (maxY - minY) * sc) / 2 - minY * sc;\n  applyView();\n}\nfunction enter(id){ path.push(id); render(); fit(); }\nfunction up(){ if (path.length){ path.pop(); render(); fit(); } }\nnodesEl.addEventListener('click', function(e){\n  var b = e.target.closest ? e.target.closest('[data-enter]') : null;\n  if (b) enter(b.getAttribute('data-enter'));\n});\ndocument.getElementById('btn-fit').addEventListener('click', fit);\ndocument.getElementById('btn-zin').addEventListener('click', function(){ view.scale = Math.min(5, view.scale * 1.25); applyView(); });\ndocument.getElementById('btn-zout').addEventListener('click', function(){ view.scale = Math.max(0.1, view.scale / 1.25); applyView(); });\ndocument.addEventListener('keydown', function(e){ if (e.key === 'Escape') up(); });\nvar drag = null;\nvp.addEventListener('pointerdown', function(e){ drag = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y }; vp.setPointerCapture(e.pointerId); });\nvp.addEventListener('pointermove', function(e){\n  if (!drag) return;\n  view.x = drag.vx + (e.clientX - drag.x);\n  view.y = drag.vy + (e.clientY - drag.y);\n  applyView();\n});\nvp.addEventListener('pointerup', function(){ drag = null; });\nvp.addEventListener('wheel', function(e){\n  e.preventDefault();\n  var r = vp.getBoundingClientRect();\n  var mx = e.clientX - r.left, my = e.clientY - r.top;\n  var f = Math.exp(-e.deltaY * 0.0012);\n  var ns = Math.min(5, Math.max(0.1, view.scale * f));\n  view.x = mx - (mx - view.x) * (ns / view.scale);\n  view.y = my - (my - view.y) * (ns / view.scale);\n  view.scale = ns;\n  applyView();\n}, { passive: false });\nrender();\nfit();\n<\/script>\n<\/body>\n<\/html>\n";
+window.FileManager.exportHTML = function() {
+        if (!Store.nodes.length && !(Store._doc && Store._doc.nodes.length)) { alert('ノードがありません'); return; }
+        const json = Store.serialize();
+        const doc = JSON.parse(json);
+        const usedIcons = {}, usedShapes = {};
+        const walk = (nodes) => nodes.forEach(n => {
+            if (window.NodeManager) {
+                if (NodeManager.SVG_ICONS && NodeManager.SVG_ICONS[n.type]) usedIcons[n.type] = NodeManager.SVG_ICONS[n.type];
+                if (NodeManager.SHAPES && NodeManager.SHAPES[n.type]) usedShapes[n.type] = NodeManager.SHAPES[n.type];
+            }
+            if (n.inner) walk(n.inner.nodes);
+        });
+        walk(doc.nodes);
+        const escJson = (v) => JSON.stringify(v).replace(/</g, '\\u003c');
+        const html = FileManager._viewerTmpl
+            .replace('__DOC_JSON__', escJson(doc))
+            .replace('__ICONS_JSON__', escJson(usedIcons))
+            .replace('__SHAPES_JSON__', escJson(usedShapes));
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
+        const tabName = (window.TabManager && TabManager.activeTab && TabManager.activeTab()) ? TabManager.activeTab().name : 'architecture';
+        a.download = (tabName.replace(/[\\/:*?"<>|]/g, '_') || 'architecture') + '.html';
+        a.click();
+        URL.revokeObjectURL(a.href);
+    };
 =====FILE: js/context.js=====
-// version: 1.6.3
+// version: 1.7.0
 window.ContextMenu = {
     el: null,
     init() {
@@ -3374,7 +3492,7 @@ window.ContextMenu = {
     }
 };
 =====FILE: js/panel.js=====
-// version: 1.6.3
+// version: 1.7.0
 window.StylePanel = {
     init() {
         const $ = id => document.getElementById(id);
@@ -3429,6 +3547,15 @@ window.StylePanel = {
             keep.forEach(id => document.getElementById(id)?.classList.add('selected'));
             if (window.History) History.push();
         }));
+        // ★v1.7.0: 手動ポートのリンク先オブジェクト設定
+        const lt = $('pp-linkto');
+        if (lt) lt.addEventListener('change', () => {
+            const n = Store.nodes.find(v => v.id === Store.selectedNodes[0]);
+            if (!n) return;
+            if (lt.value) n.linkTo = lt.value; else delete n.linkTo;
+            if (window.History) History.push();
+            window.NodeManager.renderAll();
+        });
         $('pp-group')?.addEventListener('click', () => window.NodeManager.setGroup(true));
         $('pp-ungroup')?.addEventListener('click', () => window.NodeManager.setGroup(false));
         $('pp-lock')?.addEventListener('click', () => window.NodeManager.toggleLock());
@@ -3662,6 +3789,27 @@ window.StylePanel = {
             ['pp-x', 'pp-y', 'pp-w', 'pp-h'].forEach(id => { const el = $(id); if (el) el.disabled = !single; });
             if (single && n) { set('pp-x', n.x); set('pp-y', n.y); set('pp-w', n.width); set('pp-h', n.height); }
             set('pp-fontcolor', st.fontColor || '#f1f5f9'); set('pp-textbg', st.textBg || '#000000');
+            // ★v1.7.0: 手動ポート選択時のみリンク先セレクトを表示し、候補を全階層から作る
+            const pl = $('pp-portlink');
+            if (pl) {
+                const isManualPort = !!(n && n.type === 'port' && n.manual);
+                pl.classList.toggle('hidden', !isManualPort);
+                pl.style.display = isManualPort ? 'flex' : 'none';
+                if (isManualPort) {
+                    const sel = $('pp-linkto');
+                    sel.innerHTML = '';
+                    sel.appendChild(new Option('未設定', ''));
+                    const walkOpts = (nodes, path) => {
+                        nodes.forEach(nd => {
+                            const p2 = [...path, nd.text || nd.type];
+                            if (nd.inner) sel.appendChild(new Option(p2.join(' / '), nd.id));
+                            if (nd.inner) walkOpts(nd.inner.nodes.filter(x => x.type !== 'port'), p2);
+                        });
+                    };
+                    walkOpts((Store._doc ? Store._doc.nodes : Store.nodes), []);
+                    sel.value = n.linkTo || '';
+                }
+            }
             $('pp-bold').classList.toggle('pp-on', !!st.bold);
             $('pp-underline').classList.toggle('pp-on', !!st.underline);
             $('pp-strike').classList.toggle('pp-on', !!st.strike);
@@ -3800,7 +3948,7 @@ window.Minimap = {
     }
 };
 =====FILE: js/layer.js=====
-// version: 1.6.3
+// version: 1.7.0
 // 内部レイヤ編集 (ドリルイン)・境界ポート・展開ビュー (表示変換のみ) を担う。
 window.LayerNav = {
     stack: [],   // [{ id, label }] ルートから現在のコンテナまでの経路
@@ -3902,6 +4050,13 @@ window.LayerNav = {
             return b;
         };
         bar.appendChild(mk('全体', 0));
+        // ★v1.7.0: 手動ポート追加ボタン (内部レイヤ表示中のみ)
+        const addBtn = document.createElement('button');
+        addBtn.className = 'crumb crumb-add';
+        addBtn.textContent = '＋ポート';
+        addBtn.title = '境界ポートを手動で追加';
+        addBtn.addEventListener('click', () => this.addManualPort());
+        bar.appendChild(addBtn);
         this.stack.forEach((s, i) => {
             const sep = document.createElement('span');
             sep.className = 'crumb-sep';
@@ -3997,6 +4152,110 @@ window.LayerNav = {
     // ===== 境界ポート (§13.3 / §14.4・§14.8) =====
     // 親レイヤでコンテナに接続された線1本につき、内部にポートノードを1個自動生成する。
     // 内部への出入りはこのポートを経由する。親で線が消えたらポートとその内部線も消える。
+    // ★v1.7.0: ポートの先を再帰的にたどり、「相手/子/孫…」のパスと
+    // 実ノードまで届いているか (deep) を返す。viaKey は相手側の inner で
+    // この接続に対応するポートの portKey (edgeId:end)。
+    _resolveChain(node, viaKey, depth) {
+        const base = node.text || node.type;
+        if (!node.inner || depth >= 5) return { text: base, deep: false };
+        const port = node.inner.nodes.find(n => n.type === 'port' && n.portKey === viaKey);
+        if (!port) return { text: base, deep: false };
+        const ie = node.inner.edges.find(e => e.sourceId === port.id || e.targetId === port.id);
+        if (!ie) return { text: base, deep: false };
+        const nextId = ie.sourceId === port.id ? ie.targetId : ie.sourceId;
+        const next = node.inner.nodes.find(n => n.id === nextId);
+        if (!next || next.type === 'port') return { text: base, deep: false };
+        const nextEnd = ie.sourceId === next.id ? 'source' : 'target';
+        const sub = this._resolveChain(next, ie.id + ':' + nextEnd, depth + 1);
+        return { text: base + '/' + sub.text, deep: true };
+    },
+
+    // ★v1.7.0 (まさき要望): 手動ポートの追加。自動ポートと違い、親の線とは
+    // 無関係に境界へ置ける目印。名前はその場で編集が始まる。
+    addManualPort() {
+        const cont = this._container();
+        if (!cont || !cont.inner) return;
+        const f = cont.inner.frame;
+        const id = 'port_manual_' + Date.now().toString(36) + Math.floor(Math.random() * 999);
+        const pos = this._portPos(f, 'top', 0.5, 120, 34);
+        cont.inner.nodes.push({
+            id, type: 'port', manual: true, portKey: 'manual:' + id, side: 'top', t: 0.5,
+            text: '⇄ 相手', x: pos.x, y: pos.y, width: 120, height: 34,
+            style: { fill: '#082f3a', stroke: '#38bdf8', fontColor: '#e0f2fe' }, z: 5
+        });
+        window.NodeManager.renderAll();
+        window.LineManager.renderAll();
+        if (window.History) History.push();
+        const el = document.getElementById(id);
+        const textEl = el && el.querySelector('.node-text');
+        if (textEl) {
+            el.classList.add('editing');
+            textEl.setAttribute('contenteditable', 'true');
+            textEl.focus();
+            if (document.execCommand) document.execCommand('selectAll', false, null);
+        }
+    },
+
+    // ★v1.7.0: ポートの遷移先ノードを返す (内部レイヤを持つ場合のみ)。
+    // 自動ポートは親階層の接続相手、手動ポートはプロパティで設定した linkTo。
+    portTargetNode(port) {
+        if (!port || port.type !== 'port') return null;
+        if (port.manual) {
+            if (!port.linkTo) return null;
+            const found = this._findNodeDeep(port.linkTo);
+            return found && found.inner ? found : null;
+        }
+        if (!this.isDeep() || !this._ctx.length) return null;
+        const parent = this._ctx[this._ctx.length - 1];
+        const parts = (port.portKey || '').split(':');
+        const edge = parent.edges.find(e => e.id === parts[0]);
+        if (!edge) return null;
+        const otherId = parts[1] === 'source' ? edge.targetId : edge.sourceId;
+        const other = otherId ? parent.nodes.find(n => n.id === otherId) : null;
+        return other && other.inner ? other : null;
+    },
+
+    _findNodeDeep(id) {
+        const root = (window.Store && Store._doc) ? Store._doc.nodes : Store.nodes;
+        const walk = (nodes) => {
+            for (const n of nodes) {
+                if (n.id === id) return n;
+                if (n.inner) { const r = walk(n.inner.nodes); if (r) return r; }
+            }
+            return null;
+        };
+        return walk(root);
+    },
+
+    _findPathDeep(id) {
+        const root = (window.Store && Store._doc) ? Store._doc.nodes : Store.nodes;
+        const walk = (nodes, path) => {
+            for (const n of nodes) {
+                if (n.id === id) return [...path, n.id];
+                if (n.inner) { const r = walk(n.inner.nodes, [...path, n.id]); if (r) return r; }
+            }
+            return null;
+        };
+        return walk(root, []);
+    },
+
+    // ★v1.7.0 (まさき要望): ポートをクリックして相手の内部レイヤーへ移動する
+    followPort(port) {
+        const target = this.portTargetNode(port);
+        if (!target) return;
+        if (port.manual) {
+            const path = this._findPathDeep(target.id);
+            if (!path) return;
+            this.exitTo(0);
+            path.forEach(id => this.enter(id));
+        } else {
+            this.exitTo(Math.max(0, this.stack.length - 1));
+            this.enter(target.id);
+        }
+        window.NodeManager.renderAll();
+        window.LineManager.renderAll();
+    },
+
     reconcilePorts(container) {
         const inner = container.inner;
         const touching = Store.edges.filter(e => e.sourceId === container.id || e.targetId === container.id);
@@ -4005,10 +4264,13 @@ window.LayerNav = {
             const end = e.sourceId === container.id ? 'source' : 'target';
             const otherId = end === 'source' ? e.targetId : e.sourceId;
             const other = otherId ? Store.nodes.find(n => n.id === otherId) : null;
+            // ★v1.7.0 (まさき要望): 相手の内部まで線が届いていれば
+            // ラベルをパス表示 (相手/その先の子…) にする
+            const chain = other ? this._resolveChain(other, e.id + ':' + (end === 'source' ? 'target' : 'source'), 0) : null;
             desired.set(e.id + ':' + end, {
                 edgeId: e.id, end,
                 side: (end === 'source' ? e.sourceAnchor : e.targetAnchor) || 'left',
-                label: other ? (other.text || other.type) : '外部'
+                label: chain ? chain.text : '外部', deep: chain ? chain.deep : false
             });
         });
         // 不要になったポートと、その内部線を除去
@@ -4016,7 +4278,7 @@ window.LayerNav = {
         // ★v1.4.5: filter 差し替えは配列参照をずらすため splice で除去 (v1.4.4 の教訓)
         for (let i = inner.nodes.length - 1; i >= 0; i--) {
             const n = inner.nodes[i];
-            if (n.type === 'port' && !desired.has(n.portKey)) { removed.add(n.id); inner.nodes.splice(i, 1); }
+            if (n.type === 'port' && !n.manual && !desired.has(n.portKey)) { removed.add(n.id); inner.nodes.splice(i, 1); }
         }
         if (removed.size) for (let i = inner.edges.length - 1; i >= 0; i--) {
             const e = inner.edges[i];
@@ -4031,7 +4293,7 @@ window.LayerNav = {
             bySide[d.side].push({ key, d });
         });
         Object.entries(bySide).forEach(([side, list]) => {
-            const existing = inner.nodes.filter(n => n.type === 'port' && n.side === side).length;
+            const existing = inner.nodes.filter(n => n.type === 'port' && !n.manual && n.side === side).length;
             list.forEach((item, i) => {
                 const t = (existing + i + 1) / (existing + list.length + 1);
                 const pos = this._portPos(f, side, t, 120, 34);
@@ -4046,14 +4308,20 @@ window.LayerNav = {
         });
         // ラベルを最新の相手名に追従
         inner.nodes.forEach(n => {
-            if (n.type === 'port' && desired.has(n.portKey)) n.text = '⇄ ' + desired.get(n.portKey).label;
+            if (n.type === 'port' && desired.has(n.portKey)) {
+                const d2 = desired.get(n.portKey);
+                n.text = '⇄ ' + d2.label;
+                // ★v1.7.0: 自分の側も相手の側も内部の実ノードまで届いていれば接続済み
+                const local = inner.edges.some(e3 => e3.sourceId === n.id || e3.targetId === n.id);
+                n.deepLinked = !!(local && d2.deep);
+            }
         });
         // ★v1.4.2: 辺ごとのポート集合が変わったら、その辺のポートを均等に並べ直す
         // (外側の線の散らし位置と t を一致させ、内外の対応を位置で追えるようにする)。
         // 集合が変わらない辺は手動で動かした位置を保持する。
         ['left', 'right', 'top', 'bottom'].forEach(side => {
             const want = [...desired.values()].filter(d => d.side === side).length;
-            const ports = inner.nodes.filter(n => n.type === 'port' && n.side === side);
+            const ports = inner.nodes.filter(n => n.type === 'port' && !n.manual && n.side === side);
             if (!ports.length || ports.length !== want) return;
             const keysNow = new Set(ports.map(p => p.portKey));
             const keysWant = new Set([...desired.entries()].filter(([, d]) => d.side === side).map(([k]) => k));
@@ -4086,6 +4354,12 @@ window.LayerNav = {
         const cont = this._container();
         if (!cont || !cont.inner || !cont.inner.frame) return;
         const f = cont.inner.frame;
+        // ★v1.7.0: 手動ポートはドラッグで最も近い辺へ付け替えできる
+        if (n.manual) {
+            const cx = n.x + n.width / 2, cy = n.y + n.height / 2;
+            const dd = { left: Math.abs(cx - f.x), right: Math.abs(cx - (f.x + f.w)), top: Math.abs(cy - f.y), bottom: Math.abs(cy - (f.y + f.h)) };
+            n.side = Object.keys(dd).sort((a2, b2) => dd[a2] - dd[b2])[0];
+        }
         if (n.side === 'left' || n.side === 'right') {
             n.x = (n.side === 'left' ? f.x : f.x + f.w) - n.width / 2;
             n.y = Math.min(f.y + f.h - n.height / 2, Math.max(f.y - n.height / 2, n.y));
@@ -4220,7 +4494,149 @@ window.LayerNav = {
 if (document.readyState !== 'loading') LayerNav.init();
 else document.addEventListener('DOMContentLoaded', () => LayerNav.init());
 =====FILE: js/app.js=====
- // version: 1.6.3
+ // version: 1.7.0
+// ===== v1.7.0: タブ (複数ファイルの並行編集) =====
+// 各タブは自分の文書 (nodes/edges)・ビュー・分類・Undo履歴を持つ。
+// ライブ状態 (Store._doc 等) は常にアクティブタブのもので、切替時に退避・復元する。
+window.TabManager = {
+    tabs: [], activeId: null, _seq: 0,
+    activeTab() { return this.tabs.find(t => t.id === this.activeId) || null; },
+    _newId() { return 'tab-' + (++this._seq) + '-' + Date.now().toString(36); },
+    makeTab(name, parsed) {
+        const p = parsed || { nodes: [], edges: [], view: { x: 0, y: 0, scale: 1 }, edgeCategories: [] };
+        return { id: this._newId(), name: name || '無題',
+            doc: { nodes: p.nodes, edges: p.edges },
+            view: p.view || { x: 0, y: 0, scale: 1 },
+            categories: p.edgeCategories || [],
+            hist: { stack: [], index: -1 } };
+    },
+    captureCurrent() {
+        const t = this.activeTab(); if (!t) return;
+        if (window.LayerNav && LayerNav.isDeep()) {
+            const rv = LayerNav.rootView();
+            if (rv) t.view = { x: rv.x, y: rv.y, scale: rv.scale };
+        } else {
+            t.view = { x: Store.view.x, y: Store.view.y, scale: Store.view.scale };
+            if (Store._doc) Store._doc = { nodes: Store.nodes, edges: Store.edges };
+        }
+        if (Store._doc) t.doc = { nodes: Store._doc.nodes, edges: Store._doc.edges };
+        t.categories = Store.edgeCategories || [];
+        t.hist = { stack: [...History.stack], index: History.index };
+    },
+    activate(tab) {
+        this.activeId = tab.id;
+        if (window.LayerNav) LayerNav.reset();
+        Store._doc = { nodes: tab.doc.nodes, edges: tab.doc.edges };
+        Store.nodes = tab.doc.nodes; Store.edges = tab.doc.edges;
+        Store.view = { x: tab.view.x, y: tab.view.y, scale: tab.view.scale };
+        Store.edgeCategories = tab.categories || [];
+        Store.selectedNodes = []; Store.selectedEdgeId = null; Store.selectedEdgeIds = [];
+        if (window.LayerNav) LayerNav.reset();
+        if (tab.hist && tab.hist.stack.length) { History.stack = [...tab.hist.stack]; History.index = tab.hist.index; }
+        else History.reset();
+        window.NodeManager.renderAll(); window.LineManager.renderAll(); window.CanvasManager.updateTransform();
+        if (window.StylePanel) StylePanel.refresh();
+        this.renderTabs();
+        this.saveAutosave();
+    },
+    switchTo(id) {
+        if (id === this.activeId) return;
+        const t = this.tabs.find(v => v.id === id); if (!t) return;
+        this.captureCurrent();
+        this.activate(t);
+    },
+    addTab(name, parsed) {
+        const t = this.makeTab(name, parsed);
+        this.captureCurrent();
+        this.tabs.push(t);
+        this.activate(t);
+        return t;
+    },
+    closeTab(id) {
+        const t = this.tabs.find(v => v.id === id); if (!t) return;
+        if (this.tabs.length === 1) {
+            if ((t.doc.nodes.length || t.doc.edges.length) && !confirm('最後のタブの内容を消して新規作成しますか？')) return;
+            t.doc = { nodes: [], edges: [] }; t.view = { x: 0, y: 0, scale: 1 }; t.categories = []; t.hist = { stack: [], index: -1 }; t.name = '無題';
+            this.captureCurrent();
+            this.activate(t); return;
+        }
+        if ((t.doc.nodes.length || t.doc.edges.length) && !confirm('タブ「' + t.name + '」を閉じますか？')) return;
+        const wasActive = id === this.activeId;
+        this.tabs = this.tabs.filter(v => v.id !== id);
+        if (wasActive) this.activate(this.tabs[this.tabs.length - 1]);
+        else { this.renderTabs(); this.saveAutosave(); }
+    },
+    renameTab(id, name) {
+        const t = this.tabs.find(v => v.id === id); if (!t || !name) return;
+        t.name = name; this.renderTabs(); this.saveAutosave();
+    },
+    bootstrap() {
+        if (this.tabs.length) return;
+        const t = this.makeTab('無題', { nodes: Store.nodes, edges: Store.edges, view: { x: Store.view.x, y: Store.view.y, scale: Store.view.scale }, edgeCategories: Store.edgeCategories || [] });
+        if (Store._doc) t.doc = { nodes: Store._doc.nodes, edges: Store._doc.edges };
+        this.tabs = [t]; this.activeId = t.id;
+        this.renderTabs();
+    },
+    serializeAll() {
+        this.captureCurrent();
+        return JSON.stringify({ savedAt: Date.now(),
+            tabs: this.tabs.map(t => ({ name: t.name, data: JSON.stringify({ format: 'infra-editor', version: Store.FORMAT_VERSION, nodes: t.doc.nodes, edges: t.doc.edges, view: t.view, edgeCategories: t.categories || [] }) })),
+            active: Math.max(0, this.tabs.findIndex(t => t.id === this.activeId)) });
+    },
+    restoreFromAutosave(raw) {
+        try {
+            const env = typeof raw === 'string' ? JSON.parse(raw) : raw;
+            if (!env || !Array.isArray(env.tabs) || !env.tabs.length) return false;
+            const tabs = [];
+            for (const item of env.tabs) {
+                const parsed = Store.parseDoc(item.data);
+                if (!parsed) continue;
+                tabs.push(this.makeTab(item.name || '無題', parsed));
+            }
+            if (!tabs.length) return false;
+            this.tabs = tabs;
+            this.activate(tabs[Math.min(env.active || 0, tabs.length - 1)]);
+            return true;
+        } catch (e) { return false; }
+    },
+    saveAutosave() {
+        try { localStorage.setItem('infra-autosave.3', this.serializeAll()); }
+        catch (e) { const w = document.getElementById('autosave-warn'); if (w) w.classList.remove('hidden'); }
+    },
+    renderTabs() {
+        const bar = document.getElementById('tab-bar'); if (!bar) return;
+        bar.innerHTML = '';
+        this.tabs.forEach(t => {
+            const chip = document.createElement('div');
+            chip.className = 'tab-chip' + (t.id === this.activeId ? ' active' : '');
+            const nm = document.createElement('span');
+            nm.className = 'tab-name'; nm.textContent = t.name; nm.title = t.name;
+            nm.addEventListener('dblclick', (e) => { e.stopPropagation(); this._startRename(chip, t); });
+            chip.appendChild(nm);
+            const x = document.createElement('button');
+            x.className = 'tab-close'; x.textContent = '×'; x.title = 'タブを閉じる';
+            x.addEventListener('click', (e) => { e.stopPropagation(); this.closeTab(t.id); });
+            chip.appendChild(x);
+            chip.addEventListener('click', () => this.switchTo(t.id));
+            bar.appendChild(chip);
+        });
+        const add = document.createElement('button');
+        add.className = 'tab-add'; add.textContent = '＋'; add.title = '新しいタブ';
+        add.addEventListener('click', () => this.addTab());
+        bar.appendChild(add);
+    },
+    _startRename(chip, t) {
+        const nm = chip.querySelector('.tab-name'); if (!nm) return;
+        const input = document.createElement('input');
+        input.className = 'tab-rename'; input.value = t.name;
+        nm.replaceWith(input); input.focus(); input.select();
+        let done = false;
+        const finish = (ok) => { if (done) return; done = true; if (ok && input.value.trim()) this.renameTab(t.id, input.value.trim()); else this.renderTabs(); };
+        input.addEventListener('keydown', (e) => { if (e.key === 'Enter') finish(true); if (e.key === 'Escape') finish(false); });
+        input.addEventListener('blur', () => finish(true));
+    }
+};
+
  (function startApp() { if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', startApp); return; } (() => {
      // window配下のオブジェクトとして初期化
      window.CanvasManager.init();
@@ -4237,6 +4653,8 @@ else document.addEventListener('DOMContentLoaded', () => LayerNav.init());
     // キーを分けることで旧タブと干渉しない。旧キーは初回だけ移行読み込みする。
     const AUTO_KEY = 'infra-autosave.2';
     const saveAuto = () => {
+        // ★v1.7.0: タブがある場合は全タブを v3 形式で保存する
+        if (window.TabManager && TabManager.tabs.length) { TabManager.saveAutosave(); return; }
         try { localStorage.setItem(AUTO_KEY, JSON.stringify({ savedAt: Date.now(), data: Store.serialize() })); }
         catch (e) { const w = document.getElementById('autosave-warn'); if (w) w.classList.remove('hidden'); }
     };
@@ -4248,20 +4666,28 @@ else document.addEventListener('DOMContentLoaded', () => LayerNav.init());
         } catch (e) { return null; }
     };
     const fromHash = window.FileManager.loadFromHash && window.FileManager.loadFromHash();
+    let tabsRestored = false;
     if (!fromHash) {
         try {
-            const auto = loadAuto();
-            if (auto && Store.deserialize(auto)) {
-                window.NodeManager.renderAll();
-                window.LineManager.renderAll();
-                if (window.History) History.reset();
+            // ★v1.7.0: まず v3 (全タブ) からの復元を試みる
+            const raw3 = localStorage.getItem('infra-autosave.3');
+            if (raw3 && window.TabManager) tabsRestored = TabManager.restoreFromAutosave(raw3);
+            if (!tabsRestored) {
+                const auto = loadAuto();
+                if (auto && Store.deserialize(auto)) {
+                    window.NodeManager.renderAll();
+                    window.LineManager.renderAll();
+                    if (window.History) History.reset();
+                }
             }
         } catch (e) { /* ignore */ }
     }
+    // ★v1.7.0: タブがまだ無ければ現在の文書を最初のタブにする
+    if (window.TabManager) TabManager.bootstrap();
     setInterval(saveAuto, 5000);
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveAuto(); });
     window.addEventListener('beforeunload', saveAuto);
-    if (window.History) History.reset();
+    if (!tabsRestored && window.History) History.reset();
     if (window.buildColorPopup) window.buildColorPopup();
  
      // テーマ切替
