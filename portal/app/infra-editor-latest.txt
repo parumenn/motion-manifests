@@ -306,14 +306,14 @@
      <script>
          // ★修正: 明示的に window の直下に定義し、他のJSファイルから確実に参照できるようにする
          window.AppVersion = {
-             html: "1.6.2",
-             css: "1.6.2",
-             store: "1.6.2",
-             canvas: "1.6.2",
-             node: "1.6.2",
-             line: "1.6.2",
-             file: "1.6.2",
-             app: "1.6.2",
+             html: "1.6.3",
+             css: "1.6.3",
+             store: "1.6.3",
+             canvas: "1.6.3",
+             node: "1.6.3",
+             line: "1.6.3",
+             file: "1.6.3",
+             app: "1.6.3",
              getAll() {
                  return `[Version Info]\nHTML: ${this.html}\nCSS: ${this.css}\nStore: ${this.store}\nCanvas: ${this.canvas}\nNode: ${this.node}\nLine: ${this.line}\nFile: ${this.file}\nApp: ${this.app}`;
              }
