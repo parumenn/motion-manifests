@@ -51,6 +51,9 @@
              <button class="align-btn p-1 hover:text-primary" data-align="top" title="上揃え"><i class="fa-solid fa-align-left rotate-90"></i></button>
              <button class="align-btn p-1 hover:text-primary" data-align="middle" title="上下中央揃え"><i class="fa-solid fa-align-center rotate-90"></i></button>
              <button class="align-btn p-1 hover:text-primary" data-align="bottom" title="下揃え"><i class="fa-solid fa-align-right rotate-90"></i></button>
+             <span class="w-px h-5 bg-panelBorder mx-1"></span>
+             <button id="hdr-dist-h" class="p-1 hover:text-primary" title="左右に等間隔に分布"><span class="inline-block align-middle"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 4h18M3 4l3.5-2.2M3 4l3.5 2.2M21 4l-3.5-2.2M21 4l-3.5 2.2"/><rect x="2.5" y="9" width="4" height="11" fill="currentColor" stroke="none"/><rect x="10" y="9" width="4" height="11" fill="currentColor" stroke="none"/><rect x="17.5" y="9" width="4" height="11" fill="currentColor" stroke="none"/></svg></span></button>
+             <button id="hdr-dist-v" class="p-1 hover:text-primary" title="上下に等間隔に分布"><span class="inline-block align-middle"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 3v18M4 3L1.8 6.5M4 3l2.2 3.5M4 21L1.8 17.5M4 21l2.2-3.5"/><rect x="9" y="2.5" width="11" height="4" fill="currentColor" stroke="none"/><rect x="9" y="10" width="11" height="4" fill="currentColor" stroke="none"/><rect x="9" y="17.5" width="11" height="4" fill="currentColor" stroke="none"/></svg></span></button>
          </div>
  
          <div class="flex items-center gap-2 relative">
@@ -330,14 +333,14 @@
      <script>
          // ★修正: 明示的に window の直下に定義し、他のJSファイルから確実に参照できるようにする
          window.AppVersion = {
-             html: "1.9.0",
-             css: "1.9.0",
-             store: "1.9.0",
-             canvas: "1.9.0",
-             node: "1.9.0",
-             line: "1.9.0",
-             file: "1.9.0",
-             app: "1.9.0",
+             html: "1.10.0",
+             css: "1.10.0",
+             store: "1.10.0",
+             canvas: "1.10.0",
+             node: "1.10.0",
+             line: "1.10.0",
+             file: "1.10.0",
+             app: "1.10.0",
              getAll() {
                  return `[Version Info]\nHTML: ${this.html}\nCSS: ${this.css}\nStore: ${this.store}\nCanvas: ${this.canvas}\nNode: ${this.node}\nLine: ${this.line}\nFile: ${this.file}\nApp: ${this.app}`;
              }
@@ -359,10 +362,12 @@
         <div id="prop-empty" class="text-textMuted text-xs">オブジェクトを選択すると、ここで色や線を編集できます。</div>
         <div id="prop-node" class="hidden flex-col gap-2">
             <div id="pp-portlink" class="hidden flex-col gap-1 border border-sky-800 rounded p-2">
-                <label class="text-xs">リンク先オブジェクト (手動ポート)
-                    <select id="pp-linkto" class="mt-1 w-full bg-appBg border border-panelBorder rounded px-2 py-1.5 text-sm"></select>
-                </label>
-                <div class="text-[11px] text-textMuted">設定すると、このポートをクリックして相手の内部レイヤーへ移動できます</div>
+                <div class="flex items-center justify-between gap-2">
+                    <span class="text-xs">リンク先オブジェクト (手動ポート)</span>
+                    <button type="button" id="pp-linkto-btn" class="px-2 py-1 bg-panelBorder hover:bg-slate-600 rounded text-xs max-w-[9rem] truncate">未設定 ▾</button>
+                </div>
+                <div id="pp-linkto-tree" class="hidden flex-col gap-0.5 max-h-60 overflow-auto bg-appBg border border-panelBorder rounded p-1"></div>
+                <div class="text-[11px] text-textMuted">配置した全オブジェクトから選べます。内部レイヤーはフォルダとして開閉できます。設定するとポートのクリックで相手の場所へ移動します</div>
             </div>
             <div class="text-xs text-textMuted border-b border-panelBorder pb-1">図形・テキスト</div>
             <div class="grid grid-cols-2 gap-x-2 gap-y-1">
@@ -421,7 +426,7 @@
                 <select id="pe-dash" class="bg-appBg border border-panelBorder rounded px-1 py-0.5">
                     <option value="solid">実線</option><option value="dash">破線</option><option value="dot">点線</option>
                 </select></label>
-            <label class="flex items-center justify-between gap-2">色 <input type="color" id="pe-color" class="w-10 h-6 bg-transparent cursor-pointer"></label>
+            <div class="flex items-center justify-between gap-2">色 <span class="flex items-center gap-1"><button type="button" class="pp-chip" data-chip="edge" title="色を選ぶ"><span class="pp-chip-sw"></span></button><input type="color" id="pe-color" class="hidden"></span></div>
             <label class="flex items-center justify-between gap-2">太さ <input type="range" id="pe-width" min="1" max="8" step="1" class="w-28"></label>
             <label class="flex items-center justify-between gap-2">矢印
                 <select id="pe-arrows" class="bg-appBg border border-panelBorder rounded px-1 py-0.5">
@@ -820,8 +825,12 @@ body:has(#prop-panel:not(.hidden)) #viewport { width: calc(100% - 18rem); }
 /* ★v1.9.0: 直角線の折れ位置ハンドル */
 #svg-layer .bend-handle { pointer-events: all; fill: #f59e0b; stroke: #fff; stroke-width: 1.5; cursor: ew-resize; }
 #svg-layer .bend-handle[data-axis="y"] { cursor: ns-resize; }
+
+/* ★v1.10.0: ポートリンクで飛んだ先のオブジェクトを光らせる */
+.canvas-node.link-flash { animation: linkFlash 1.2s ease; }
+@keyframes linkFlash { 0%, 100% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0); } 30% { box-shadow: 0 0 0 7px rgba(245, 158, 11, .55); } }
 =====FILE: js/store.js=====
- // version: 1.9.0
+ // version: 1.10.0
  window.Store = {
      nodes: [],
      edges: [],
@@ -950,8 +959,17 @@ window.History = {
         this.index = this.stack.length - 1;
     },
     restore(snap) {
+        // ★v1.10.0: Undo/Redo でメイン画面に追い出さない (まさき指摘)。
+        // 今いるレイヤーの経路を覚えておき、復元後に辿り直す (消えた階層で止まる)。
+        const path = (window.LayerNav && LayerNav.stack) ? LayerNav.stack.map(x => x.id) : [];
         if (!Store.deserialize(snap)) return;
-        if (window.LayerNav) LayerNav.reset();
+        if (window.LayerNav) {
+            LayerNav.reset();
+            for (const id of path) {
+                const n = Store.nodes.find(v => v.id === id);
+                if (n && n.inner) LayerNav.enter(id); else break;
+            }
+        }
         // ★v1.3.2: 復元後に存在しないノード/線への選択参照を掃除する
         Store.selectedNodes = Store.selectedNodes.filter(id => Store.nodes.some(n => n.id === id));
         if (Store.selectedEdgeId && !Store.edges.some(e => e.id === Store.selectedEdgeId)) Store.selectedEdgeId = null;
@@ -984,7 +1002,7 @@ document.addEventListener('keydown', (e) => {
     }
 });
 =====FILE: js/canvas.js=====
- // version: 1.9.0
+ // version: 1.10.0
  window.CanvasManager = {
      viewport: null,
      container: null,
@@ -1086,6 +1104,17 @@ document.addEventListener('keydown', (e) => {
             // なり、パンくずの mousedown で範囲選択が始まって選択解除→プロパティ
             // パネルが閉じ→ビューポート幅が変わってパンくず自体がずれ、mouseup が
             // ボタンを外して click が発火せず「1回目で抜けられない」ことがあった。
+            // ★v1.10.0: 中ボタン (ホイール押し込み) のパンは、線のドラッグ中でも
+            // 使えるよう UI 判定より先に受ける (まさき要望: 配置中に画面移動)。
+            if (e.button === 1) {
+                e.preventDefault();
+                this.isPanning = true;
+                this.panOffsetX = e.clientX - Store.view.x;
+                this.panOffsetY = e.clientY - Store.view.y;
+                this.viewport.classList.add('is-panning');
+                (document.getElementById('world') || this.container).classList.add('no-transition');
+                return;
+            }
             const isUiTarget = e.target.closest && (e.target.closest('.canvas-node') || e.target.closest('.edge-path') || e.target.closest('.floating-handle') || e.target.closest('#breadcrumb') || e.target.closest('#minimap'));
              if (!isUiTarget) {
                  if (this.isSpacePressed || e.button === 1) {
@@ -1288,7 +1317,7 @@ document.addEventListener('keydown', (e) => {
     }
 };
 =====FILE: js/node.js=====
-// version: 1.9.0
+// version: 1.10.0
 window.NodeManager = {
     draggedType: null,
     nodeCounter: 0,
@@ -1770,6 +1799,7 @@ window.NodeManager = {
         let startFreePoints = [];
 
         el.addEventListener('mousedown', (e) => {
+            if (e.button !== 0) return; // ★v1.10.0: 中ボタンはパン専用
             // ★v1.4.0: 展開ビューは閲覧専用。どれかのノードを触ったらまず閉じる
             if (window.LayerNav && LayerNav.expandedId) { LayerNav.collapse(); e.stopPropagation(); return; }
             if (data.locked) { if (!el.classList.contains('editing')) { this.selectNode(el, e.shiftKey); } e.stopPropagation(); return; }
@@ -2434,7 +2464,7 @@ window.NodeManager = {
     cutSelection() { this.copySelection(); this.deleteSelected(); }
 };
 =====FILE: js/line.js=====
- // version: 1.9.0
+ // version: 1.10.0
  window.LineManager = {
      layer: null,
      tempPath: null,
@@ -2463,6 +2493,7 @@ window.NodeManager = {
         // mousedown が先に走って選択中の線の選択が消えてしまい、端点の付け替え
         // 分岐 (選択中の線の端点アンカー判定) に到達しなかった。
          container.addEventListener('mousedown', (e) => {
+             if (e.button !== 0) return; // ★v1.10.0: 中ボタンはパン専用 (ドラッグ中の画面移動)
              // ★v1.4.1/1.4.2: アンカーは端点ハンドルより優先する (同じ始点から2本目を引くため)。
              if (e.target.classList.contains('anchor')) {
                  e.stopPropagation();
@@ -2561,6 +2592,7 @@ window.NodeManager = {
          });
  
          window.addEventListener('mouseup', (e) => {
+             if (e.button === 1) return; // ★v1.10.0: 中パン中の離しは線の操作にしない
              if (this.pendingEdge) { this.pendingEdge = null; return; }
              if (!this.isDrawing) return;
              this.isDrawing = false;
@@ -2614,6 +2646,7 @@ window.NodeManager = {
          });
  
          this.layer.addEventListener('mousedown', (e) => {
+            if (e.button !== 0) return; // ★v1.10.0: 中ボタンはパン専用
              // ★v1.6.1: ダブルクリック検出用に mousedown を記録するだけにする。
              // 横取りはしない (選択直後のドラッグ開始と誤認するため)。判定は mouseup 側。
              this._noteDown(e);
@@ -2674,6 +2707,31 @@ window.NodeManager = {
                  // ★v1.6.3 (まさき指摘): 選択済みの線の mousedown では即フリー化しない。
                  // 少しでも手が動くと接続が外れて線が変形し、ダブルクリックも成立しなくなるため、
                  // 実際に 4px 以上ドラッグしてから初めてフリー化する (保留方式)。
+                // ★v1.10.0: 選択中の直角線は、中間セグメント自体をドラッグしても
+                // 曲がる位置を変えられる (Excel 式)。接続は維持される。
+                if (Store.selectedEdgeId === id && e.button === 0) {
+                    const ed9 = Store.edges.find(v => v.id === id);
+                    if (ed9 && ed9.lineType === 'orthogonal' && !(ed9.points && ed9.points.length)) {
+                        const s9 = this.getCoordinate(ed9, 'source'), t9 = this.getCoordinate(ed9, 'target');
+                        const ob9 = this._orthoBend(ed9, s9, t9);
+                        if (ob9) {
+                            const wp9 = window.CanvasManager.toWorld(e.clientX, e.clientY);
+                            const sO9 = this._orthoOut(s9), eO9 = this._orthoOut(t9);
+                            const tol = 10 / Store.view.scale;
+                            const onSeg = ob9.axis === 'x'
+                                ? (Math.abs(wp9.x - ob9.value) <= tol && wp9.y >= Math.min(sO9.y, eO9.y) - tol && wp9.y <= Math.max(sO9.y, eO9.y) + tol)
+                                : (Math.abs(wp9.y - ob9.value) <= tol && wp9.x >= Math.min(sO9.x, eO9.x) - tol && wp9.x <= Math.max(sO9.x, eO9.x) + tol);
+                            if (onSeg) {
+                                const axis9 = ob9.axis;
+                                const mv9 = (ev) => { const wq = window.CanvasManager.toWorld(ev.clientX, ev.clientY); ed9.bend = Math.round(axis9 === 'x' ? wq.x : wq.y); this.renderAll(); };
+                                const up9 = () => { window.removeEventListener('mousemove', mv9); window.removeEventListener('mouseup', up9); if (window.History) History.push(); };
+                                window.addEventListener('mousemove', mv9);
+                                window.addEventListener('mouseup', up9);
+                                return;
+                            }
+                        }
+                    }
+                }
                  if (Store.selectedEdgeId === id && e.button === 0) {
                      this._pendingEdgeDrag = { id, startX: e.clientX, startY: e.clientY };
                  }
@@ -2930,7 +2988,8 @@ window.NodeManager = {
             const def = (sOut.x + eOut.x) / 2;
             return { axis: 'x', value: (typeof edge.bend === 'number') ? edge.bend : this._spreadBend(edge, true, def, sOut, eOut) };
         }
-        if (sH !== eH) return null;
+        if (sH && !eH) return { axis: 'x', value: (typeof edge.bend === 'number') ? edge.bend : sOut.x };
+        if (!sH && eH) return { axis: 'y', value: (typeof edge.bend === 'number') ? edge.bend : sOut.y };
         const def = (sOut.y + eOut.y) / 2;
         return { axis: 'y', value: (typeof edge.bend === 'number') ? edge.bend : this._spreadBend(edge, false, def, sOut, eOut) };
     },
@@ -2985,9 +3044,11 @@ window.NodeManager = {
                  return `M ${start.x} ${start.y} L ${sOut.x} ${sOut.y} L ${mx} ${sOut.y} L ${mx} ${eOut.y} L ${eOut.x} ${eOut.y} L ${end.x} ${end.y}`;
              }
              if (sH && !eH) {
+                if (typeof edge.bend === 'number') return `M ${start.x} ${start.y} L ${sOut.x} ${sOut.y} L ${edge.bend} ${sOut.y} L ${edge.bend} ${eOut.y} L ${eOut.x} ${eOut.y} L ${end.x} ${end.y}`;
                  return `M ${start.x} ${start.y} L ${sOut.x} ${sOut.y} L ${sOut.x} ${eOut.y} L ${eOut.x} ${eOut.y} L ${end.x} ${end.y}`;
              }
              if (!sH && eH) {
+                if (typeof edge.bend === 'number') return `M ${start.x} ${start.y} L ${sOut.x} ${sOut.y} L ${sOut.x} ${edge.bend} L ${eOut.x} ${edge.bend} L ${eOut.x} ${eOut.y} L ${end.x} ${end.y}`;
                  return `M ${start.x} ${start.y} L ${sOut.x} ${sOut.y} L ${eOut.x} ${sOut.y} L ${eOut.x} ${eOut.y} L ${end.x} ${end.y}`;
              }
              const my = ob ? ob.value : (sOut.y + eOut.y) / 2;
@@ -3273,7 +3334,7 @@ window.NodeManager = {
     }
 };
 =====FILE: js/file.js=====
-// version: 1.9.0
+// version: 1.10.0
 window.FileManager = {
     init() {
         document.getElementById('btn-save').addEventListener('click', () => {
@@ -3645,7 +3706,7 @@ window.FileManager.importAIJson = function(text) {
     return true;
 };
 =====FILE: js/context.js=====
-// version: 1.9.0
+// version: 1.10.0
 window.ContextMenu = {
     el: null,
     init() {
@@ -3720,7 +3781,7 @@ window.ContextMenu = {
     }
 };
 =====FILE: js/panel.js=====
-// version: 1.9.0
+// version: 1.10.0
 window.StylePanel = {
     init() {
         const $ = id => document.getElementById(id);
@@ -3775,19 +3836,28 @@ window.StylePanel = {
             keep.forEach(id => document.getElementById(id)?.classList.add('selected'));
             if (window.History) History.push();
         }));
-        // ★v1.7.0: 手動ポートのリンク先オブジェクト設定
-        const lt = $('pp-linkto');
-        if (lt) lt.addEventListener('change', () => {
-            const n = Store.nodes.find(v => v.id === Store.selectedNodes[0]);
-            if (!n) return;
-            if (lt.value) n.linkTo = lt.value; else delete n.linkTo;
-            if (window.History) History.push();
-            window.NodeManager.renderAll();
+        // ★v1.10.0: 手動ポートのリンク先はフォルダ式ツリーで選ぶ (全オブジェクト対象)
+        const ltBtn = $('pp-linkto-btn');
+        if (ltBtn) ltBtn.addEventListener('click', () => {
+            const tree = $('pp-linkto-tree');
+            if (!tree) return;
+            if (tree.classList.contains('hidden')) { this.buildLinkTree(); tree.classList.remove('hidden'); tree.style.display = 'flex'; }
+            else { tree.classList.add('hidden'); tree.style.display = 'none'; }
+        });
+        const ltTree = $('pp-linkto-tree');
+        if (ltTree) ltTree.addEventListener('click', (ev) => {
+            const hit = ev.target.closest('[data-link-row]');
+            if (!hit) return;
+            const act = hit.dataset.linkRow, id = hit.dataset.id;
+            if (act === 'toggle') { if (this._linkOpen.has(id)) this._linkOpen.delete(id); else this._linkOpen.add(id); this.buildLinkTree(); return; }
+            if (act === 'pick') { const n = Store.nodes.find(v => v.id === Store.selectedNodes[0]); if (n) this.setPortLink(n, id || null); }
         });
         $('pp-group')?.addEventListener('click', () => window.NodeManager.setGroup(true));
         $('pp-ungroup')?.addEventListener('click', () => window.NodeManager.setGroup(false));
         $('pp-lock')?.addEventListener('click', () => window.NodeManager.toggleLock());
         $('pp-dist-h')?.addEventListener('click', () => window.NodeManager.distribute('h'));
+        $('hdr-dist-h')?.addEventListener('click', () => window.NodeManager.distribute('h'));
+        $('hdr-dist-v')?.addEventListener('click', () => window.NodeManager.distribute('v'));
         $('pp-dist-v')?.addEventListener('click', () => window.NodeManager.distribute('v'));
         $('pp-size')?.addEventListener('click', () => window.NodeManager.unifySize());
         // ★v1.5.1: 数値での X/Y/W/H 入力 (単独選択時のみ有効)
@@ -3984,6 +4054,71 @@ window.StylePanel = {
             });
         });
     },
+    // ★v1.10.0: リンク先ツリー (内部レイヤー = フォルダ) とリンク設定
+    _linkOpen: new Set(),
+    linkPathText(id) {
+        let found = null;
+        const walk = (nodes, path) => {
+            for (const nd of nodes) {
+                const p2 = [...path, nd.text || nd.type];
+                if (nd.id === id) { found = p2.join(' / '); return true; }
+                if (nd.inner && walk(nd.inner.nodes, p2)) return true;
+            }
+            return false;
+        };
+        walk((Store._doc ? Store._doc.nodes : Store.nodes), []);
+        return found;
+    },
+    setPortLink(port, targetId) {
+        // ★v1.10.0 (まさき要望): リンクを設定したらポートをオレンジ系に自動で変える。
+        // あとからユーザーが色を変えるのは自由 (ここでは設定した瞬間だけ触る)。
+        if (targetId) {
+            port.linkTo = targetId;
+            port.style = Object.assign({}, port.style, { fill: '#3f2d04', stroke: '#f59e0b', fontColor: '#fde68a' });
+        } else {
+            delete port.linkTo;
+            port.style = Object.assign({}, port.style, { fill: '#082f3a', stroke: '#38bdf8', fontColor: '#e0f2fe' });
+        }
+        if (window.History) History.push();
+        window.NodeManager.renderAll();
+        const tree = document.getElementById('pp-linkto-tree');
+        if (tree) { tree.classList.add('hidden'); tree.style.display = 'none'; }
+        this.refresh();
+    },
+    buildLinkTree() {
+        const tree = document.getElementById('pp-linkto-tree');
+        if (!tree) return;
+        const port = Store.nodes.find(v => v.id === Store.selectedNodes[0]);
+        const cur = port ? port.linkTo : null;
+        if (cur && window.LayerNav) { const ch = LayerNav._levelChain(cur); if (ch) ch.forEach(id => this._linkOpen.add(id)); }
+        tree.innerHTML = '';
+        const mkRow = (label, id, depth, hasKids, isOpen, isCur) => {
+            const row = document.createElement('div');
+            row.className = 'flex items-center gap-1 px-1 py-0.5 rounded text-xs cursor-pointer hover:bg-slate-700' + (isCur ? ' bg-sky-900' : '');
+            row.style.paddingLeft = (4 + depth * 14) + 'px';
+            row.dataset.linkRow = 'pick'; row.dataset.id = id || '';
+            const tog = document.createElement('span');
+            tog.className = 'w-4 text-center shrink-0 opacity-80';
+            tog.textContent = hasKids ? (isOpen ? '▼' : '▶') : '';
+            if (hasKids) { tog.dataset.linkRow = 'toggle'; tog.dataset.id = id; tog.style.cursor = 'pointer'; }
+            const lab = document.createElement('span');
+            lab.className = 'truncate flex-1';
+            lab.textContent = label;
+            row.appendChild(tog); row.appendChild(lab);
+            tree.appendChild(row);
+        };
+        mkRow('未設定 (解除)', '', 0, false, false, !cur);
+        const walk = (nodes, depth) => {
+            nodes.filter(nd => nd.type !== 'port').forEach(nd => {
+                const kids = nd.inner ? nd.inner.nodes.filter(x => x.type !== 'port') : [];
+                const open = this._linkOpen.has(nd.id);
+                mkRow((nd.text || nd.type) + (nd.inner ? ' 📁' : ''), nd.id, depth, kids.length > 0, open, cur === nd.id);
+                if (nd.inner && open) walk(nd.inner.nodes, depth + 1);
+            });
+        };
+        walk((Store._doc ? Store._doc.nodes : Store.nodes), 0);
+    },
+
     refresh() {
         const $ = id => document.getElementById(id);
         const panel = $('prop-panel'); if (!panel) return;
@@ -4032,18 +4167,10 @@ window.StylePanel = {
                 pl.classList.toggle('hidden', !isManualPort);
                 pl.style.display = isManualPort ? 'flex' : 'none';
                 if (isManualPort) {
-                    const sel = $('pp-linkto');
-                    sel.innerHTML = '';
-                    sel.appendChild(new Option('未設定', ''));
-                    const walkOpts = (nodes, path) => {
-                        nodes.forEach(nd => {
-                            const p2 = [...path, nd.text || nd.type];
-                            if (nd.inner) sel.appendChild(new Option(p2.join(' / '), nd.id));
-                            if (nd.inner) walkOpts(nd.inner.nodes.filter(x => x.type !== 'port'), p2);
-                        });
-                    };
-                    walkOpts((Store._doc ? Store._doc.nodes : Store.nodes), []);
-                    sel.value = n.linkTo || '';
+                    const btn = $('pp-linkto-btn');
+                    if (btn) btn.textContent = (n.linkTo ? (this.linkPathText(n.linkTo) || '未設定') : '未設定') + ' ▾';
+                    const tree = $('pp-linkto-tree');
+                    if (tree && !tree.classList.contains('hidden')) this.buildLinkTree();
                 }
             }
             $('pp-bold').classList.toggle('pp-on', !!st.bold);
@@ -4054,6 +4181,7 @@ window.StylePanel = {
             const set = (id, v) => { const el = $(id); if (el && v !== undefined && document.activeElement !== el) el.value = v; };
             set('pe-type', edge.lineType || 'bezier'); set('pe-dash', edge.dash || 'solid');
             set('pe-color', edge.color || '#3b82f6'); set('pe-width', edge.width || 2);
+            { const sw9 = document.querySelector('[data-chip="edge"] .pp-chip-sw'); if (sw9) sw9.style.background = edge.color || '#3b82f6'; }
             set('pe-arrows', edge.arrows || 'end'); set('pe-label', edge.label || '');
             this.buildCategoryOptions(edge);
         }
@@ -4184,7 +4312,7 @@ window.Minimap = {
     }
 };
 =====FILE: js/layer.js=====
-// version: 1.9.0
+// version: 1.10.0
 // 内部レイヤ編集 (ドリルイン)・境界ポート・展開ビュー (表示変換のみ) を担う。
 window.LayerNav = {
     stack: [],   // [{ id, label }] ルートから現在のコンテナまでの経路
@@ -4434,12 +4562,33 @@ window.LayerNav = {
 
     // ★v1.7.0: ポートの遷移先ノードを返す (内部レイヤを持つ場合のみ)。
     // 自動ポートは親階層の接続相手、手動ポートはプロパティで設定した linkTo。
+    // ★v1.10.0: ノードがいる階層までのコンテナ経路 (そのノード自身は含まない)
+    _levelChain(id) {
+        const walk = (nodes, chain) => {
+            for (const n of nodes) {
+                if (n.id === id) return chain;
+                if (n.inner) { const r = walk(n.inner.nodes, [...chain, n.id]); if (r) return r; }
+            }
+            return null;
+        };
+        return walk(Store._doc ? Store._doc.nodes : Store.nodes, []);
+    },
+    _centerOn(node) {
+        const cont = document.getElementById('canvas-container');
+        if (!cont || !window.NodeManager) return;
+        const r = cont.getBoundingClientRect();
+        const vp = NodeManager.visPos(node), vs = NodeManager.visSize(node);
+        const sc = Store.view.scale || 1;
+        Store.view.x = Math.round(r.width / 2 - (vp.x + vs.w / 2) * sc);
+        Store.view.y = Math.round(r.height / 2 - (vp.y + vs.h / 2) * sc);
+        if (window.CanvasManager) CanvasManager.updateTransform();
+    },
     portTargetNode(port) {
         if (!port || port.type !== 'port') return null;
         if (port.manual) {
             if (!port.linkTo) return null;
-            const found = this._findNodeDeep(port.linkTo);
-            return found && found.inner ? found : null;
+            // ★v1.10.0: 内部レイヤーの有無を問わず全オブジェクトが対象
+            return this._findNodeDeep(port.linkTo) || null;
         }
         if (!this.isDeep() || !this._ctx.length) return null;
         const parent = this._ctx[this._ctx.length - 1];
@@ -4479,17 +4628,33 @@ window.LayerNav = {
     followPort(port) {
         const target = this.portTargetNode(port);
         if (!target) return;
+        let focus = null; // ★v1.10.0: 葉リンク先は最後に選択+中央表示する
         if (port.manual) {
-            const path = this._findPathDeep(target.id);
-            if (!path) return;
-            this.exitTo(0);
-            path.forEach(id => this.enter(id));
+            if (target.inner) {
+                const path = this._findPathDeep(target.id);
+                if (!path) return;
+                this.exitTo(0);
+                path.forEach(id => this.enter(id));
+            } else {
+                // ★v1.10.0: レイヤーを持たない相手は、その場所へ行って選択+中央表示
+                const chain = this._levelChain(target.id);
+                if (!chain) return;
+                this.exitTo(0);
+                chain.forEach(id => this.enter(id));
+                focus = target;
+            }
         } else {
             this.exitTo(Math.max(0, this.stack.length - 1));
             this.enter(target.id);
         }
         window.NodeManager.renderAll();
         window.LineManager.renderAll();
+        if (focus) {
+            const el = document.getElementById(focus.id);
+            if (el) window.NodeManager.selectNode(el, false);
+            this._centerOn(focus);
+            if (el) { el.classList.add('link-flash'); setTimeout(() => el.classList.remove('link-flash'), 1300); }
+        }
     },
 
     reconcilePorts(container) {
@@ -4730,7 +4895,7 @@ window.LayerNav = {
 if (document.readyState !== 'loading') LayerNav.init();
 else document.addEventListener('DOMContentLoaded', () => LayerNav.init());
 =====FILE: js/app.js=====
- // version: 1.9.0
+ // version: 1.10.0
 // ===== v1.7.0: タブ (複数ファイルの並行編集) =====
 // 各タブは自分の文書 (nodes/edges)・ビュー・分類・Undo履歴を持つ。
 // ライブ状態 (Store._doc 等) は常にアクティブタブのもので、切替時に退避・復元する。
@@ -4979,6 +5144,15 @@ window.TabManager = {
 window.MODERN_PALETTE = ['#334155','#475569','#0f766e','#0e7490','#1d4ed8','#6d28d9','#be185d','#b45309','#4d7c0f','#15803d','#0369a1','#7c3aed','#db2777','#ea580c','#65a30d','#0d9488','#2563eb','#9333ea','#e11d48','#d97706','#84cc16','#22c55e','#38bdf8','#a78bfa','#f472b6','#fbbf24','#a3e635','#2dd4bf','#93c5fd','#c4b5fd','#f9a8d4','#fde68a','#e2e8f0','#f8fafc'];
 window.__cppKind = null;
 window.applyPaletteColor = function(kind, color) {
+    // ★v1.10.0: 線の色もパレットから (まさき指摘)。複数選択中は全線に適用。
+    if (kind === 'edge') {
+        const ids = (Store.selectedEdgeIds && Store.selectedEdgeIds.length) ? Store.selectedEdgeIds : (Store.selectedEdgeId ? [Store.selectedEdgeId] : []);
+        let hit = false;
+        ids.forEach(id => { const e = Store.edges.find(v => v.id === id); if (e) { if (color) e.color = color; else delete e.color; hit = true; } });
+        if (hit) { window.LineManager.renderAll(); if (window.History) History.push(); }
+        if (window.StylePanel) StylePanel.refresh();
+        return;
+    }
     Store.selectedNodes.forEach(id => {
         const n = Store.nodes.find(v => v.id === id);
         if (!n) return;
