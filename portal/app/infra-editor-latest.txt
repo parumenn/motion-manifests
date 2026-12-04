@@ -738,7 +738,7 @@ body:has(#prop-panel:not(.hidden)) #viewport { width: calc(100% - 18rem); }
 #badge-layer { position: absolute; inset: 0; pointer-events: none; z-index: 500; }
 #badge-layer .badge-btn { pointer-events: auto; }
 =====FILE: js/store.js=====
- // version: 1.6.2
+ // version: 1.6.3
  window.Store = {
      nodes: [],
      edges: [],
@@ -889,7 +889,7 @@ document.addEventListener('keydown', (e) => {
     }
 });
 =====FILE: js/canvas.js=====
- // version: 1.6.2
+ // version: 1.6.3
  window.CanvasManager = {
      viewport: null,
      container: null,
@@ -2285,7 +2285,7 @@ window.NodeManager = {
     cutSelection() { this.copySelection(); this.deleteSelected(); }
 };
 =====FILE: js/line.js=====
- // version: 1.6.2
+ // version: 1.6.3
  window.LineManager = {
      layer: null,
      tempPath: null,
@@ -4220,7 +4220,7 @@ window.LayerNav = {
 if (document.readyState !== 'loading') LayerNav.init();
 else document.addEventListener('DOMContentLoaded', () => LayerNav.init());
 =====FILE: js/app.js=====
- // version: 1.6.2
+ // version: 1.6.3
  (function startApp() { if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', startApp); return; } (() => {
      // window配下のオブジェクトとして初期化
      window.CanvasManager.init();
