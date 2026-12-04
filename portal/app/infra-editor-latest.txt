@@ -276,7 +276,7 @@
              <div id="world" class="absolute top-0 left-0 w-full h-full">
             <div id="node-layer-back" class="absolute top-0 left-0 w-full h-full"></div>
  
-             <svg id="svg-layer" class="absolute top-0 left-0 w-full h-full overflow-visible" style="pointer-events: none;">
+             <svg id="svg-layer" class="absolute top-0 left-0 w-full h-full overflow-visible">
                  <defs>
                      <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
                          <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--edge-color)" />
@@ -291,7 +291,7 @@
                          <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--primary)" />
                      </marker>
                  </defs>
-                 <g id="edge-layer" style="pointer-events: visibleStroke;"></g>
+                 <g id="edge-layer"></g>
              </svg>
  
              <div id="node-layer" class="absolute top-0 left-0 w-full h-full"></div>
@@ -305,14 +305,14 @@
      <script>
          // ★修正: 明示的に window の直下に定義し、他のJSファイルから確実に参照できるようにする
          window.AppVersion = {
-             html: "1.6.0",
-             css: "1.6.0",
-             store: "1.6.0",
-             canvas: "1.6.0",
-             node: "1.6.0",
-             line: "1.6.0",
-             file: "1.6.0",
-             app: "1.6.0",
+             html: "1.6.1",
+             css: "1.6.1",
+             store: "1.6.1",
+             canvas: "1.6.1",
+             node: "1.6.1",
+             line: "1.6.1",
+             file: "1.6.1",
+             app: "1.6.1",
              getAll() {
                  return `[Version Info]\nHTML: ${this.html}\nCSS: ${this.css}\nStore: ${this.store}\nCanvas: ${this.canvas}\nNode: ${this.node}\nLine: ${this.line}\nFile: ${this.file}\nApp: ${this.app}`;
              }
@@ -644,6 +644,14 @@
 /* ===== v1.3.0 ===== */
 #world { transform-origin: 0 0; }
 .edge-hit { fill: none; stroke: rgba(0,0,0,0); pointer-events: stroke; cursor: pointer; }
+/* ★v1.6.1: svg ルートに pointer-events:none があると子要素の stroke 指定が
+   実ブラウザで効かず、線へのクリック/ダブルクリックが背景に抜けていた
+   (ウェイポイントが入らない不具合)。svg 自体は透過させ、子で受ける。 */
+#svg-layer { pointer-events: none; }
+#edge-layer { pointer-events: auto; }
+#svg-layer .edge-path, #svg-layer .edge-hit { pointer-events: stroke; }
+#svg-layer .waypoint-handle { pointer-events: all; }
+#svg-layer .edge-label { pointer-events: all; }
 .edge-label { fill: var(--text-main); font-size: 12px; pointer-events: none; text-anchor: middle; paint-order: stroke; stroke: var(--app-bg); stroke-width: 3px; }
 .node-text:empty::before { content: attr(data-ph); color: var(--text-muted); opacity: .55; }
 .palette-group > div { padding-top: 2px; }
@@ -717,8 +725,13 @@ body:has(#prop-panel:not(.hidden)) #viewport { width: calc(100% - 18rem); }
 /* ★v1.5.0: ウェイポイントハンドル */
 .waypoint-handle { fill: #fff; stroke: #3b82f6; stroke-width: 2; cursor: grab; pointer-events: all; }
 .edge-label { cursor: text; pointer-events: all; }
+
+/* ★v1.6.1: 凡例は表示専用 (編集ボタン以外はクリックを透過させる)。
+   キャンバス左下のノードやハンドル操作を邪魔しないため */
+#legend { pointer-events: none; }
+#legend button { pointer-events: auto; }
 =====FILE: js/store.js=====
- // version: 1.6.0
+ // version: 1.6.1
  window.Store = {
      nodes: [],
      edges: [],
@@ -869,7 +882,7 @@ document.addEventListener('keydown', (e) => {
     }
 });
 =====FILE: js/canvas.js=====
- // version: 1.6.0
+ // version: 1.6.1
  window.CanvasManager = {
      viewport: null,
      container: null,
@@ -1034,7 +1047,7 @@ document.addEventListener('keydown', (e) => {
  
          // 背景のダブルクリックでその場にテキストを追加 (draw.io 風)
          this.viewport.addEventListener('dblclick', (e) => {
-             const isUi = e.target.closest && (e.target.closest('.canvas-node') || e.target.closest('.edge-path') || e.target.closest('#breadcrumb') || e.target.closest('#minimap'));
+             const isUi = e.target.closest && (e.target.closest('.canvas-node') || e.target.closest('.edge-path') || e.target.closest('.edge-hit') || e.target.closest('.edge-label') || e.target.closest('.waypoint-handle') || e.target.closest('#breadcrumb') || e.target.closest('#minimap'));
              if (isUi) return;
 
              const wp = this.toWorld(e.clientX, e.clientY);
@@ -1154,7 +1167,7 @@ document.addEventListener('keydown', (e) => {
     }
 };
 =====FILE: js/node.js=====
-// version: 1.6.0
+// version: 1.6.1
 window.NodeManager = {
     draggedType: null,
     nodeCounter: 0,
@@ -2205,7 +2218,7 @@ window.NodeManager = {
     cutSelection() { this.copySelection(); this.deleteSelected(); }
 };
 =====FILE: js/line.js=====
- // version: 1.6.0
+ // version: 1.6.1
  window.LineManager = {
      layer: null,
      tempPath: null,
@@ -2385,6 +2398,9 @@ window.NodeManager = {
          });
  
          this.layer.addEventListener('mousedown', (e) => {
+             // ★v1.6.1: ダブルクリック検出用に mousedown を記録するだけにする。
+             // 横取りはしない (選択直後のドラッグ開始と誤認するため)。判定は mouseup 側。
+             this._noteDown(e);
              // ★v1.5.0: ウェイポイントのドラッグ移動
              if (e.target.classList && e.target.classList.contains('waypoint-handle')) {
                  e.stopPropagation();
@@ -2443,8 +2459,38 @@ window.NodeManager = {
          window.addEventListener('mouseup', () => {
              if (this.edgeDrag) { this.edgeDrag = null; if (window.History) History.push(); }
          });
+         // ★v1.6.1: ダブルクリック判定 (動かないクリック2回 = ダブルクリック)。
+         // 2回目の mousedown で線がフリー化していた場合はスナップショットで巻き戻す。
+         window.addEventListener('mouseup', (e) => {
+             const pd = this._pendingDown; this._pendingDown = null;
+             if (!pd) return;
+             if (Math.hypot(e.clientX - pd.x, e.clientY - pd.y) > 5) { this._clickPair = null; return; }
+             const now = Date.now();
+             const pair = this._clickPair;
+             if (pair && pair.key === pd.key && (now - pair.t) < 450 && Math.hypot(pair.x - pd.x, pair.y - pd.y) < 8) {
+                 this._clickPair = null;
+                 if (pd.snapshot) { const ed = Store.edges.find(v => v.id === pd.snapshot.edgeId); if (ed) Object.assign(ed, pd.snapshot.fields); }
+                 this._emuDbl = { key: pd.key, t: now };
+                 this._onDoubleClick({ target: { tagName: pd.target.tagName, id: pd.target.id, dataset: pd.target.dataset, classList: { contains: (c) => pd.target.classes.includes(c) } }, clientX: pd.x, clientY: pd.y });
+             } else {
+                 this._clickPair = { key: pd.key, t: now, x: pd.x, y: pd.y };
+             }
+         });
      // ★v1.5.0: ダブルクリック操作 (ウェイポイント追加/削除、ラベル編集)
-     this.layer.addEventListener('dblclick', (e) => {
+         this.layer.addEventListener('dblclick', (e) => {
+             // ★v1.6.1: 直前にエミュレーションで処理済みなら二重に追加しない
+             if (this._emuDbl && (Date.now() - this._emuDbl.t) < 600) return;
+             this._onDoubleClick(e);
+         });
+
+     },
+ 
+     // (edgeDrag のリスナーは init 内で登録)
+
+     // 指定したワールド座標に最も近いアンカーを返す (しきい値は画面上の約24px相当)。
+     // 接続済みの反対側と同じノードは対象外。見つからなければ null。
+     // ★v1.6.1: ダブルクリック処理の本体 (実イベントとエミュレーション共用)
+     _onDoubleClick(e) {
          const wp = window.CanvasManager.toWorld(e.clientX, e.clientY);
          const cl = e.target.classList;
          if (cl && cl.contains('edge-label')) {
@@ -2479,14 +2525,27 @@ window.NodeManager = {
              this.renderAll();
              if (window.History) History.push();
          }
-     });
-
      },
- 
-     // (edgeDrag のリスナーは init 内で登録)
 
-     // 指定したワールド座標に最も近いアンカーを返す (しきい値は画面上の約24px相当)。
-     // 接続済みの反対側と同じノードは対象外。見つからなければ null。
+     // ★v1.6.1: mousedown を記録する (ダブルクリック判定は mouseup 側)。
+     // 線が選択中なら、2回目の mousedown で起きるフリー化を巻き戻せるよう
+     // 接続状態のスナップショットも持つ。
+     _noteDown(e) {
+         const cl = e.target.classList;
+         let key = null;
+         if (cl && cl.contains('edge-label')) key = 'label:' + e.target.dataset.edgeId;
+         else if (cl && cl.contains('waypoint-handle')) key = 'wp:' + e.target.dataset.edgeId + ':' + e.target.dataset.idx;
+         else if (e.target.tagName === 'path') key = 'path:' + (e.target.dataset.edgeId || e.target.id);
+         if (!key) { this._pendingDown = null; return; }
+         let snapshot = null;
+         if (key.startsWith('path:')) {
+             const ed = Store.edges.find(v => v.id === key.slice(5));
+             if (ed) snapshot = { edgeId: ed.id, fields: { sourceId: ed.sourceId, targetId: ed.targetId, sourceAnchor: ed.sourceAnchor, targetAnchor: ed.targetAnchor, sourcePoint: ed.sourcePoint ? { ...ed.sourcePoint } : null, targetPoint: ed.targetPoint ? { ...ed.targetPoint } : null } };
+         }
+         this._pendingDown = { key, x: e.clientX, y: e.clientY, t: Date.now(), snapshot,
+             target: { tagName: e.target.tagName, id: e.target.id || '', dataset: (() => { const ds = {}; for (const k in e.target.dataset) ds[k] = e.target.dataset[k]; return ds; })(), classes: cl ? [...cl] : [] } };
+     },
+
      findSnapAnchor(worldX, worldY, edge) {
          const threshold = 24 / Store.view.scale;
          const otherId = edge ? (this.dragTarget === 'target' ? edge.sourceId : edge.targetId) : null;
@@ -2844,7 +2903,7 @@ window.NodeManager = {
     }
 };
 =====FILE: js/file.js=====
-// version: 1.6.0
+// version: 1.6.1
 window.FileManager = {
     init() {
         document.getElementById('btn-save').addEventListener('click', () => {
@@ -3125,7 +3184,7 @@ window.FileManager.loadFromHash = function() {
         return false;
     };
 =====FILE: js/context.js=====
-// version: 1.6.0
+// version: 1.6.1
 window.ContextMenu = {
     el: null,
     init() {
@@ -3200,7 +3259,7 @@ window.ContextMenu = {
     }
 };
 =====FILE: js/panel.js=====
-// version: 1.6.0
+// version: 1.6.1
 window.StylePanel = {
     init() {
         const $ = id => document.getElementById(id);
@@ -3623,7 +3682,7 @@ window.Minimap = {
     }
 };
 =====FILE: js/layer.js=====
-// version: 1.6.0
+// version: 1.6.1
 // 内部レイヤ編集 (ドリルイン)・境界ポート・展開ビュー (表示変換のみ) を担う。
 window.LayerNav = {
     stack: [],   // [{ id, label }] ルートから現在のコンテナまでの経路
@@ -4043,7 +4102,7 @@ window.LayerNav = {
 if (document.readyState !== 'loading') LayerNav.init();
 else document.addEventListener('DOMContentLoaded', () => LayerNav.init());
 =====FILE: js/app.js=====
- // version: 1.6.0
+ // version: 1.6.1
  (function startApp() { if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', startApp); return; } (() => {
      // window配下のオブジェクトとして初期化
      window.CanvasManager.init();
