@@ -2633,9 +2633,10 @@ window.NodeManager = {
                      const on = Store.nodes.find(n => n.id === oId);
                      if (on) {
                          const cx = on.x + on.width / 2, cy = on.y + on.height / 2;
-                         const ax = oAnchor === 'left' ? on.x : oAnchor === 'right' ? on.x + on.width : cx;
-                         const ay = oAnchor === 'top' ? on.y : oAnchor === 'bottom' ? on.y + on.height : cy;
-                         return (anchor === 'left' || anchor === 'right') ? ay : ax;
+                         // ★v1.6.2 (まさき再指摘): 順序は相手オブジェクトの中心位置で決める。
+                         // アンカー位置 (下辺など) で決めるとノード同士の位置関係と逆転して
+                         // 線がクロスすることがあったため。
+                         return (anchor === 'left' || anchor === 'right') ? cy : cx;
                      }
                  }
                  if (oPoint) return (anchor === 'left' || anchor === 'right') ? oPoint.y : oPoint.x;
@@ -2693,7 +2694,41 @@ window.NodeManager = {
              const my = (sOut.y + eOut.y) / 2;
              return `M ${start.x} ${start.y} L ${sOut.x} ${sOut.y} L ${sOut.x} ${my} L ${eOut.x} ${my} L ${eOut.x} ${eOut.y} L ${end.x} ${end.y}`;
          }
-         const curveStrength = 50 + (offsetIndex * 40);
+         // ★v1.6.2 (まさき指摘): 制御点距離を線の長さに比例させる。
+         // 固定50pxだと長い線ほど終端近くで急に曲がり、長さの違う線同士が
+         // スロット順が正しくても途中でクロスしてしまうため。
+         // ★v1.6.2 (まさき再指摘): 同じアンカーに複数つながる線 (ファン) は、
+         // 接続先の手前に共通の「曲げ位置」を置く S字にする。通常のベジェでは
+         // 線の長さの違いで途中の順序が入れ替わり、クロスしてしまうため。
+         // 順序 (スロット位置) は getCoordinate 側で相手オブジェクト中心順に決定。
+         if (edge && ((start.dir === 'left' || start.dir === 'right') && (end.dir === 'left' || end.dir === 'right'))) {
+             const fanE = edge.targetId ? Store.edges.filter(e2 => e2.targetId === edge.targetId && e2.targetAnchor === edge.targetAnchor) : [];
+             const fanS = edge.sourceId ? Store.edges.filter(e2 => e2.sourceId === edge.sourceId && e2.sourceAnchor === edge.sourceAnchor) : [];
+             const fan = fanE.length > 1 ? fanE : (fanS.length > 1 ? fanS : null);
+             if (fan) {
+                 // 曲げ位置は兄弟全員で共通にする (最短の線に合わせる)。
+                 // 線ごとに違うと、早く曲がる線がまだ平らな線を追い越して交差する。
+                 let minD = Infinity;
+                 fan.forEach(e2 => { const s2 = this.getCoordinate(e2, 'source'), t2 = this.getCoordinate(e2, 'target'); minD = Math.min(minD, Math.abs(t2.x - s2.x)); });
+                 const reach = Math.max(50, Math.min(180, (isFinite(minD) ? minD : Math.abs(end.x - start.x)) * 0.3));
+                 const bendX = fanE.length > 1 ? end.x - Math.sign(end.x - start.x || 1) * reach : start.x + Math.sign(end.x - start.x || 1) * reach;
+                 return `M ${start.x} ${start.y} C ${bendX} ${start.y}, ${bendX} ${end.y}, ${end.x} ${end.y}`;
+             }
+         }
+         if (edge && ((start.dir === 'top' || start.dir === 'bottom') && (end.dir === 'top' || end.dir === 'bottom'))) {
+             const fanE = edge.targetId ? Store.edges.filter(e2 => e2.targetId === edge.targetId && e2.targetAnchor === edge.targetAnchor) : [];
+             const fanS = edge.sourceId ? Store.edges.filter(e2 => e2.sourceId === edge.sourceId && e2.sourceAnchor === edge.sourceAnchor) : [];
+             const fan = fanE.length > 1 ? fanE : (fanS.length > 1 ? fanS : null);
+             if (fan) {
+                 let minD = Infinity;
+                 fan.forEach(e2 => { const s2 = this.getCoordinate(e2, 'source'), t2 = this.getCoordinate(e2, 'target'); minD = Math.min(minD, Math.abs(t2.y - s2.y)); });
+                 const reach = Math.max(50, Math.min(180, (isFinite(minD) ? minD : Math.abs(end.y - start.y)) * 0.3));
+                 const bendY = fanE.length > 1 ? end.y - Math.sign(end.y - start.y || 1) * reach : start.y + Math.sign(end.y - start.y || 1) * reach;
+                 return `M ${start.x} ${start.y} C ${start.x} ${bendY}, ${end.x} ${bendY}, ${end.x} ${end.y}`;
+             }
+         }
+         const _dist = Math.hypot(end.x - start.x, end.y - start.y);
+         const curveStrength = Math.max(40, Math.min(320, _dist * 0.45));
          let cx1 = start.x, cy1 = start.y;
          let cx2 = end.x, cy2 = end.y;
  
@@ -3278,10 +3313,12 @@ window.StylePanel = {
             keep.forEach(id => document.getElementById(id)?.classList.add('selected'));
             window.NodeManager.updateToolbar();
         };
-        const bind = (id, key, ev = 'input') => { const el = $(id); if (el) el.addEventListener(ev, () => nodeStyle(key, el.type === 'range' || el.type === 'number' ? parseFloat(el.value) : el.value)); el && el.addEventListener('change', () => window.History && History.push()); };
+        const bind = (id, key, ev = 'input') => { const el = $(id); if (!el) return; el.addEventListener(ev, () => { let v = (el.type === 'range' || el.type === 'number') ? parseFloat(el.value) : el.value; if (typeof v === 'number') { if (isNaN(v)) return; if (el.min !== '' && el.min != null) v = Math.max(parseFloat(el.min), v); if (el.max !== '' && el.max != null) v = Math.min(parseFloat(el.max), v); } nodeStyle(key, v); }); el.addEventListener('change', () => window.History && History.push()); };
         bind('pp-fill', 'fill'); bind('pp-stroke', 'stroke'); bind('pp-strokew', 'strokeWidth');
         bind('pp-opacity', 'opacity'); bind('pp-fontsize', 'fontSize');
         bind('pp-fontcolor', 'fontColor'); bind('pp-textbg', 'textBg');
+        // ★v1.6.2 (まさき指摘): 数値欄はフォーカス時に全選択し、打鍵が置換になるようにする
+        document.querySelectorAll('#prop-panel input[type="number"]').forEach(el => { const sel = () => { try { el.select(); } catch (e) {} }; el.addEventListener('focus', sel); el.addEventListener('click', sel); });
         const toggle = (id, key) => { const el = $(id); if (el) el.addEventListener('click', () => {
             const first = Store.nodes.find(v => v.id === Store.selectedNodes[0]);
             const cur = first && first.style ? !!first.style[key] : false;
@@ -3538,7 +3575,7 @@ window.StylePanel = {
             document.querySelectorAll('#prop-panel [data-align]').forEach(b => b.classList.toggle('pp-on', (stN.textAlign || 'center') === b.dataset.align));
             document.querySelectorAll('#prop-panel [data-valign]').forEach(b => b.classList.toggle('pp-on', (stN.textVAlign || 'center') === b.dataset.valign));
             const st = (n && n.style) || {};
-            const set = (id, v) => { const el = $(id); if (el && v !== undefined) el.value = v; };
+            const set = (id, v) => { const el = $(id); if (el && v !== undefined && document.activeElement !== el) el.value = v; };
             set('pp-fill', st.fill || '#1e293b'); set('pp-stroke', st.stroke || '#334155');
             set('pp-strokew', st.strokeWidth !== undefined ? st.strokeWidth : 1);
             set('pp-opacity', st.opacity !== undefined ? st.opacity : 1);
@@ -3553,7 +3590,7 @@ window.StylePanel = {
             $('pp-strike').classList.toggle('pp-on', !!st.strike);
         }
         if (edge) {
-            const set = (id, v) => { const el = $(id); if (el && v !== undefined) el.value = v; };
+            const set = (id, v) => { const el = $(id); if (el && v !== undefined && document.activeElement !== el) el.value = v; };
             set('pe-type', edge.lineType || 'bezier'); set('pe-dash', edge.dash || 'solid');
             set('pe-color', edge.color || '#3b82f6'); set('pe-width', edge.width || 2);
             set('pe-arrows', edge.arrows || 'end'); set('pe-label', edge.label || '');
