@@ -305,14 +305,14 @@
      <script>
          // ★修正: 明示的に window の直下に定義し、他のJSファイルから確実に参照できるようにする
          window.AppVersion = {
-             html: "1.6.1",
-             css: "1.6.1",
-             store: "1.6.1",
-             canvas: "1.6.1",
-             node: "1.6.1",
-             line: "1.6.1",
-             file: "1.6.1",
-             app: "1.6.1",
+             html: "1.6.2",
+             css: "1.6.2",
+             store: "1.6.2",
+             canvas: "1.6.2",
+             node: "1.6.2",
+             line: "1.6.2",
+             file: "1.6.2",
+             app: "1.6.2",
              getAll() {
                  return `[Version Info]\nHTML: ${this.html}\nCSS: ${this.css}\nStore: ${this.store}\nCanvas: ${this.canvas}\nNode: ${this.node}\nLine: ${this.line}\nFile: ${this.file}\nApp: ${this.app}`;
              }
@@ -628,7 +628,7 @@
 
 /* 図形ノード: SVG シェイプを全面に敷き、テキストを中央に重ねる */
 .node-shape-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-.node-text-wrap { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; width: 100%; height: 100%; padding: 4px; }
+.node-text-wrap { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; width: 100%; height: 100%; padding: 8px 10px; box-sizing: border-box; }
 .node-textonly { background: transparent !important; border-color: transparent !important; box-shadow: none !important; }
 .node-textonly.selected { border-color: var(--primary) !important; box-shadow: 0 0 0 1px var(--primary) !important; }
 
@@ -731,7 +731,7 @@ body:has(#prop-panel:not(.hidden)) #viewport { width: calc(100% - 18rem); }
 #legend { pointer-events: none; }
 #legend button { pointer-events: auto; }
 =====FILE: js/store.js=====
- // version: 1.6.1
+ // version: 1.6.2
  window.Store = {
      nodes: [],
      edges: [],
@@ -882,7 +882,7 @@ document.addEventListener('keydown', (e) => {
     }
 });
 =====FILE: js/canvas.js=====
- // version: 1.6.1
+ // version: 1.6.2
  window.CanvasManager = {
      viewport: null,
      container: null,
@@ -1167,7 +1167,7 @@ document.addEventListener('keydown', (e) => {
     }
 };
 =====FILE: js/node.js=====
-// version: 1.6.1
+// version: 1.6.2
 window.NodeManager = {
     draggedType: null,
     nodeCounter: 0,
@@ -1438,6 +1438,10 @@ window.NodeManager = {
             const _jc2 = st.textVAlign === 'top' ? 'flex-start' : st.textVAlign === 'bottom' ? 'flex-end' : 'center';
             const _ai2 = st.textAlign === 'left' ? 'flex-start' : st.textAlign === 'right' ? 'flex-end' : 'center';
             el.style.justifyContent = _jc2;
+            // ★v1.6.2 (まさき要望): 左端/上端に寄せたときは枠との間に隙間を空ける
+            const _pT = st.textVAlign === 'top' ? 8 : 4, _pB = st.textVAlign === 'bottom' ? 8 : 4;
+            const _pL = st.textAlign === 'left' ? 10 : 4, _pR = st.textAlign === 'right' ? 10 : 4;
+            el.style.padding = `${_pT}px ${_pR}px ${_pB}px ${_pL}px`;
             el.style.alignItems = _ai2;
             contentHtml = `${iconHtml}<div class="node-text text-sm font-medium focus:outline-none" style="text-align:${st.textAlign || 'center'}" spellcheck="false">${this.escapeHtml(data.text)}</div>`;
         }
@@ -2218,7 +2222,7 @@ window.NodeManager = {
     cutSelection() { this.copySelection(); this.deleteSelected(); }
 };
 =====FILE: js/line.js=====
- // version: 1.6.1
+ // version: 1.6.2
  window.LineManager = {
      layer: null,
      tempPath: null,
@@ -2903,7 +2907,7 @@ window.NodeManager = {
     }
 };
 =====FILE: js/file.js=====
-// version: 1.6.1
+// version: 1.6.2
 window.FileManager = {
     init() {
         document.getElementById('btn-save').addEventListener('click', () => {
@@ -3184,7 +3188,7 @@ window.FileManager.loadFromHash = function() {
         return false;
     };
 =====FILE: js/context.js=====
-// version: 1.6.1
+// version: 1.6.2
 window.ContextMenu = {
     el: null,
     init() {
@@ -3259,7 +3263,7 @@ window.ContextMenu = {
     }
 };
 =====FILE: js/panel.js=====
-// version: 1.6.1
+// version: 1.6.2
 window.StylePanel = {
     init() {
         const $ = id => document.getElementById(id);
@@ -3682,7 +3686,7 @@ window.Minimap = {
     }
 };
 =====FILE: js/layer.js=====
-// version: 1.6.1
+// version: 1.6.2
 // 内部レイヤ編集 (ドリルイン)・境界ポート・展開ビュー (表示変換のみ) を担う。
 window.LayerNav = {
     stack: [],   // [{ id, label }] ルートから現在のコンテナまでの経路
@@ -4102,7 +4106,7 @@ window.LayerNav = {
 if (document.readyState !== 'loading') LayerNav.init();
 else document.addEventListener('DOMContentLoaded', () => LayerNav.init());
 =====FILE: js/app.js=====
- // version: 1.6.1
+ // version: 1.6.2
  (function startApp() { if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', startApp); return; } (() => {
      // window配下のオブジェクトとして初期化
      window.CanvasManager.init();
