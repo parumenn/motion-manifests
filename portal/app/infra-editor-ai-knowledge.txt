@@ -52,13 +52,26 @@
 | `z` | 重なり順 (親子ルール参照) |
 | `label` | 小さな補足ラベル (任意。例: AZ名、IPアドレス帯) |
 
+### サイズの目安 (はみ出し防止・厳守)
+
+アイコン付きノードは「アイコン (上) ＋ テキスト (下)」の縦並びで表示される。サイズが小さいとアイコンや文字が枠からはみ出すので、次を守ること。
+
+- アイコン付き実体: テキスト1行なら height **100以上**、2行なら **124以上**。width は最長行の文字数 × 10 + 56 を下限とし、標準は 140〜180。
+- アイコンなし実体 (rect 等): テキスト1行なら height 56以上、2行なら 76以上。
+- テキスト配置: 実体は中央寄せが標準。`textVAlign` を実体に付けない (フレームだけ `"top"`)。中央/上寄せをノードごとに混ぜない。
+- フレーム: 子全体を内包し、余白は左右20・下20・上は見出し分 40 を確保する。子が枠に接していたらフレームを広げる (子を小さくしない)。
+
 ### タイプ一覧 (type に書ける値)
 
 - 基本図形: `rect` 四角 / `rounded` 角丸 / `ellipse` 楕円 / `diamond` ひし形 (判断・分岐) / `cylinder` 円柱 (DB・ストレージ) / `document` ドキュメント / `hexagon` 六角形 / `parallelogram` 平行四辺形 / `text` 文字だけ
 - 汎用アイコン: `server` サーバー / `database` DB / `storage` ストレージ / `cloud` クラウド / `container` コンテナ / `cluster` クラスタ / `function` 関数・処理 / `queue` キュー / `cache` キャッシュ / `cdn` CDN / `lb` ロードバランサ / `firewall` ファイアウォール / `router` ルーター・ネットワーク / `gateway` ゲートウェイ / `vpn` VPN / `internet` インターネット / `user` 利用者1人 / `users` 利用者複数 / `pc` PC / `mobile` スマホ / `browser` ブラウザ / `mail` メール
 - AWS: `aws` / `aws-ec2` EC2 / `aws-s3` S3 / `aws-rds` RDS / `aws-lambda` Lambda / `aws-alb` ALB / `aws-vpc` VPC (実体として置く場合) / `aws-dynamo` DynamoDB / `aws-eks` EKS / `aws-cloudfront` CloudFront / `aws-route53` Route 53
 - Kubernetes: `k8s-pod` Pod / `k8s-deploy` Deployment / `k8s-svc` Service / `k8s-ing` Ingress / `k8s-cm` ConfigMap / `k8s-secret` Secret / `k8s-pv` PV / `k8s-node` Node
+- Azure: `azure` / `azure-vm` 仮想マシン / `azure-app` App Service / `azure-sql` Azure SQL / `azure-blob` Blob / `azure-aks` AKS / `azure-func` Functions / `azure-vnet` VNet
+- GCP: `gcp` / `gcp-vm` Compute Engine / `gcp-storage` Cloud Storage / `gcp-sql` Cloud SQL / `gcp-gke` GKE / `gcp-func` Cloud Functions
+- ネットワーク・オンプレ: `switch` スイッチ / `access-point` AP / `nas` NAS / `printer` プリンター / `ip-phone` IP電話 / `camera` カメラ / `iot` IoT / `rack` ラック / `ups` UPS / `antenna` アンテナ
 - その他: `docker` Docker / `github` GitHub / `git` Git / `jenkins` Jenkins / `linux` Linux / `windows` Windows / `redis` Redis / `kafka` Kafka / `nginx` Nginx / `postgres` PostgreSQL / `mysql` MySQL
+- `table` 表 (フィールド `table: { "rows": 行数, "cols": 列数, "cells": [[セル文字列]] }` を付ける。1行目が見出し行になる)
 
 迷ったら: サーバー類は `aws-ec2` か `server`、DB は `aws-rds` か `database`、判らないものは `rect` に名前を書くのが安全です。
 
@@ -100,6 +113,22 @@
 ```
 
 **`type: "port"` のノードは絶対に作らないでください** (境界ポートはシステムが自動生成します)。
+
+## 既存図の修正を頼まれた場合
+
+既存の構成図 JSON と一緒に修正指示が渡されたら:
+
+- 変更しないノードの `id` は必ず維持する (id が変わると別の物として扱われる)。
+- 削除するノードは出力に含めない。追加するノードには新しい一意の id を付ける。
+- 出力は修正後の一部ではなく、図全体の JSON を返す。
+- ついでに、アイコンやテキストが枠からはみ出しているノードがあれば、サイズの目安に従って直してよい。
+
+## その他のフィールド (任意)
+
+- ノードの `url`: `"https://…"` を付けると、そのノードが外部リンクになる (管理画面やドキュメントへのリンクに)。
+- ノードの `style.iconOnly`: `true` にするとアイコンだけ (枠なし) で表示される。
+- 線の `labelPos`: ラベルの位置 (0=始点寄り〜1=終点寄り、既定 0.5)。
+- 線の `rounded`: `true` にすると直角線の角が丸くなる。
 
 ## 禁止事項
 
