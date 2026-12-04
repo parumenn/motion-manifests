@@ -99,6 +99,15 @@
                  </button>
  
                  <div class="my-2 border-t border-panelBorder"></div>
+                 <div class="px-4 py-1 text-xs text-textMuted uppercase">AI連携</div>
+                 <button id="btn-ai-knowledge" class="w-full text-left px-4 py-2 hover:bg-primary hover:text-white transition-colors">
+                     <i class="fa-solid fa-book-open w-5"></i> AI用ナレッジを保存
+                 </button>
+                 <button id="btn-ai-import" class="w-full text-left px-4 py-2 hover:bg-primary hover:text-white transition-colors">
+                     <i class="fa-solid fa-paste w-5"></i> AIのJSONを開く
+                 </button>
+
+                 <div class="my-2 border-t border-panelBorder"></div>
                  <div class="px-4 py-1 text-xs text-textMuted uppercase">編集</div>
                  <label class="block px-4 py-2 text-xs">リサイズ時のグリッド吸着
                      <select id="set-resize-snap" class="mt-1 w-full bg-appBg border border-panelBorder rounded px-2 py-1.5 text-sm">
@@ -310,14 +319,14 @@
      <script>
          // ★修正: 明示的に window の直下に定義し、他のJSファイルから確実に参照できるようにする
          window.AppVersion = {
-             html: "1.7.0",
-             css: "1.7.0",
-             store: "1.7.0",
-             canvas: "1.7.0",
-             node: "1.7.0",
-             line: "1.7.0",
-             file: "1.7.0",
-             app: "1.7.0",
+             html: "1.8.0",
+             css: "1.8.0",
+             store: "1.8.0",
+             canvas: "1.8.0",
+             node: "1.8.0",
+             line: "1.8.0",
+             file: "1.8.0",
+             app: "1.8.0",
              getAll() {
                  return `[Version Info]\nHTML: ${this.html}\nCSS: ${this.css}\nStore: ${this.store}\nCanvas: ${this.canvas}\nNode: ${this.node}\nLine: ${this.line}\nFile: ${this.file}\nApp: ${this.app}`;
              }
@@ -418,6 +427,21 @@
             <div id="layer-list" class="flex flex-col gap-0.5 text-xs"></div>
         </div>
     </aside>
+    <div id="ai-modal" class="hidden fixed inset-0 z-[110] flex items-center justify-center bg-black/50">
+        <div class="bg-panelBg border border-panelBorder rounded-lg p-4 w-[560px] max-w-[92vw] max-h-[86vh] overflow-y-auto shadow-2xl">
+            <div class="flex items-center justify-between mb-2">
+                <div class="font-bold text-sm">AIのJSONを開く</div>
+                <button id="ai-close" class="px-2 py-0.5 bg-panelBorder hover:bg-slate-600 rounded text-xs">閉じる</button>
+            </div>
+            <div class="text-[11px] text-textMuted mb-2">AI が出力した JSON を貼り付けてください。``` の囲みや前後の文章が混ざっていても自動で取り除きます。ファイル (.json / .infra) を選んでも読み込めます。読み込むと新しいタブで開きます。</div>
+            <textarea id="ai-json-text" class="w-full h-44 bg-appBg border border-panelBorder rounded p-2 text-xs font-mono" placeholder='{"format":"infra-editor","version":1,"nodes":[...],"edges":[...]}'></textarea>
+            <div class="flex items-center gap-2 mt-3">
+                <button id="ai-open" class="px-3 py-1.5 bg-primary text-white rounded text-sm">開く</button>
+                <label class="px-3 py-1.5 bg-panelBorder hover:bg-slate-600 rounded text-sm cursor-pointer">ファイルを選ぶ<input id="ai-file" type="file" accept=".json,.infra,.txt" class="hidden"></label>
+                <span id="ai-err" class="text-xs text-red-400"></span>
+            </div>
+        </div>
+    </div>
     <div id="cat-modal" class="hidden fixed inset-0 z-[110] flex items-center justify-center bg-black/50">
         <div class="bg-panelBg border border-panelBorder rounded-lg p-4 w-[430px] max-w-[92vw] max-h-[86vh] overflow-y-auto shadow-2xl">
             <div class="flex items-center justify-between mb-2">
@@ -780,7 +804,7 @@ body:has(#prop-panel:not(.hidden)) #viewport { width: calc(100% - 18rem); }
 #tab-bar .tab-add:hover { color: var(--text-main); border-color: var(--text-muted); }
 #tab-bar .tab-name-input { width: 110px; font-size: 12px; background: var(--bg-color); color: var(--text-main); border: 1px solid var(--primary); border-radius: 4px; padding: 1px 4px; }
 =====FILE: js/store.js=====
- // version: 1.7.0
+ // version: 1.8.0
  window.Store = {
      nodes: [],
      edges: [],
@@ -943,7 +967,7 @@ document.addEventListener('keydown', (e) => {
     }
 });
 =====FILE: js/canvas.js=====
- // version: 1.7.0
+ // version: 1.8.0
  window.CanvasManager = {
      viewport: null,
      container: null,
@@ -1247,7 +1271,7 @@ document.addEventListener('keydown', (e) => {
     }
 };
 =====FILE: js/node.js=====
-// version: 1.7.0
+// version: 1.8.0
 window.NodeManager = {
     draggedType: null,
     nodeCounter: 0,
@@ -2365,7 +2389,7 @@ window.NodeManager = {
     cutSelection() { this.copySelection(); this.deleteSelected(); }
 };
 =====FILE: js/line.js=====
- // version: 1.7.0
+ // version: 1.8.0
  window.LineManager = {
      layer: null,
      tempPath: null,
@@ -3099,7 +3123,7 @@ window.NodeManager = {
     }
 };
 =====FILE: js/file.js=====
-// version: 1.7.0
+// version: 1.8.0
 window.FileManager = {
     init() {
         document.getElementById('btn-save').addEventListener('click', () => {
@@ -3170,6 +3194,26 @@ window.FileManager = {
         document.getElementById('btn-export-png').addEventListener('click', () => this.export('png'));
         document.getElementById('btn-export-pdf').addEventListener('click', () => this.export('pdf'));
         const btnHtml = document.getElementById('btn-export-html'); if (btnHtml) btnHtml.addEventListener('click', () => this.exportHTML());
+        const btnKnow = document.getElementById('btn-ai-knowledge'); if (btnKnow) btnKnow.addEventListener('click', () => window.FileManager.downloadKnowledge());
+        const aiModal = document.getElementById('ai-modal');
+        const btnAi = document.getElementById('btn-ai-import');
+        if (btnAi && aiModal) btnAi.addEventListener('click', () => { aiModal.classList.remove('hidden'); const sm = document.getElementById('settings-menu'); if (sm) sm.classList.add('hidden'); });
+        const aiClose = () => { if (aiModal) aiModal.classList.add('hidden'); };
+        document.getElementById('ai-close')?.addEventListener('click', aiClose);
+        if (aiModal) aiModal.addEventListener('click', (ev) => { if (ev.target.id === 'ai-modal') aiClose(); });
+        document.getElementById('ai-open')?.addEventListener('click', () => {
+            const ta = document.getElementById('ai-json-text');
+            const err = document.getElementById('ai-err');
+            if (window.FileManager.importAIJson(ta ? ta.value : '')) { if (err) err.textContent = ''; aiClose(); }
+            else if (err) err.textContent = '読み込めませんでした。JSONの形式を確認してください。';
+        });
+        document.getElementById('ai-file')?.addEventListener('change', (ev) => {
+            const f = ev.target.files[0]; if (!f) return;
+            const r = new FileReader();
+            r.onload = () => { const ta = document.getElementById('ai-json-text'); if (ta) ta.value = String(r.result || ''); };
+            r.readAsText(f);
+            ev.target.value = '';
+        });
     },
 
     // ★修正(1.1.0) 課題2: 画像を「その瞬間の画面中央」に配置する。
@@ -3416,8 +3460,38 @@ window.FileManager.exportHTML = function() {
         a.click();
         URL.revokeObjectURL(a.href);
     };
+
+// ★v1.8.0: AI 連携 — ナレッジ (指示文章) の保存と、AI が出力した JSON の取り込み。
+// ネットワーク連携は一切しない。AI にはナレッジ+画像を渡し、返ってきた JSON を
+// 貼り付け/ファイルで読み込むだけ (変換は parseDoc の正規化に任せる)。
+window.FileManager.AI_KNOWLEDGE = "# \u69cb\u6210\u56f3\u30c7\u30fc\u30bf\u5316\u30ca\u30ec\u30c3\u30b8 (AI \u3078\u306e\u6307\u793a\u6587\u7ae0)\n\n\u4f7f\u3044\u65b9 (\u4eba\u9593\u5411\u3051): \u3053\u306e\u6587\u7ae0\u306e\u5168\u6587\u3068\u3001\u65e2\u5b58\u306e\u69cb\u6210\u56f3\u306e\u753b\u50cf\u3092\u3001AI (\u753b\u50cf\u304c\u8aad\u3081\u308b\u30e2\u30c7\u30eb) \u306b\u4e00\u7dd2\u306b\u6e21\u3057\u3066\u304f\u3060\u3055\u3044\u3002AI \u306f\u3053\u306e\u30b7\u30b9\u30c6\u30e0\u3067\u8aad\u307f\u8fbc\u3081\u308b JSON \u3092\u8fd4\u3057\u307e\u3059\u3002\u8fd4\u3063\u3066\u304d\u305f JSON \u306f\u3001\u30a8\u30c7\u30a3\u30bf\u306e\u300cAI\u306eJSON\u3092\u958b\u304f\u300d\u306b\u8cbc\u308b\u304b\u3001\u30d5\u30a1\u30a4\u30eb\u306b\u4fdd\u5b58\u3057\u3066\u958b\u3044\u3066\u304f\u3060\u3055\u3044\u3002\n\n---\n\n## \u3042\u306a\u305f\u306e\u4ed5\u4e8b\n\n\u3042\u306a\u305f\u306f\u3001\u30b7\u30b9\u30c6\u30e0\u69cb\u6210\u56f3\u306e\u753b\u50cf\u3092\u30c7\u30fc\u30bf\u306b\u5909\u63db\u3059\u308b\u5c02\u4efb\u306e\u5909\u63db\u5668\u3067\u3059\u3002\n\u753b\u50cf\u3092\u8aad\u307f\u53d6\u308a\u3001\u3053\u306e\u6307\u793a\u306b\u5b9a\u3081\u308b\u5f62\u5f0f\u306e **JSON \u3060\u3051** \u3092\u51fa\u529b\u3057\u3066\u304f\u3060\u3055\u3044\u3002\n\n\u51fa\u529b\u306e\u6c7a\u307e\u308a:\n- \u51fa\u529b\u306f JSON \u306e\u307f\u3002\u524d\u7f6e\u304d\u30fb\u89e3\u8aac\u30fb\u8b1d\u8f9e\u30fb\u30b3\u30fc\u30c9\u30d5\u30a7\u30f3\u30b9 (```) \u306f\u4e00\u5207\u4ed8\u3051\u306a\u3044\u3002\n- JSON \u304c\u58ca\u308c\u3066\u3044\u308b\u3068\u8aad\u307f\u8fbc\u3081\u306a\u3044\u3002\u6700\u5f8c\u306b\u5fc5\u305a\u81ea\u5df1\u30c1\u30a7\u30c3\u30af (\u672b\u5c3e\u306e\u30c1\u30a7\u30c3\u30af\u30ea\u30b9\u30c8) \u3092\u3057\u3066\u304b\u3089\u51fa\u529b\u3059\u308b\u3002\n\n## \u51fa\u529b\u30d5\u30a9\u30fc\u30de\u30c3\u30c8 (\u5168\u4f53)\n\n```json\n{\n  \"format\": \"infra-editor\",\n  \"version\": 1,\n  \"view\": { \"x\": 0, \"y\": 0, \"scale\": 1 },\n  \"nodes\": [ \u30ce\u30fc\u30c9\u306e\u914d\u5217 ],\n  \"edges\": [ \u7dda\u306e\u914d\u5217 ]\n}\n```\n\n## \u2605\u6700\u91cd\u8981\u30eb\u30fc\u30eb: \u89aa\u5b50\u69cb\u9020 (\u5305\u542b\u95a2\u4fc2)\n\n\u3053\u306e\u30b7\u30b9\u30c6\u30e0\u306e\u56f3\u306f\u300c\u5927\u304d\u306a\u67a0\u306e\u4e2d\u306b\u5c0f\u3055\u306a\u67a0\u3001\u305d\u306e\u4e2d\u306b\u3055\u3089\u306b\u5c0f\u3055\u306a\u3082\u306e\u300d\u3068\u3044\u3046\u5165\u308c\u5b50\u3067\u69cb\u9020\u3092\u8868\u3057\u307e\u3059\u3002\u4f8b: AWS (\u5927\u67a0) > \u6771\u4eac\u30ea\u30fc\u30b8\u30e7\u30f3 (\u67a0) > VPC (\u67a0) > \u30b5\u30d6\u30cd\u30c3\u30c8 (\u67a0) > EC2 (\u5b9f\u4f53) > \u30a2\u30d7\u30ea (\u5b9f\u4f53)\u3002\n\n- \u753b\u50cf\u3067\u300c\u67a0\u306e\u4e2d\u306b\u63cf\u304b\u308c\u3066\u3044\u308b\u3082\u306e\u300d\u306f\u3001\u305d\u306e\u67a0\u306e **\u5b50** \u3067\u3059\u3002\u5b50\u306e `parentId` \u306b\u89aa\u306e `id` \u3092\u5fc5\u305a\u5165\u308c\u3066\u304f\u3060\u3055\u3044\u3002\n- \u5ea7\u6a19\u306e\u4e0a\u3067\u3082\u3001\u5b50\u306f\u89aa\u306e\u5185\u5074\u306b **\u5b8c\u5168\u306b\u5165\u308c\u3066** \u304f\u3060\u3055\u3044 (\u306f\u307f\u51fa\u3057\u7981\u6b62)\u3002\n- \u4f59\u767d\u306e\u76ee\u5b89: \u5b50\u3068\u89aa\u306e\u5883\u754c\u306e\u9593\u306f\u6700\u4f4e 16px\u3002\u89aa\u306e\u4e0a\u8fba\u304b\u3089\u306f 36px \u4ee5\u4e0a\u7a7a\u3051\u308b (\u89aa\u306e\u30bf\u30a4\u30c8\u30eb\u6587\u5b57\u304c\u4e0a\u90e8\u306b\u8868\u793a\u3055\u308c\u308b\u305f\u3081)\u3002\n- \u5144\u5f1f\u540c\u58eb\u306e\u9593\u9694\u306f 24px \u4ee5\u4e0a\u3002\n- \u5165\u308c\u5b50\u306f\u4f55\u6bb5\u3067\u3082\u3088\u3044\u3002\u753b\u50cf\u306e\u898b\u305f\u76ee\u306e\u5165\u308c\u5b50\u3092\u3001\u305d\u306e\u307e\u307e\u306e\u6bb5\u6570\u3067\u518d\u73fe\u3057\u3066\u304f\u3060\u3055\u3044\u3002\n- \u89aa\u306b\u306a\u308b\u67a0\u306f `type` \u3092 `rect` (\u307e\u305f\u306f `rounded`) \u306b\u3057\u3001`text` \u306b\u67a0\u306e\u540d\u524d\u3092\u66f8\u304d\u307e\u3059\u3002\u30b5\u30fc\u30d3\u30b9\u30a2\u30a4\u30b3\u30f3\u306f\u67a0\u3067\u306f\u306a\u304f\u300c\u4e2d\u8eab\u306e\u5b9f\u4f53\u300d\u306b\u4f7f\u3063\u3066\u304f\u3060\u3055\u3044\u3002\n- \u5b50\u3092\u6301\u3064\u30ce\u30fc\u30c9\u306f `style.textVAlign` \u3092 `\"top\"` \u306b\u3057\u3066\u3001\u30bf\u30a4\u30c8\u30eb\u3092\u4e0a\u7aef\u306b\u5bc4\u305b\u3066\u304f\u3060\u3055\u3044\u3002\n- `z` \u306f\u89aa\u304c\u5c0f\u3055\u304f\u3001\u5b50\u304c\u5927\u304d\u304f\u306a\u308b\u3088\u3046\u306b\u4ed8\u3051\u307e\u3059 (\u4f8b: \u5927\u67a0 0\u3001\u305d\u306e\u5b50 1\u3001\u305d\u306e\u5b50 2\u2026)\u3002\n\n## \u30ce\u30fc\u30c9\u306e\u4ed5\u69d8\n\n| \u30d5\u30a3\u30fc\u30eb\u30c9 | \u610f\u5473 |\n|---|---|\n| `id` | \u4e00\u610f\u306e\u82f1\u6570\u5b57ID\u3002\u610f\u5473\u306e\u5206\u304b\u308b\u77ed\u3044\u82f1\u8a9e\u3092\u63a8\u5968 (\u4f8b: `aws`, `region`, `vpc`, `subnet_pub`, `ec2`, `app`)\u3002\u91cd\u8907\u7981\u6b62 |\n| `type` | \u4e0b\u8a18\u306e\u30bf\u30a4\u30d7\u4e00\u89a7\u304b\u3089\u9078\u3076 |\n| `text` | \u8868\u793a\u540d\u3002\u305d\u306e\u307e\u307e\u753b\u50cf\u306e\u6587\u5b57\u3092\u4f7f\u3046\u3002\u6539\u884c\u306f `\\n` |\n| `x`, `y` | \u5de6\u4e0a\u306e\u5ea7\u6a19 (px)\u3002\u5168\u4f53\u306e\u5de6\u4e0a\u306f (40, 40) \u4ed8\u8fd1\u304b\u3089\u59cb\u3081\u308b |\n| `width`, `height` | \u5927\u304d\u3055 (px)\u3002\u5b9f\u4f53\u306e\u6a19\u6e96\u306f 120\u301c160 \u00d7 80\u301c100 |\n| `parentId` | \u89aa\u306e `id`\u3002\u89aa\u304c\u7121\u3044\u30ce\u30fc\u30c9\u3067\u306f\u7701\u7565 |\n| `style` | `{ \"fill\": \u5857\u308a\u8272, \"stroke\": \u67a0\u7dda\u8272, \"fontColor\": \u6587\u5b57\u8272, \"fontSize\": \u6570\u5024, \"textVAlign\": \"top\" }` (\u5fc5\u8981\u306a\u3082\u306e\u3060\u3051) |\n| `z` | \u91cd\u306a\u308a\u9806 (\u89aa\u5b50\u30eb\u30fc\u30eb\u53c2\u7167) |\n| `label` | \u5c0f\u3055\u306a\u88dc\u8db3\u30e9\u30d9\u30eb (\u4efb\u610f\u3002\u4f8b: AZ\u540d\u3001IP\u30a2\u30c9\u30ec\u30b9\u5e2f) |\n\n### \u30bf\u30a4\u30d7\u4e00\u89a7 (type \u306b\u66f8\u3051\u308b\u5024)\n\n- \u57fa\u672c\u56f3\u5f62: `rect` \u56db\u89d2 / `rounded` \u89d2\u4e38 / `ellipse` \u6955\u5186 / `diamond` \u3072\u3057\u5f62 (\u5224\u65ad\u30fb\u5206\u5c90) / `cylinder` \u5186\u67f1 (DB\u30fb\u30b9\u30c8\u30ec\u30fc\u30b8) / `document` \u30c9\u30ad\u30e5\u30e1\u30f3\u30c8 / `hexagon` \u516d\u89d2\u5f62 / `parallelogram` \u5e73\u884c\u56db\u8fba\u5f62 / `text` \u6587\u5b57\u3060\u3051\n- \u6c4e\u7528\u30a2\u30a4\u30b3\u30f3: `server` \u30b5\u30fc\u30d0\u30fc / `database` DB / `storage` \u30b9\u30c8\u30ec\u30fc\u30b8 / `cloud` \u30af\u30e9\u30a6\u30c9 / `container` \u30b3\u30f3\u30c6\u30ca / `cluster` \u30af\u30e9\u30b9\u30bf / `function` \u95a2\u6570\u30fb\u51e6\u7406 / `queue` \u30ad\u30e5\u30fc / `cache` \u30ad\u30e3\u30c3\u30b7\u30e5 / `cdn` CDN / `lb` \u30ed\u30fc\u30c9\u30d0\u30e9\u30f3\u30b5 / `firewall` \u30d5\u30a1\u30a4\u30a2\u30a6\u30a9\u30fc\u30eb / `router` \u30eb\u30fc\u30bf\u30fc\u30fb\u30cd\u30c3\u30c8\u30ef\u30fc\u30af / `gateway` \u30b2\u30fc\u30c8\u30a6\u30a7\u30a4 / `vpn` VPN / `internet` \u30a4\u30f3\u30bf\u30fc\u30cd\u30c3\u30c8 / `user` \u5229\u7528\u80051\u4eba / `users` \u5229\u7528\u8005\u8907\u6570 / `pc` PC / `mobile` \u30b9\u30de\u30db / `browser` \u30d6\u30e9\u30a6\u30b6 / `mail` \u30e1\u30fc\u30eb\n- AWS: `aws` / `aws-ec2` EC2 / `aws-s3` S3 / `aws-rds` RDS / `aws-lambda` Lambda / `aws-alb` ALB / `aws-vpc` VPC (\u5b9f\u4f53\u3068\u3057\u3066\u7f6e\u304f\u5834\u5408) / `aws-dynamo` DynamoDB / `aws-eks` EKS / `aws-cloudfront` CloudFront / `aws-route53` Route 53\n- Kubernetes: `k8s-pod` Pod / `k8s-deploy` Deployment / `k8s-svc` Service / `k8s-ing` Ingress / `k8s-cm` ConfigMap / `k8s-secret` Secret / `k8s-pv` PV / `k8s-node` Node\n- \u305d\u306e\u4ed6: `docker` Docker / `github` GitHub / `git` Git / `jenkins` Jenkins / `linux` Linux / `windows` Windows / `redis` Redis / `kafka` Kafka / `nginx` Nginx / `postgres` PostgreSQL / `mysql` MySQL\n\n\u8ff7\u3063\u305f\u3089: \u30b5\u30fc\u30d0\u30fc\u985e\u306f `aws-ec2` \u304b `server`\u3001DB \u306f `aws-rds` \u304b `database`\u3001\u5224\u3089\u306a\u3044\u3082\u306e\u306f `rect` \u306b\u540d\u524d\u3092\u66f8\u304f\u306e\u304c\u5b89\u5168\u3067\u3059\u3002\n\n### \u67a0\u306e\u63a8\u5968\u30b9\u30bf\u30a4\u30eb\n\n| \u67a0\u306e\u7a2e\u985e | stroke | fill |\n|---|---|---|\n| \u30af\u30e9\u30a6\u30c9\u5168\u4f53 (AWS\u7b49) | `#f59e0b` | `rgba(245,158,11,0.05)` |\n| \u30ea\u30fc\u30b8\u30e7\u30f3\u30fb\u62e0\u70b9 | `#38bdf8` | `rgba(56,189,248,0.05)` |\n| VPC\u30fb\u30cd\u30c3\u30c8\u30ef\u30fc\u30af\u5883\u754c | `#34d399` | `rgba(52,211,153,0.05)` |\n| \u30b5\u30d6\u30cd\u30c3\u30c8\u30fb\u30b0\u30eb\u30fc\u30d7 | `#94a3b8` | `rgba(148,163,184,0.06)` |\n| \u5b9f\u4f53 (\u30b5\u30fc\u30d0\u30fc\u7b49) | `#475569` | `#1e293b` |\n\n## \u7dda (edges) \u306e\u4ed5\u69d8\n\n| \u30d5\u30a3\u30fc\u30eb\u30c9 | \u610f\u5473 |\n|---|---|\n| `id` | \u4e00\u610f\u306eID (\u4f8b: `e1`, `e2`) |\n| `sourceId` / `targetId` | \u63a5\u7d9a\u5143\u30fb\u63a5\u7d9a\u5148\u306e\u30ce\u30fc\u30c9 `id` |\n| `sourceAnchor` / `targetAnchor` | \u63a5\u7d9a\u3059\u308b\u8fba: `\"top\"` / `\"bottom\"` / `\"left\"` / `\"right\"` |\n| `arrows` | `\"end\"` (\u7d42\u70b9\u306b\u77e2\u5370\u3001\u65e2\u5b9a) / `\"both\"` / `\"start\"` / `\"none\"` |\n| `lineType` | `\"orthogonal\"` \u76f4\u89d2 (\u63a8\u5968\u3002\u8aad\u307f\u3084\u3059\u3044) / `\"bezier\"` \u66f2\u7dda / `\"straight\"` \u76f4\u7dda |\n| `label` | \u7dda\u306e\u8aac\u660e (\u4efb\u610f\u3002\u4f8b: HTTPS\u3001SQL) |\n| `color` / `dash` / `width` | \u8272 / `\"solid\"` `\"dash\"` `\"dot\"` / \u592a\u3055 (\u4efb\u610f) |\n\n\u30a2\u30f3\u30ab\u30fc\u306e\u9078\u3073\u65b9 (\u7dda\u304c\u7bb1\u3092\u6a2a\u5207\u3089\u306a\u3044\u305f\u3081\u306e\u4f5c\u6cd5):\n- \u5de6\u304b\u3089\u53f3\u3078\u306e\u6d41\u308c: \u63a5\u7d9a\u5143 `right` \u2192 \u63a5\u7d9a\u5148 `left`\u3002\n- \u4e0a\u304b\u3089\u4e0b\u3078\u306e\u6d41\u308c: \u63a5\u7d9a\u5143 `bottom` \u2192 \u63a5\u7d9a\u5148 `top`\u3002\n- \u8fd1\u3044\u8fba\u540c\u58eb\u3092\u7d50\u3076\u3002\u540c\u3058\u30ce\u30fc\u30c9\u306b\u8907\u6570\u7dda\u304c\u4ed8\u304f\u5834\u5408\u3001\u4f4d\u7f6e\u306f\u30b7\u30b9\u30c6\u30e0\u304c\u81ea\u52d5\u3067\u6563\u3089\u3059\u306e\u3067\u6c17\u306b\u3057\u306a\u304f\u3066\u3088\u3044\u3002\n- \u67a0 (\u89aa) \u3067\u306f\u306a\u304f\u3001\u5b9f\u969b\u306b\u3084\u308a\u53d6\u308a\u3059\u308b\u5b9f\u4f53\u540c\u58eb\u3092\u7d50\u3076\u3002\n\n## \u5185\u90e8\u30ec\u30a4\u30e4\u30fc (inner) \u306b\u3064\u3044\u3066\n\n\u901a\u5e38\u306e\u5165\u308c\u5b50\u67a0\u306f `inner` \u3067\u306f\u306a\u304f `parentId` \u3067\u8868\u3057\u3066\u304f\u3060\u3055\u3044 (\u6700\u91cd\u8981\u30eb\u30fc\u30eb\u53c2\u7167)\u3002\n`inner` \u306f\u3001\u753b\u50cf\u3068\u306f\u5225\u306b\u300c\u305d\u306e\u30ce\u30fc\u30c9\u306e\u8a73\u7d30\u56f3\u304c\u3082\u30461\u679a\u3042\u308b\u300d\u5834\u5408\u306b\u3060\u3051\u4f7f\u3044\u307e\u3059:\n\n```json\n\"inner\": { \"nodes\": [ ... ], \"edges\": [ ... ], \"frame\": { \"x\": 0, \"y\": 0, \"w\": 880, \"h\": 620 } }\n```\n\n**`type: \"port\"` \u306e\u30ce\u30fc\u30c9\u306f\u7d76\u5bfe\u306b\u4f5c\u3089\u306a\u3044\u3067\u304f\u3060\u3055\u3044** (\u5883\u754c\u30dd\u30fc\u30c8\u306f\u30b7\u30b9\u30c6\u30e0\u304c\u81ea\u52d5\u751f\u6210\u3057\u307e\u3059)\u3002\n\n## \u7981\u6b62\u4e8b\u9805\n\n- \u5b58\u5728\u3057\u306a\u3044 `id` \u3078\u306e\u63a5\u7d9a / `id` \u306e\u91cd\u8907\n- \u5b50\u304c\u89aa\u304b\u3089\u306f\u307f\u51fa\u3059\u5ea7\u6a19\n- `type: \"port\"` \u306e\u751f\u6210\n- JSON \u4ee5\u5916\u306e\u6587\u7ae0\u306e\u51fa\u529b\n- \u30ce\u30fc\u30c9\u540c\u58eb\u306e\u91cd\u306a\u308a (\u67a0\u306e\u5165\u308c\u5b50\u3092\u9664\u304f)\n\n## \u81ea\u5df1\u30c1\u30a7\u30c3\u30af\u30ea\u30b9\u30c8 (\u51fa\u529b\u524d\u306b\u5fc5\u305a\u78ba\u8a8d)\n\n1. \u3059\u3079\u3066\u306e `edges` \u306e `sourceId` / `targetId` \u304c `nodes` \u306b\u5b58\u5728\u3059\u308b\u304b\n2. \u3059\u3079\u3066\u306e\u5b50\u306e\u5ea7\u6a19\u304c\u89aa\u306e\u5185\u5074\u306b\u5b8c\u5168\u306b\u5165\u3063\u3066\u3044\u308b\u304b\n3. `id` \u304c\u5168\u4f53\u3067\u4e00\u610f\u304b\n4. \u753b\u50cf\u306b\u3042\u308b\u8981\u7d20\u3092\u53d6\u308a\u3053\u307c\u3057\u3066\u3044\u306a\u3044\u304b (\u67a0\u30fb\u5b9f\u4f53\u30fb\u7dda\u306e3\u7a2e\u985e\u3067\u6570\u3048\u308b)\n\n## \u4f8b1: \u5165\u308c\u5b50\u306e\u3042\u308b\u56f3 (AWS \u306e\u4e2d\u306e\u30a2\u30d7\u30ea)\n\n```json\n{\n  \"format\": \"infra-editor\", \"version\": 1,\n  \"view\": { \"x\": 0, \"y\": 0, \"scale\": 1 },\n  \"nodes\": [\n    { \"id\": \"user\", \"type\": \"user\", \"text\": \"\u5229\u7528\u8005\", \"x\": 40, \"y\": 300, \"width\": 120, \"height\": 80, \"z\": 0 },\n    { \"id\": \"aws\", \"type\": \"rect\", \"text\": \"AWS\", \"x\": 200, \"y\": 40, \"width\": 760, \"height\": 560, \"z\": 0, \"style\": { \"fill\": \"rgba(245,158,11,0.05)\", \"stroke\": \"#f59e0b\", \"textVAlign\": \"top\" } },\n    { \"id\": \"region\", \"type\": \"rect\", \"text\": \"\u6771\u4eac\u30ea\u30fc\u30b8\u30e7\u30f3\", \"x\": 224, \"y\": 84, \"width\": 712, \"height\": 492, \"z\": 1, \"parentId\": \"aws\", \"style\": { \"fill\": \"rgba(56,189,248,0.05)\", \"stroke\": \"#38bdf8\", \"textVAlign\": \"top\" } },\n    { \"id\": \"vpc\", \"type\": \"rect\", \"text\": \"VPC\", \"x\": 248, \"y\": 128, \"width\": 664, \"height\": 424, \"z\": 2, \"parentId\": \"region\", \"style\": { \"fill\": \"rgba(52,211,153,0.05)\", \"stroke\": \"#34d399\", \"textVAlign\": \"top\" } },\n    { \"id\": \"subnet_pub\", \"type\": \"rect\", \"text\": \"\u30d1\u30d6\u30ea\u30c3\u30af\u30b5\u30d6\u30cd\u30c3\u30c8\", \"x\": 272, \"y\": 172, \"width\": 300, \"height\": 356, \"z\": 3, \"parentId\": \"vpc\", \"style\": { \"fill\": \"rgba(148,163,184,0.06)\", \"stroke\": \"#94a3b8\", \"textVAlign\": \"top\" } },\n    { \"id\": \"alb\", \"type\": \"aws-alb\", \"text\": \"ALB\", \"x\": 296, \"y\": 216, \"width\": 140, \"height\": 90, \"z\": 4, \"parentId\": \"subnet_pub\" },\n    { \"id\": \"subnet_pri\", \"type\": \"rect\", \"text\": \"\u30d7\u30e9\u30a4\u30d9\u30fc\u30c8\u30b5\u30d6\u30cd\u30c3\u30c8\", \"x\": 596, \"y\": 172, \"width\": 292, \"height\": 356, \"z\": 3, \"parentId\": \"vpc\", \"style\": { \"fill\": \"rgba(148,163,184,0.06)\", \"stroke\": \"#94a3b8\", \"textVAlign\": \"top\" } },\n    { \"id\": \"ec2\", \"type\": \"aws-ec2\", \"text\": \"EC2\", \"x\": 620, \"y\": 206, \"width\": 180, \"height\": 130, \"z\": 4, \"parentId\": \"subnet_pri\", \"style\": { \"textVAlign\": \"top\" } },\n    { \"id\": \"app\", \"type\": \"rect\", \"text\": \"\u30a2\u30d7\u30ea\", \"x\": 637, \"y\": 252, \"width\": 146, \"height\": 64, \"z\": 5, \"parentId\": \"ec2\", \"style\": { \"fill\": \"#1e293b\", \"stroke\": \"#475569\" } },\n    { \"id\": \"rds\", \"type\": \"aws-rds\", \"text\": \"RDS\", \"x\": 620, \"y\": 372, \"width\": 150, \"height\": 90, \"z\": 4, \"parentId\": \"subnet_pri\" }\n  ],\n  \"edges\": [\n    { \"id\": \"e1\", \"sourceId\": \"user\", \"sourceAnchor\": \"right\", \"targetId\": \"alb\", \"targetAnchor\": \"left\", \"arrows\": \"end\", \"lineType\": \"orthogonal\", \"label\": \"HTTPS\" },\n    { \"id\": \"e2\", \"sourceId\": \"alb\", \"sourceAnchor\": \"right\", \"targetId\": \"ec2\", \"targetAnchor\": \"left\", \"arrows\": \"end\", \"lineType\": \"orthogonal\" },\n    { \"id\": \"e3\", \"sourceId\": \"ec2\", \"sourceAnchor\": \"bottom\", \"targetId\": \"rds\", \"targetAnchor\": \"top\", \"arrows\": \"end\", \"lineType\": \"orthogonal\", \"label\": \"SQL\" }\n  ]\n}\n```\n\n## \u4f8b2: \u30d5\u30e9\u30c3\u30c8\u306a\u56f3 (\u5165\u308c\u5b50\u306a\u3057)\n\n```json\n{\n  \"format\": \"infra-editor\", \"version\": 1,\n  \"view\": { \"x\": 0, \"y\": 0, \"scale\": 1 },\n  \"nodes\": [\n    { \"id\": \"client\", \"type\": \"browser\", \"text\": \"\u30d6\u30e9\u30a6\u30b6\", \"x\": 40, \"y\": 200, \"width\": 130, \"height\": 90, \"z\": 0 },\n    { \"id\": \"web\", \"type\": \"nginx\", \"text\": \"Nginx\", \"x\": 300, \"y\": 200, \"width\": 150, \"height\": 100, \"z\": 0 },\n    { \"id\": \"db\", \"type\": \"postgres\", \"text\": \"PostgreSQL\", \"x\": 580, \"y\": 200, \"width\": 150, \"height\": 100, \"z\": 0 }\n  ],\n  \"edges\": [\n    { \"id\": \"e1\", \"sourceId\": \"client\", \"sourceAnchor\": \"right\", \"targetId\": \"web\", \"targetAnchor\": \"left\", \"arrows\": \"end\", \"lineType\": \"orthogonal\" },\n    { \"id\": \"e2\", \"sourceId\": \"web\", \"sourceAnchor\": \"right\", \"targetId\": \"db\", \"targetAnchor\": \"left\", \"arrows\": \"end\", \"lineType\": \"orthogonal\", \"label\": \"SQL\" }\n  ]\n}\n```\n";
+window.FileManager.downloadKnowledge = function() {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([window.FileManager.AI_KNOWLEDGE], { type: 'text/markdown' }));
+    a.download = 'AI用ナレッジ_構成図.md';
+    a.click();
+    URL.revokeObjectURL(a.href);
+};
+// AI の出力テキストから JSON 本体だけを取り出す (フェンス・前後の文章を除去)
+window.FileManager.cleanAIJson = function(text) {
+    if (!text) return null;
+    let t = String(text).trim();
+    t = t.replace(/```(?:json)?/gi, '');
+    const i = t.indexOf('{'), j = t.lastIndexOf('}');
+    if (i < 0 || j <= i) return null;
+    return t.slice(i, j + 1);
+};
+window.FileManager.importAIJson = function(text) {
+    const cleaned = window.FileManager.cleanAIJson(text);
+    if (!cleaned) return false;
+    const parsed = Store.parseDoc(cleaned);
+    if (!parsed || !parsed.nodes.length) return false;
+    if (window.TabManager) TabManager.addTab('AI取込', parsed);
+    else { Store.deserialize(cleaned); if (window.LayerNav) LayerNav.reset(); window.NodeManager.renderAll(); window.LineManager.renderAll(); }
+    return true;
+};
 =====FILE: js/context.js=====
-// version: 1.7.0
+// version: 1.8.0
 window.ContextMenu = {
     el: null,
     init() {
@@ -3492,7 +3566,7 @@ window.ContextMenu = {
     }
 };
 =====FILE: js/panel.js=====
-// version: 1.7.0
+// version: 1.8.0
 window.StylePanel = {
     init() {
         const $ = id => document.getElementById(id);
@@ -3948,7 +4022,7 @@ window.Minimap = {
     }
 };
 =====FILE: js/layer.js=====
-// version: 1.7.0
+// version: 1.8.0
 // 内部レイヤ編集 (ドリルイン)・境界ポート・展開ビュー (表示変換のみ) を担う。
 window.LayerNav = {
     stack: [],   // [{ id, label }] ルートから現在のコンテナまでの経路
@@ -4494,7 +4568,7 @@ window.LayerNav = {
 if (document.readyState !== 'loading') LayerNav.init();
 else document.addEventListener('DOMContentLoaded', () => LayerNav.init());
 =====FILE: js/app.js=====
- // version: 1.7.0
+ // version: 1.8.0
 // ===== v1.7.0: タブ (複数ファイルの並行編集) =====
 // 各タブは自分の文書 (nodes/edges)・ビュー・分類・Undo履歴を持つ。
 // ライブ状態 (Store._doc 等) は常にアクティブタブのもので、切替時に退避・復元する。
@@ -4794,3 +4868,165 @@ window.buildColorPopup = function() {
     document.addEventListener('mousedown', (e) => { if (!popup.classList.contains('hidden') && !popup.contains(e.target) && !e.target.closest('[data-chip]')) closePopup(); });
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePopup(); });
 };
+=====FILE: AI_KNOWLEDGE.md=====
+# 構成図データ化ナレッジ (AI への指示文章)
+
+使い方 (人間向け): この文章の全文と、既存の構成図の画像を、AI (画像が読めるモデル) に一緒に渡してください。AI はこのシステムで読み込める JSON を返します。返ってきた JSON は、エディタの「AIのJSONを開く」に貼るか、ファイルに保存して開いてください。
+
+---
+
+## あなたの仕事
+
+あなたは、システム構成図の画像をデータに変換する専任の変換器です。
+画像を読み取り、この指示に定める形式の **JSON だけ** を出力してください。
+
+出力の決まり:
+- 出力は JSON のみ。前置き・解説・謝辞・コードフェンス (```) は一切付けない。
+- JSON が壊れていると読み込めない。最後に必ず自己チェック (末尾のチェックリスト) をしてから出力する。
+
+## 出力フォーマット (全体)
+
+```json
+{
+  "format": "infra-editor",
+  "version": 1,
+  "view": { "x": 0, "y": 0, "scale": 1 },
+  "nodes": [ ノードの配列 ],
+  "edges": [ 線の配列 ]
+}
+```
+
+## ★最重要ルール: 親子構造 (包含関係)
+
+このシステムの図は「大きな枠の中に小さな枠、その中にさらに小さなもの」という入れ子で構造を表します。例: AWS (大枠) > 東京リージョン (枠) > VPC (枠) > サブネット (枠) > EC2 (実体) > アプリ (実体)。
+
+- 画像で「枠の中に描かれているもの」は、その枠の **子** です。子の `parentId` に親の `id` を必ず入れてください。
+- 座標の上でも、子は親の内側に **完全に入れて** ください (はみ出し禁止)。
+- 余白の目安: 子と親の境界の間は最低 16px。親の上辺からは 36px 以上空ける (親のタイトル文字が上部に表示されるため)。
+- 兄弟同士の間隔は 24px 以上。
+- 入れ子は何段でもよい。画像の見た目の入れ子を、そのままの段数で再現してください。
+- 親になる枠は `type` を `rect` (または `rounded`) にし、`text` に枠の名前を書きます。サービスアイコンは枠ではなく「中身の実体」に使ってください。
+- 子を持つノードは `style.textVAlign` を `"top"` にして、タイトルを上端に寄せてください。
+- `z` は親が小さく、子が大きくなるように付けます (例: 大枠 0、その子 1、その子 2…)。
+
+## ノードの仕様
+
+| フィールド | 意味 |
+|---|---|
+| `id` | 一意の英数字ID。意味の分かる短い英語を推奨 (例: `aws`, `region`, `vpc`, `subnet_pub`, `ec2`, `app`)。重複禁止 |
+| `type` | 下記のタイプ一覧から選ぶ |
+| `text` | 表示名。そのまま画像の文字を使う。改行は `\n` |
+| `x`, `y` | 左上の座標 (px)。全体の左上は (40, 40) 付近から始める |
+| `width`, `height` | 大きさ (px)。実体の標準は 120〜160 × 80〜100 |
+| `parentId` | 親の `id`。親が無いノードでは省略 |
+| `style` | `{ "fill": 塗り色, "stroke": 枠線色, "fontColor": 文字色, "fontSize": 数値, "textVAlign": "top" }` (必要なものだけ) |
+| `z` | 重なり順 (親子ルール参照) |
+| `label` | 小さな補足ラベル (任意。例: AZ名、IPアドレス帯) |
+
+### タイプ一覧 (type に書ける値)
+
+- 基本図形: `rect` 四角 / `rounded` 角丸 / `ellipse` 楕円 / `diamond` ひし形 (判断・分岐) / `cylinder` 円柱 (DB・ストレージ) / `document` ドキュメント / `hexagon` 六角形 / `parallelogram` 平行四辺形 / `text` 文字だけ
+- 汎用アイコン: `server` サーバー / `database` DB / `storage` ストレージ / `cloud` クラウド / `container` コンテナ / `cluster` クラスタ / `function` 関数・処理 / `queue` キュー / `cache` キャッシュ / `cdn` CDN / `lb` ロードバランサ / `firewall` ファイアウォール / `router` ルーター・ネットワーク / `gateway` ゲートウェイ / `vpn` VPN / `internet` インターネット / `user` 利用者1人 / `users` 利用者複数 / `pc` PC / `mobile` スマホ / `browser` ブラウザ / `mail` メール
+- AWS: `aws` / `aws-ec2` EC2 / `aws-s3` S3 / `aws-rds` RDS / `aws-lambda` Lambda / `aws-alb` ALB / `aws-vpc` VPC (実体として置く場合) / `aws-dynamo` DynamoDB / `aws-eks` EKS / `aws-cloudfront` CloudFront / `aws-route53` Route 53
+- Kubernetes: `k8s-pod` Pod / `k8s-deploy` Deployment / `k8s-svc` Service / `k8s-ing` Ingress / `k8s-cm` ConfigMap / `k8s-secret` Secret / `k8s-pv` PV / `k8s-node` Node
+- その他: `docker` Docker / `github` GitHub / `git` Git / `jenkins` Jenkins / `linux` Linux / `windows` Windows / `redis` Redis / `kafka` Kafka / `nginx` Nginx / `postgres` PostgreSQL / `mysql` MySQL
+
+迷ったら: サーバー類は `aws-ec2` か `server`、DB は `aws-rds` か `database`、判らないものは `rect` に名前を書くのが安全です。
+
+### 枠の推奨スタイル
+
+| 枠の種類 | stroke | fill |
+|---|---|---|
+| クラウド全体 (AWS等) | `#f59e0b` | `rgba(245,158,11,0.05)` |
+| リージョン・拠点 | `#38bdf8` | `rgba(56,189,248,0.05)` |
+| VPC・ネットワーク境界 | `#34d399` | `rgba(52,211,153,0.05)` |
+| サブネット・グループ | `#94a3b8` | `rgba(148,163,184,0.06)` |
+| 実体 (サーバー等) | `#475569` | `#1e293b` |
+
+## 線 (edges) の仕様
+
+| フィールド | 意味 |
+|---|---|
+| `id` | 一意のID (例: `e1`, `e2`) |
+| `sourceId` / `targetId` | 接続元・接続先のノード `id` |
+| `sourceAnchor` / `targetAnchor` | 接続する辺: `"top"` / `"bottom"` / `"left"` / `"right"` |
+| `arrows` | `"end"` (終点に矢印、既定) / `"both"` / `"start"` / `"none"` |
+| `lineType` | `"orthogonal"` 直角 (推奨。読みやすい) / `"bezier"` 曲線 / `"straight"` 直線 |
+| `label` | 線の説明 (任意。例: HTTPS、SQL) |
+| `color` / `dash` / `width` | 色 / `"solid"` `"dash"` `"dot"` / 太さ (任意) |
+
+アンカーの選び方 (線が箱を横切らないための作法):
+- 左から右への流れ: 接続元 `right` → 接続先 `left`。
+- 上から下への流れ: 接続元 `bottom` → 接続先 `top`。
+- 近い辺同士を結ぶ。同じノードに複数線が付く場合、位置はシステムが自動で散らすので気にしなくてよい。
+- 枠 (親) ではなく、実際にやり取りする実体同士を結ぶ。
+
+## 内部レイヤー (inner) について
+
+通常の入れ子枠は `inner` ではなく `parentId` で表してください (最重要ルール参照)。
+`inner` は、画像とは別に「そのノードの詳細図がもう1枚ある」場合にだけ使います:
+
+```json
+"inner": { "nodes": [ ... ], "edges": [ ... ], "frame": { "x": 0, "y": 0, "w": 880, "h": 620 } }
+```
+
+**`type: "port"` のノードは絶対に作らないでください** (境界ポートはシステムが自動生成します)。
+
+## 禁止事項
+
+- 存在しない `id` への接続 / `id` の重複
+- 子が親からはみ出す座標
+- `type: "port"` の生成
+- JSON 以外の文章の出力
+- ノード同士の重なり (枠の入れ子を除く)
+
+## 自己チェックリスト (出力前に必ず確認)
+
+1. すべての `edges` の `sourceId` / `targetId` が `nodes` に存在するか
+2. すべての子の座標が親の内側に完全に入っているか
+3. `id` が全体で一意か
+4. 画像にある要素を取りこぼしていないか (枠・実体・線の3種類で数える)
+
+## 例1: 入れ子のある図 (AWS の中のアプリ)
+
+```json
+{
+  "format": "infra-editor", "version": 1,
+  "view": { "x": 0, "y": 0, "scale": 1 },
+  "nodes": [
+    { "id": "user", "type": "user", "text": "利用者", "x": 40, "y": 300, "width": 120, "height": 80, "z": 0 },
+    { "id": "aws", "type": "rect", "text": "AWS", "x": 200, "y": 40, "width": 760, "height": 560, "z": 0, "style": { "fill": "rgba(245,158,11,0.05)", "stroke": "#f59e0b", "textVAlign": "top" } },
+    { "id": "region", "type": "rect", "text": "東京リージョン", "x": 224, "y": 84, "width": 712, "height": 492, "z": 1, "parentId": "aws", "style": { "fill": "rgba(56,189,248,0.05)", "stroke": "#38bdf8", "textVAlign": "top" } },
+    { "id": "vpc", "type": "rect", "text": "VPC", "x": 248, "y": 128, "width": 664, "height": 424, "z": 2, "parentId": "region", "style": { "fill": "rgba(52,211,153,0.05)", "stroke": "#34d399", "textVAlign": "top" } },
+    { "id": "subnet_pub", "type": "rect", "text": "パブリックサブネット", "x": 272, "y": 172, "width": 300, "height": 356, "z": 3, "parentId": "vpc", "style": { "fill": "rgba(148,163,184,0.06)", "stroke": "#94a3b8", "textVAlign": "top" } },
+    { "id": "alb", "type": "aws-alb", "text": "ALB", "x": 296, "y": 216, "width": 140, "height": 90, "z": 4, "parentId": "subnet_pub" },
+    { "id": "subnet_pri", "type": "rect", "text": "プライベートサブネット", "x": 596, "y": 172, "width": 292, "height": 356, "z": 3, "parentId": "vpc", "style": { "fill": "rgba(148,163,184,0.06)", "stroke": "#94a3b8", "textVAlign": "top" } },
+    { "id": "ec2", "type": "aws-ec2", "text": "EC2", "x": 620, "y": 206, "width": 180, "height": 130, "z": 4, "parentId": "subnet_pri", "style": { "textVAlign": "top" } },
+    { "id": "app", "type": "rect", "text": "アプリ", "x": 637, "y": 252, "width": 146, "height": 64, "z": 5, "parentId": "ec2", "style": { "fill": "#1e293b", "stroke": "#475569" } },
+    { "id": "rds", "type": "aws-rds", "text": "RDS", "x": 620, "y": 372, "width": 150, "height": 90, "z": 4, "parentId": "subnet_pri" }
+  ],
+  "edges": [
+    { "id": "e1", "sourceId": "user", "sourceAnchor": "right", "targetId": "alb", "targetAnchor": "left", "arrows": "end", "lineType": "orthogonal", "label": "HTTPS" },
+    { "id": "e2", "sourceId": "alb", "sourceAnchor": "right", "targetId": "ec2", "targetAnchor": "left", "arrows": "end", "lineType": "orthogonal" },
+    { "id": "e3", "sourceId": "ec2", "sourceAnchor": "bottom", "targetId": "rds", "targetAnchor": "top", "arrows": "end", "lineType": "orthogonal", "label": "SQL" }
+  ]
+}
+```
+
+## 例2: フラットな図 (入れ子なし)
+
+```json
+{
+  "format": "infra-editor", "version": 1,
+  "view": { "x": 0, "y": 0, "scale": 1 },
+  "nodes": [
+    { "id": "client", "type": "browser", "text": "ブラウザ", "x": 40, "y": 200, "width": 130, "height": 90, "z": 0 },
+    { "id": "web", "type": "nginx", "text": "Nginx", "x": 300, "y": 200, "width": 150, "height": 100, "z": 0 },
+    { "id": "db", "type": "postgres", "text": "PostgreSQL", "x": 580, "y": 200, "width": 150, "height": 100, "z": 0 }
+  ],
+  "edges": [
+    { "id": "e1", "sourceId": "client", "sourceAnchor": "right", "targetId": "web", "targetAnchor": "left", "arrows": "end", "lineType": "orthogonal" },
+    { "id": "e2", "sourceId": "web", "sourceAnchor": "right", "targetId": "db", "targetAnchor": "left", "arrows": "end", "lineType": "orthogonal", "label": "SQL" }
+  ]
+}
+```
