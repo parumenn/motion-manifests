@@ -24,6 +24,10 @@ data:
       location / {
         try_files $uri $uri/ =404;
       }
+      location ~ \.txt$ {
+        charset utf-8;
+        try_files $uri =404;
+      }
       location /assets/ {
         add_header Cache-Control $asset_cache_control always;
         try_files $uri =404;
@@ -48,7 +52,7 @@ spec:
         app: portal-app
       annotations:
         # ConfigMap(default.conf) の sha256。conf 変更時は必ず更新し Pod をロールさせる。
-        checksum/portal-nginx-conf: "9308caa4d1f8945734bdfc1f5324fe8ea1d23830ebca6be80354cf9b5a4eb60f"
+        checksum/portal-nginx-conf: "b54fd0b60edc3b6ba39625a63ae7b222cbf9701858bc565fe11aa3f2955f3843"
     spec:
       containers:
       - name: git-sync
