@@ -295,6 +295,7 @@
              </svg>
  
              <div id="node-layer" class="absolute top-0 left-0 w-full h-full"></div>
+             <div id="badge-layer" class="absolute top-0 left-0 w-full h-full"></div>
              <div id="selection-box" class="absolute border border-primary bg-primary/20 pointer-events-none hidden z-50"></div>
              </div><!-- /#world -->
             <div id="legend" class="hidden absolute left-[272px] bottom-4 z-40 rounded border border-panelBorder bg-panelBg/85 px-3 py-2 text-xs max-w-[240px]"></div>
@@ -669,7 +670,7 @@ details.palette-group summary::-webkit-details-marker { color: var(--text-muted)
 #breadcrumb .crumb { color: var(--text-main, #e2e8f0); padding: 2px 8px; border-radius: 999px; cursor: pointer; background: transparent; border: none; }
 #breadcrumb .crumb:hover { background: rgba(148, 163, 184, .25); }
 #breadcrumb .crumb-sep { opacity: .6; }
-.node-badges { position: absolute; top: -12px; right: -6px; display: flex; gap: 4px; z-index: 45; }
+.node-badges { position: absolute; display: flex; gap: 4px; transform: translateX(-100%); }
 .badge-btn { background: #0f172a; color: #fbbf24; border: 1px solid #f59e0b; border-radius: 999px; font-size: 10px; line-height: 1; padding: 3px 7px; cursor: pointer; pointer-events: auto; }
 .badge-btn:hover { background: #78350f; color: #fff; }
 .ghost-frame { position: absolute; border: 2px dashed rgba(245, 158, 11, .55); border-radius: 10px; pointer-events: none; z-index: 0; }
@@ -730,6 +731,12 @@ body:has(#prop-panel:not(.hidden)) #viewport { width: calc(100% - 18rem); }
    キャンバス左下のノードやハンドル操作を邪魔しないため */
 #legend { pointer-events: none; }
 #legend button { pointer-events: auto; }
+
+
+/* ★v1.6.3 (まさき指摘): バッジ (開く/展開) 専用レイヤー。
+   線 (SVG) より上に置き、矢印が重なってもクリックできるようにする */
+#badge-layer { position: absolute; inset: 0; pointer-events: none; z-index: 500; }
+#badge-layer .badge-btn { pointer-events: auto; }
 =====FILE: js/store.js=====
  // version: 1.6.2
  window.Store = {
@@ -1048,6 +1055,10 @@ document.addEventListener('keydown', (e) => {
          // 背景のダブルクリックでその場にテキストを追加 (draw.io 風)
          this.viewport.addEventListener('dblclick', (e) => {
              const isUi = e.target.closest && (e.target.closest('.canvas-node') || e.target.closest('.edge-path') || e.target.closest('.edge-hit') || e.target.closest('.edge-label') || e.target.closest('.waypoint-handle') || e.target.closest('#breadcrumb') || e.target.closest('#minimap'));
+            // ★v1.6.3 (まさき指摘): クリックの間に線が少し動いて target が背景に
+            // 化けても、重なっている要素の中に線があればテキストは作らない。
+            const onEdge = document.elementsFromPoint(e.clientX, e.clientY).some(el => el.classList && (el.classList.contains('edge-path') || el.classList.contains('edge-hit') || el.classList.contains('edge-label') || el.classList.contains('waypoint-handle')));
+            if (onEdge) return;
              if (isUi) return;
 
              const wp = this.toWorld(e.clientX, e.clientY);
@@ -1093,6 +1104,21 @@ document.addEventListener('keydown', (e) => {
                  }
              }
          });
+         // ★v1.6.3 (まさき指摘): 範囲選択で矢印 (線) も選択できるようにする
+         if (window.LineManager) {
+             let hitEdge = false;
+             Store.edges.forEach(edge => {
+                 const el = document.getElementById(edge.id);
+                 if (!el || !el.getBBox) return;
+                 let bb; try { bb = el.getBBox(); } catch (err) { return; }
+                 if (bb.x - 4 < right && bb.x + bb.width + 4 > left && bb.y - 4 < bottom && bb.y + bb.height + 4 > top) {
+                     if (!Store.selectedEdgeIds.includes(edge.id)) Store.selectedEdgeIds.push(edge.id);
+                     Store.selectedEdgeId = edge.id;
+                     hitEdge = true;
+                 }
+             });
+             if (hitEdge) { LineManager.renderAll(); if (window.StylePanel) StylePanel.refresh(); }
+         }
          window.NodeManager.updateToolbar();
      },
  
@@ -1167,7 +1193,7 @@ document.addEventListener('keydown', (e) => {
     }
 };
 =====FILE: js/node.js=====
-// version: 1.6.2
+// version: 1.6.3
 window.NodeManager = {
     draggedType: null,
     nodeCounter: 0,
@@ -1392,6 +1418,15 @@ window.NodeManager = {
         return { w: n.width, h: n.height };
     },
 
+    // ★v1.6.3 (まさき要望): アイコンはベクター (SVG) なので、ノードの
+    // 大きさに比例して拡大縮小する (解像度は崩れない)。
+    fitIcon(el, data) {
+        const icon = el.querySelector('.node-svg-icon, i.fa-solid');
+        if (!icon) return;
+        const s = Math.max(18, Math.min(140, Math.round(Math.min(data.width, data.height) * 0.48)));
+        if (icon.classList.contains('node-svg-icon')) { icon.style.width = s + 'px'; icon.style.height = s + 'px'; }
+        else icon.style.fontSize = s + 'px';
+    },
     renderNode(data) {
         if (data.z === undefined) data.z = this.nextZ();
         if (!data.layer) data.layer = 'front';
@@ -1467,25 +1502,6 @@ window.NodeManager = {
             if (rh) rh.remove();
         }
         // ★v1.4.0: 内部レイヤを持つノードにはバッジ (展開トグル + 開く) を付ける
-        if (data.inner && data.type !== 'port' && window.LayerNav) {
-            const cluster = document.createElement('div');
-            cluster.className = 'node-badges';
-            const cnt = data.inner.nodes.filter(n => n.type !== 'port').length;
-            const bExp = document.createElement('button');
-            bExp.className = 'badge-btn';
-            bExp.title = '展開/閉じる';
-            bExp.textContent = (LayerNav.expandedId === data.id ? '⤡ ' : '⤢ ') + cnt;
-            const bOpen = document.createElement('button');
-            bOpen.className = 'badge-btn';
-            bOpen.title = '内部レイヤを開く';
-            bOpen.textContent = '開く';
-            [bExp, bOpen].forEach(b => b.addEventListener('mousedown', (ev) => ev.stopPropagation()));
-            bExp.addEventListener('click', (ev) => { ev.stopPropagation(); LayerNav.toggleExpand(data.id); });
-            bOpen.addEventListener('click', (ev) => { ev.stopPropagation(); LayerNav.enter(data.id); });
-            cluster.appendChild(bExp);
-            cluster.appendChild(bOpen);
-            el.appendChild(cluster);
-        }
         // ★v1.4.0: 展開中は内部の図を縮小プレビューとして中に描く (閲覧専用)
         if (data.inner && window.LayerNav && LayerNav.expandedId === data.id && LayerNav._expSize) {
             el.classList.add('expanded-node');
@@ -1550,6 +1566,7 @@ window.NodeManager = {
             if (st.strike) textEl0.style.textDecoration = ((textEl0.style.textDecoration || '') + ' line-through').trim();
             if (st.fontColor) textEl0.style.color = st.fontColor;
             if (st.textBg) textEl0.style.background = st.textBg;
+        this.fitIcon(el, data);
         }
 
         this.makeDraggable(el, data);
@@ -1612,6 +1629,7 @@ window.NodeManager = {
             data.height = nh;
             el.style.width = `${data.width}px`;
             el.style.height = `${data.height}px`;
+            this.fitIcon(el, data);
             window.LineManager.renderAll();
         };
 
@@ -2072,6 +2090,50 @@ window.NodeManager = {
         }
     },
 
+    // ★v1.6.3: バッジ (開く/展開) は線より上の専用レイヤーに描く。
+    // ノードの子要素だと SVG の線に隠れてクリックできなくなるため。
+    renderBadges() {
+        const layer = document.getElementById('badge-layer');
+        if (!layer) return;
+        layer.innerHTML = '';
+        if (!window.LayerNav) return;
+        Store.nodes.forEach(data => {
+            if (!data.inner || data.type === 'port') return;
+            const cluster = document.createElement('div');
+            cluster.className = 'node-badges';
+            cluster.dataset.badgeFor = data.id;
+            const cnt = data.inner.nodes.filter(n => n.type !== 'port').length;
+            const bExp = document.createElement('button');
+            bExp.className = 'badge-btn';
+            bExp.title = '展開/閉じる';
+            bExp.textContent = (LayerNav.expandedId === data.id ? '⤡ ' : '⤢ ') + cnt;
+            const bOpen = document.createElement('button');
+            bOpen.className = 'badge-btn';
+            bOpen.title = '内部レイヤを開く';
+            bOpen.textContent = '開く';
+            [bExp, bOpen].forEach(b => b.addEventListener('mousedown', (ev) => ev.stopPropagation()));
+            bExp.addEventListener('click', (ev) => { ev.stopPropagation(); LayerNav.toggleExpand(data.id); });
+            bOpen.addEventListener('click', (ev) => { ev.stopPropagation(); LayerNav.enter(data.id); });
+            cluster.appendChild(bExp);
+            cluster.appendChild(bOpen);
+            layer.appendChild(cluster);
+            this._placeBadge(cluster, data);
+        });
+    },
+    _placeBadge(cluster, data) {
+        const vp = this.visPos(data), vs = this.visSize(data);
+        cluster.style.left = `${vp.x + vs.w + 6}px`;
+        cluster.style.top = `${vp.y - 12}px`;
+    },
+    // ドラッグ等でノードだけ動いた後にバッジ位置を合わせ直す
+    syncBadges() {
+        const layer = document.getElementById('badge-layer');
+        if (!layer) return;
+        layer.querySelectorAll('.node-badges').forEach(cluster => {
+            const data = Store.nodes.find(n => n.id === cluster.dataset.badgeFor);
+            if (data) this._placeBadge(cluster, data);
+        });
+    },
     renderAll() {
         const back = document.getElementById('node-layer-back');
         if (back) back.innerHTML = '';
@@ -2083,6 +2145,7 @@ window.NodeManager = {
         this.layer.innerHTML = '';
         Store.nodes.forEach(nodeData => this.renderNode(nodeData));
         if (window.LayerNav) LayerNav.renderChrome();
+        this.renderBadges();
     },
 
     // ===== レイヤー (重なり順) 操作 =====
@@ -2434,20 +2497,30 @@ window.NodeManager = {
                  window.NodeManager.deselectAll();
                  const id = e.target.dataset.edgeId || e.target.id;
                  // ★v1.3.0: 選択済みの線を掴んだら、そのままの形で移動開始 (接続は解除して両端フリー化)
+                 // ★v1.6.3 (まさき指摘): 選択済みの線の mousedown では即フリー化しない。
+                 // 少しでも手が動くと接続が外れて線が変形し、ダブルクリックも成立しなくなるため、
+                 // 実際に 4px 以上ドラッグしてから初めてフリー化する (保留方式)。
                  if (Store.selectedEdgeId === id && e.button === 0) {
-                     const ed = Store.edges.find(v => v.id === id);
-                     if (ed) {
-                         const sp = this.getCoordinate(ed, 'source'), tp = this.getCoordinate(ed, 'target');
-                         ed.sourceId = null; ed.targetId = null; ed.sourceAnchor = null; ed.targetAnchor = null;
-                         ed.sourcePoint = { x: sp.x, y: sp.y }; ed.targetPoint = { x: tp.x, y: tp.y };
-                         this.edgeDrag = { id, startX: e.clientX, startY: e.clientY, s0: { ...ed.sourcePoint }, t0: { ...ed.targetPoint }, p0: ed.points ? ed.points.map(pt => ({ ...pt })) : null };
-                     }
+                     this._pendingEdgeDrag = { id, startX: e.clientX, startY: e.clientY };
                  }
                  this.selectEdge(id);
              }
          });
 
          window.addEventListener('mousemove', (e) => {
+             if (this._pendingEdgeDrag && e.buttons !== 0) {
+                 const pd = this._pendingEdgeDrag;
+                 if (Math.hypot(e.clientX - pd.startX, e.clientY - pd.startY) > 4) {
+                     const ed = Store.edges.find(v => v.id === pd.id);
+                     if (ed) {
+                         const sp = this.getCoordinate(ed, 'source'), tp = this.getCoordinate(ed, 'target');
+                         ed.sourceId = null; ed.targetId = null; ed.sourceAnchor = null; ed.targetAnchor = null;
+                         ed.sourcePoint = { x: sp.x, y: sp.y }; ed.targetPoint = { x: tp.x, y: tp.y };
+                         this.edgeDrag = { id: pd.id, startX: pd.startX, startY: pd.startY, s0: { ...ed.sourcePoint }, t0: { ...ed.targetPoint }, p0: ed.points ? ed.points.map(pt => ({ ...pt })) : null };
+                     }
+                     this._pendingEdgeDrag = null;
+                 }
+             }
              if (!this.edgeDrag) return;
              if (e.buttons === 0) { this.edgeDrag = null; if (window.History) History.push(); return; } // ★v1.4.3
 
@@ -2461,6 +2534,7 @@ window.NodeManager = {
              this.renderAll();
          });
          window.addEventListener('mouseup', () => {
+             this._pendingEdgeDrag = null;
              if (this.edgeDrag) { this.edgeDrag = null; if (window.History) History.push(); }
          });
          // ★v1.6.1: ダブルクリック判定 (動かないクリック2回 = ダブルクリック)。
@@ -2861,6 +2935,8 @@ window.NodeManager = {
                  });
              }
          });
+         // ★v1.6.3: ノード移動にバッジを追従させる
+         if (window.NodeManager && NodeManager.syncBadges) NodeManager.syncBadges();
      },
  
      // ★v1.5.0: 線ラベルのインライン編集 (ラベルをダブルクリックで開く)
@@ -2942,7 +3018,7 @@ window.NodeManager = {
     }
 };
 =====FILE: js/file.js=====
-// version: 1.6.2
+// version: 1.6.3
 window.FileManager = {
     init() {
         document.getElementById('btn-save').addEventListener('click', () => {
@@ -3223,7 +3299,7 @@ window.FileManager.loadFromHash = function() {
         return false;
     };
 =====FILE: js/context.js=====
-// version: 1.6.2
+// version: 1.6.3
 window.ContextMenu = {
     el: null,
     init() {
@@ -3298,7 +3374,7 @@ window.ContextMenu = {
     }
 };
 =====FILE: js/panel.js=====
-// version: 1.6.2
+// version: 1.6.3
 window.StylePanel = {
     init() {
         const $ = id => document.getElementById(id);
@@ -3375,6 +3451,7 @@ window.StylePanel = {
                     nodeEl.style.left = `${n.x}px`; nodeEl.style.top = `${n.y}px`;
                     nodeEl.style.width = `${n.width}px`; nodeEl.style.height = `${n.height}px`;
                 }
+                if (window.NodeManager && NodeManager.fitIcon && nodeEl) NodeManager.fitIcon(nodeEl, n);
                 if (window.LineManager) LineManager.renderAll();
                 if (window.Minimap) Minimap.draw();
             });
@@ -3723,7 +3800,7 @@ window.Minimap = {
     }
 };
 =====FILE: js/layer.js=====
-// version: 1.6.2
+// version: 1.6.3
 // 内部レイヤ編集 (ドリルイン)・境界ポート・展開ビュー (表示変換のみ) を担う。
 window.LayerNav = {
     stack: [],   // [{ id, label }] ルートから現在のコンテナまでの経路
