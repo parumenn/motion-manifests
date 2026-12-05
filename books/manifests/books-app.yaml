@@ -1,0 +1,120 @@
+# 共通本棚 (books.parumenn.com) — 認証 + 本棚APIサーバ
+# コードは motion-manifests の books/server/ と books/app/ に置き、git-sync で配信する
+# (link-site / link-auth と同じ方式。新規イメージは焼かない)。
+# 秘密 (BOOKS_ADMIN_PASSWORD_HASH) は Git に入れず、k8s Secret books-secret から
+# envFrom で注入する (Secret 自体は GitOps 対象外で別途作成)。
+# 状態 (本棚データ/セッション) は hostPath PV 上の state.json に永続化する。
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: books-data-pv
+spec:
+  capacity:
+    storage: 1Gi
+  accessModes:
+    - ReadWriteOnce
+  persistentVolumeReclaimPolicy: Retain
+  hostPath:
+    path: /home/parumenn-admin/books-data
+    type: Directory
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: books-data
+  namespace: default
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+  volumeName: books-data-pv
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: books-app
+  namespace: default
+  labels:
+    app: books-app
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: books-app
+  template:
+    metadata:
+      labels:
+        app: books-app
+      annotations:
+        # server.mjs を差し替えたらこの値を更新して Pod をロールさせる（値は books/server/server.mjs の sha256 先頭16桁）
+        books/src-sha256: "69f51bdf47edf06d"
+    spec:
+      containers:
+      - name: git-sync
+        image: registry.k8s.io/git-sync/git-sync:v4.2.4
+        args:
+        - --repo=https://github.com/parumenn/motion-manifests
+        - --ref=main
+        - --root=/git
+        - --link=bookscurrent
+        - --period=120s
+        - --max-failures=30
+        resources:
+          requests: { memory: "32Mi", cpu: "10m" }
+          limits: { memory: "128Mi", cpu: "200m" }
+        volumeMounts:
+        - name: content
+          mountPath: /git
+      - name: app
+        image: node:20-alpine
+        command:
+        - sh
+        - -c
+        - while [ ! -f /git/bookscurrent/books/server/server.mjs ]; do sleep 2; done; exec node /git/bookscurrent/books/server/server.mjs
+        ports:
+        - containerPort: 8080
+        env:
+        - name: PORT
+          value: "8080"
+        - name: DATA_DIR
+          value: /data
+        - name: STATIC_DIR
+          value: /git/bookscurrent/books/app
+        - name: NODE_OPTIONS
+          value: "--max-old-space-size=128"
+        envFrom:
+        - secretRef:
+            name: books-secret
+        resources:
+          requests: { memory: "64Mi", cpu: "50m" }
+          limits: { memory: "256Mi", cpu: "500m" }
+        volumeMounts:
+        - name: content
+          mountPath: /git
+          readOnly: true
+        - name: data
+          mountPath: /data
+      volumes:
+      - name: content
+        emptyDir: {}
+      - name: data
+        persistentVolumeClaim:
+          claimName: books-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: books-svc
+  namespace: default
+spec:
+  selector:
+    app: books-app
+  ports:
+  - protocol: TCP
+    port: 8080
+    targetPort: 8080
+  type: ClusterIP

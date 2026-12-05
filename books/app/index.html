@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>共通本棚 | books.parumenn.com</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📚</text></svg>">
+<style>
+:root{--bg:#171310;--panel:#241d17;--panel2:#2e251d;--line:#453729;--text:#f2e9dc;--muted:#b8a78f;--accent:#e8a33d;--accent2:#7fb069;--danger:#e4572e}
+*{box-sizing:border-box}
+body{margin:0;font-family:"Hiragino Kaku Gothic ProN","Hiragino Sans","Noto Sans JP",system-ui,sans-serif;background:var(--bg);color:var(--text)}
+header{display:flex;align-items:center;gap:16px;padding:12px 20px;background:var(--panel);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:20}
+header h1{font-size:19px;margin:0;letter-spacing:.04em}
+header .sub{color:var(--muted);font-size:12px}
+header .spacer{flex:1}
+button{cursor:pointer;border:1px solid var(--line);background:var(--panel2);color:var(--text);border-radius:8px;padding:7px 13px;font-size:13px}
+button:hover{border-color:var(--accent)}
+button.primary{background:var(--accent);border-color:var(--accent);color:#241a08;font-weight:700}
+button.danger{background:transparent;border-color:var(--danger);color:var(--danger)}
+button.on{background:var(--accent);color:#241a08;border-color:var(--accent);font-weight:700}
+input,select,textarea{background:#171310;border:1px solid var(--line);color:var(--text);border-radius:8px;padding:8px 10px;font-size:13px}
+nav.tabs{display:flex;gap:8px;padding:12px 20px 0}
+nav.tabs button{border-radius:8px 8px 0 0}
+main{padding:16px 20px 40px;max-width:1400px;margin:0 auto}
+.toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:14px}
+.toolbar .grow{flex:1;min-width:180px}
+.stats{color:var(--muted);font-size:13px;margin-bottom:10px}
+/* grid shelf */
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:22px 16px}
+.book{cursor:pointer}
+.cover{aspect-ratio:5/7;border-radius:4px 8px 8px 4px;overflow:hidden;background:linear-gradient(150deg,#3a2d1e,#241b12);border:1px solid var(--line);border-left:5px solid #120d08;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;padding:10px;position:relative}
+.cover img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.cover .ct{font-weight:700;font-size:14px;line-height:1.5;z-index:1}
+.cover .ca{color:var(--muted);font-size:11px;margin-top:6px;z-index:1}
+.shelfbar{height:10px;background:linear-gradient(#6b4a2b,#463019);border-radius:2px;margin-top:6px;box-shadow:0 4px 6px rgba(0,0,0,.5)}
+.book .bt{font-size:13px;font-weight:600;margin-top:8px;line-height:1.4}
+.book .ba{font-size:11px;color:var(--muted)}
+.badges{display:flex;gap:4px;flex-wrap:wrap;margin-top:5px}
+.badge{font-size:10px;padding:2px 7px;border-radius:20px;background:var(--panel2);border:1px solid var(--line);color:var(--muted)}
+.badge.pf{color:var(--accent);border-color:var(--accent)}
+.progress{height:5px;background:#171310;border-radius:3px;overflow:hidden;margin-top:6px}
+.progress i{display:block;height:100%;background:var(--accent2)}
+/* list */
+table{width:100%;border-collapse:collapse;background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+th,td{padding:9px 12px;border-bottom:1px solid var(--line);text-align:left;font-size:13px;vertical-align:top}
+th{color:var(--muted);font-weight:600;background:var(--panel2)}
+tr.row{cursor:pointer} tr.row:hover{background:#2a211a}
+td img.thumb{width:38px;height:54px;object-fit:cover;border-radius:3px}
+/* cards */
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px}
+.card h3{margin:0 0 6px;font-size:16px}
+.card p{color:var(--muted);font-size:12.5px;line-height:1.6;margin:4px 0}
+.switch{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:13px}
+/* modal */
+.overlay{position:fixed;inset:0;background:rgba(0,0,0,.65);display:none;z-index:50;overflow:auto}
+.overlay.show{display:block}
+.modal{max-width:640px;margin:5vh auto;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:22px}
+.modal h2{margin:0 0 12px;font-size:18px}
+.form{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.form .full{grid-column:1/-1}
+.form label{font-size:12px;color:var(--muted);display:block;margin-bottom:4px}
+.form input,.form select,.form textarea{width:100%}
+.holding{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:8px;background:var(--panel2)}
+.holding .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+a{color:var(--accent)}
+.hidden{display:none!important}
+#loginView{max-width:380px;margin:12vh auto;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:28px;text-align:center}
+#loginView input{width:100%;margin:12px 0}
+.err{color:var(--danger);font-size:13px;min-height:18px}
+.note{font-size:12px;color:var(--muted);line-height:1.7}
+</style>
+</head>
+<body>
+
+<div id="loginView" class="hidden">
+  <div style="font-size:40px">📚</div>
+  <h2>共通本棚</h2>
+  <p class="note">books.parumenn.com はログインが必要です</p>
+  <input type="password" id="loginPw" placeholder="パスワード" autocomplete="current-password">
+  <div class="err" id="loginErr"></div>
+  <button class="primary" id="loginBtn" style="width:100%">ログイン</button>
+</div>
+
+<div id="appView" class="hidden">
+<header>
+  <h1>📚 共通本棚</h1>
+  <span class="sub">books.parumenn.com</span>
+  <div class="spacer"></div>
+  <button id="addBookBtn" class="primary">＋ 本を追加</button>
+  <button id="importBtn">インポート</button>
+  <button id="logoutBtn">ログアウト</button>
+</header>
+<nav class="tabs">
+  <button data-tab="shelf" class="on">本棚</button>
+  <button data-tab="platforms">プラットフォーム</button>
+  <button data-tab="accounts">アカウント</button>
+</nav>
+<main>
+  <!-- SHELF -->
+  <section id="tab-shelf">
+    <div class="toolbar">
+      <input id="q" class="grow" type="search" placeholder="タイトル・著者・シリーズで検索">
+      <select id="fPlatform"><option value="">すべてのPF</option></select>
+      <select id="fAccount"><option value="">すべてのアカウント</option></select>
+      <select id="fSort">
+        <option value="title">タイトル順</option>
+        <option value="author">著者順</option>
+        <option value="recent">購入が新しい順</option>
+        <option value="progress">進捗順</option>
+      </select>
+      <button id="viewGrid" class="on">グリッド</button>
+      <button id="viewList">リスト</button>
+    </div>
+    <div class="stats" id="stats"></div>
+    <div id="shelfGrid" class="grid"></div>
+    <div id="shelfList" class="hidden"></div>
+    <p class="note" id="emptyNote">まだ本がありません。「＋ 本を追加」か「インポート」（CSV/JSON）で取り込んでください。</p>
+  </section>
+  <!-- PLATFORMS -->
+  <section id="tab-platforms" class="hidden">
+    <p class="note">対象プラットフォームの選別です。OFFにしたPFは絞り込み候補から外れます（登録済みの本は消えません）。取得方法は現時点の設計メモで、内部API等は実アカウント未検証の仮説を含みます。</p>
+    <h3>Tier 1（初期対象）</h3>
+    <div class="cards" id="pfTier1"></div>
+    <h3>Tier 2（後続）</h3>
+    <div class="cards" id="pfTier2"></div>
+  </section>
+  <!-- ACCOUNTS -->
+  <section id="tab-accounts" class="hidden">
+    <p class="note">1つのプラットフォームに複数のアカウントを登録できます（例：Kindleのメイン＋サブ）。パスワードは保存しません。ここに登録するのは「ラベル」と「ログインIDのヒント」だけです。</p>
+    <div class="toolbar">
+      <select id="accPlatform"></select>
+      <input id="accLabel" placeholder="ラベル（例：メイン / サブ）">
+      <input id="accHint" placeholder="ログインIDヒント（任意）">
+      <button id="accAdd" class="primary">アカウント追加</button>
+    </div>
+    <div class="cards" id="accList"></div>
+  </section>
+</main>
+</div>
+
+<!-- book detail -->
+<div class="overlay" id="detailOverlay"><div class="modal">
+  <h2 id="dTitle"></h2>
+  <div id="dMeta" class="note"></div>
+  <div id="dHoldings" style="margin-top:14px"></div>
+  <h3 style="margin:16px 0 8px;font-size:14px">書誌情報の編集</h3>
+  <div class="form" id="dForm"></div>
+  <div style="display:flex;gap:8px;margin-top:16px;flex-wrap:wrap">
+    <button class="primary" id="dSave">保存</button>
+    <button class="danger" id="dDelete">この本を削除</button>
+    <button id="dClose">閉じる</button>
+  </div>
+</div></div>
+
+<!-- add book -->
+<div class="overlay" id="addOverlay"><div class="modal">
+  <h2>本を追加</h2>
+  <div class="form">
+    <div class="full"><label>タイトル *</label><input id="aTitle"></div>
+    <div><label>著者</label><input id="aAuthor"></div>
+    <div><label>シリーズ</label><input id="aSeries"></div>
+    <div><label>巻数</label><input id="aVolume"></div>
+    <div><label>出版社</label><input id="aPublisher"></div>
+    <div><label>ISBN</label><input id="aIsbn"></div>
+    <div><label>ASIN</label><input id="aAsin"></div>
+    <div class="full"><label>表紙画像URL</label><input id="aCover"></div>
+    <div><label>所持アカウント</label><select id="aAccount"></select></div>
+    <div><label>種別</label><select id="aType"><option>購入</option><option>読み放題</option><option>無料</option><option>レンタル</option><option>その他</option></select></div>
+    <div><label>進捗（%）</label><input id="aProgress" type="number" min="0" max="100" value="0"></div>
+    <div><label>購入日</label><input id="aPurchased" type="date"></div>
+    <div class="full"><label>開くURL（公式リーダー）</label><input id="aOpenUrl" placeholder="空ならPFの既定リーダーURLを使います"></div>
+  </div>
+  <div class="err" id="aErr"></div>
+  <div style="display:flex;gap:8px;margin-top:10px">
+    <button class="primary" id="aSave">追加</button>
+    <button id="aClose">キャンセル</button>
+  </div>
+  <p class="note">ISBN / ASIN / タイトル+著者が既存の本と一致すると、新規登録ではなく「所持（Holding）」として自動統合されます。</p>
+</div></div>
+
+<!-- import -->
+<div class="overlay" id="importOverlay"><div class="modal">
+  <h2>インポート（CSV / JSON）</h2>
+  <p class="note">CSVの列：title,author,series,volume,isbn,asin,publisher,coverUrl,platform,accountLabel,type,progress,purchasedAt,openUrl<br>
+  JSONは同じキーを持つオブジェクトの配列。platform は kindle / unext / kobo / bookwalker / readerstore / dmm / ebookjapan / honto / googleplay / applebooks。accountLabel が既存に無ければアカウントを自動作成します。</p>
+  <input type="file" id="impFile" accept=".csv,.json,.txt">
+  <textarea id="impText" rows="9" style="width:100%;margin-top:10px" placeholder="ここにCSVまたはJSONを貼り付けてもOK"></textarea>
+  <div class="err" id="impMsg"></div>
+  <div style="display:flex;gap:8px;margin-top:10px">
+    <button class="primary" id="impRun">取り込む</button>
+    <button id="impClose">閉じる</button>
+  </div>
+</div></div>
+
+<script>
+const PLATFORMS = [
+ {id:'kindle', name:'Kindle', tier:1, reader:'https://read.amazon.co.jp/', note:'ライブラリ画面の内部JSONから ASIN・表紙・既読率が取れる事例あり（実アカウント未検証）。Webリーダーでそのまま開ける。'},
+ {id:'unext', name:'U-NEXT', tier:1, reader:'https://video.unext.jp/', note:'ブックの「購入済み」が本棚相当。内部APIは未特定で、実アカウントのNetwork調査が第一歩。購入／読み放題／無料の区別が必要。'},
+ {id:'kobo', name:'楽天Kobo', tier:1, reader:'https://books.rakuten.co.jp/e-book/', note:'ISBNが取れる事例あり＝横断マッチングの軸。ローカルSQLite（KoboReader.sqlite）でも取得可。'},
+ {id:'bookwalker', name:'BOOK☆WALKER', tier:1, reader:'https://bookwalker.jp/', note:'所持本APIからCSV化できる事例あり。シリーズまとめがKindleと類似。'},
+ {id:'readerstore', name:'Reader Store (Sony)', tier:1, reader:'https://ebookstore.sony.jp/', note:'取得方法・内部API有無は未調査。要実地調査。'},
+ {id:'dmm', name:'DMMブックス', tier:2, reader:'https://book.dmm.com/', note:'本棚HTML中心。優先度低。'},
+ {id:'ebookjapan', name:'eBookJapan', tier:2, reader:'https://ebookjapan.yahoo.co.jp/', note:'本棚HTML中心。優先度低。'},
+ {id:'honto', name:'honto', tier:2, reader:'https://honto.jp/', note:'本棚HTML中心。優先度低。'},
+ {id:'googleplay', name:'Google Playブックス', tier:2, reader:'https://play.google.com/books', note:'購入履歴エクスポート寄り。'},
+ {id:'applebooks', name:'Apple Books', tier:2, reader:'https://books.apple.com/jp/', note:'ローカルライブラリ寄り。'},
+];
+const pfName = id => (PLATFORMS.find(p=>p.id===id)||{}).name || id || '不明';
+const pfReader = id => (PLATFORMS.find(p=>p.id===id)||{}).reader || '';
+let S = {accounts:[], works:[], platforms:{}};
+let view = 'grid';
+const $ = s => document.querySelector(s);
+const esc = s => String(s??'').replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+async function api(path, opt={}) {
+  const r = await fetch(path, {headers:{'Content-Type':'application/json'}, ...opt});
+  if (r.status === 401) { showLogin(); throw new Error('unauthorized'); }
+  return r.json();
+}
+function showLogin(){ $('#appView').classList.add('hidden'); $('#loginView').classList.remove('hidden'); }
+function showApp(){ $('#loginView').classList.add('hidden'); $('#appView').classList.remove('hidden'); }
+async function load(){ S = await api('/api/state'); renderAll(); }
+function enabledPlatforms(){ return PLATFORMS.filter(p=>S.platforms[p.id] !== false); }
+function accLabel(id){ const a=S.accounts.find(x=>x.id===id); return a? `${pfName(a.platform)} / ${a.label}` : 'アカウント未設定'; }
+
+function renderFilters(){
+  const fp = $('#fPlatform'); const cur = fp.value;
+  fp.innerHTML = '<option value="">すべてのPF</option>' + enabledPlatforms().map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('');
+  fp.value = cur;
+  const fa = $('#fAccount'); const curA = fa.value;
+  fa.innerHTML = '<option value="">すべてのアカウント</option>' + S.accounts.map(a=>`<option value="${a.id}">${esc(pfName(a.platform))} / ${esc(a.label)}</option>`).join('');
+  fa.value = curA;
+  $('#accPlatform').innerHTML = PLATFORMS.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('');
+  $('#aAccount').innerHTML = '<option value="">（アカウントなし）</option>' + S.accounts.map(a=>`<option value="${a.id}">${esc(pfName(a.platform))} / ${esc(a.label)}</option>`).join('');
+}
+function filteredWorks(){
+  const q = $('#q').value.trim().toLowerCase();
+  const pf = $('#fPlatform').value, ac = $('#fAccount').value, sort = $('#fSort').value;
+  let ws = S.works.filter(w=>{
+    if (pf && !w.holdings.some(h=>h.platform===pf)) return false;
+    if (ac && !w.holdings.some(h=>h.accountId===ac)) return false;
+    if (q && !(w.title+' '+w.author+' '+w.series).toLowerCase().includes(q)) return false;
+    return true;
+  });
+  const maxP = w => Math.max(0, ...w.holdings.map(h=>h.progress||0));
+  const latest = w => w.holdings.map(h=>h.purchasedAt||'').sort().pop()||'';
+  if (sort==='title') ws.sort((a,b)=>a.title.localeCompare(b.title,'ja'));
+  if (sort==='author') ws.sort((a,b)=>(a.author||'').localeCompare(b.author||'','ja'));
+  if (sort==='progress') ws.sort((a,b)=>maxP(b)-maxP(a));
+  if (sort==='recent') ws.sort((a,b)=>latest(b).localeCompare(latest(a)));
+  return ws;
+}
+function renderShelf(){
+  const ws = filteredWorks();
+  const totalH = S.works.reduce((n,w)=>n+w.holdings.length,0);
+  $('#stats').textContent = `全${S.works.length}冊（所持 ${totalH}件） / 表示 ${ws.length}冊`;
+  $('#emptyNote').style.display = S.works.length ? 'none':'block';
+  const cover = w => w.coverUrl ? `<img src="${esc(w.coverUrl)}" alt="" loading="lazy" onerror="this.remove()">` : '';
+  $('#shelfGrid').innerHTML = ws.map(w=>`
+    <div>
+      <div class="book" data-open="${w.id}">
+        <div class="cover">${cover(w)}<div class="ct">${esc(w.title)}</div><div class="ca">${esc(w.author)}</div></div>
+        <div class="bt">${esc(w.title)}${w.volume?` ${esc(w.volume)}`:''}</div>
+        <div class="ba">${esc(w.author)}${w.series?` ・ ${esc(w.series)}`:''}</div>
+        <div class="badges">${[...new Set(w.holdings.map(h=>h.platform))].map(p=>`<span class="badge pf">${esc(pfName(p))}</span>`).join('')}${w.holdings.length>1?`<span class="badge">${w.holdings.length}箇所に所持</span>`:''}</div>
+        ${w.holdings.length?`<div class="progress"><i style="width:${Math.max(...w.holdings.map(h=>h.progress||0))}%"></i></div>`:''}
+      </div>
+      <div class="shelfbar"></div>
+    </div>`).join('');
+  $('#shelfList').innerHTML = `<table><tr><th></th><th>タイトル</th><th>著者</th><th>所持</th><th>進捗</th></tr>` + ws.map(w=>`
+    <tr class="row" data-open="${w.id}">
+      <td>${w.coverUrl?`<img class="thumb" src="${esc(w.coverUrl)}" onerror="this.remove()">`:''}</td>
+      <td><b>${esc(w.title)}</b>${w.volume?` ${esc(w.volume)}`:''}<br><span style="color:var(--muted)">${esc(w.series||'')}</span></td>
+      <td>${esc(w.author)}</td>
+      <td>${w.holdings.map(h=>`<span class="badge pf">${esc(pfName(h.platform))}</span> <span style="color:var(--muted)">${esc((S.accounts.find(a=>a.id===h.accountId)||{}).label||'')}</span>`).join('<br>')}</td>
+      <td>${w.holdings.map(h=>`${h.progress||0}%`).join(' / ')}</td>
+    </tr>`).join('') + '</table>';
+  $('#shelfGrid').classList.toggle('hidden', view!=='grid');
+  $('#shelfList').classList.toggle('hidden', view!=='list');
+  document.querySelectorAll('[data-open]').forEach(el=>el.onclick=()=>openDetail(el.dataset.open));
+}
+function renderPlatforms(){
+  const mk = p => `<div class="card"><h3>${esc(p.name)} <span class="badge">Tier ${p.tier}</span></h3><p>${esc(p.note)}</p><p>公式リーダー: <a href="${esc(p.reader)}" target="_blank" rel="noopener">${esc(p.reader)}</a></p><div class="switch"><button data-pf="${p.id}" class="${S.platforms[p.id]!==false?'on':''}">${S.platforms[p.id]!==false?'対象にする：ON':'対象にする：OFF'}</button><span style="color:var(--muted);font-size:12px">登録済み ${S.works.filter(w=>w.holdings.some(h=>h.platform===p.id)).length}冊 / アカウント ${S.accounts.filter(a=>a.platform===p.id).length}件</span></div></div>`;
+  $('#pfTier1').innerHTML = PLATFORMS.filter(p=>p.tier===1).map(mk).join('');
+  $('#pfTier2').innerHTML = PLATFORMS.filter(p=>p.tier===2).map(mk).join('');
+  document.querySelectorAll('[data-pf]').forEach(b=>b.onclick=async()=>{
+    const id=b.dataset.pf; S.platforms[id] = !(S.platforms[id]!==false);
+    await api('/api/platforms',{method:'PUT',body:JSON.stringify({platforms:S.platforms})});
+    renderAll();
+  });
+}
+function renderAccounts(){
+  $('#accList').innerHTML = S.accounts.length ? S.accounts.map(a=>`
+    <div class="card"><h3>${esc(pfName(a.platform))} / ${esc(a.label)}</h3>
+    <p>${a.loginIdHint?`ログインIDヒント: ${esc(a.loginIdHint)}<br>`:''}登録日: ${esc((a.createdAt||'').slice(0,10))} ・ 所持 ${S.works.filter(w=>w.holdings.some(h=>h.accountId===a.id)).length}冊</p>
+    <button class="danger" data-delacc="${a.id}">削除</button></div>`).join('')
+    : '<p class="note">まだアカウントが登録されていません。</p>';
+  document.querySelectorAll('[data-delacc]').forEach(b=>b.onclick=async()=>{
+    if(!confirm('このアカウントを削除しますか？（本の所持情報は残り、アカウント紐付けだけ外れます）')) return;
+    await api('/api/accounts/'+b.dataset.delacc,{method:'DELETE'}); load();
+  });
+}
+function renderAll(){ renderFilters(); renderShelf(); renderPlatforms(); renderAccounts(); }
+
+/* detail */
+let curWork = null;
+function openDetail(id){
+  curWork = S.works.find(w=>w.id===id); if(!curWork) return;
+  $('#dTitle').textContent = curWork.title + (curWork.volume?` ${curWork.volume}`:'');
+  $('#dMeta').textContent = [curWork.author, curWork.series, curWork.publisher, curWork.isbn?`ISBN ${curWork.isbn}`:'', curWork.asin?`ASIN ${curWork.asin}`:''].filter(Boolean).join(' ・ ');
+  $('#dHoldings').innerHTML = curWork.holdings.length ? curWork.holdings.map(h=>{
+    const url = h.openUrl || pfReader(h.platform);
+    return `<div class="holding"><div class="row"><b>${esc(pfName(h.platform))}</b><span class="badge">${esc(h.type||'購入')}</span><span style="color:var(--muted)">${esc(accLabel(h.accountId))}</span>${h.purchasedAt?`<span style="color:var(--muted)">${esc(h.purchasedAt)}購入</span>`:''}<span style="flex:1"></span>${url?`<a href="${esc(url)}" target="_blank" rel="noopener"><button>公式リーダーで開く</button></a>`:''}<button class="danger" data-delh="${h.id}">所持を削除</button></div><div class="progress"><i style="width:${h.progress||0}%"></i></div><div class="note">進捗 ${h.progress||0}%</div></div>`;
+  }).join('') : '<p class="note">所持情報がありません。</p>';
+  const F = [['title','タイトル'],['author','著者'],['series','シリーズ'],['volume','巻数'],['publisher','出版社'],['isbn','ISBN'],['asin','ASIN'],['coverUrl','表紙画像URL']];
+  $('#dForm').innerHTML = F.map(([k,l])=>`<div class="${k==='coverUrl'?'full':''}"><label>${l}</label><input data-f="${k}" value="${esc(curWork[k]||'')}"></div>`).join('');
+  document.querySelectorAll('[data-delh]').forEach(b=>b.onclick=async()=>{
+    await api(`/api/works/${curWork.id}/holdings/${b.dataset.delh}`,{method:'DELETE'});
+    $('#detailOverlay').classList.remove('show'); load();
+  });
+  $('#detailOverlay').classList.add('show');
+}
+$('#dClose').onclick=()=>$('#detailOverlay').classList.remove('show');
+$('#dSave').onclick=async()=>{
+  const body={}; document.querySelectorAll('#dForm [data-f]').forEach(i=>body[i.dataset.f]=i.value);
+  await api('/api/works/'+curWork.id,{method:'PUT',body:JSON.stringify(body)});
+  $('#detailOverlay').classList.remove('show'); load();
+};
+$('#dDelete').onclick=async()=>{
+  if(!confirm('この本（所持情報ごと）を削除しますか？')) return;
+  await api('/api/works/'+curWork.id,{method:'DELETE'});
+  $('#detailOverlay').classList.remove('show'); load();
+};
+
+/* add */
+$('#addBookBtn').onclick=()=>{ renderFilters(); $('#addOverlay').classList.add('show'); };
+$('#aClose').onclick=()=>$('#addOverlay').classList.remove('show');
+$('#aSave').onclick=async()=>{
+  const accId = $('#aAccount').value;
+  const acc = S.accounts.find(a=>a.id===accId);
+  const body = { title:$('#aTitle').value.trim(), author:$('#aAuthor').value, series:$('#aSeries').value, volume:$('#aVolume').value,
+    publisher:$('#aPublisher').value, isbn:$('#aIsbn').value, asin:$('#aAsin').value, coverUrl:$('#aCover').value,
+    holding:{ accountId: accId||null, platform: acc?acc.platform:'', type:$('#aType').value, progress:Number($('#aProgress').value)||0, purchasedAt:$('#aPurchased').value, openUrl:$('#aOpenUrl').value } };
+  if(!body.title){ $('#aErr').textContent='タイトルは必須です'; return; }
+  const r = await api('/api/books',{method:'POST',body:JSON.stringify(body)});
+  $('#aErr').textContent='';
+  $('#addOverlay').classList.remove('show');
+  alert(r.matched ? '既存の本に所持として統合しました' : '追加しました');
+  load();
+};
+
+/* import */
+$('#importBtn').onclick=()=>$('#importOverlay').classList.add('show');
+$('#impClose').onclick=()=>$('#importOverlay').classList.remove('show');
+function parseCSV(text){
+  const rows=[]; let row=[], cur='', q=false;
+  for(let i=0;i<text.length;i++){ const c=text[i];
+    if(q){ if(c==='"'){ if(text[i+1]==='"'){cur+='"';i++;} else q=false; } else cur+=c; }
+    else if(c==='"') q=true;
+    else if(c===','){ row.push(cur); cur=''; }
+    else if(c==='\n'||c==='\r'){ if(c==='\r'&&text[i+1]==='\n') i++; row.push(cur); cur=''; if(row.some(x=>x.trim()!=='')) rows.push(row); row=[]; }
+    else cur+=c;
+  }
+  row.push(cur); if(row.some(x=>x.trim()!=='')) rows.push(row);
+  if(!rows.length) return [];
+  const head = rows[0].map(h=>h.trim());
+  return rows.slice(1).map(r=>{ const o={}; head.forEach((h,i)=>o[h]=(r[i]||'').trim()); return o; });
+}
+function toItem(o){
+  return { title:o.title||'', author:o.author||'', series:o.series||'', volume:o.volume||'', isbn:o.isbn||'', asin:o.asin||'',
+    publisher:o.publisher||'', coverUrl:o.coverUrl||o.cover_url||'',
+    holding:{ platform:o.platform||'', accountLabel:o.accountLabel||o.account_label||'', type:o.type||'購入',
+      progress:Number(o.progress)||0, purchasedAt:o.purchasedAt||o.purchased_at||'', openUrl:o.openUrl||o.open_url||'' } };
+}
+$('#impRun').onclick=async()=>{
+  let text = $('#impText').value.trim();
+  const f = $('#impFile').files[0];
+  if(f) text = await f.text();
+  if(!text){ $('#impMsg').textContent='ファイルか貼り付けが必要です'; return; }
+  let items;
+  try { items = text.trim().startsWith('[') ? JSON.parse(text).map(toItem) : parseCSV(text).map(toItem); }
+  catch(e){ $('#impMsg').textContent='形式を読み取れませんでした: '+e.message; return; }
+  items = items.filter(i=>i.title);
+  if(!items.length){ $('#impMsg').textContent='タイトルがある行がありません'; return; }
+  const r = await api('/api/import',{method:'POST',body:JSON.stringify({items})});
+  $('#impMsg').textContent = `取り込み完了：新規 ${r.imported}冊 / 既存に統合 ${r.matchedExisting}件（全${r.total}冊）`;
+  load();
+};
+$('#impFile').onchange=()=>{ $('#impText').value=''; };
+
+/* accounts */
+$('#accAdd').onclick=async()=>{
+  const label = $('#accLabel').value.trim() || 'メイン';
+  await api('/api/accounts',{method:'POST',body:JSON.stringify({platform:$('#accPlatform').value, label, loginIdHint:$('#accHint').value.trim()})});
+  $('#accLabel').value=''; $('#accHint').value=''; load();
+};
+
+/* tabs / view / filters */
+document.querySelectorAll('nav.tabs button').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('nav.tabs button').forEach(x=>x.classList.toggle('on', x===b));
+  ['shelf','platforms','accounts'].forEach(t=>$('#tab-'+t).classList.toggle('hidden', t!==b.dataset.tab));
+});
+$('#viewGrid').onclick=()=>{ view='grid'; $('#viewGrid').classList.add('on'); $('#viewList').classList.remove('on'); renderShelf(); };
+$('#viewList').onclick=()=>{ view='list'; $('#viewList').classList.add('on'); $('#viewGrid').classList.remove('on'); renderShelf(); };
+['q','fPlatform','fAccount','fSort'].forEach(id=>{ $('#'+id).addEventListener('input', renderShelf); $('#'+id).addEventListener('change', renderShelf); });
+
+/* login */
+async function doLogin(){
+  const r = await fetch('/auth-api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:$('#loginPw').value})});
+  if(r.ok){ $('#loginPw').value=''; showApp(); load(); }
+  else $('#loginErr').textContent = 'パスワードが違います';
+}
+$('#loginBtn').onclick=doLogin;
+$('#loginPw').addEventListener('keydown',e=>{ if(e.key==='Enter') doLogin(); });
+$('#logoutBtn').onclick=async()=>{ await fetch('/auth-api/logout',{method:'POST'}); location.reload(); };
+
+(async()=>{ const s = await (await fetch('/auth-api/session')).json(); if(s.loggedIn){ showApp(); load(); } else showLogin(); })();
+</script>
+</body>
+</html>
