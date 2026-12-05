@@ -30,6 +30,13 @@ spec:
             name: portal-svc
             port:
               number: 80
+      - path: /ads.txt
+        pathType: Exact
+        backend:
+          service:
+            name: portal-svc
+            port:
+              number: 80
       - path: /api
         pathType: Prefix
         backend:

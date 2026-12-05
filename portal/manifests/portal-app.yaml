@@ -43,6 +43,7 @@ data:
           location = /sitemap.xml { charset utf-8; try_files /sitemap.xml =404; }
           location = /robots.txt { charset utf-8; try_files /robots.txt =404; }
           location = /about.html { try_files /about.html =404; }
+          location = /ads.txt { charset utf-8; try_files /ads.txt =404; }
           location / { return 404; }
         }
         server {
@@ -52,6 +53,7 @@ data:
           location = /sitemap.xml { charset utf-8; try_files /sitemap.xml =404; }
           location = /robots.txt { charset utf-8; try_files /robots.txt =404; }
           location = /about.html { try_files /about.html =404; }
+          location = /ads.txt { charset utf-8; try_files /ads.txt =404; }
           location / { return 404; }
         }
 ---
@@ -73,7 +75,7 @@ spec:
         app: portal-app
       annotations:
         # ConfigMap(default.conf) の sha256。conf 変更時は必ず更新し Pod をロールさせる。
-        checksum/portal-nginx-conf: "055cae725349f838106fd8e2b5aec73c5540915ea51c9b08a0810cfee08506a3"
+        checksum/portal-nginx-conf: "b31ab671a63f501296e19345b80e44da46eea2cea2dce95ff221e70f94a80a9d"
     spec:
       containers:
       - name: git-sync
