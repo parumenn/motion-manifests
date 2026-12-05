@@ -9,8 +9,8 @@
 :root{--bg:#171310;--panel:#241d17;--panel2:#2e251d;--line:#453729;--text:#f2e9dc;--muted:#b8a78f;--accent:#e8a33d;--accent2:#7fb069;--danger:#e4572e}
 *{box-sizing:border-box}
 body{margin:0;font-family:"Hiragino Kaku Gothic ProN","Hiragino Sans","Noto Sans JP",system-ui,sans-serif;background:var(--bg);color:var(--text)}
-header{display:flex;align-items:center;gap:16px;padding:12px 20px;background:var(--panel);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:20}
-header h1{font-size:19px;margin:0;letter-spacing:.04em}
+header{display:flex;align-items:center;gap:16px;padding:12px 20px;background:var(--panel);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:20;flex-wrap:wrap}
+header h1{font-size:19px;margin:0;letter-spacing:.04em;white-space:nowrap;flex-shrink:0}
 header .sub{color:var(--muted);font-size:12px}
 header .spacer{flex:1}
 button{cursor:pointer;border:1px solid var(--line);background:var(--panel2);color:var(--text);border-radius:8px;padding:7px 13px;font-size:13px}
@@ -72,6 +72,64 @@ a{color:var(--accent)}
 #loginView input{width:100%;margin:12px 0}
 .err{color:var(--danger);font-size:13px;min-height:18px}
 .note{font-size:12px;color:var(--muted);line-height:1.7}
+.card p{overflow-wrap:anywhere}
+/* ===== responsive (smartphone) ===== */
+@media (max-width:680px){
+  /* header: logo stays on one line, action buttons move to their own row */
+  header{padding:10px 12px;gap:8px}
+  header h1{font-size:17px}
+  header .sub{display:none}
+  header .spacer{display:none}
+  header button{flex:1 1 0;min-height:44px;padding:10px 6px;font-size:13px;white-space:nowrap}
+  /* tabs: 3 equal, tappable */
+  nav.tabs{padding:10px 12px 0;gap:6px}
+  nav.tabs button{flex:1 1 0;min-height:44px;padding:10px 4px;white-space:nowrap;font-size:13px}
+  main{padding:12px 12px 32px}
+  /* touch targets + no focus zoom */
+  button{min-height:44px}
+  input,select,textarea{font-size:16px;padding:10px}
+  /* shelf toolbar: search full width, filters 2 per row */
+  .toolbar{gap:6px}
+  .toolbar .grow{flex:1 1 100%;min-width:0}
+  #tab-shelf .toolbar select{flex:1 1 calc(50% - 3px);min-width:0}
+  #tab-shelf .toolbar button{flex:1 1 calc(50% - 3px)}
+  /* accounts toolbar: stack every field full width */
+  #tab-accounts .toolbar>*{flex:1 1 100%;min-width:0}
+  /* shelf grid: 3 columns of covers */
+  .grid{grid-template-columns:repeat(3,1fr);gap:16px 10px}
+  .cover{padding:6px}
+  .cover .ct{font-size:11px;line-height:1.4}
+  .cover .ca{font-size:9px;margin-top:4px}
+  .book .bt{font-size:12px;margin-top:6px}
+  .book .ba{font-size:10px}
+  .badge{font-size:9px;padding:2px 5px}
+  .shelfbar{height:7px;margin-top:4px}
+  /* list view scrolls inside its own box, never the page */
+  #shelfList{overflow-x:auto;-webkit-overflow-scrolling:touch}
+  #shelfList table{min-width:540px}
+  th,td{padding:8px;font-size:12px}
+  /* platform card toggle: keep button label on one line, stats wrap beside it */
+  .switch{flex-wrap:wrap;row-gap:6px}
+  .switch button{white-space:nowrap;flex:0 0 auto}
+  .switch>span{flex:1 1 150px}
+  /* platform / account cards: single column */
+  .cards{grid-template-columns:1fr;gap:10px}
+  .card{padding:14px}
+  .card button{min-height:44px}
+  /* modals: near full width, single-column forms */
+  .overlay{padding:0 10px}
+  .modal{margin:3vh auto;padding:16px;border-radius:12px}
+  .form{grid-template-columns:1fr}
+  .holding{padding:10px}
+  /* login */
+  #loginView{margin:8vh 12px;padding:22px 18px}
+  #loginView input{min-height:48px}
+  #loginView button{min-height:48px}
+}
+@media (max-width:380px){
+  .grid{grid-template-columns:repeat(2,1fr)}
+  .cover .ct{font-size:12px}
+}
 </style>
 </head>
 <body>
