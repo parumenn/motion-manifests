@@ -53,8 +53,10 @@ spec:
         app: books-app
       annotations:
         # server.mjs を差し替えたらこの値を更新して Pod をロールさせる（値は books/server/server.mjs の sha256 先頭16桁）
-        books/src-sha256: "4cfff2bcbf721d57"
+        books/src-sha256: "cfb5be808bc61da3"
     spec:
+      imagePullSecrets:
+      - name: ghcr-pull
       containers:
       - name: git-sync
         image: registry.k8s.io/git-sync/git-sync:v4.2.4
@@ -87,7 +89,7 @@ spec:
         - name: STATIC_DIR
           value: /git/bookscurrent/books/app
         - name: NODE_OPTIONS
-          value: "--max-old-space-size=128"
+          value: "--max-old-space-size=128 --experimental-websocket"
         envFrom:
         - secretRef:
             name: books-secret
@@ -100,6 +102,28 @@ spec:
           readOnly: true
         - name: data
           mountPath: /data
+      # U-NEXT同期専用ヘッドレスChrome (CDPはPod内localhostのみ。他PFは使わない)
+      # ログインはreCAPTCHA Enterprise必須のため実ブラウザが必要。セッションCookie回収後は
+      # HTTP直接取得に切り替わるため、Chromeは初回/失効時のみ実働する
+      - name: sync-chrome
+        image: ghcr.io/parumenn/browser-pod:latest
+        command:
+        - /opt/chrome-for-testing/chrome-linux64/chrome
+        - --headless=new
+        - --no-sandbox
+        - --disable-dev-shm-usage
+        - --disable-gpu
+        - --disable-extensions
+        - --remote-debugging-port=9333
+        - --remote-debugging-address=127.0.0.1
+        - --remote-allow-origins=*
+        - --user-data-dir=/tmp/chrome-profile
+        - --lang=ja-JP
+        - --window-size=1280,900
+        - about:blank
+        resources:
+          requests: { memory: "256Mi", cpu: "100m" }
+          limits: { memory: "1Gi", cpu: "1000m" }
       volumes:
       - name: content
         emptyDir: {}

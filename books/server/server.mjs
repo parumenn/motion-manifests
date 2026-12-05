@@ -92,8 +92,8 @@ return Buffer.concat([decipher.update(Buffer.from(enc.data, 'base64')), decipher
 }
 // API応答用: 暗号文を落とし、状態だけを返す
 function publicAccount(a) {
-const { credentialEnc, ...rest } = a;
-return { ...rest, hasCredential: !!credentialEnc };
+const { credentialEnc, sessionEnc, ...rest } = a;
+return { ...rest, hasCredential: !!credentialEnc, hasSession: !!sessionEnc };
 }
 
 // ---------- password (scrypt, PHC 文字列形式 / link-auth と同一形式) ----------
@@ -770,6 +770,7 @@ return setSyncFailure(acc, 'sync_error', 'apple_library_not_available', 'Apple B
 }
 const SYNC_HANDLERS = {
 kindle: runKindleSync,
+unext: runUnextSync,
 readerstore: runReaderStoreSync,
 kobo: runKoboSync,
 bookwalker: runBookWalkerSync,
@@ -779,6 +780,212 @@ honto: runHontoSync,
 googleplay: runGooglePlaySync,
 applebooks: runAppleBooksSync,
 };
+
+// ---------- platform sync (U-NEXT) ----------
+// 取得経路 (2026-12-06 実地調査で特定・本番実アカウントで検証済み):
+// - ログインは account.unext.jp/login のフォーム送信だが、reCAPTCHA Enterprise (不可視) の
+//   トークンが必須で、純HTTPのPOSTは FWE010100001 (サーバエラー) になり自動化できない。
+//   → 同一Pod内のヘッドレスChrome (sync-chrome サイドカー, CDP 127.0.0.1:9333) で
+//     実ブラウザログインし、.unext.jp のセッションCookieを回収する。
+// - データ取得は Web フロント (video.unext.jp) と同じ Apollo GraphQL persisted query:
+//   GET https://cc.unext.jp/?operationName=cosmo_bookPurchased&variables=...&extensions={persistedQuery}
+//   safelist制のため全文クエリは 403 QUERY_NOT_IN_SAFELIST。persisted hash はフロントの
+//   バンドルに含まれる固定値を使う (フロント更新で変わったら要追随)。
+//   認証は Cookie のみ (Authorization ヘッダなし)。CSRF防止のため Content-Type: application/json を付ける。
+// - 回収した Cookie は AES-256-GCM で暗号化して sessionEnc に保存し、次回以降の同期は
+//   HTTP直接取得だけで済ませる (Chrome不要・軽量)。Cookie失効時のみ Chrome で再ログインする。
+// - 購入済み一覧ページは https://video.unext.jp/library/purchase/book (pageSize 最大200)。
+const UNEXT_CDP = 'http://127.0.0.1:9333';
+const UNEXT_GQL_HASH = 'fbe09c60cde1024c3efbb47bb522202188e4cb7ba8b13be0cc7c240dd5b526f9';
+const sleepMs = ms => new Promise(r => setTimeout(r, ms));
+
+async function unextFetchPage(cookieHeader, nextPageHash) {
+const vars = { pageSize: 200, searchQuery: '', sortOrder: 'LAST_UPDATE_DESC', volumeGroupType: 'ALL' };
+if (nextPageHash) vars.nextPageHash = nextPageHash;
+const u = new URL('https://cc.unext.jp/');
+u.searchParams.set('operationName', 'cosmo_bookPurchased');
+u.searchParams.set('variables', JSON.stringify(vars));
+u.searchParams.set('extensions', JSON.stringify({ persistedQuery: { version: 1, sha256Hash: UNEXT_GQL_HASH } }));
+const res = await fetch(u.toString(), { headers: { 'User-Agent': SYNC_UA, 'Accept': 'application/json', 'Content-Type': 'application/json', Cookie: cookieHeader }, signal: AbortSignal.timeout(25000) });
+let json = null;
+try { json = await res.json(); } catch {}
+return { status: res.status, json };
+}
+function unextAuthFailed(r) {
+if (r.status === 401 || r.status === 403) return true;
+const errs = (r.json && r.json.errors) || [];
+return errs.some(e => /auth|unauthor|forbidden|ログイン|認証/i.test(String(e.message || '') + ' ' + String((e.extensions && e.extensions.code) || '')));
+}
+async function unextCollect(cookieHeader) {
+const books = [];
+let hash = '';
+for (let p = 0; p < 10; p++) {
+let r;
+try { r = await unextFetchPage(cookieHeader, hash || undefined); }
+catch { return { ok: false, error: 'network_error' }; }
+const bp = r.json && r.json.data && r.json.data.bookPurchased;
+if (!(r.status === 200 && bp && Array.isArray(bp.books))) {
+return { ok: false, authFailed: unextAuthFailed(r), error: 'gql_http_' + r.status };
+}
+books.push(...bp.books);
+hash = (bp.pageInfoHash && bp.pageInfoHash.nextPageHash) || '';
+if (!hash) break;
+}
+return { ok: true, books };
+}
+function unextBookToBook(b, accountId) {
+const book = b.book || {};
+const author = (book.credits || []).map(c => c && c.penName).filter(Boolean).join(', ');
+let cover = '';
+if (book.thumbnail && book.thumbnail.standard) {
+const s = String(book.thumbnail.standard);
+cover = s.startsWith('http') ? s : 'https://' + s.replace(/^\/\//, '');
+}
+const badges = (b.paymentBadgeList || []).map(x => x && x.code);
+const total = Number(b.totalBookNum) || (b.purchasedBooks || []).length || 1;
+const bought = (b.purchasedBooks || []).length || total;
+return {
+title: String(b.name || book.name || '').slice(0, 300),
+author: String(author || '').slice(0, 200),
+series: (total > 1 || b.isChapter) ? String(b.name || '').slice(0, 200) : '',
+volume: total > 1 ? `${bought}/${total}冊` : '',
+publisher: String((book.publisher && book.publisher.name) || '').slice(0, 200),
+coverUrl: cover.slice(0, 2000),
+isbn: '',
+holding: {
+accountId,
+platform: 'unext',
+type: badges.includes('SVOD') ? '読み放題' : '購入',
+progress: 0, // 購入済みクエリに進捗は含まれない (履歴クエリ側にあるため未取得)
+purchasedAt: '',
+openUrl: 'https://video.unext.jp/library/purchase/book',
+},
+};
+}
+// --- CDP (Chrome DevTools Protocol) 最小クライアント: sync-chrome サイドカーを駆動する ---
+async function cdpPageWsUrl() {
+const list = await (await fetch(UNEXT_CDP + '/json/list', { signal: AbortSignal.timeout(5000) })).json();
+let t = list.find(x => x.type === 'page');
+if (!t) {
+await fetch(UNEXT_CDP + '/json/new?about:blank', { method: 'PUT', signal: AbortSignal.timeout(5000) });
+const l2 = await (await fetch(UNEXT_CDP + '/json/list', { signal: AbortSignal.timeout(5000) })).json();
+t = l2.find(x => x.type === 'page');
+}
+if (!t) throw new Error('no_page_target');
+return t.webSocketDebuggerUrl;
+}
+class Cdp {
+constructor(ws) {
+this.ws = ws; this.seq = 0; this.pending = new Map();
+ws.onmessage = ev => {
+let m; try { m = JSON.parse(ev.data); } catch { return; }
+if (m.id && this.pending.has(m.id)) {
+const p = this.pending.get(m.id); this.pending.delete(m.id);
+m.error ? p.rej(new Error('cdp_error')) : p.res(m.result);
+}
+};
+}
+static async connect() {
+if (typeof WebSocket === 'undefined') throw new Error('websocket_unavailable');
+const url = await cdpPageWsUrl();
+const ws = new WebSocket(url);
+await new Promise((res, rej) => { ws.onopen = res; ws.onerror = () => rej(new Error('cdp_connect_failed')); });
+return new Cdp(ws);
+}
+call(method, params = {}) {
+const id = ++this.seq;
+return new Promise((res, rej) => { this.pending.set(id, { res, rej }); this.ws.send(JSON.stringify({ id, method, params })); });
+}
+async evl(expr) {
+const r = await this.call('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true });
+if (r.exceptionDetails) throw new Error('eval_failed');
+return r.result.value;
+}
+async nav(url) {
+await this.call('Page.navigate', { url });
+for (let i = 0; i < 30; i++) {
+await sleepMs(700);
+try { if (await this.evl('document.readyState') === 'complete') { await sleepMs(1500); return; } } catch {}
+}
+}
+close() { try { this.ws.close(); } catch {} }
+}
+async function unextBrowserLogin(loginId, password) {
+let cdp;
+try { cdp = await Cdp.connect(); }
+catch { return { kind: 'browser_unavailable' }; }
+try {
+await cdp.call('Page.enable'); await cdp.call('Runtime.enable'); await cdp.call('Network.enable');
+await cdp.nav('https://account.unext.jp/login');
+const hasInput = await cdp.evl("!!document.querySelector('input[name=login_id]')").catch(() => false);
+if (hasInput) {
+await cdp.evl(`(()=>{ const s=(el,v)=>{ if(!el) return; const d=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el),'value'); d.set.call(el,v); el.dispatchEvent(new Event('input',{bubbles:true})); el.dispatchEvent(new Event('change',{bubbles:true})); }; s(document.querySelector('input[name=login_id]'), ${JSON.stringify(loginId)}); s(document.querySelector('input[name=password]'), ${JSON.stringify(password)}); return 1; })()`);
+await cdp.evl(`(()=>{ const b=[...document.querySelectorAll('button,input[type=submit]')].find(x=>x.type==='submit'||/ログイン/.test(x.textContent||x.value||'')); if(b){ b.click(); return 1; } const f=document.querySelector('form'); if(f) f.requestSubmit(); return 0; })()`);
+let outcome = 'timeout';
+for (let i = 0; i < 24; i++) {
+await sleepMs(2500);
+const u = await cdp.evl('location.href').catch(() => '');
+if (u && !u.includes('account.unext.jp/login')) { outcome = 'left'; break; }
+const probe = await cdp.evl(`(()=>{ const t=document.body?document.body.innerText:''; const code=!!document.querySelector('input[autocomplete="one-time-code"],input[name*="otp" i]'); const cap=!!document.querySelector('iframe[src*="recaptcha/api2"],iframe[title*="recaptcha" i]'); return { code, cap, err: /正しくありません|ログインできません|認証できません/.test(t) }; })()`).catch(() => ({}));
+if (probe.code) { outcome = 'twofa'; break; }
+if (probe.cap) { outcome = 'captcha'; break; }
+if (probe.err && i >= 3) { outcome = 'auth_error'; break; }
+}
+if (outcome !== 'left') return { kind: outcome === 'timeout' ? 'unknown' : outcome };
+}
+// セッションCookieを安定させるためライブラリを開いてから回収する
+await cdp.nav('https://video.unext.jp/library');
+const ck = await cdp.call('Network.getAllCookies');
+const cookies = (ck.cookies || []).filter(c => c.domain.endsWith('unext.jp'));
+if (!cookies.length) return { kind: 'unknown' };
+return { kind: 'ok', cookieHeader: cookies.map(c => `${c.name}=${c.value}`).join('; ') };
+} catch (e) {
+return { kind: 'error' };
+} finally {
+cdp.close();
+}
+}
+function finishUnextSync(acc, books, viaSession) {
+let imported = 0, matched = 0;
+for (const b of books) {
+const item = unextBookToBook(b, acc.id);
+if (!item.title) continue;
+const r = upsertBook(item);
+if (r.matched) matched++; else imported++;
+}
+acc.connection_status = 'linked';
+acc.last_sync_at = new Date().toISOString();
+acc.last_sync_result = { fetched: books.length, imported, matched, error: null, message: `取得 ${books.length} 件（新規 ${imported} / 統合 ${matched}）` + (viaSession ? ' ※保存済みセッションで取得' : '') };
+saveNow();
+return { ok: true, status: acc.connection_status, result: acc.last_sync_result };
+}
+async function runUnextSync(acc) {
+const plain = decryptCredential(acc.credentialEnc);
+if (!plain) return setSyncFailure(acc, 'not_linked', 'no_credential', '認証情報が登録されていません');
+acc.connection_status = 'syncing'; saveNow();
+let cookieHeader = acc.sessionEnc ? decryptCredential(acc.sessionEnc) : null;
+if (cookieHeader) {
+const r = await unextCollect(cookieHeader);
+if (r.ok) return finishUnextSync(acc, r.books, true);
+if (!r.authFailed) return setSyncFailure(acc, 'sync_error', r.error || 'gql_error', 'U-NEXTライブラリの取得に失敗しました（' + (r.error || '不明') + '）。時間をおいて再試行してください');
+cookieHeader = null; // セッション失効 → ブラウザで再ログイン
+}
+const login = await unextBrowserLogin(acc.loginId || acc.loginIdHint || '', plain);
+if (login.kind === 'captcha') return setSyncFailure(acc, 'auth_error', 'captcha_required', 'U-NEXTの認証チェック（reCAPTCHA）を通過できませんでした。代替：ブラウザ側エクスポート→インポートをご利用ください');
+if (login.kind === 'twofa') return setSyncFailure(acc, 'auth_error', 'twofa_required', 'U-NEXT側の追加認証（コード入力）が必要でした。自動同期での続行は未対応のため、ブラウザ側エクスポート→インポートをご利用ください');
+if (login.kind === 'auth_error') return setSyncFailure(acc, 'auth_error', 'invalid_credentials', 'ログインIDまたはパスワードが正しくないか、U-NEXT側で拒否されました');
+if (login.kind === 'browser_unavailable') return setSyncFailure(acc, 'sync_error', 'browser_unavailable', '同期用ブラウザ（サイドカー）に接続できませんでした');
+if (login.kind !== 'ok') return setSyncFailure(acc, 'sync_error', 'login_unknown', 'U-NEXTログイン結果を確認できませんでした（想定外の画面遷移）');
+acc.sessionEnc = encryptCredential(login.cookieHeader);
+saveNow();
+const r2 = await unextCollect(login.cookieHeader);
+if (!r2.ok) {
+acc.sessionEnc = null;
+return setSyncFailure(acc, 'sync_error', r2.error || 'gql_error', 'ログイン後のライブラリ取得に失敗しました（' + (r2.error || '不明') + '）');
+}
+return finishUnextSync(acc, r2.books, false);
+}
+
 
 // ---------- http ----------
 function sendJson(res, code, obj) {
@@ -868,6 +1075,7 @@ if (accCred && req.method === 'DELETE') {
 const acc = state.accounts.find(a => a.id === accCred[1]);
 if (!acc) return sendJson(res, 404, { error: 'not_found'});
 acc.credentialEnc = null;
+acc.sessionEnc = null;
 acc.connection_status = 'not_linked';
 acc.last_sync_result = null;
 pendingMfa.delete(acc.id);
