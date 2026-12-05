@@ -243,23 +243,26 @@ if (i > 0) this.map.set(pair.slice(0, i).trim(), pair.slice(i + 1).trim());
 }
 header() { return [...this.map.entries()].map(([k, v]) => `${k}=${v}`).join('; '); }
 has(k) { return this.map.has(k); }
+names() { return [...this.map.keys()]; }
 }
 async function httpFetch(jar, url, opt = {}) {
 let current = url, method = opt.method || 'GET', body = opt.body;
+const chain = []; // 遷移チェーン診断用 (host/パス/ステータスのみ。クエリや値は残さない)
 for (let hop = 0; hop < 8; hop++) {
 const headers = { 'User-Agent': SYNC_UA, 'Accept-Language': 'ja-JP,ja;q=0.9', ...(opt.headers || {}) };
 if (jar && jar.header()) headers.Cookie = jar.header();
 const res = await fetch(current, { method, body, redirect: 'manual', headers, signal: AbortSignal.timeout(20000) });
 if (jar) jar.absorb(res);
+try { const u = new URL(current); chain.push({ status: res.status, host: u.hostname, path: u.pathname }); } catch {}
 if ([301, 302, 303, 307, 308].includes(res.status)) {
 const loc = res.headers.get('location');
 const text = await res.text();
-if (!loc) return { res, url: current, text };
+if (!loc) return { res, url: current, text, chain };
 if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === 'POST')) { method = 'GET'; body = undefined; }
 current = new URL(loc, current).toString();
 continue;
 }
-return { res, url: current, text: await res.text() };
+return { res, url: current, text: await res.text(), chain };
 }
 throw new Error('too_many_redirects');
 }
@@ -321,11 +324,13 @@ return [...new Set(texts)].join(' / ').slice(0, 300);
 const pageTitle = html => { const m = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html || ''); return m ? stripTags(m[1]).slice(0, 80) : ''; };
 const pathOf = url => { try { return new URL(url).pathname; } catch { return ''; } };
 // 診断情報: 認証情報・OTP・hidden値そのものは入れない (パス/タイトル/フォームID/フィールド名/見えているエラー文だけ)
-function diagFor(html, url, status) {
+function diagFor(html, url, status, jar) {
 return {
 http: status || null,
+host: (() => { try { return new URL(url).hostname; } catch { return ''; } })(),
 path: pathOf(url),
 title: pageTitle(html),
+cookieNames: jar ? jar.names() : undefined,
 forms: parseForms(html).slice(0, 4).map(f => ({ id: f.id || f.name || '', action: pathOf(new URL(f.action || url, url).toString()), fields: Object.keys(f.fields).slice(0, 25) })),
 visibleError: extractVisibleError(html) || '',
 };
@@ -347,7 +352,7 @@ return null;
 }
 // ページ種別の判別。優先順位: CAPTCHA > 認証Cookie(成功) > コード入力 > 送信先選択 > パスワード > その他
 function classifyAmazon(html, url, jar) {
-const diag = diagFor(html, url, null);
+const diag = diagFor(html, url, null, jar);
 if (/opfcaptcha|auth-captcha|captchacharacters|文字を入力してください/i.test(html)) return { kind: 'captcha', diag };
 if (hasAuthCookie(jar)) return { kind: 'ok', diag };
 const forms = parseForms(html);
@@ -373,7 +378,8 @@ if (c.kind === 'mfa_device_select') return { kind: 'mfa_device_select', form: c.
 return null;
 }
 function isAmazonAuthError(html) { return !!extractVisibleError(html); }
-const hasAuthCookie = jar => jar.has('at-main') || jar.has('sess-at-main');
+const AUTH_COOKIE_NAMES = ['at-main', 'sess-at-main', 'at-acbjp', 'sess-at-acbjp'];
+const hasAuthCookie = jar => !!jar && (AUTH_COOKIE_NAMES.some(n => jar.has(n)) || jar.names().some(n => /^at-/.test(n) || /^sess-at-/.test(n)));
 // 実地調査メモ (2026-12-06): amazon.co.jp のログインは旧 /ap/signin ではなく
 // 統合フロー /ax/claim に遷移する。フォームは email+password 同時送信型で、
 // 未登録メールだとパスワード照合前に「アカウント作成」誘導 (/ax/claim/intent) へ進む。
@@ -389,7 +395,7 @@ let page = await httpFetch(jar, signinUrl);
 let submittedPassword = false;
 for (let step = 0; step < 7; step++) {
 const c = classifyAmazon(page.text, page.url, jar);
-logSync('login-step', { step, kind: c.kind, path: c.diag.path, title: c.diag.title, visibleError: c.diag.visibleError || undefined });
+logSync('login-step', { step, kind: c.kind, host: c.diag.host, path: c.diag.path, title: c.diag.title, cookies: jar.names(), chain: page.chain, visibleError: c.diag.visibleError || undefined });
 if (c.kind === 'ok') return { kind: 'ok' };
 if (c.kind === 'captcha') return { kind: 'captcha', diag: c.diag };
 if (c.kind === 'mfa') return { kind: 'mfa', form: c.form, url: page.url, codeField: c.codeField, diag: c.diag };
@@ -406,7 +412,10 @@ const action = new URL(c.form.action || page.url, page.url).toString();
 page = await httpFetch(jar, action, { method: c.form.method === 'GET' ? 'GET' : 'POST', body: c.form.method === 'GET' ? undefined : new URLSearchParams(fields), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
 continue;
 }
-if (c.kind !== 'password') return { kind: 'unknown', finalPath: c.diag.path, diag: c.diag };
+if (c.kind !== 'password') {
+if (await probeKindleLibrary(jar)) { logSync('login-probe', { step, ok: true }); return { kind: 'ok', via: 'library_probe' }; }
+return { kind: 'unknown', finalPath: c.diag.path, diag: c.diag };
+}
 const form = c.form;
 const fields = { ...form.fields };
 let acted = false;
@@ -417,7 +426,8 @@ const action = new URL(form.action || page.url, page.url).toString();
 page = await httpFetch(jar, action, { method: 'POST', body: new URLSearchParams(fields), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
 }
 const c = classifyAmazon(page.text, page.url, jar);
-logSync('login-final', { kind: c.kind, path: c.diag.path, title: c.diag.title, visibleError: c.diag.visibleError || undefined });
+logSync('login-final', { kind: c.kind, host: c.diag.host, path: c.diag.path, title: c.diag.title, cookies: jar.names(), visibleError: c.diag.visibleError || undefined });
+if (c.kind === 'unknown' && await probeKindleLibrary(jar)) return { kind: 'ok', via: 'library_probe' };
 if (c.kind === 'ok') return { kind: 'ok' };
 if (c.kind === 'mfa') return { kind: 'mfa', form: c.form, url: page.url, codeField: c.codeField, diag: c.diag };
 if (c.kind === 'captcha') return { kind: 'captcha', diag: c.diag };
@@ -451,6 +461,11 @@ token = data.paginationToken || data.nextPageToken || '';
 if (!token || !found.length) break;
 }
 return { items };
+}
+// 成否の最終判定は着地ページではなく「ライブラリAPIが実際に引けるか」で行う。
+// OTPが通っていても戻り先 (read.amazon.co.jp/) の画面種別は unknown になり得るため。
+async function probeKindleLibrary(jar) {
+try { const lib = await fetchKindleLibrary(jar); return !lib.error; } catch { return false; }
 }
 function kindleItemToBook(it, accountId) {
 const asin = String(it.asin || it.ASIN || '').toUpperCase();
@@ -519,7 +534,7 @@ if (login.kind === 'mfa') {
 pendingMfa.set(acc.id, { jar, form: login.form, url: login.url, codeField: login.codeField || 'otpCode', expires: Date.now() + 10 * 60 * 1000 });
 return setSyncFailure(acc, 'twofa_pending', 'twofa_required', '2FAコードの入力待ちです（10分以内に入力してください。コードは保存されません）', login.diag);
 }
-if (login.kind !== 'ok') return setSyncFailure(acc, 'sync_error', 'login_unknown', 'ログイン結果を確認できませんでした（想定外の画面: ' + (login.diag ? login.diag.path + ' / ' + login.diag.title : (login.finalPath || '')) + '）', login.diag);
+if (login.kind !== 'ok' && !(login.kind === 'unknown' && await probeKindleLibrary(jar))) return setSyncFailure(acc, 'sync_error', 'login_unknown', 'ログイン結果を確認できませんでした（想定外の画面: ' + (login.diag ? login.diag.path + ' / ' + login.diag.title : (login.finalPath || '')) + '）', login.diag);
 try { return await finishKindleSync(acc, jar); }
 catch (e) { return setSyncFailure(acc, 'sync_error', 'library_network_error', 'ライブラリ取得でエラーが発生しました'); }
 }
@@ -898,12 +913,17 @@ const btn = (pend.form.buttons || []).find(b => b.name);
 if (btn && !(btn.name in fields)) fields[btn.name] = btn.value;
 const action = new URL(pend.form.action || pend.url, pend.url).toString();
 let page = await httpFetch(pend.jar, action, { method: 'POST', body: new URLSearchParams(fields), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
+const actU = new URL(action);
+logSync('2fa-submit', { formId: pend.form.id || pend.form.name || '', actionHost: actU.hostname, actionPath: actU.pathname, method: 'POST', codeField: cf, chain: page.chain, cookies: pend.jar.names() });
+const chainSteps = [];
 // OTP後の遷移は1回で終わらないことがある (送信先選択/パスワード再入力/続行フォーム) ため、
 // 「URLが /ap/mfa や /ax/claim のまま＝失敗」という旧判定はやめ、画面種別で最大4ステップ追う。
 let passwordResubmits = 0;
 for (let step = 0; step < 4; step++) {
 const c = classifyAmazon(page.text, page.url, pend.jar);
-logSync('2fa-step', { step, kind: c.kind, path: c.diag.path, title: c.diag.title, visibleError: c.diag.visibleError || undefined, codeField: cf });
+chainSteps.push({ step, kind: c.kind, host: c.diag.host, path: c.diag.path, title: c.diag.title });
+c.diag.chainSteps = chainSteps;
+logSync('2fa-step', { step, kind: c.kind, host: c.diag.host, path: c.diag.path, title: c.diag.title, cookies: pend.jar.names(), chain: page.chain, visibleError: c.diag.visibleError || undefined, codeField: cf });
 if (c.kind === 'ok') { pendingMfa.delete(acc.id); const r = await finishKindleSync(acc, pend.jar); return sendJson(res, 200, r); }
 if (c.kind === 'captcha') { pendingMfa.delete(acc.id); return sendJson(res, 200, setSyncFailure(acc, 'auth_error', 'captcha_required', 'CAPTCHAのため続行できませんでした', c.diag)); }
 if (c.kind === 'approval') { pendingMfa.delete(acc.id); return sendJson(res, 200, setSyncFailure(acc, 'auth_error', 'approval_required', 'Amazonアプリへの承認リクエスト（プッシュ通知）の確認待ち画面になりました。コード入力型ではないため、この方式では続行できません', c.diag)); }
@@ -936,18 +956,28 @@ page = await httpFetch(pend.jar, a3, { method: 'POST', body: new URLSearchParams
 continue;
 }
 if (c.kind === 'auth_error') { pendingMfa.delete(acc.id); return sendJson(res, 200, setSyncFailure(acc, 'auth_error', 'twofa_auth_error', '認証に失敗しました' + (c.errorText ? '（Amazonの表示: ' + c.errorText + '）' : ''), c.diag)); }
-// それ以外のフォーム (続行ボタンだけ等) は1回だけそのまま送信して追う
+if (c.kind === 'unknown') {
+const probeOk = await probeKindleLibrary(pend.jar);
+logSync('2fa-probe', { step, ok: probeOk, host: c.diag.host, path: c.diag.path });
+if (probeOk) { pendingMfa.delete(acc.id); const r = await finishKindleSync(acc, pend.jar); return sendJson(res, 200, r); }
+c.diag.probe = 'library_failed';
+}
+// 続行フォームの送信は「認証ドメイン (www.amazon.co.jp) の /ap/ /ax/ 配下」にある場合だけ。
+// 着地先ページ (read.amazon.co.jp 等) の検索フォーム等は絶対に送信しない (旧実装の /s 迷走の原因)。
 const contForm = parseForms(page.text).find(f => !('password' in f.fields) && !codeFieldOf(f));
 if (contForm && step < 2) {
-const a4 = new URL(contForm.action || page.url, page.url).toString();
-page = await httpFetch(pend.jar, a4, { method: contForm.method === 'GET' ? 'GET' : 'POST', body: contForm.method === 'GET' ? undefined : new URLSearchParams(contForm.fields), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
+const a4u = new URL(contForm.action || page.url, page.url);
+if (a4u.hostname === 'www.amazon.co.jp' && /^\/(ap|ax)\//.test(a4u.pathname)) {
+page = await httpFetch(pend.jar, a4u.toString(), { method: contForm.method === 'GET' ? 'GET' : 'POST', body: contForm.method === 'GET' ? undefined : new URLSearchParams(contForm.fields), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
 continue;
+}
+logSync('2fa-contform-blocked', { step, actionHost: a4u.hostname, actionPath: a4u.pathname });
 }
 pendingMfa.delete(acc.id);
 return sendJson(res, 200, setSyncFailure(acc, 'sync_error', 'twofa_unknown', 'OTP後の画面遷移を確認できませんでした（画面: ' + c.diag.path + ' / ' + c.diag.title + '）。次回失敗時もこの診断が残ります', c.diag));
 }
 pendingMfa.delete(acc.id);
-return sendJson(res, 200, setSyncFailure(acc, 'sync_error', 'twofa_unknown', 'OTP後の画面遷移が想定より多く、確認できませんでした', diagFor(page.text, page.url, null)));
+return sendJson(res, 200, setSyncFailure(acc, 'sync_error', 'twofa_unknown', 'OTP後の画面遷移が想定より多く、確認できませんでした', diagFor(page.text, page.url, null, pend.jar)));
 } catch (e) {
 return sendJson(res, 200, setSyncFailure(acc, 'sync_error', 'twofa_network_error', '2FA続行でエラーが発生しました'));
 } finally { syncBusy = false; }
@@ -1020,4 +1050,4 @@ if (!res.headersSent) sendJson(res, 500, { error: 'server_error'});
 });
 server.listen(PORT, () => console.log(`books server listening on ${PORT}`));
 // 切り分け・テスト用に内部関数を公開する (APIとしては露出しない)
-export { parseForms, classifyAmazon, extractVisibleError, codeFieldOf, CookieJar };
+export { parseForms, classifyAmazon, extractVisibleError, codeFieldOf, CookieJar, hasAuthCookie, probeKindleLibrary };
