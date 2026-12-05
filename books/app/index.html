@@ -38,6 +38,9 @@ main{padding:16px 20px 40px;max-width:1400px;margin:0 auto}
 .badges{display:flex;gap:4px;flex-wrap:wrap;margin-top:5px}
 .badge{font-size:10px;padding:2px 7px;border-radius:20px;background:var(--panel2);border:1px solid var(--line);color:var(--muted)}
 .badge.pf{color:var(--accent);border-color:var(--accent)}
+.badge.ok{color:var(--accent2);border-color:var(--accent2)}
+.badge.warn{color:var(--accent);border-color:var(--accent)}
+.badge.err{color:var(--danger);border-color:var(--danger)}
 .progress{height:5px;background:#171310;border-radius:3px;overflow:hidden;margin-top:6px}
 .progress i{display:block;height:100%;background:var(--accent2)}
 /* list */
@@ -113,6 +116,7 @@ a{color:var(--accent)}
       <button id="viewList">リスト</button>
     </div>
     <div class="stats" id="stats"></div>
+    <div class="stats" id="syncSummary"></div>
     <div id="shelfGrid" class="grid"></div>
     <div id="shelfList" class="hidden"></div>
     <p class="note" id="emptyNote">まだ本がありません。「＋ 本を追加」か「インポート」（CSV/JSON）で取り込んでください。</p>
@@ -127,13 +131,16 @@ a{color:var(--accent)}
   </section>
   <!-- ACCOUNTS -->
   <section id="tab-accounts" class="hidden">
-    <p class="note">1つのプラットフォームに複数のアカウントを登録できます（例：Kindleのメイン＋サブ）。パスワードは保存しません。ここに登録するのは「ラベル」と「ログインIDのヒント」だけです。</p>
+    <p class="note">マネーフォワード式の連携です。各プラットフォームのログインIDとパスワードを登録すると、アカウント単位で同期できます。1つのプラットフォームに複数のアカウントを登録できます（例：Kindleのメイン＋サブ）。<br>
+    パスワードはサーバ側で暗号化（AES-256-GCM）して保存し、画面に表示することはありません。平文で保存・送信先に残すことはしません。2FAが必要な場合は同期の途中でコード入力を求めます（コードは保存しません）。</p>
     <div class="toolbar">
       <select id="accPlatform"></select>
       <input id="accLabel" placeholder="ラベル（例：メイン / サブ）">
-      <input id="accHint" placeholder="ログインIDヒント（任意）">
-      <button id="accAdd" class="primary">アカウント追加</button>
+      <input id="accLoginId" placeholder="ログインID（メールアドレス等）" autocomplete="username">
+      <input id="accPassword" type="password" placeholder="パスワード" autocomplete="new-password">
+      <button id="accAdd" class="primary">アカウントを連携</button>
     </div>
+    <div class="err" id="accErr"></div>
     <div class="cards" id="accList"></div>
   </section>
 </main>
@@ -280,7 +287,7 @@ function renderShelf(){
   document.querySelectorAll('[data-open]').forEach(el=>el.onclick=()=>openDetail(el.dataset.open));
 }
 function renderPlatforms(){
-  const mk = p => `<div class="card"><h3>${esc(p.name)} <span class="badge">Tier ${p.tier}</span></h3><p>${esc(p.note)}</p><p>公式リーダー: <a href="${esc(p.reader)}" target="_blank" rel="noopener">${esc(p.reader)}</a></p><div class="switch"><button data-pf="${p.id}" class="${S.platforms[p.id]!==false?'on':''}">${S.platforms[p.id]!==false?'対象にする：ON':'対象にする：OFF'}</button><span style="color:var(--muted);font-size:12px">登録済み ${S.works.filter(w=>w.holdings.some(h=>h.platform===p.id)).length}冊 / アカウント ${S.accounts.filter(a=>a.platform===p.id).length}件</span></div></div>`;
+  const mk = p => `<div class="card"><h3>${esc(p.name)} <span class="badge">Tier ${p.tier}</span></h3><p>${esc(p.note)}</p><p>公式リーダー: <a href="${esc(p.reader)}" target="_blank" rel="noopener">${esc(p.reader)}</a></p><div class="switch"><button data-pf="${p.id}" class="${S.platforms[p.id]!==false?'on':''}">${S.platforms[p.id]!==false?'対象にする：ON':'対象にする：OFF'}</button><span style="color:var(--muted);font-size:12px">登録済み ${S.works.filter(w=>w.holdings.some(h=>h.platform===p.id)).length}冊 / アカウント ${S.accounts.filter(a=>a.platform===p.id).length}件${S.accounts.filter(a=>a.platform===p.id).length?`（${S.accounts.filter(a=>a.platform===p.id).map(a=>`${esc(a.label)}: ${CONN[a.connection_status]?CONN[a.connection_status][0]:''}`).join('、')}）`:''}</span></div></div>`;
   $('#pfTier1').innerHTML = PLATFORMS.filter(p=>p.tier===1).map(mk).join('');
   $('#pfTier2').innerHTML = PLATFORMS.filter(p=>p.tier===2).map(mk).join('');
   document.querySelectorAll('[data-pf]').forEach(b=>b.onclick=async()=>{
@@ -289,18 +296,69 @@ function renderPlatforms(){
     renderAll();
   });
 }
+const CONN = { not_linked:['未連携',''], linked:['連携済み','ok'], auth_error:['認証エラー','err'], twofa_pending:['2FA待ち','warn'], syncing:['同期中','warn'], sync_error:['同期エラー','err'] };
+function connBadge(a){ const [label, cls] = CONN[a.connection_status] || ['未連携','']; return `<span class="badge ${cls}">${label}</span>`; }
+function maskLoginId(a){
+  const id = a.loginId || a.loginIdHint || '';
+  if(!id) return '';
+  const at = id.indexOf('@');
+  if(at > 2) return esc(id.slice(0,2)) + '***' + esc(id.slice(at));
+  if(id.length > 4) return esc(id.slice(0,2)) + '***';
+  return esc(id);
+}
+function renderSyncSummary(){
+  const el = $('#syncSummary'); if(!el) return;
+  el.innerHTML = S.accounts.length ? '連携: ' + S.accounts.map(a=>`${esc(pfName(a.platform))}/${esc(a.label)} ${CONN[a.connection_status]?CONN[a.connection_status][0]:''}${a.last_sync_at?`（最終同期 ${esc(a.last_sync_at.slice(0,16).replace('T',' '))}）`:''}`).join(' ・ ') : '';
+}
 function renderAccounts(){
   $('#accList').innerHTML = S.accounts.length ? S.accounts.map(a=>`
-    <div class="card"><h3>${esc(pfName(a.platform))} / ${esc(a.label)}</h3>
-    <p>${a.loginIdHint?`ログインIDヒント: ${esc(a.loginIdHint)}<br>`:''}登録日: ${esc((a.createdAt||'').slice(0,10))} ・ 所持 ${S.works.filter(w=>w.holdings.some(h=>h.accountId===a.id)).length}冊</p>
-    <button class="danger" data-delacc="${a.id}">削除</button></div>`).join('')
+    <div class="card"><h3>${esc(pfName(a.platform))} / ${esc(a.label)} ${connBadge(a)}</h3>
+    <p>${maskLoginId(a)?`ログインID: ${maskLoginId(a)}<br>`:''}登録日: ${esc((a.createdAt||'').slice(0,10))} ・ 所持 ${S.works.filter(w=>w.holdings.some(h=>h.accountId===a.id)).length}冊<br>
+    ${a.last_sync_at?`最終同期: ${esc(a.last_sync_at.slice(0,16).replace('T',' '))}<br>`:''}
+    ${a.last_sync_result?`同期結果: ${esc(a.last_sync_result.message||a.last_sync_result.error||'')}`:''}</p>
+    <div style="display:flex;gap:6px;flex-wrap:wrap">
+      ${a.hasCredential?`<button data-sync="${a.id}">今すぐ同期</button>`:''}
+      ${a.connection_status==='twofa_pending'?`<button class="primary" data-twofa="${a.id}">2FAコードを入力して続行</button>`:''}
+      <button data-chpw="${a.id}">${a.hasCredential?'パスワード変更':'パスワード登録'}</button>
+      ${a.hasCredential?`<button data-unlink="${a.id}">連携解除</button>`:''}
+      <button class="danger" data-delacc="${a.id}">アカウント削除</button>
+    </div></div>`).join('')
     : '<p class="note">まだアカウントが登録されていません。</p>';
   document.querySelectorAll('[data-delacc]').forEach(b=>b.onclick=async()=>{
-    if(!confirm('このアカウントを削除しますか？（本の所持情報は残り、アカウント紐付けだけ外れます）')) return;
+    if(!confirm('このアカウントを削除しますか？（保存した認証情報も消えます。本の所持情報は残り、アカウント紐付けだけ外れます）')) return;
     await api('/api/accounts/'+b.dataset.delacc,{method:'DELETE'}); load();
   });
+  document.querySelectorAll('[data-unlink]').forEach(b=>b.onclick=async()=>{
+    if(!confirm('連携を解除しますか？（保存したパスワードを削除します。アカウントと本の所持情報は残ります）')) return;
+    await api('/api/accounts/'+b.dataset.unlink+'/credential',{method:'DELETE'}); load();
+  });
+  document.querySelectorAll('[data-chpw]').forEach(b=>b.onclick=async()=>{
+    const pw = prompt('新しいパスワードを入力してください（暗号化して保存します。画面には表示されません）');
+    if(!pw) return;
+    const loginId = prompt('ログインID（変更しない場合は空欄のままOKではなく、現在のものを入力してください）', '');
+    const body = { password: pw }; if(loginId) body.loginId = loginId;
+    await api('/api/accounts/'+b.dataset.chpw+'/credential',{method:'PUT',body:JSON.stringify(body)});
+    alert('認証情報を更新しました'); load();
+  });
+  document.querySelectorAll('[data-sync]').forEach(b=>b.onclick=()=>syncAccount(b.dataset.sync));
+  document.querySelectorAll('[data-twofa]').forEach(b=>b.onclick=()=>twofaContinue(b.dataset.twofa));
 }
-function renderAll(){ renderFilters(); renderShelf(); renderPlatforms(); renderAccounts(); }
+async function syncAccount(id){
+  const r = await api('/api/accounts/'+id+'/sync',{method:'POST',body:'{}'});
+  if(r && r.status === 'twofa_pending'){ alert('2FAコードが必要です。次の入力欄にコードを入れてください（コードは保存されません）'); return twofaContinue(id); }
+  if(r && r.result) alert('同期結果: ' + (r.result.message || r.result.error || ''));
+  else if(r && r.error) alert('同期できませんでした: ' + (r.message || r.error));
+  load();
+}
+async function twofaContinue(id){
+  const code = prompt('2FAコード（6桁）を入力してください');
+  if(!code) return;
+  const r = await api('/api/accounts/'+id+'/sync/2fa',{method:'POST',body:JSON.stringify({code})});
+  if(r && r.result) alert('同期結果: ' + (r.result.message || r.result.error || ''));
+  else if(r && r.error) alert('続行できませんでした: ' + (r.message || r.error));
+  load();
+}
+function renderAll(){ renderFilters(); renderShelf(); renderSyncSummary(); renderPlatforms(); renderAccounts(); }
 
 /* detail */
 let curWork = null;
@@ -391,8 +449,13 @@ $('#impFile').onchange=()=>{ $('#impText').value=''; };
 /* accounts */
 $('#accAdd').onclick=async()=>{
   const label = $('#accLabel').value.trim() || 'メイン';
-  await api('/api/accounts',{method:'POST',body:JSON.stringify({platform:$('#accPlatform').value, label, loginIdHint:$('#accHint').value.trim()})});
-  $('#accLabel').value=''; $('#accHint').value=''; load();
+  const loginId = $('#accLoginId').value.trim();
+  const password = $('#accPassword').value;
+  if(!loginId || !password){ $('#accErr').textContent='ログインIDとパスワードを入力してください'; return; }
+  const r = await api('/api/accounts',{method:'POST',body:JSON.stringify({platform:$('#accPlatform').value, label, loginId, password})});
+  if(r && r.error){ $('#accErr').textContent = r.message || r.error; return; }
+  $('#accErr').textContent='';
+  $('#accLabel').value=''; $('#accLoginId').value=''; $('#accPassword').value=''; load();
 };
 
 /* tabs / view / filters */

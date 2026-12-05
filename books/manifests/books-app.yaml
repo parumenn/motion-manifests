@@ -1,8 +1,10 @@
 # 共通本棚 (books.parumenn.com) — 認証 + 本棚APIサーバ
 # コードは motion-manifests の books/server/ と books/app/ に置き、git-sync で配信する
 # (link-site / link-auth と同じ方式。新規イメージは焼かない)。
-# 秘密 (BOOKS_ADMIN_PASSWORD_HASH) は Git に入れず、k8s Secret books-secret から
-# envFrom で注入する (Secret 自体は GitOps 対象外で別途作成)。
+# 秘密 (BOOKS_ADMIN_PASSWORD_HASH / BOOKS_VAULT_KEY) は Git に入れず、k8s Secret
+# books-secret から envFrom で注入する (Secret 自体は GitOps 対象外で別途作成)。
+# BOOKS_VAULT_KEY は各PFアカウントのパスワード暗号化 (AES-256-GCM) 用マスターキー。
+# 同期はサーバ側で直列実行のみ・アプリのメモリ上限 256Mi は v1 から据え置き。
 # 状態 (本棚データ/セッション) は hostPath PV 上の state.json に永続化する。
 apiVersion: v1
 kind: PersistentVolume
@@ -51,7 +53,7 @@ spec:
         app: books-app
       annotations:
         # server.mjs を差し替えたらこの値を更新して Pod をロールさせる（値は books/server/server.mjs の sha256 先頭16桁）
-        books/src-sha256: "69f51bdf47edf06d"
+        books/src-sha256: "258a585fcdb3113e"
     spec:
       containers:
       - name: git-sync
