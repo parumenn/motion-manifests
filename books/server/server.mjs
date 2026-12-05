@@ -544,9 +544,14 @@ catch (e) { return setSyncFailure(acc, 'sync_error', 'library_network_error', '�
 
 // ---------- platform sync (Reader Store / Kobo / BOOK☆WALKER / Tier2) ----------
 // 実地調査メモ (2026-12-06, parumenn-server=自宅回線から実測):
-// - Reader Store: 独自IDログインは POST ebookstore.sony.jp/login/rsid/start (_csrf+mailAddress+password)
-//   だがサインインボタンが Google reCAPTCHA (g-recaptcha) 必須。トークン無し送信は
-//   「不正なアクセスが検知されました」で拒否される → サーバからの自動ログインは不可 (captcha_required)。
+// - Reader Store: ログインは invisible reCAPTCHA v2 (送信ボタン自体が .g-recaptcha、
+//   data-callback=onSubmit)。実ブラウザ実測 (2026-12-06 第2ラウンド):
+//   headless Chrome (UA=HeadlessChrome) ではトークンが発行されても Sony 側のサーバ検証で
+//   「不正なアクセスが検知されました」となり照合に到達しない。一方 Xvfb 上の headed Chrome
+//   (通常UA) では reCAPTCHA を通過し ID/PASS 照合まで到達した (その際、登録済み認証情報は
+//   Sony の「サインインできませんでした」で拒否された = 認証情報側の問題として理由別に返す)。
+//   → sync-chrome サイドカーは Xvfb + headed で起動し (manifest)、初回は実ブラウザログイン、
+//     以後は Cookie を暗号化保存して HTTP 取得のみ (U-NEXT と同じ方式)。詳細は runReaderStoreSync 側のメモ。
 // - 楽天Kobo: ライブラリは楽天SSO (login.account.rakuten.com, client_id=rakuten_kobo_web) のJS SPA で、
 //   r10-challenger (不正検知JS) が必須。フォーム自体が存在せず HTTP ログインは完走できない。
 //   kobo.com 直アクセスも 403 Challenged。→ rakuten_challenger_required として代替を案内する。
@@ -611,37 +616,141 @@ function credentialOf(acc) {
 const plain = decryptCredential(acc.credentialEnc);
 return plain;
 }
+// ---------- platform sync (Reader Store / Sony) ----------
+// 取得経路 (2026-12-06 実地調査 第2ラウンドで裏取り):
+// - ログイン画面は https://ebookstore.sony.jp/login/rsid/start (フォーム #login__form、
+//   _csrf + mailAddress + password)。送信ボタン自体が invisible reCAPTCHA v2 の
+//   .g-recaptcha (data-callback="onSubmit") で、プログラム的な click() では実行フローが
+//   始まらないため、CDP の Input.insertText で入力し Input.dispatchMouseEvent
+//   (信頼済みイベント) でクリックする。
+// - headless Chrome では Sony 側検証で弾かれるため、サイドカーは Xvfb + headed (通常UA)。
+//   詳細は上の横展開メモ参照。通過後は /mypage/top を開いてセッションを安定させ、
+//   .sony.jp 系 Cookie を暗号化保存する。以後は HTTP 取得のみ (失効時のみ再ログイン)。
+// - 本棚は /mypage/top から「購入済み/ライブラリ/本棚」リンクを辿り、商品リンク
+//   (/title/{id}/id/{itemId}/、img alt=タイトル、img src=表紙) を抽出する。
+//   ※ログイン成功後の実ページでの抽出精度の答え合わせは、登録認証情報が Sony に
+//     受け付けられた後に行う (現時点では照合到達まで実証済み・抽出は寛容パース)。
+function readerStoreSeedJar(cookieHeader) {
+const jar = new CookieJar();
+for (const pair of String(cookieHeader || '').split(';')) {
+const i = pair.indexOf('=');
+if (i > 0) jar.map.set(pair.slice(0, i).trim(), pair.slice(i + 1).trim());
+}
+return jar;
+}
+const RS_ITEM_RE = /\/title\/\d+\/id\/[A-Za-z0-9]+\//;
+function readerStoreParseBooks(html, baseUrl) {
+const out = []; const seen = new Set();
+for (const m of html.matchAll(/<a[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi)) {
+const href = decodeEntities(m[1]);
+if (!RS_ITEM_RE.test(href)) continue;
+const img = /<img[^>]+>/i.exec(m[2]);
+if (!img) continue;
+const attrs = parseAttrs(img[0]);
+const title = decodeEntities(attrs.alt || attrs.title || '').trim();
+if (!title || title.length < 2) continue;
+let openUrl;
+try { openUrl = new URL(href, baseUrl); } catch { continue; }
+openUrl.search = ''; openUrl.hash = '';
+const key = openUrl.toString();
+if (seen.has(key)) continue; seen.add(key);
+out.push({ title: title.slice(0, 300), coverUrl: String(attrs.src || '').slice(0, 2000), openUrl: key });
+}
+return out;
+}
+async function readerStoreCollect(cookieHeader) {
+const jar = readerStoreSeedJar(cookieHeader);
+const top = await httpFetch(jar, 'https://ebookstore.sony.jp/mypage/top');
+if (/\/login\//.test(top.url)) return { authFailed: true };
+const libUrls = [];
+for (const m of top.text.matchAll(/<a[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi)) {
+if (!/購入済み|購入した商品|購入履歴|ライブラリ|本棚/.test(stripTags(m[2]))) continue;
+try { const u = new URL(decodeEntities(m[1]), top.url); if (u.hostname === 'ebookstore.sony.jp' && !libUrls.includes(u.toString())) libUrls.push(u.toString()); } catch {}
+}
+const books = []; const seen = new Set();
+const addFrom = (html, url) => { for (const b of readerStoreParseBooks(html, url)) if (!seen.has(b.openUrl)) { seen.add(b.openUrl); books.push(b); } };
+for (const u of libUrls.slice(0, 3)) {
+try { const p = await httpFetch(jar, u); if (!/\/login\//.test(p.url)) addFrom(p.text, p.url); } catch {}
+}
+// ライブラリ系リンクで取れなかった場合のみマイページ自体を対象にする (おすすめ枠の混入を避ける)
+if (!books.length) addFrom(top.text, top.url);
+return { ok: true, books };
+}
+async function readerStoreBrowserLogin(loginId, password) {
+let cdp;
+try { cdp = await Cdp.connect(); }
+catch { return { kind: 'browser_unavailable' }; }
+try {
+await cdp.call('Page.enable'); await cdp.call('Runtime.enable'); await cdp.call('Network.enable');
+await cdp.nav('https://ebookstore.sony.jp/login/rsid/start');
+const hasForm = await cdp.evl("!!document.querySelector('#login__form #mailAddress')").catch(() => false);
+if (!hasForm) return { kind: 'unknown' };
+await cdp.evl("document.querySelector('#mailAddress').focus()");
+await cdp.call('Input.insertText', { text: loginId });
+await cdp.evl("document.querySelector('#password').focus()");
+await cdp.call('Input.insertText', { text: password });
+const rect = await cdp.evl("(()=>{ const b=document.querySelector('button.g-recaptcha')||document.querySelector('#login__form button'); if(!b) return null; const r=b.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; })()");
+if (!rect) return { kind: 'unknown' };
+const cx = rect.x + rect.w / 2, cy = rect.y + rect.h / 2;
+await cdp.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: cx, y: cy });
+await cdp.call('Input.dispatchMouseEvent', { type: 'mousePressed', x: cx, y: cy, button: 'left', clickCount: 1 });
+await cdp.call('Input.dispatchMouseEvent', { type: 'mouseReleased', x: cx, y: cy, button: 'left', clickCount: 1 });
+let outcome = 'timeout';
+for (let i = 0; i < 24; i++) {
+await sleepMs(2500);
+const probe = await cdp.evl(`(()=>{ const t=document.body?document.body.innerText:''; const bf=[...document.querySelectorAll('iframe')].find(f=>/api2\\/bframe/.test(f.src||'')); return { url: location.href, challenge: bf ? bf.getBoundingClientRect().width>50 : false, badAccess: t.includes('不正なアクセスが検知されました'), badCred: t.includes('サインインできませんでした'), hasLoginForm: !!document.querySelector('#login__form') }; })()`).catch(() => null);
+if (!probe) continue;
+logSync('readerstore-poll', { i, kind: probe.challenge ? 'challenge' : probe.badAccess ? 'bad_access' : probe.badCred ? 'bad_cred' : probe.hasLoginForm ? 'on_form' : 'left', path: pathOf(probe.url) });
+if (probe.challenge) { outcome = 'captcha_challenge'; break; }
+if (probe.badAccess) { outcome = 'captcha_rejected'; break; }
+if (probe.badCred) { outcome = 'invalid_credentials'; break; }
+if (!probe.hasLoginForm && !/\/login\//.test(probe.url)) { outcome = 'left'; break; }
+}
+if (outcome !== 'left') return { kind: outcome === 'timeout' ? 'unknown' : outcome };
+// セッションを安定させるためマイページを開いてから Cookie を回収する
+await cdp.nav('https://ebookstore.sony.jp/mypage/top');
+const here = await cdp.evl('location.href').catch(() => '');
+if (/\/login\//.test(here)) return { kind: 'unknown' };
+const ck = await cdp.call('Network.getAllCookies');
+const cookies = (ck.cookies || []).filter(c => c.domain.endsWith('sony.jp'));
+if (!cookies.length) return { kind: 'unknown' };
+const cookieHeader = cookies.map(c => `${c.name}=${c.value}`).join('; ');
+await cdp.nav('about:blank').catch(() => {}); // レンダラを落としてメモリを戻す
+return { kind: 'ok', cookieHeader };
+} catch (e) {
+return { kind: 'error' };
+} finally {
+cdp.close();
+}
+}
+const rsToBook = (b, accountId) => ({ title: b.title, coverUrl: b.coverUrl, holding: { accountId, platform: 'readerstore', type: '購入', openUrl: b.openUrl } });
 async function runReaderStoreSync(acc) {
 const plain = credentialOf(acc);
 if (!plain) return setSyncFailure(acc, 'not_linked', 'no_credential', '認証情報が登録されていません');
 acc.connection_status = 'syncing'; saveNow();
-const jar = new CookieJar();
+let cookieHeader = acc.sessionEnc ? decryptCredential(acc.sessionEnc) : null;
+if (cookieHeader) {
 try {
-const top = await httpFetch(jar, 'https://ebookstore.sony.jp/login/rsid/start');
-const forms = parseForms(top.text);
-const form = forms.find(f => 'mailAddress' in f.fields && 'password' in f.fields);
-if (!form) return setSyncFailure(acc, 'sync_error', 'login_form_changed', 'Reader Storeのログイン画面の形式が変わったため処理できませんでした');
-const fields = { ...form.fields, mailAddress: acc.loginId || acc.loginIdHint || '', password: plain };
-const action = new URL(form.action || top.url, top.url).toString();
-const page = await httpFetch(jar, action, { method: 'POST', body: new URLSearchParams(fields), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
-if (page.text.includes('不正なアクセスが検知されました') || (page.text.includes('g-recaptcha') && page.text.includes('mailAddress'))) {
-return setSyncFailure(acc, 'auth_error', 'captcha_required', 'Reader StoreのサインインはGoogle reCAPTCHA必須のため、サーバからの自動ログインができませんでした。代替：ログイン済みブラウザで本棚を開いてエクスポートし、インポート機能で取り込んでください');
+const r = await readerStoreCollect(cookieHeader);
+if (r.ok) return finishLibrarySync(acc, 'readerstore', r.books.map(b => rsToBook(b, acc.id)));
+if (!r.authFailed) return setSyncFailure(acc, 'sync_error', 'library_error', 'Reader Storeの本棚取得に失敗しました。時間をおいて再試行してください');
+} catch (e) { return setSyncFailure(acc, 'sync_error', 'network_error', 'Reader Storeへの接続でエラーが発生しました'); }
+cookieHeader = null; // セッション失効 → ブラウザで再ログイン
 }
-if (/メールアドレスまたはパスワードが正しくありません|パスワードが間違って|サインインできませんでした/.test(page.text)) {
-return setSyncFailure(acc, 'auth_error', 'invalid_credentials', 'ログインIDまたはパスワードが正しくないか、Reader Store側で拒否されました');
-}
-const stillLogin = parseForms(page.text).some(f => 'mailAddress' in f.fields);
-if (stillLogin) return setSyncFailure(acc, 'sync_error', 'login_unknown', 'ログイン結果を確認できませんでした（想定外の画面遷移）');
-// ここから先は reCAPTCHA を通過できた場合のベストエフォート (実アカウント未検証)
-const my = await httpFetch(jar, 'https://ebookstore.sony.jp/mypage/top');
-const objs = [];
-try { genericCollectBooks(JSON.parse(my.text), objs, 0); } catch {}
-if (!objs.length) {
-const re = /<a[^>]+href="([^"]+)"[^>]*>(?:(?!<\/a>).)*?<img[^>]+(?:alt|title)="([^"]{2,120})"/gs;
-for (const m of my.text.matchAll(re)) objs.push({ title: decodeEntities(m[2]), url: new URL(m[1], my.url).toString() });
-}
-return finishLibrarySync(acc, 'readerstore', objs.map(o => genericBookToBook(o, acc.id, 'readerstore', 'https://ebookstore.sony.jp/')));
+const login = await readerStoreBrowserLogin(acc.loginId || acc.loginIdHint || '', plain);
+if (login.kind === 'captcha_challenge') return setSyncFailure(acc, 'auth_error', 'captcha_required', 'Reader StoreのreCAPTCHAで画像選択などの対話型チャレンジが表示されたため、自動ログインできませんでした。代替：ログイン済みブラウザで本棚を開いてエクスポートし、インポート機能で取り込んでください');
+if (login.kind === 'captcha_rejected') return setSyncFailure(acc, 'auth_error', 'captcha_rejected', 'Reader StoreのreCAPTCHA検証で「不正なアクセス」と判定され、ID/パスワードの照合に到達できませんでした。時間をおいて再試行してください。代替：ブラウザ側エクスポート→インポートをご利用ください');
+if (login.kind === 'invalid_credentials') return setSyncFailure(acc, 'auth_error', 'invalid_credentials', 'Reader Store側で「サインインできませんでした」と表示されました（reCAPTCHAは通過し、照合まで到達しています）。登録済みのメールアドレス／パスワードが現在有効なものと違う可能性があります。アカウント画面の「パスワード変更」で正しい認証情報を登録し直してから、もう一度同期してください');
+if (login.kind === 'browser_unavailable') return setSyncFailure(acc, 'sync_error', 'browser_unavailable', '同期用ブラウザ（サイドカー）に接続できませんでした');
+if (login.kind !== 'ok') return setSyncFailure(acc, 'sync_error', 'login_unknown', 'Reader Storeログイン結果を確認できませんでした（想定外の画面遷移）');
+acc.sessionEnc = encryptCredential(login.cookieHeader);
+saveNow();
+try {
+const r = await readerStoreCollect(login.cookieHeader);
+if (!r.ok) { acc.sessionEnc = null; return setSyncFailure(acc, 'sync_error', 'library_error', 'ログイン後の本棚取得に失敗しました'); }
+return finishLibrarySync(acc, 'readerstore', r.books.map(b => rsToBook(b, acc.id)));
 } catch (e) {
+acc.sessionEnc = null;
 return setSyncFailure(acc, 'sync_error', 'network_error', 'Reader Storeへの接続でエラーが発生しました');
 }
 }

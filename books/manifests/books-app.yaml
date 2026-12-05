@@ -53,7 +53,7 @@ spec:
         app: books-app
       annotations:
         # server.mjs を差し替えたらこの値を更新して Pod をロールさせる（値は books/server/server.mjs の sha256 先頭16桁）
-        books/src-sha256: "cb81b55e439edf65"
+        books/src-sha256: "d51e6c72fff56ff1"
     spec:
       imagePullSecrets:
       - name: ghcr-pull
@@ -102,25 +102,17 @@ spec:
           readOnly: true
         - name: data
           mountPath: /data
-      # U-NEXT同期専用ヘッドレスChrome (CDPはPod内localhostのみ。他PFは使わない)
-      # ログインはreCAPTCHA Enterprise必須のため実ブラウザが必要。セッションCookie回収後は
-      # HTTP直接取得に切り替わるため、Chromeは初回/失効時のみ実働する
+      # 同期用Chrome (CDPはPod内localhostのみ)。U-NEXT (reCAPTCHA Enterprise) と
+      # Reader Store (invisible reCAPTCHA v2) の初回ログインに使う実ブラウザ。
+      # Reader Store は headless (UA=HeadlessChrome) だと Sony 側の reCAPTCHA 検証で
+      # 「不正なアクセス」と判定され照合に到達しないため、Xvfb 上の headed (通常UA) で起動する。
+      # セッションCookie回収後は HTTP直接取得に切り替わるため、Chromeは初回/失効時のみ実働する
       - name: sync-chrome
         image: ghcr.io/parumenn/browser-pod:latest
         command:
-        - /opt/chrome-for-testing/chrome-linux64/chrome
-        - --headless=new
-        - --no-sandbox
-        - --disable-dev-shm-usage
-        - --disable-gpu
-        - --disable-extensions
-        - --remote-debugging-port=9333
-        - --remote-debugging-address=127.0.0.1
-        - --remote-allow-origins=*
-        - --user-data-dir=/tmp/chrome-profile
-        - --lang=ja-JP
-        - --window-size=1280,900
-        - about:blank
+        - sh
+        - -c
+        - Xvfb :99 -screen 0 1280x900x24 & sleep 2; exec env DISPLAY=:99 /opt/chrome-for-testing/chrome-linux64/chrome --no-sandbox --disable-dev-shm-usage --disable-gpu --disable-extensions --remote-debugging-port=9333 --remote-debugging-address=127.0.0.1 --remote-allow-origins=* --user-data-dir=/tmp/chrome-profile --lang=ja-JP --window-size=1280,900 about:blank
         resources:
           requests: { memory: "256Mi", cpu: "100m" }
           limits: { memory: "1Gi", cpu: "1000m" }

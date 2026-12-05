@@ -206,7 +206,7 @@ const PLATFORMS = [
  {id:'unext', name:'U-NEXT', tier:1, reader:'https://video.unext.jp/', note:'同期：購入済みブック一覧を自動取得（初回のみPod内ブラウザでログインし、以降は保存セッションでHTTP取得）。購入／読み放題（SVODバッジ）を区別。'},
  {id:'kobo', name:'楽天Kobo', tier:1, reader:'https://books.rakuten.co.jp/e-book/', note:'同期：楽天ログインの不正検知チャレンジ（JS必須）のためサーバ自動ログインは不可（実測済み）。ISBNが取れるため、ブラウザ側エクスポート→インポートが代替経路。'},
  {id:'bookwalker', name:'BOOK☆WALKER', tier:1, reader:'https://bookwalker.jp/', note:'同期：フォームログイン＋所持本API（hold-book-list）を実装。ただし反復試行はBW側の不正検知（E99999）で照合前に拒否される場合あり（実測済み）。実アカウントでの取得形式は未検証。'},
- {id:'readerstore', name:'Reader Store (Sony)', tier:1, reader:'https://ebookstore.sony.jp/', note:'同期：独自IDログインはGoogle reCAPTCHA必須のためサーバ自動ログインは不可（実測済み）。代替はブラウザ側エクスポート→インポート。'},
+ {id:'readerstore', name:'Reader Store (Sony)', tier:1, reader:'https://ebookstore.sony.jp/', note:'同期：Pod内ブラウザでログイン（reCAPTCHAは不可視型を通過実測済み）し、以後はセッション再利用。「サインインできませんでした」と出る場合は登録パスワードが現在有効なものと違うため、「パスワード変更」で登録し直してから再同期してください。'},
  {id:'dmm', name:'DMMブックス', tier:2, reader:'https://book.dmm.com/', note:'同期：accounts.dmm.comのフォームログインを実装（ダミーで認証エラーまで実測）。本棚（/shelf/）の取得形式は実アカウント未検証。'},
  {id:'ebookjapan', name:'eBookJapan', tier:2, reader:'https://ebookjapan.yahoo.co.jp/', note:'同期：Yahoo! JAPANログイン（文字認証が挟まる）のためサーバ自動ログインは不可（実測済み）。代替はインポート。'},
  {id:'honto', name:'honto', tier:2, reader:'https://honto.jp/', note:'同期：フォームログインを実装（ダミーでは「現在ログインできません」表示＝誤りか一時ブロックか判別不能）。本棚の取得形式は実アカウント未検証。'},
