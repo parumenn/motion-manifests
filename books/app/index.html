@@ -262,7 +262,7 @@ function renderShelf(){
   const totalH = S.works.reduce((n,w)=>n+w.holdings.length,0);
   $('#stats').textContent = `全${S.works.length}冊（所持 ${totalH}件） / 表示 ${ws.length}冊`;
   $('#emptyNote').style.display = S.works.length ? 'none':'block';
-  const cover = w => w.coverUrl ? `<img src="${esc(w.coverUrl)}" alt="" loading="lazy" onerror="this.remove()">` : '';
+  const cover = w => (w.coverUrl || w.asin) ? `<img src="/api/cover/${w.id}" alt="" loading="lazy" onerror="this.remove()">` : '';
   $('#shelfGrid').innerHTML = ws.map(w=>`
     <div>
       <div class="book" data-open="${w.id}">
@@ -276,7 +276,7 @@ function renderShelf(){
     </div>`).join('');
   $('#shelfList').innerHTML = `<table><tr><th></th><th>タイトル</th><th>著者</th><th>所持</th><th>進捗</th></tr>` + ws.map(w=>`
     <tr class="row" data-open="${w.id}">
-      <td>${w.coverUrl?`<img class="thumb" src="${esc(w.coverUrl)}" onerror="this.remove()">`:''}</td>
+      <td>${(w.coverUrl||w.asin)?`<img class="thumb" src="/api/cover/${w.id}" onerror="this.remove()">`:''}</td>
       <td><b>${esc(w.title)}</b>${w.volume?` ${esc(w.volume)}`:''}<br><span style="color:var(--muted)">${esc(w.series||'')}</span></td>
       <td>${esc(w.author)}</td>
       <td>${w.holdings.map(h=>`<span class="badge pf">${esc(pfName(h.platform))}</span> <span style="color:var(--muted)">${esc((S.accounts.find(a=>a.id===h.accountId)||{}).label||'')}</span>`).join('<br>')}</td>

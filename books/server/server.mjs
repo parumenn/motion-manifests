@@ -474,11 +474,14 @@ if (typeof it.author === 'string') author = it.author;
 else if (Array.isArray(it.authors)) author = it.authors.map(a => typeof a === 'string' ? a : (a && a.name) || '').filter(Boolean).join(', ');
 else if (Array.isArray(it.authorList)) author = it.authorList.join(', ');
 const ku = !!(it.isKindleUnlimited || it.ku || /KU/i.test(String(it.membershipType || '')));
+// kindle-library/search の JSON は表紙URLフィールドを返さない（実測: 全件 coverUrl 空で取り込まれた）。
+// ASIN から組み立てる正規パターン (m.media-amazon.com/images/P/{ASIN}) を補完する（全ASINで実表紙が返ることを実測済み）。
+const cover = String(it.productImage || it.productImageUrl || it.coverUrl || it.imageUrl || it.cover || it.image || it.coverImage || it.thumbnailUrl || '').slice(0, 2000) || asinCoverUrl(asin);
 return {
 title: String(it.title || it.bookTitle || it.name || '').slice(0, 300),
 author: String(author || '').slice(0, 200),
 asin,
-coverUrl: String(it.productImage || it.coverUrl || it.imageUrl || it.cover || '').slice(0, 2000),
+coverUrl: cover,
 isbn: '',
 holding: {
 accountId,
@@ -989,6 +992,79 @@ return finishUnextSync(acc, r2.books, false);
 }
 
 
+// ---------- cover image proxy ----------
+// 表紙は外部CDN直リンクにせず自サーバ経由で配信する（ホットリンク制限・mixed content の影響を受けない）。
+// キャッシュは DATA_DIR/covers にディスク保存し、上限を超えたら古いものから消す（メモリには載せない）。
+const COVER_DIR = path.join(DATA_DIR, 'covers');
+const COVER_CACHE_MAX_BYTES = 150 * 1024 * 1024;
+const COVER_MIN_BYTES = 3000; // これ未満の応答は「画像なし」プレースホルダとみなし表紙なし扱いにする
+const COVER_MISS_TTL_MS = 24 * 60 * 60 * 1000;
+function asinCoverUrl(asin) {
+const a = String(asin || '').trim().toUpperCase();
+return /^[A-Z0-9]{10}$/.test(a) ? `https://m.media-amazon.com/images/P/${a}.01.LZZZZZZZ.jpg` : '';
+}
+function coverSourceFor(work) {
+const u = String(work.coverUrl || '').trim();
+if (/^https?:\/\//i.test(u)) return u;
+return asinCoverUrl(work.asin);
+}
+const coverInflight = new Map();
+function pruneCoverCache() {
+try {
+const files = fs.readdirSync(COVER_DIR).filter(f => f.endsWith('.img'))
+.map(f => { const fp = path.join(COVER_DIR, f); const st = fs.statSync(fp); return { fp, size: st.size, mtime: st.mtimeMs }; })
+.sort((a, b) => a.mtime - b.mtime);
+let total = files.reduce((n, f) => n + f.size, 0);
+for (const f of files) {
+if (total <= COVER_CACHE_MAX_BYTES) break;
+try { fs.unlinkSync(f.fp); fs.unlinkSync(f.fp.replace(/\.img$/, '.type')); } catch {}
+total -= f.size;
+}
+} catch {}
+}
+async function fetchCoverToCache(key, source) {
+const imgPath = path.join(COVER_DIR, key + '.img');
+try {
+const r = await fetch(source, { headers: { 'User-Agent': SYNC_UA, 'Accept': 'image/*' }, signal: AbortSignal.timeout(15000) });
+if (!r.ok) throw new Error('http_' + r.status);
+const ct = String(r.headers.get('content-type') || '');
+if (!ct.startsWith('image/')) throw new Error('not_image');
+const buf = Buffer.from(await r.arrayBuffer());
+if (buf.length < COVER_MIN_BYTES || buf.length > 8 * 1024 * 1024) throw new Error('bad_size_' + buf.length);
+fs.mkdirSync(COVER_DIR, { recursive: true });
+fs.writeFileSync(imgPath + '.tmp', buf);
+fs.renameSync(imgPath + '.tmp', imgPath);
+fs.writeFileSync(path.join(COVER_DIR, key + '.type'), ct);
+try { fs.unlinkSync(path.join(COVER_DIR, key + '.miss')); } catch {}
+pruneCoverCache();
+return true;
+} catch {
+try { fs.mkdirSync(COVER_DIR, { recursive: true }); fs.writeFileSync(path.join(COVER_DIR, key + '.miss'), new Date().toISOString()); } catch {}
+return false;
+}
+}
+async function serveCover(req, res, workId) {
+const work = state.works.find(w => w.id === workId);
+const source = work ? coverSourceFor(work) : '';
+if (!source) return sendJson(res, 404, { error: 'no_cover' });
+const key = crypto.createHash('sha256').update(source).digest('hex').slice(0, 24);
+const imgPath = path.join(COVER_DIR, key + '.img');
+const sendFile = () => {
+let ct = 'image/jpeg';
+try { ct = fs.readFileSync(path.join(COVER_DIR, key + '.type'), 'utf8').trim() || ct; } catch {}
+try { const now = new Date(); fs.utimesSync(imgPath, now, now); } catch {}
+res.writeHead(200, { 'Content-Type': ct, 'Cache-Control': 'private, max-age=86400' });
+fs.createReadStream(imgPath).pipe(res);
+};
+if (fs.existsSync(imgPath)) return sendFile();
+const missPath = path.join(COVER_DIR, key + '.miss');
+try { if (Date.now() - fs.statSync(missPath).mtimeMs < COVER_MISS_TTL_MS) return sendJson(res, 404, { error: 'cover_unavailable' }); } catch {}
+if (!coverInflight.has(key)) coverInflight.set(key, fetchCoverToCache(key, source).finally(() => coverInflight.delete(key)));
+const ok = await coverInflight.get(key);
+if (ok && fs.existsSync(imgPath)) return sendFile();
+return sendJson(res, 404, { error: 'cover_unavailable' });
+}
+
 // ---------- http ----------
 function sendJson(res, code, obj) {
 const body = JSON.stringify(obj);
@@ -1039,6 +1115,8 @@ return sendJson(res, 200, { ok: true});
 // --- app api (要ログイン) ---
 if (p.startsWith('/api/')) {
 if (!getSession(req)) return sendJson(res, 401, { error: 'unauthorized'});
+const coverMatch = /^\/api\/cover\/([A-Za-z0-9_-]+)$/.exec(p);
+if (coverMatch && req.method === 'GET') return serveCover(req, res, coverMatch[1]);
 if (p === '/api/state' && req.method === 'GET') {
 return sendJson(res, 200, { accounts: state.accounts.map(publicAccount), works: state.works, platforms: state.platforms, vaultReady: vaultReady() });
 }
@@ -1260,4 +1338,4 @@ if (!res.headersSent) sendJson(res, 500, { error: 'server_error'});
 });
 server.listen(PORT, () => console.log(`books server listening on ${PORT}`));
 // 切り分け・テスト用に内部関数を公開する (APIとしては露出しない)
-export { parseForms, classifyAmazon, extractVisibleError, codeFieldOf, CookieJar, hasAuthCookie, probeKindleLibrary };
+export { parseForms, classifyAmazon, extractVisibleError, codeFieldOf, CookieJar, hasAuthCookie, probeKindleLibrary, asinCoverUrl, coverSourceFor };
