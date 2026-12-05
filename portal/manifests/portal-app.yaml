@@ -33,6 +33,27 @@ data:
         try_files $uri =404;
       }
     }
+    
+        # motion.parumenn.com / board.parumenn.com の公開静的ファイル（sitemap/robots/公開説明ページ）
+        # 各ホストの Ingress で該当パスだけが portal-svc へ振られる前提。それ以外は 404。
+        server {
+          listen 80;
+          server_name motion.parumenn.com;
+          root /git/portalcurrent/portal/app/subdomains/motion;
+          location = /sitemap.xml { charset utf-8; try_files /sitemap.xml =404; }
+          location = /robots.txt { charset utf-8; try_files /robots.txt =404; }
+          location = /about.html { try_files /about.html =404; }
+          location / { return 404; }
+        }
+        server {
+          listen 80;
+          server_name board.parumenn.com;
+          root /git/portalcurrent/portal/app/subdomains/board;
+          location = /sitemap.xml { charset utf-8; try_files /sitemap.xml =404; }
+          location = /robots.txt { charset utf-8; try_files /robots.txt =404; }
+          location = /about.html { try_files /about.html =404; }
+          location / { return 404; }
+        }
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -52,7 +73,7 @@ spec:
         app: portal-app
       annotations:
         # ConfigMap(default.conf) の sha256。conf 変更時は必ず更新し Pod をロールさせる。
-        checksum/portal-nginx-conf: "b54fd0b60edc3b6ba39625a63ae7b222cbf9701858bc565fe11aa3f2955f3843"
+        checksum/portal-nginx-conf: "055cae725349f838106fd8e2b5aec73c5540915ea51c9b08a0810cfee08506a3"
     spec:
       containers:
       - name: git-sync

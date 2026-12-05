@@ -1,0 +1,5 @@
+# board.parumenn.com robots.txt
+User-agent: *
+Allow: /
+Disallow: /api/
+Sitemap: https://board.parumenn.com/sitemap.xml

@@ -1,0 +1,5 @@
+# motion.parumenn.com robots.txt
+User-agent: *
+Allow: /
+Disallow: /api/
+Sitemap: https://motion.parumenn.com/sitemap.xml

@@ -3,7 +3,7 @@
   <!-- parumenn.com ポータル -->
   <url>
     <loc>https://parumenn.com/</loc>
-    <lastmod>2026-12-05</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <priority>1.0</priority>
   </url>
   <url>
@@ -78,5 +78,55 @@
     <loc>https://go.parumenn.com/terms.html</loc>
     <lastmod>2026-11-29</lastmod>
     <priority>0.3</priority>
+  </url>
+  <url>
+    <loc>https://parumenn.com/articles/motion-guide.html</loc>
+    <lastmod>2026-12-06</lastmod>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://parumenn.com/articles/myboard-guide.html</loc>
+    <lastmod>2026-12-06</lastmod>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://parumenn.com/articles/desk-setup.html</loc>
+    <lastmod>2026-12-06</lastmod>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://parumenn.com/articles/shopping-guide.html</loc>
+    <lastmod>2026-12-06</lastmod>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://parumenn.com/updates.html</loc>
+    <lastmod>2026-12-06</lastmod>
+    <priority>0.6</priority>
+  </url>
+  <url>
+    <loc>https://parumenn.com/takedown.html</loc>
+    <lastmod>2026-12-06</lastmod>
+    <priority>0.4</priority>
+  </url>
+  <url>
+    <loc>https://motion.parumenn.com/about.html</loc>
+    <lastmod>2026-12-06</lastmod>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://board.parumenn.com/about.html</loc>
+    <lastmod>2026-12-06</lastmod>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://go.parumenn.com/guides/about-this-site.html</loc>
+    <lastmod>2026-12-06</lastmod>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://go.parumenn.com/guides/how-to-choose.html</loc>
+    <lastmod>2026-12-06</lastmod>
+    <priority>0.7</priority>
   </url>
 </urlset>
