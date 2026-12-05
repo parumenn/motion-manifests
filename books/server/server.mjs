@@ -938,7 +938,9 @@ await cdp.nav('https://video.unext.jp/library');
 const ck = await cdp.call('Network.getAllCookies');
 const cookies = (ck.cookies || []).filter(c => c.domain.endsWith('unext.jp'));
 if (!cookies.length) return { kind: 'unknown' };
-return { kind: 'ok', cookieHeader: cookies.map(c => `${c.name}=${c.value}`).join('; ') };
+const cookieHeader = cookies.map(c => `${c.name}=${c.value}`).join('; ');
+await cdp.nav('about:blank').catch(() => {}); // レンダラを落としてメモリを戻す
+return { kind: 'ok', cookieHeader };
 } catch (e) {
 return { kind: 'error' };
 } finally {
