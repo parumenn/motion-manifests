@@ -46,6 +46,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { isPrivateOrReservedIp } = require('./safe-fetch');
 
 const SAFE_BROWSING_ENDPOINT =
   'https://safebrowsing.googleapis.com/v4/threatMatches:find';
@@ -129,22 +130,13 @@ const ALWAYS_BLOCKED_SUFFIXES = [
   '.home.arpa',
 ];
 
-/** プライベート/ループバック等のIP帯（SSRF・内部誘導の防止） */
-function isPrivateOrReservedIp(host) {
-  const m = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
-  if (m) {
-    const [a, b] = [Number(m[1]), Number(m[2])];
-    if (a === 10 || a === 127 || a === 0) return true;
-    if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 192 && b === 168) return true;
-    if (a === 169 && b === 254) return true; // link-local
-    if (a >= 224) return true; // multicast / reserved
-    return false;
-  }
-  const h = host.toLowerCase();
-  if (h === '::1' || h.startsWith('fe80:') || h.startsWith('fc') || h.startsWith('fd')) return true;
-  return false;
-}
+/**
+ * プライベート/ループバック等のIP帯（SSRF・内部誘導の防止）は
+ * safe-fetch.js の isPrivateOrReservedIp に一本化した（2026-12-05）。
+ * 旧実装は URL 由来の角括弧付き IPv6（[::1]、[::ffff:127.0.0.1] 等）を
+ * 判定できず素通りさせる問題と、'fc'/'fd' で始まる通常ホスト名を
+ * 誤って弾く問題があったため、取得時検証と判定ロジックを共有する。
+ */
 
 /**
  * URLを正規化する。パース不能・http(s)以外は null。

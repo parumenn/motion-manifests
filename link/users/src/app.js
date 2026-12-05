@@ -1,6 +1,7 @@
 const http = require('http');
 const crypto = require('crypto');
 const { createPlatformHandler } = require('./platform');
+const { fetchPublicHttpStatus } = require('./safe-fetch');
 
 function sha256(str) {
   const pepper = process.env.HASH_PEPPER;
@@ -1654,15 +1655,27 @@ function createApp({ pool, mailer }) {
             let inStock = null;
             if (prod.item_url) {
               try {
-                const ir = await fetch(prod.item_url, {
-                  headers: { 'User-Agent': 'Mozilla/5.0 (compatible; item-users-stockcheck/1.0)' },
-                  redirect: 'follow',
+                // SSRF対策（2026-12-05）: poster 登録 URL の取得は safe-fetch
+                // 経由に限定する。解決後IPの検証＋接続先固定＋リダイレクト
+                // 各ホップ再検証＋全体タイムアウトつき。本文は読まず
+                // ステータスのみで在庫を判定する（従来どおり）。
+                const ir = await fetchPublicHttpStatus(prod.item_url, {
+                  // ヘッダは旧 global fetch（undici）が自動付与していた標準
+                  // セットに合わせる。UA のみだと Akamai 系 CDN が応答を
+                  // 遅延させ、タイムアウトで在庫判定が止まる実測があるため。
+                  headers: {
+                    'User-Agent': 'Mozilla/5.0 (compatible; item-users-stockcheck/1.0)',
+                    'Accept': '*/*',
+                    'Accept-Language': '*',
+                    'Accept-Encoding': 'gzip, deflate',
+                    'Sec-Fetch-Mode': 'cors',
+                  },
+                  timeoutMs: 10000,
+                  maxRedirects: 5,
                 });
                 if (ir.status === 404 || ir.status === 410) inStock = false;
                 else if (ir.status === 200) inStock = true;
-                // Drain the body so the connection can close cleanly.
-                await ir.text().catch(() => '');
-              } catch (e) { /* network error: leave state unchanged */ }
+              } catch (e) { /* network error / blocked URL: leave state unchanged */ }
             }
             if (inStock === false) stockOut++;
             const stockSql = inStock === null ? '' : ', in_stock = $4';
