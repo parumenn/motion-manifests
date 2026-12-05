@@ -376,6 +376,7 @@
              <div id="selection-box" class="absolute border border-primary bg-primary/20 pointer-events-none hidden z-50"></div>
              </div><!-- /#world -->
             <div id="legend" class="hidden absolute left-[272px] bottom-4 z-40 rounded border border-panelBorder bg-panelBg/85 px-3 py-2 text-xs max-w-[240px]"></div>
+            <div id="flow-legend" class="hidden absolute left-[524px] bottom-4 z-40 rounded border border-panelBorder bg-panelBg/85 px-3 py-2 text-xs w-[220px]"></div>
             <canvas id="minimap" width="180" height="120" class="absolute right-4 bottom-4 z-40 rounded border border-panelBorder bg-panelBg/80 cursor-pointer" title="ミニマップ (クリックで移動)"></canvas>
          </div>
      </div>
@@ -383,14 +384,14 @@
      <script>
          // ★修正: 明示的に window の直下に定義し、他のJSファイルから確実に参照できるようにする
          window.AppVersion = {
-             html: "1.13.0",
-             css: "1.13.0",
-             store: "1.13.0",
-             canvas: "1.13.0",
-             node: "1.13.0",
-             line: "1.13.0",
-             file: "1.13.0",
-             app: "1.13.0",
+             html: "1.14.0",
+             css: "1.14.0",
+             store: "1.14.0",
+             canvas: "1.14.0",
+             node: "1.14.0",
+             line: "1.14.0",
+             file: "1.14.0",
+             app: "1.14.0",
              getAll() {
                  return `[Version Info]\nHTML: ${this.html}\nCSS: ${this.css}\nStore: ${this.store}\nCanvas: ${this.canvas}\nNode: ${this.node}\nLine: ${this.line}\nFile: ${this.file}\nApp: ${this.app}`;
              }
@@ -475,6 +476,11 @@
                     <select id="pe-category" class="bg-appBg border border-panelBorder rounded px-1 py-0.5 max-w-[7.5rem]"></select>
                     <button id="pe-cat-manage" class="px-1.5 py-0.5 bg-panelBorder hover:bg-slate-600 rounded text-xs" title="分類と凡例を編集">編集</button>
                 </span></label>
+            <div>
+                <div class="flex items-center justify-between gap-2"><span>フロー (複数可)</span>
+                    <button id="pe-flow-manage" class="px-1.5 py-0.5 bg-panelBorder hover:bg-slate-600 rounded text-xs" title="フローを編集">編集</button></div>
+                <div id="pe-flows" class="mt-1"></div>
+            </div>
             <label class="flex items-center justify-between gap-2">形
                 <select id="pe-type" class="bg-appBg border border-panelBorder rounded px-1 py-0.5">
                     <option value="bezier">曲線</option><option value="straight">直線</option><option value="orthogonal">直角</option>
@@ -535,6 +541,18 @@
                 <button id="cat-local-add" class="px-2 py-1 bg-panelBorder hover:bg-slate-600 rounded text-xs mt-1.5">＋ 分類を追加</button>
             </div>
             <div class="text-[11px] text-textMuted mt-3">分類の色や線種を変えると、その分類が付いた線すべてに反映されます。凡例はキャンバス左下に表示されます。</div>
+        </div>
+    </div>
+    <div id="flow-modal" class="hidden fixed inset-0 z-[110] flex items-center justify-center bg-black/50">
+        <div class="bg-panelBg border border-panelBorder rounded-lg p-4 w-[430px] max-w-[92vw] max-h-[86vh] overflow-y-auto shadow-2xl">
+            <div class="flex items-center justify-between mb-2">
+                <div class="font-bold text-sm">フロー (第2の凡例)</div>
+                <button id="flow-close" class="px-2 py-0.5 bg-panelBorder hover:bg-slate-600 rounded text-xs">閉じる</button>
+            </div>
+            <div class="text-[11px] text-textMuted mb-1">サービスや通信経路ごとの区分けです。線には複数のフローを付けられます。</div>
+            <div id="flow-list" class="flex flex-col gap-1.5"></div>
+            <button id="flow-add" class="px-2 py-1 bg-panelBorder hover:bg-slate-600 rounded text-xs mt-1.5">＋ フローを追加</button>
+            <div class="text-[11px] text-textMuted mt-3">表示のルール: フローのどれか1つでも表示中なら、その線は表示されます (兼用の経路が消えません)。フロー未設定の線は常に表示されます。👁 の切り替えはキャンバス左下の「フロー」パネルから。</div>
         </div>
     </div>
     <div id="shortcut-modal" class="hidden fixed inset-0 z-[110] flex items-center justify-center bg-black/50">
@@ -900,7 +918,7 @@ body:has(#prop-panel:not(.hidden)) #viewport { width: calc(100% - 18rem); }
 .layer-row { cursor: grab; }
 .layer-row.dragging { opacity: .4; }
 =====FILE: js/store.js=====
- // version: 1.13.0
+ // version: 1.14.0
  window.Store = {
      nodes: [],
      edges: [],
@@ -930,6 +948,18 @@ body:has(#prop-panel:not(.hidden)) #viewport { width: calc(100% - 18rem); }
         }
         return (this.edgeCategories || []).find(v => v.id === id) || null;
     },
+    // ★v1.14.0 (まさき要望): 第2の凡例「フロー」。分類 (色・線種=通信の種類) とは別軸で、
+    // サービスA/サービスB のような区分けを線に複数付けられる。
+    // 表示ルールは OR: フローのどれか1つでも表示中なら線は残る (兼用経路が消えない)。
+    // フロー未設定の線は常時表示 (共通基盤扱い)。非表示の選択は保存しない (表示設定)。
+    flows: [],
+    hiddenFlows: new Set(),
+    findFlow(id) { return (this.flows || []).find(v => v.id === id) || null; },
+    edgeVisible(e) {
+        const f = e && e.flowIds;
+        if (!f || !f.length) return true;
+        return f.some(id => !this.hiddenFlows.has(id));
+    },
     // 現在のレイヤーのローカル分類リスト (ルートでは null)
     localCategories() {
         if (!(window.LayerNav && LayerNav.isDeep())) return null;
@@ -953,7 +983,7 @@ body:has(#prop-panel:not(.hidden)) #viewport { width: calc(100% - 18rem); }
          if (!(window.LayerNav && LayerNav.isDeep())) this._doc = { nodes: this.nodes, edges: this.edges };
          const doc = this._doc || { nodes: this.nodes, edges: this.edges };
          const v = (window.LayerNav && LayerNav.isDeep()) ? LayerNav.rootView() : this.view;
-         return JSON.stringify({ format: 'infra-editor', version: this.FORMAT_VERSION, nodes: doc.nodes, edges: doc.edges, view: v, edgeCategories: this.edgeCategories || [] }, null, 2);
+         return JSON.stringify({ format: 'infra-editor', version: this.FORMAT_VERSION, nodes: doc.nodes, edges: doc.edges, view: v, edgeCategories: this.edgeCategories || [], flows: this.flows || [] }, null, 2);
      },
  
      // ★v1.7.0: 正規化だけを行い、Store を変更しない版 (タブで複数文書を持つため)。
@@ -981,6 +1011,12 @@ body:has(#prop-panel:not(.hidden)) #viewport { width: calc(100% - 18rem); }
             } : null;
             const edgeCategories = (Array.isArray(data.edgeCategories) ? data.edgeCategories : []).map(saneCat).filter(Boolean);
             const catIds = new Set(edgeCategories.map(c => c.id));
+            // ★v1.14.0: フローの正規化 (旧ファイルには無いので空になる)
+            const saneFlow = (f) => (f && f.id && typeof f.name === 'string') ? {
+                id: String(f.id), name: f.name,
+                color: typeof f.color === 'string' ? f.color : '#38bdf8'
+            } : null;
+            const flows = (Array.isArray(data.flows) ? data.flows : []).map(saneFlow).filter(Boolean);
             // 内部レイヤーのローカル分類も軽く正規化する
             const saneInner = (n) => { if (n && n.inner) { if (Array.isArray(n.inner.categories)) n.inner.categories = n.inner.categories.map(saneCat).filter(Boolean); (n.inner.nodes || []).forEach(saneInner); } };
             nodes.forEach(saneInner);
@@ -993,9 +1029,10 @@ body:has(#prop-panel:not(.hidden)) #viewport { width: calc(100% - 18rem); }
                 categoryId: catIds.has(e.categoryId) ? e.categoryId : (e.categoryId || null),
                  targetPoint: e.targetPoint || null
              })).filter(e => (e.sourceId || e.sourcePoint) && (e.targetId || e.targetPoint));
+             edges.forEach(e => { if ('flowIds' in e) { if (Array.isArray(e.flowIds)) e.flowIds = e.flowIds.filter(x => typeof x === 'string'); else delete e.flowIds; } });
              const v = data.view || {};
              const view = { x: num(v.x, 0), y: num(v.y, 0), scale: Math.min(5, Math.max(0.1, num(v.scale, 1))) };
-             return { nodes, edges, view, edgeCategories };
+             return { nodes, edges, view, edgeCategories, flows };
          } catch (e) {
              console.error("データの解析に失敗しました", e);
              return null;
@@ -1009,6 +1046,8 @@ body:has(#prop-panel:not(.hidden)) #viewport { width: calc(100% - 18rem); }
          this.edges = parsed.edges;
          this.view = parsed.view;
          this.edgeCategories = parsed.edgeCategories;
+         this.flows = parsed.flows || [];
+         this.hiddenFlows = new Set();
          this._doc = { nodes: this.nodes, edges: this.edges };
          this.selectedNodes = [];
          this.selectedEdgeId = null;
@@ -1072,7 +1111,7 @@ document.addEventListener('keydown', (e) => {
     }
 });
 =====FILE: js/canvas.js=====
- // version: 1.13.0
+ // version: 1.14.0
  window.CanvasManager = {
      viewport: null,
      container: null,
@@ -1387,7 +1426,7 @@ document.addEventListener('keydown', (e) => {
     }
 };
 =====FILE: js/node.js=====
-// version: 1.13.0
+// version: 1.14.0
 window.NodeManager = {
     draggedType: null,
     nodeCounter: 0,
@@ -2641,7 +2680,7 @@ window.NodeManager = {
     cutSelection() { this.copySelection(); this.deleteSelected(); }
 };
 =====FILE: js/line.js=====
- // version: 1.13.0
+ // version: 1.14.0
  window.LineManager = {
      layer: null,
      tempPath: null,
@@ -3385,6 +3424,7 @@ window.NodeManager = {
                  // 曲げ位置は兄弟全員で共通にする (最短の線に合わせる)。
                  // 線ごとに違うと、早く曲がる線がまだ平らな線を追い越して交差する。
                  let minD = Infinity;
+             if (!Store.edgeVisible(e2)) return;
                  fan.forEach(e2 => { const s2 = this.getCoordinate(e2, 'source'), t2 = this.getCoordinate(e2, 'target'); minD = Math.min(minD, Math.abs(t2.x - s2.x)); });
                  const reach = Math.max(50, Math.min(180, (isFinite(minD) ? minD : Math.abs(end.x - start.x)) * 0.3));
                  const bendX = fanE.length > 1 ? end.x - Math.sign(end.x - start.x || 1) * reach : start.x + Math.sign(end.x - start.x || 1) * reach;
@@ -3458,6 +3498,7 @@ window.NodeManager = {
          const jumpMap = this._computeJumps(geoMap);
  
          Store.edges.forEach(edge => {
+             if (!Store.edgeVisible(edge)) return;
              const startPos = this.getCoordinate(edge, 'source');
              const endPos = this.getCoordinate(edge, 'target');
  
@@ -3678,7 +3719,7 @@ window.NodeManager = {
     }
 };
 =====FILE: js/file.js=====
-// version: 1.13.0
+// version: 1.14.0
 window.FileManager = {
     init() {
         document.getElementById('btn-save').addEventListener('click', () => {
@@ -4001,7 +4042,7 @@ window.FileManager.loadFromHash = function() {
 
 
 // ★v1.7.0: HTML 閲覧用書き出し (内部レイヤーのドリルイン対応、編集機能なし)
-FileManager._viewerTmpl = "<!DOCTYPE html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>\u30b7\u30b9\u30c6\u30e0\u69cb\u6210\u56f3\uff08\u95b2\u89a7\u7528\uff09<\/title>\n<link rel=\"stylesheet\" href=\"https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css\">\n<style>\n  html,body{margin:0;height:100%;overflow:hidden;background:#0b0f14;color:#f1f5f9;font-family:\"Noto Sans JP\",sans-serif}\n  #topbar{height:40px;display:flex;align-items:center;gap:8px;padding:0 10px;background:#111827;border-bottom:1px solid #334155;position:relative;z-index:10}\n  #topbar button{background:#1e293b;color:#e2e8f0;border:1px solid #475569;border-radius:6px;padding:4px 10px;cursor:pointer;font-size:13px}\n  #topbar button:hover{background:#334155}\n  #crumbs{display:flex;align-items:center;gap:4px;font-size:13px;overflow:hidden}\n  #crumbs button{background:none;border:none;color:#93c5fd;cursor:pointer;font-size:13px;padding:2px 4px}\n  #crumbs button:hover{text-decoration:underline}\n  #crumbs span{color:#64748b}\n  #hint{margin-left:auto;font-size:11px;color:#94a3b8}\n  #vp{position:relative;width:100%;height:calc(100% - 40px);overflow:hidden;touch-action:none;\n      background-image:linear-gradient(#1e293b 1px,transparent 1px),linear-gradient(90deg,#1e293b 1px,transparent 1px);background-size:20px 20px}\n  #world{position:absolute;top:0;left:0;transform-origin:0 0}\n  #edges{position:absolute;top:0;left:0;overflow:visible;pointer-events:none}\n  #edges path{fill:none}\n  #edges text{fill:#f1f5f9;font-size:11px;paint-order:stroke;stroke:#0b0f14;stroke-width:3px}\n  #nodes{position:absolute;top:0;left:0}\n  .vnode{position:absolute;box-sizing:border-box;display:flex;flex-direction:column;align-items:center;justify-content:center;overflow:hidden}\n  .vnode .vtext{width:100%;white-space:pre-wrap;word-break:break-word;text-align:center}\n  .vnode .vicon{flex:none;pointer-events:none}\n  .vnode .vshape{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}\n  .vnode .vlabel{position:absolute;top:-9px;left:-6px;z-index:5;background:#b45309;color:#fff7ed;font-size:10px;font-weight:700;line-height:1;padding:3px 8px;border-radius:999px;white-space:nowrap;max-width:160px;overflow:hidden;text-overflow:ellipsis}\n  .vnode.port{overflow:visible}\n  .vnode.port.linked{box-shadow:0 0 0 2px #22c55e,0 0 12px rgba(34,197,94,.55)}\n  .vnode .vbadge{position:absolute;top:-12px;right:-6px;z-index:6;display:flex;gap:4px}\n  .vnode .vbadge button{background:#0f172a;color:#fbbf24;border:1px solid #f59e0b;border-radius:999px;font-size:10px;line-height:1;padding:3px 7px;cursor:pointer}\n  .vnode .vbadge button:hover{background:#78350f;color:#fff}\n  .ghost{position:absolute;border:2px dashed #f59e0b;border-radius:6px;pointer-events:none}\n  .ghost .glabel{position:absolute;top:-22px;left:0;font-size:11px;color:#f59e0b;white-space:nowrap}\n  .vnode img{width:100%;height:100%;object-fit:contain;pointer-events:none}\n  .vtable{display:grid;width:100%;height:100%}\n  .vtcell{border-right:1px solid #334155;border-bottom:1px solid #334155;padding:4px 6px;font-size:12.5px;display:flex;align-items:center;overflow:hidden;white-space:pre-wrap;word-break:break-all}\n  .vthead{font-weight:700;background:rgba(148,163,184,.16)}\n<\/style>\n<\/head>\n<body>\n<div id=\"topbar\">\n  <button id=\"btn-fit\">\u5168\u4f53\u8868\u793a<\/button>\n  <button id=\"btn-zin\">\uff0b<\/button>\n  <button id=\"btn-zout\">\u2212<\/button>\n  <span id=\"crumbs\"><\/span>\n  <span id=\"hint\">\u30c9\u30e9\u30c3\u30b0\u3067\u79fb\u52d5\u30fb\u30db\u30a4\u30fc\u30eb\u3067\u62e1\u5927\u7e2e\u5c0f\u30fb\u300c\u958b\u304f\u300d\u3067\u5185\u90e8\u3078\u30fbEsc\u3067\u623b\u308b\uff08\u95b2\u89a7\u5c02\u7528\uff09<\/span>\n<\/div>\n<div id=\"vp\"><div id=\"world\"><svg id=\"edges\" width=\"10\" height=\"10\"><\/svg><div id=\"nodes\"><\/div><\/div><\/div>\n<script>\nvar DOC = __DOC_JSON__;\nvar ICONS = __ICONS_JSON__;\nvar SHAPES = __SHAPES_JSON__;\nvar path = [];\nvar view = { x: 0, y: 0, scale: 1 };\nvar vp = document.getElementById('vp'), world = document.getElementById('world');\nvar svg = document.getElementById('edges'), nodesEl = document.getElementById('nodes');\nvar NS = 'http://www.w3.org/2000/svg';\nfunction esc(s){ return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/<\/g,'&lt;').replace(/>/g,'&gt;').replace(/\"/g,'&quot;'); }\nfunction curLevel(){\n  var nodes = DOC.nodes, edges = DOC.edges, frame = null, cont = null;\n  path.forEach(function(id){\n    var n = nodes.filter(function(v){ return v.id === id; })[0];\n    if (!n || !n.inner) return;\n    cont = n; nodes = n.inner.nodes; edges = n.inner.edges; frame = n.inner.frame || null;\n  });\n  return { nodes: nodes, edges: edges, frame: frame, cont: cont };\n}\nfunction nodeById(nodes, id){ return nodes.filter(function(n){ return n.id === id; })[0] || null; }\nfunction anchorPt(L, edge, end){\n  var id = end === 'source' ? edge.sourceId : edge.targetId;\n  var anchor = end === 'source' ? edge.sourceAnchor : edge.targetAnchor;\n  var pt = end === 'source' ? edge.sourcePoint : edge.targetPoint;\n  if (id){\n    var node = nodeById(L.nodes, id);\n    if (!node) return { x: 0, y: 0, dir: 'none' };\n    var sibs = L.edges.filter(function(e2){\n      return (e2.sourceId === id && e2.sourceAnchor === anchor) || (e2.targetId === id && e2.targetAnchor === anchor);\n    });\n    var otherCoord = function(e2){\n      var isSrc = e2.sourceId === id && e2.sourceAnchor === anchor;\n      var oId = isSrc ? e2.targetId : e2.sourceId;\n      var oPt = isSrc ? e2.targetPoint : e2.sourcePoint;\n      if (oId){ var on = nodeById(L.nodes, oId); if (on){ return (anchor === 'left' || anchor === 'right') ? on.y + on.height / 2 : on.x + on.width / 2; } }\n      if (oPt) return (anchor === 'left' || anchor === 'right') ? oPt.y : oPt.x;\n      return (anchor === 'left' || anchor === 'right') ? node.y + node.height / 2 : node.x + node.width / 2;\n    };\n    var ordered = sibs.map(function(e2, i2){ return { e2: e2, i2: i2, c: otherCoord(e2) }; })\n      .sort(function(a, b){ return (a.c - b.c) || (a.i2 - b.i2); }).map(function(v){ return v.e2; });\n    var idx = Math.max(0, ordered.indexOf(edge));\n    var frac = sibs.length > 1 ? (idx + 1) / (sibs.length + 1) : 0.5;\n    var x = node.x, y = node.y;\n    if (anchor === 'top') x += node.width * frac;\n    else if (anchor === 'bottom'){ x += node.width * frac; y += node.height; }\n    else if (anchor === 'left') y += node.height * frac;\n    else if (anchor === 'right'){ x += node.width; y += node.height * frac; }\n    return { x: x, y: y, dir: anchor || 'none' };\n  }\n  if (pt) return { x: pt.x, y: pt.y, dir: 'none' };\n  return { x: 0, y: 0, dir: 'none' };\n}\nfunction opath(pts, edge){\n  if (!edge.rounded) return 'M ' + pts.map(function(p){ return p.x + ' ' + p.y; }).join(' L ');\n  var d = 'M ' + pts[0].x + ' ' + pts[0].y;\n  for (var i = 1; i < pts.length - 1; i++){ var a = pts[i - 1], p = pts[i], b = pts[i + 1]; var d1 = Math.hypot(p.x - a.x, p.y - a.y), d2 = Math.hypot(b.x - p.x, b.y - p.y); var cross = (p.x - a.x) * (b.y - p.y) - (p.y - a.y) * (b.x - p.x); var r = Math.min(8, d1 / 2, d2 / 2); if (!cross || d1 < 2 || d2 < 2 || r < 3){ d += ' L ' + p.x + ' ' + p.y; continue; } var u1x = (p.x - a.x) / d1, u1y = (p.y - a.y) / d1, u2x = (b.x - p.x) / d2, u2y = (b.y - p.y) / d2; d += ' L ' + (p.x - u1x * r) + ' ' + (p.y - u1y * r) + ' Q ' + p.x + ' ' + p.y + ' ' + (p.x + u2x * r) + ' ' + (p.y + u2y * r); }\n  var last = pts[pts.length - 1];\n  return d + ' L ' + last.x + ' ' + last.y;\n}\nfunction pathFor(L, edge){\n  var s = anchorPt(L, edge, 'source'), t = anchorPt(L, edge, 'target');\n  if (edge.points && edge.points.length){\n    var pts = [s].concat(edge.points, [t]);\n    return 'M ' + pts.map(function(p){ return p.x + ' ' + p.y; }).join(' L ');\n  }\n  if (edge.lineType === 'straight') return 'M ' + s.x + ' ' + s.y + ' L ' + t.x + ' ' + t.y;\n  if (edge.lineType === 'orthogonal'){\n    var stub = 24;\n    var out = function(p){ return p.dir === 'right' ? { x: p.x + stub, y: p.y } : p.dir === 'left' ? { x: p.x - stub, y: p.y } : p.dir === 'top' ? { x: p.x, y: p.y - stub } : p.dir === 'bottom' ? { x: p.x, y: p.y + stub } : { x: p.x, y: p.y }; };\n    var sO = out(s), eO = out(t);\n    var sH = s.dir === 'left' || s.dir === 'right', eH = t.dir === 'left' || t.dir === 'right';\n    if (sH && eH){ var mx = (typeof edge.bend === 'number') ? edge.bend : (sO.x + eO.x) / 2; return opath([s, sO, { x: mx, y: sO.y }, { x: mx, y: eO.y }, eO, t], edge); }\n    if (sH && !eH){ var bx = (typeof edge.bend === 'number') ? edge.bend : sO.x; var by = (typeof edge.bend2 === 'number') ? edge.bend2 : eO.y; return opath([s, sO, { x: bx, y: sO.y }, { x: bx, y: by }, { x: eO.x, y: by }, eO, t], edge); }\n    if (!sH && eH){ var by2 = (typeof edge.bend === 'number') ? edge.bend : sO.y; var bx2 = (typeof edge.bend2 === 'number') ? edge.bend2 : eO.x; return opath([s, sO, { x: sO.x, y: by2 }, { x: bx2, y: by2 }, { x: bx2, y: eO.y }, eO, t], edge); }\n    var my = (typeof edge.bend === 'number') ? edge.bend : (sO.y + eO.y) / 2; return opath([s, sO, { x: sO.x, y: my }, { x: eO.x, y: my }, eO, t], edge);\n  }\n  var fan = null, fanEnd = false;\n  if ((s.dir === 'left' || s.dir === 'right') && (t.dir === 'left' || t.dir === 'right')){\n    var fE = edge.targetId ? L.edges.filter(function(e2){ return e2.targetId === edge.targetId && e2.targetAnchor === edge.targetAnchor; }) : [];\n    var fS = edge.sourceId ? L.edges.filter(function(e2){ return e2.sourceId === edge.sourceId && e2.sourceAnchor === edge.sourceAnchor; }) : [];\n    if (fE.length > 1){ fan = fE; fanEnd = true; } else if (fS.length > 1){ fan = fS; fanEnd = false; }\n    if (fan){\n      var minD = Infinity;\n      fan.forEach(function(e2){ var a2 = anchorPt(L, e2, 'source'), b2 = anchorPt(L, e2, 'target'); minD = Math.min(minD, Math.abs(b2.x - a2.x)); });\n      var reach = Math.max(50, Math.min(180, (isFinite(minD) ? minD : Math.abs(t.x - s.x)) * 0.3));\n      var bendX = fanEnd ? t.x - Math.sign(t.x - s.x || 1) * reach : s.x + Math.sign(t.x - s.x || 1) * reach;\n      return 'M ' + s.x + ' ' + s.y + ' C ' + bendX + ' ' + s.y + ', ' + bendX + ' ' + t.y + ', ' + t.x + ' ' + t.y;\n    }\n  }\n  if ((s.dir === 'top' || s.dir === 'bottom') && (t.dir === 'top' || t.dir === 'bottom')){\n    var gE = edge.targetId ? L.edges.filter(function(e2){ return e2.targetId === edge.targetId && e2.targetAnchor === edge.targetAnchor; }) : [];\n    var gS = edge.sourceId ? L.edges.filter(function(e2){ return e2.sourceId === edge.sourceId && e2.sourceAnchor === edge.sourceAnchor; }) : [];\n    if (gE.length > 1){ fan = gE; fanEnd = true; } else if (gS.length > 1){ fan = gS; fanEnd = false; }\n    if (fan){\n      var minD2 = Infinity;\n      fan.forEach(function(e2){ var a2 = anchorPt(L, e2, 'source'), b2 = anchorPt(L, e2, 'target'); minD2 = Math.min(minD2, Math.abs(b2.y - a2.y)); });\n      var reach2 = Math.max(50, Math.min(180, (isFinite(minD2) ? minD2 : Math.abs(t.y - s.y)) * 0.3));\n      var bendY = fanEnd ? t.y - Math.sign(t.y - s.y || 1) * reach2 : s.y + Math.sign(t.y - s.y || 1) * reach2;\n      return 'M ' + s.x + ' ' + s.y + ' C ' + s.x + ' ' + bendY + ', ' + t.x + ' ' + bendY + ', ' + t.x + ' ' + t.y;\n    }\n  }\n  var dist = Math.hypot(t.x - s.x, t.y - s.y);\n  var cs = Math.max(40, Math.min(320, dist * 0.45));\n  var c1x = s.x, c1y = s.y, c2x = t.x, c2y = t.y;\n  if (s.dir === 'right') c1x += cs; if (s.dir === 'left') c1x -= cs; if (s.dir === 'top') c1y -= cs; if (s.dir === 'bottom') c1y += cs;\n  if (t.dir === 'right') c2x += cs; if (t.dir === 'left') c2x -= cs; if (t.dir === 'top') c2y -= cs; if (t.dir === 'bottom') c2y += cs;\n  return 'M ' + s.x + ' ' + s.y + ' C ' + c1x + ' ' + c1y + ', ' + c2x + ' ' + c2y + ', ' + t.x + ' ' + t.y;\n}\nfunction render(){\n  var L = curLevel();\n  nodesEl.innerHTML = '';\n  svg.innerHTML = '<defs>'\n    + '<marker id=\"arr\" viewBox=\"0 0 10 10\" refX=\"9\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 0 L 10 5 L 0 10 z\" fill=\"#8b949e\"/><\/marker>'\n    + '<marker id=\"arrS\" viewBox=\"0 0 10 10\" refX=\"1\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 0 L 10 5 L 0 10 z\" fill=\"#8b949e\"/><\/marker>'\n    + '<\/defs>';\n  var parentIds = {};\n  L.nodes.forEach(function(n){ if (n.parentId) parentIds[n.parentId] = true; });\n  L.nodes.forEach(function(n){\n    var hasKid = L.nodes.some(function(m){ return m.id !== n.id && m.x >= n.x - 1 && m.y >= n.y - 1 && m.x + m.width <= n.x + n.width + 1 && m.y + m.height <= n.y + n.height + 1; });\n    if (hasKid) parentIds[n.id] = true;\n  });\n  var mz = 0;\n  L.nodes.forEach(function(n){ if (parentIds[n.id]) mz = Math.max(mz, n.z || 0); });\n  svg.style.zIndex = mz + 1;\n  if (L.frame && L.cont){\n    var g = document.createElement('div');\n    g.className = 'ghost';\n    g.style.left = L.frame.x + 'px'; g.style.top = L.frame.y + 'px';\n    g.style.width = L.frame.w + 'px'; g.style.height = L.frame.h + 'px';\n    g.innerHTML = '<span class=\"glabel\">' + esc(L.cont.text || L.cont.type) + ' \u306e\u5883\u754c<\/span>';\n    nodesEl.appendChild(g);\n  }\n  L.nodes.forEach(function(n){\n    var st = n.style || {};\n    var el = document.createElement('div');\n    el.className = 'vnode' + (n.type === 'port' ? ' port' : '');\n    if (n.type === 'port' && n.deepLinked) el.classList.add('linked');\n    el.style.left = n.x + 'px'; el.style.top = n.y + 'px';\n    el.style.width = n.width + 'px'; el.style.height = n.height + 'px';\n    el.style.zIndex = n.z || 0;\n    el.style.background = st.fill || '#1e293b';\n    el.style.border = (st.strokeWidth !== undefined ? st.strokeWidth : (n.type === 'text' ? 0 : 1)) + 'px solid ' + (st.stroke || '#334155');\n    el.style.borderRadius = n.type === 'ellipse' ? '50%' : n.type === 'rounded' ? '16px' : n.type === 'port' ? '999px' : '4px';\n    if (n.type === 'text'){ el.style.background = 'transparent'; el.style.border = 'none'; }\n    if (st.iconOnly){ el.style.background = 'transparent'; el.style.border = 'none'; }\n    if (st.opacity !== undefined) el.style.opacity = st.opacity;\n    var jc = st.textVAlign === 'top' ? 'flex-start' : st.textVAlign === 'bottom' ? 'flex-end' : 'center';\n    var ai = st.textAlign === 'left' ? 'flex-start' : st.textAlign === 'right' ? 'flex-end' : 'center';\n    el.style.justifyContent = jc; el.style.alignItems = ai;\n    var inner = '';\n    if (n.type === 'image' && n.imgSrc) inner += '<img src=\"' + esc(n.imgSrc) + '\">';\n    else if (SHAPES[n.type]) inner += '<svg class=\"vshape\" viewBox=\"0 0 100 100\" preserveAspectRatio=\"none\"><g fill=\"' + esc(st.fill || '#1e293b') + '\" stroke=\"' + esc(st.stroke || '#334155') + '\" stroke-width=\"2\">' + SHAPES[n.type] + '<\/g><\/svg>';\n    else if (n.type === 'table' && n.table){ var tcells = ''; for (var rr = 0; rr < n.table.rows; rr++){ for (var cc = 0; cc < n.table.cols; cc++){ var cv = (n.table.cells[rr] && n.table.cells[rr][cc]) || ''; tcells += '<div class=\"vtcell' + (rr === 0 ? ' vthead' : '') + '\">' + esc(cv) + '</div>'; } } inner += '<div class=\"vtable\" style=\"grid-template-columns: repeat(' + n.table.cols + ', 1fr)\">' + tcells + '</div>'; }\n    else if (ICONS[n.type]){\n      var isz = st.iconOnly ? Math.max(24, Math.min(220, Math.round(Math.min(n.width, n.height * 0.72) * 0.8))) : Math.max(18, Math.min(140, Math.round(Math.min(n.width, n.height) * 0.48)));\n      inner += '<svg viewBox=\"0 0 48 48\" class=\"vicon\" style=\"width:' + isz + 'px;height:' + isz + 'px\">' + ICONS[n.type] + '<\/svg>';\n    }\n    var tfs = st.fontSize || 14;\n    var tstyle = 'font-size:' + tfs + 'px;color:' + esc(st.fontColor || '#f1f5f9') + ';text-align:' + (st.textAlign || 'center')\n      + (st.bold ? ';font-weight:700' : '') + (st.underline ? ';text-decoration:underline' : '') + (st.strike ? ';text-decoration:line-through' : '')\n      + (st.textBg ? ';background:' + esc(st.textBg) : '');\n    if (n.type !== 'table') inner += '<div class=\"vtext\" style=\"' + tstyle + '\">' + esc(n.text || '') + '<\/div>';\n    if (n.label) inner += '<span class=\"vlabel\"' + (n.labelColor ? ' style=\"background:' + esc(n.labelColor) + '\"' : '') + '>' + esc(n.label) + '<\/span>';\n    if (n.inner){\n      var cnt = n.inner.nodes.filter(function(x){ return x.type !== 'port'; }).length;\n      inner += '<span class=\"vbadge\"><button data-enter=\"' + esc(n.id) + '\">\u2922 ' + cnt + '<\/button><button data-enter=\"' + esc(n.id) + '\">\u958b\u304f<\/button><\/span>';\n    }\n    if (n.url){ el.style.cursor = 'pointer'; el.setAttribute('data-url', n.url); el.title = n.url; }\n    el.innerHTML = inner;\n    nodesEl.appendChild(el);\n  });\n  L.edges.forEach(function(e){\n    var d = pathFor(L, e);\n    var p = document.createElementNS(NS, 'path');\n    p.setAttribute('d', d);\n    p.setAttribute('stroke', e.color || '#8b949e');\n    p.setAttribute('stroke-width', e.width || 2);\n    if (e.dash === 'dash') p.setAttribute('stroke-dasharray', '7 5');\n    else if (e.dash === 'dot'){ p.setAttribute('stroke-dasharray', '0.1 5'); p.setAttribute('stroke-linecap', 'round'); }\n    var arrows = e.arrows || 'end';\n    if (arrows === 'end' || arrows === 'both') p.setAttribute('marker-end', 'url(#arr)');\n    if (arrows === 'both' || arrows === 'start') p.setAttribute('marker-start', 'url(#arrS)');\n    svg.appendChild(p);\n    if (e.label){\n      try {\n        var len = p.getTotalLength(), mid = p.getPointAtLength(len * (typeof e.labelPos === 'number' ? e.labelPos : 0.5));\n        var tx = document.createElementNS(NS, 'text');\n        tx.setAttribute('x', mid.x); tx.setAttribute('y', mid.y - 6);\n        tx.setAttribute('text-anchor', 'middle');\n        tx.textContent = e.label;\n        svg.appendChild(tx);\n      } catch (err) {}\n    }\n  });\n  renderCrumbs();\n  applyView();\n}\nfunction renderCrumbs(){\n  var c = document.getElementById('crumbs');\n  c.innerHTML = '';\n  var mk = function(label, depth){\n    var b = document.createElement('button');\n    b.textContent = label;\n    b.addEventListener('click', function(){ path = path.slice(0, depth); render(); fit(); });\n    return b;\n  };\n  c.appendChild(mk('\u5168\u4f53', 0));\n  path.forEach(function(id, i){\n    var sep = document.createElement('span'); sep.textContent = '>';\n    c.appendChild(sep);\n    var n = null, nodes = DOC.nodes;\n    for (var k = 0; k <= i; k++){ n = nodeById(nodes, path[k]); nodes = n && n.inner ? n.inner.nodes : []; }\n    c.appendChild(mk(n ? (n.text || n.type) : id, i + 1));\n  });\n}\nfunction applyView(){ world.style.transform = 'translate(' + view.x + 'px,' + view.y + 'px) scale(' + view.scale + ')'; }\nfunction fit(){\n  var L = curLevel();\n  var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;\n  var add = function(x, y){ minX = Math.min(minX, x); minY = Math.min(minY, y); maxX = Math.max(maxX, x); maxY = Math.max(maxY, y); };\n  L.nodes.forEach(function(n){ add(n.x, n.y); add(n.x + n.width, n.y + n.height); });\n  L.edges.forEach(function(e){\n    ['source', 'target'].forEach(function(k){\n      var p = anchorPt(L, e, k); add(p.x, p.y);\n      if (e.points) e.points.forEach(function(pt){ add(pt.x, pt.y); });\n    });\n  });\n  if (L.frame){ add(L.frame.x, L.frame.y); add(L.frame.x + L.frame.w, L.frame.y + L.frame.h); }\n  if (!isFinite(minX)){ view = { x: 40, y: 40, scale: 1 }; applyView(); return; }\n  var w = vp.clientWidth, h = vp.clientHeight;\n  var sc = Math.min(1.5, Math.min((w - 80) / Math.max(1, maxX - minX), (h - 80) / Math.max(1, maxY - minY)));\n  view.scale = sc;\n  view.x = (w - (maxX - minX) * sc) / 2 - minX * sc;\n  view.y = (h - (maxY - minY) * sc) / 2 - minY * sc;\n  applyView();\n}\nfunction enter(id){ path.push(id); render(); fit(); }\nfunction up(){ if (path.length){ path.pop(); render(); fit(); } }\nnodesEl.addEventListener('click', function(e){\n  var b = e.target.closest ? e.target.closest('[data-enter]') : null;\n  if (b) enter(b.getAttribute('data-enter'));\n  var ve = (!b && e.target.closest) ? e.target.closest('[data-url]') : null;\n  if (ve){ var u2 = ve.getAttribute('data-url'); if (!/^(https?:\\/\\/|mailto:)/i.test(u2)) u2 = 'https://' + u2; window.open(u2, '_blank', 'noopener'); }\n});\ndocument.getElementById('btn-fit').addEventListener('click', fit);\ndocument.getElementById('btn-zin').addEventListener('click', function(){ view.scale = Math.min(5, view.scale * 1.25); applyView(); });\ndocument.getElementById('btn-zout').addEventListener('click', function(){ view.scale = Math.max(0.1, view.scale / 1.25); applyView(); });\ndocument.addEventListener('keydown', function(e){ if (e.key === 'Escape') up(); });\nvar drag = null;\nvp.addEventListener('pointerdown', function(e){ drag = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y }; vp.setPointerCapture(e.pointerId); });\nvp.addEventListener('pointermove', function(e){\n  if (!drag) return;\n  view.x = drag.vx + (e.clientX - drag.x);\n  view.y = drag.vy + (e.clientY - drag.y);\n  applyView();\n});\nvp.addEventListener('pointerup', function(){ drag = null; });\nvp.addEventListener('wheel', function(e){\n  e.preventDefault();\n  var r = vp.getBoundingClientRect();\n  var mx = e.clientX - r.left, my = e.clientY - r.top;\n  var f = Math.exp(-e.deltaY * 0.0012);\n  var ns = Math.min(5, Math.max(0.1, view.scale * f));\n  view.x = mx - (mx - view.x) * (ns / view.scale);\n  view.y = my - (my - view.y) * (ns / view.scale);\n  view.scale = ns;\n  applyView();\n}, { passive: false });\nrender();\nfit();\n<\/script>\n<\/body>\n<\/html>\n";
+FileManager._viewerTmpl = "<!DOCTYPE html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>\u30b7\u30b9\u30c6\u30e0\u69cb\u6210\u56f3\uff08\u95b2\u89a7\u7528\uff09<\/title>\n<link rel=\"stylesheet\" href=\"https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css\">\n<style>\n  html,body{margin:0;height:100%;overflow:hidden;background:#0b0f14;color:#f1f5f9;font-family:\"Noto Sans JP\",sans-serif}\n  #topbar{height:40px;display:flex;align-items:center;gap:8px;padding:0 10px;background:#111827;border-bottom:1px solid #334155;position:relative;z-index:10}\n  #topbar button{background:#1e293b;color:#e2e8f0;border:1px solid #475569;border-radius:6px;padding:4px 10px;cursor:pointer;font-size:13px}\n  #topbar button:hover{background:#334155}\n  #crumbs{display:flex;align-items:center;gap:4px;font-size:13px;overflow:hidden}\n  #crumbs button{background:none;border:none;color:#93c5fd;cursor:pointer;font-size:13px;padding:2px 4px}\n  #crumbs button:hover{text-decoration:underline}\n  #crumbs span{color:#64748b}\n  #hint{margin-left:auto;font-size:11px;color:#94a3b8}\n  #vp{position:relative;width:100%;height:calc(100% - 40px);overflow:hidden;touch-action:none;\n      background-image:linear-gradient(#1e293b 1px,transparent 1px),linear-gradient(90deg,#1e293b 1px,transparent 1px);background-size:20px 20px}\n  #world{position:absolute;top:0;left:0;transform-origin:0 0}\n  #edges{position:absolute;top:0;left:0;overflow:visible;pointer-events:none}\n  #edges path{fill:none}\n  #edges text{fill:#f1f5f9;font-size:11px;paint-order:stroke;stroke:#0b0f14;stroke-width:3px}\n  #nodes{position:absolute;top:0;left:0}\n  .vnode{position:absolute;box-sizing:border-box;display:flex;flex-direction:column;align-items:center;justify-content:center;overflow:hidden}\n  .vnode .vtext{width:100%;white-space:pre-wrap;word-break:break-word;text-align:center}\n  .vnode .vicon{flex:none;pointer-events:none}\n  .vnode .vshape{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}\n  .vnode .vlabel{position:absolute;top:-9px;left:-6px;z-index:5;background:#b45309;color:#fff7ed;font-size:10px;font-weight:700;line-height:1;padding:3px 8px;border-radius:999px;white-space:nowrap;max-width:160px;overflow:hidden;text-overflow:ellipsis}\n  .vnode.port{overflow:visible}\n  .vnode.port.linked{box-shadow:0 0 0 2px #22c55e,0 0 12px rgba(34,197,94,.55)}\n  .vnode .vbadge{position:absolute;top:-12px;right:-6px;z-index:6;display:flex;gap:4px}\n  .vnode .vbadge button{background:#0f172a;color:#fbbf24;border:1px solid #f59e0b;border-radius:999px;font-size:10px;line-height:1;padding:3px 7px;cursor:pointer}\n  .vnode .vbadge button:hover{background:#78350f;color:#fff}\n  .ghost{position:absolute;border:2px dashed #f59e0b;border-radius:6px;pointer-events:none}\n  .ghost .glabel{position:absolute;top:-22px;left:0;font-size:11px;color:#f59e0b;white-space:nowrap}\n  .vnode img{width:100%;height:100%;object-fit:contain;pointer-events:none}\n  .vtable{display:grid;width:100%;height:100%}\n  .vtcell{border-right:1px solid #334155;border-bottom:1px solid #334155;padding:4px 6px;font-size:12.5px;display:flex;align-items:center;overflow:hidden;white-space:pre-wrap;word-break:break-all}\n  .vthead{font-weight:700;background:rgba(148,163,184,.16)}\n<\/style>\n<\/head>\n<body>\n<div id=\"topbar\">\n  <button id=\"btn-fit\">\u5168\u4f53\u8868\u793a<\/button>\n  <button id=\"btn-zin\">\uff0b<\/button>\n  <button id=\"btn-zout\">\u2212<\/button>\n  <span id=\"crumbs\"><\/span>\n  <span id=\"hint\">\u30c9\u30e9\u30c3\u30b0\u3067\u79fb\u52d5\u30fb\u30db\u30a4\u30fc\u30eb\u3067\u62e1\u5927\u7e2e\u5c0f\u30fb\u300c\u958b\u304f\u300d\u3067\u5185\u90e8\u3078\u30fbEsc\u3067\u623b\u308b\uff08\u95b2\u89a7\u5c02\u7528\uff09<\/span>\n<\/div>\n<div id=\"vp\"><div id=\"world\"><svg id=\"edges\" width=\"10\" height=\"10\"><\/svg><div id=\"nodes\"><\/div><\/div><\/div>\n<script>\nvar DOC = __DOC_JSON__;\nvar ICONS = __ICONS_JSON__;\nvar SHAPES = __SHAPES_JSON__;\nvar path = [];\nvar view = { x: 0, y: 0, scale: 1 };\nvar vp = document.getElementById('vp'), world = document.getElementById('world');\nvar svg = document.getElementById('edges'), nodesEl = document.getElementById('nodes');\nvar NS = 'http://www.w3.org/2000/svg';\nfunction esc(s){ return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/<\/g,'&lt;').replace(/>/g,'&gt;').replace(/\"/g,'&quot;'); }\nfunction curLevel(){\n  var nodes = DOC.nodes, edges = DOC.edges, frame = null, cont = null;\n  path.forEach(function(id){\n    var n = nodes.filter(function(v){ return v.id === id; })[0];\n    if (!n || !n.inner) return;\n    cont = n; nodes = n.inner.nodes; edges = n.inner.edges; frame = n.inner.frame || null;\n  });\n  return { nodes: nodes, edges: edges, frame: frame, cont: cont };\n}\nfunction nodeById(nodes, id){ return nodes.filter(function(n){ return n.id === id; })[0] || null; }\nfunction anchorPt(L, edge, end){\n  var id = end === 'source' ? edge.sourceId : edge.targetId;\n  var anchor = end === 'source' ? edge.sourceAnchor : edge.targetAnchor;\n  var pt = end === 'source' ? edge.sourcePoint : edge.targetPoint;\n  if (id){\n    var node = nodeById(L.nodes, id);\n    if (!node) return { x: 0, y: 0, dir: 'none' };\n    var sibs = L.edges.filter(function(e2){\n      return (e2.sourceId === id && e2.sourceAnchor === anchor) || (e2.targetId === id && e2.targetAnchor === anchor);\n    });\n    var otherCoord = function(e2){\n      var isSrc = e2.sourceId === id && e2.sourceAnchor === anchor;\n      var oId = isSrc ? e2.targetId : e2.sourceId;\n      var oPt = isSrc ? e2.targetPoint : e2.sourcePoint;\n      if (oId){ var on = nodeById(L.nodes, oId); if (on){ return (anchor === 'left' || anchor === 'right') ? on.y + on.height / 2 : on.x + on.width / 2; } }\n      if (oPt) return (anchor === 'left' || anchor === 'right') ? oPt.y : oPt.x;\n      return (anchor === 'left' || anchor === 'right') ? node.y + node.height / 2 : node.x + node.width / 2;\n    };\n    var ordered = sibs.map(function(e2, i2){ return { e2: e2, i2: i2, c: otherCoord(e2) }; })\n      .sort(function(a, b){ return (a.c - b.c) || (a.i2 - b.i2); }).map(function(v){ return v.e2; });\n    var idx = Math.max(0, ordered.indexOf(edge));\n    var frac = sibs.length > 1 ? (idx + 1) / (sibs.length + 1) : 0.5;\n    var x = node.x, y = node.y;\n    if (anchor === 'top') x += node.width * frac;\n    else if (anchor === 'bottom'){ x += node.width * frac; y += node.height; }\n    else if (anchor === 'left') y += node.height * frac;\n    else if (anchor === 'right'){ x += node.width; y += node.height * frac; }\n    return { x: x, y: y, dir: anchor || 'none' };\n  }\n  if (pt) return { x: pt.x, y: pt.y, dir: 'none' };\n  return { x: 0, y: 0, dir: 'none' };\n}\nfunction opath(pts, edge){\n  if (!edge.rounded) return 'M ' + pts.map(function(p){ return p.x + ' ' + p.y; }).join(' L ');\n  var d = 'M ' + pts[0].x + ' ' + pts[0].y;\n  for (var i = 1; i < pts.length - 1; i++){ var a = pts[i - 1], p = pts[i], b = pts[i + 1]; var d1 = Math.hypot(p.x - a.x, p.y - a.y), d2 = Math.hypot(b.x - p.x, b.y - p.y); var cross = (p.x - a.x) * (b.y - p.y) - (p.y - a.y) * (b.x - p.x); var r = Math.min(8, d1 / 2, d2 / 2); if (!cross || d1 < 2 || d2 < 2 || r < 3){ d += ' L ' + p.x + ' ' + p.y; continue; } var u1x = (p.x - a.x) / d1, u1y = (p.y - a.y) / d1, u2x = (b.x - p.x) / d2, u2y = (b.y - p.y) / d2; d += ' L ' + (p.x - u1x * r) + ' ' + (p.y - u1y * r) + ' Q ' + p.x + ' ' + p.y + ' ' + (p.x + u2x * r) + ' ' + (p.y + u2y * r); }\n  var last = pts[pts.length - 1];\n  return d + ' L ' + last.x + ' ' + last.y;\n}\nfunction pathFor(L, edge){\n  var s = anchorPt(L, edge, 'source'), t = anchorPt(L, edge, 'target');\n  if (edge.points && edge.points.length){\n    var pts = [s].concat(edge.points, [t]);\n    return 'M ' + pts.map(function(p){ return p.x + ' ' + p.y; }).join(' L ');\n  }\n  if (edge.lineType === 'straight') return 'M ' + s.x + ' ' + s.y + ' L ' + t.x + ' ' + t.y;\n  if (edge.lineType === 'orthogonal'){\n    var stub = 24;\n    var out = function(p){ return p.dir === 'right' ? { x: p.x + stub, y: p.y } : p.dir === 'left' ? { x: p.x - stub, y: p.y } : p.dir === 'top' ? { x: p.x, y: p.y - stub } : p.dir === 'bottom' ? { x: p.x, y: p.y + stub } : { x: p.x, y: p.y }; };\n    var sO = out(s), eO = out(t);\n    var sH = s.dir === 'left' || s.dir === 'right', eH = t.dir === 'left' || t.dir === 'right';\n    if (sH && eH){ var mx = (typeof edge.bend === 'number') ? edge.bend : (sO.x + eO.x) / 2; return opath([s, sO, { x: mx, y: sO.y }, { x: mx, y: eO.y }, eO, t], edge); }\n    if (sH && !eH){ var bx = (typeof edge.bend === 'number') ? edge.bend : sO.x; var by = (typeof edge.bend2 === 'number') ? edge.bend2 : eO.y; return opath([s, sO, { x: bx, y: sO.y }, { x: bx, y: by }, { x: eO.x, y: by }, eO, t], edge); }\n    if (!sH && eH){ var by2 = (typeof edge.bend === 'number') ? edge.bend : sO.y; var bx2 = (typeof edge.bend2 === 'number') ? edge.bend2 : eO.x; return opath([s, sO, { x: sO.x, y: by2 }, { x: bx2, y: by2 }, { x: bx2, y: eO.y }, eO, t], edge); }\n    var my = (typeof edge.bend === 'number') ? edge.bend : (sO.y + eO.y) / 2; return opath([s, sO, { x: sO.x, y: my }, { x: eO.x, y: my }, eO, t], edge);\n  }\n  var fan = null, fanEnd = false;\n  if ((s.dir === 'left' || s.dir === 'right') && (t.dir === 'left' || t.dir === 'right')){\n    var fE = edge.targetId ? L.edges.filter(function(e2){ return e2.targetId === edge.targetId && e2.targetAnchor === edge.targetAnchor; }) : [];\n    var fS = edge.sourceId ? L.edges.filter(function(e2){ return e2.sourceId === edge.sourceId && e2.sourceAnchor === edge.sourceAnchor; }) : [];\n    if (fE.length > 1){ fan = fE; fanEnd = true; } else if (fS.length > 1){ fan = fS; fanEnd = false; }\n    if (fan){\n      var minD = Infinity;\n      fan.forEach(function(e2){ var a2 = anchorPt(L, e2, 'source'), b2 = anchorPt(L, e2, 'target'); minD = Math.min(minD, Math.abs(b2.x - a2.x)); });\n      var reach = Math.max(50, Math.min(180, (isFinite(minD) ? minD : Math.abs(t.x - s.x)) * 0.3));\n      var bendX = fanEnd ? t.x - Math.sign(t.x - s.x || 1) * reach : s.x + Math.sign(t.x - s.x || 1) * reach;\n      return 'M ' + s.x + ' ' + s.y + ' C ' + bendX + ' ' + s.y + ', ' + bendX + ' ' + t.y + ', ' + t.x + ' ' + t.y;\n    }\n  }\n  if ((s.dir === 'top' || s.dir === 'bottom') && (t.dir === 'top' || t.dir === 'bottom')){\n    var gE = edge.targetId ? L.edges.filter(function(e2){ return e2.targetId === edge.targetId && e2.targetAnchor === edge.targetAnchor; }) : [];\n    var gS = edge.sourceId ? L.edges.filter(function(e2){ return e2.sourceId === edge.sourceId && e2.sourceAnchor === edge.sourceAnchor; }) : [];\n    if (gE.length > 1){ fan = gE; fanEnd = true; } else if (gS.length > 1){ fan = gS; fanEnd = false; }\n    if (fan){\n      var minD2 = Infinity;\n      fan.forEach(function(e2){ var a2 = anchorPt(L, e2, 'source'), b2 = anchorPt(L, e2, 'target'); minD2 = Math.min(minD2, Math.abs(b2.y - a2.y)); });\n      var reach2 = Math.max(50, Math.min(180, (isFinite(minD2) ? minD2 : Math.abs(t.y - s.y)) * 0.3));\n      var bendY = fanEnd ? t.y - Math.sign(t.y - s.y || 1) * reach2 : s.y + Math.sign(t.y - s.y || 1) * reach2;\n      return 'M ' + s.x + ' ' + s.y + ' C ' + s.x + ' ' + bendY + ', ' + t.x + ' ' + bendY + ', ' + t.x + ' ' + t.y;\n    }\n  }\n  var dist = Math.hypot(t.x - s.x, t.y - s.y);\n  var cs = Math.max(40, Math.min(320, dist * 0.45));\n  var c1x = s.x, c1y = s.y, c2x = t.x, c2y = t.y;\n  if (s.dir === 'right') c1x += cs; if (s.dir === 'left') c1x -= cs; if (s.dir === 'top') c1y -= cs; if (s.dir === 'bottom') c1y += cs;\n  if (t.dir === 'right') c2x += cs; if (t.dir === 'left') c2x -= cs; if (t.dir === 'top') c2y -= cs; if (t.dir === 'bottom') c2y += cs;\n  return 'M ' + s.x + ' ' + s.y + ' C ' + c1x + ' ' + c1y + ', ' + c2x + ' ' + c2y + ', ' + t.x + ' ' + t.y;\n}\nvar hiddenFlows = {};\nfunction flowVis(e) { if (!e.flowIds || !e.flowIds.length) return true; for (var i = 0; i < e.flowIds.length; i++) { if (!hiddenFlows[e.flowIds[i]]) return true; } return false; }\nfunction buildFlowBox() { var flows = DOC.flows || []; if (!flows.length) return; var box = document.createElement('div'); box.id = 'vflowbox'; box.style.cssText = 'position:fixed;left:10px;bottom:10px;z-index:60;background:rgba(13,17,23,.92);border:1px solid #30363d;border-radius:8px;padding:8px 10px;color:#e6edf3;font:12px sans-serif;min-width:170px'; var h = '<div style=\\'font-weight:bold;margin-bottom:4px\\'>フロー</div>'; flows.forEach(function(f) { var off = !!hiddenFlows[f.id]; h += '<div data-vflow=\\'' + f.id + '\\' style=\\'display:flex;align-items:center;gap:6px;padding:2px 0;cursor:pointer;' + (off ? 'opacity:.45' : '') + '\\'><span style=\\'width:10px;height:10px;border-radius:3px;display:inline-block;background:' + f.color + '\\'></span><span style=\\'flex:1\\'>' + esc(f.name) + '</span><span>' + (off ? '🙈' : '👁') + '</span></div>'; }); box.innerHTML = h; document.body.appendChild(box); box.addEventListener('click', function(ev) { var row = ev.target.closest('[data-vflow]'); if (!row) return; var id = row.getAttribute('data-vflow'); hiddenFlows[id] = !hiddenFlows[id]; var old = document.getElementById('vflowbox'); if (old) old.remove(); render(); }); }\nfunction render(){ if (!document.getElementById('vflowbox')) buildFlowBox();\n  var L = curLevel();\n  nodesEl.innerHTML = '';\n  svg.innerHTML = '<defs>'\n    + '<marker id=\"arr\" viewBox=\"0 0 10 10\" refX=\"9\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 0 L 10 5 L 0 10 z\" fill=\"#8b949e\"/><\/marker>'\n    + '<marker id=\"arrS\" viewBox=\"0 0 10 10\" refX=\"1\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 0 L 10 5 L 0 10 z\" fill=\"#8b949e\"/><\/marker>'\n    + '<\/defs>';\n  var parentIds = {};\n  L.nodes.forEach(function(n){ if (n.parentId) parentIds[n.parentId] = true; });\n  L.nodes.forEach(function(n){\n    var hasKid = L.nodes.some(function(m){ return m.id !== n.id && m.x >= n.x - 1 && m.y >= n.y - 1 && m.x + m.width <= n.x + n.width + 1 && m.y + m.height <= n.y + n.height + 1; });\n    if (hasKid) parentIds[n.id] = true;\n  });\n  var mz = 0;\n  L.nodes.forEach(function(n){ if (parentIds[n.id]) mz = Math.max(mz, n.z || 0); });\n  svg.style.zIndex = mz + 1;\n  if (L.frame && L.cont){\n    var g = document.createElement('div');\n    g.className = 'ghost';\n    g.style.left = L.frame.x + 'px'; g.style.top = L.frame.y + 'px';\n    g.style.width = L.frame.w + 'px'; g.style.height = L.frame.h + 'px';\n    g.innerHTML = '<span class=\"glabel\">' + esc(L.cont.text || L.cont.type) + ' \u306e\u5883\u754c<\/span>';\n    nodesEl.appendChild(g);\n  }\n  L.nodes.forEach(function(n){\n    var st = n.style || {};\n    var el = document.createElement('div');\n    el.className = 'vnode' + (n.type === 'port' ? ' port' : '');\n    if (n.type === 'port' && n.deepLinked) el.classList.add('linked');\n    el.style.left = n.x + 'px'; el.style.top = n.y + 'px';\n    el.style.width = n.width + 'px'; el.style.height = n.height + 'px';\n    el.style.zIndex = n.z || 0;\n    el.style.background = st.fill || '#1e293b';\n    el.style.border = (st.strokeWidth !== undefined ? st.strokeWidth : (n.type === 'text' ? 0 : 1)) + 'px solid ' + (st.stroke || '#334155');\n    el.style.borderRadius = n.type === 'ellipse' ? '50%' : n.type === 'rounded' ? '16px' : n.type === 'port' ? '999px' : '4px';\n    if (n.type === 'text'){ el.style.background = 'transparent'; el.style.border = 'none'; }\n    if (st.iconOnly){ el.style.background = 'transparent'; el.style.border = 'none'; }\n    if (st.opacity !== undefined) el.style.opacity = st.opacity;\n    var jc = st.textVAlign === 'top' ? 'flex-start' : st.textVAlign === 'bottom' ? 'flex-end' : 'center';\n    var ai = st.textAlign === 'left' ? 'flex-start' : st.textAlign === 'right' ? 'flex-end' : 'center';\n    el.style.justifyContent = jc; el.style.alignItems = ai;\n    var inner = '';\n    if (n.type === 'image' && n.imgSrc) inner += '<img src=\"' + esc(n.imgSrc) + '\">';\n    else if (SHAPES[n.type]) inner += '<svg class=\"vshape\" viewBox=\"0 0 100 100\" preserveAspectRatio=\"none\"><g fill=\"' + esc(st.fill || '#1e293b') + '\" stroke=\"' + esc(st.stroke || '#334155') + '\" stroke-width=\"2\">' + SHAPES[n.type] + '<\/g><\/svg>';\n    else if (n.type === 'table' && n.table){ var tcells = ''; for (var rr = 0; rr < n.table.rows; rr++){ for (var cc = 0; cc < n.table.cols; cc++){ var cv = (n.table.cells[rr] && n.table.cells[rr][cc]) || ''; tcells += '<div class=\"vtcell' + (rr === 0 ? ' vthead' : '') + '\">' + esc(cv) + '</div>'; } } inner += '<div class=\"vtable\" style=\"grid-template-columns: repeat(' + n.table.cols + ', 1fr)\">' + tcells + '</div>'; }\n    else if (ICONS[n.type]){\n      var isz = st.iconOnly ? Math.max(24, Math.min(220, Math.round(Math.min(n.width, n.height * 0.72) * 0.8))) : Math.max(18, Math.min(140, Math.round(Math.min(n.width, n.height) * 0.48)));\n      inner += '<svg viewBox=\"0 0 48 48\" class=\"vicon\" style=\"width:' + isz + 'px;height:' + isz + 'px\">' + ICONS[n.type] + '<\/svg>';\n    }\n    var tfs = st.fontSize || 14;\n    var tstyle = 'font-size:' + tfs + 'px;color:' + esc(st.fontColor || '#f1f5f9') + ';text-align:' + (st.textAlign || 'center')\n      + (st.bold ? ';font-weight:700' : '') + (st.underline ? ';text-decoration:underline' : '') + (st.strike ? ';text-decoration:line-through' : '')\n      + (st.textBg ? ';background:' + esc(st.textBg) : '');\n    if (n.type !== 'table') inner += '<div class=\"vtext\" style=\"' + tstyle + '\">' + esc(n.text || '') + '<\/div>';\n    if (n.label) inner += '<span class=\"vlabel\"' + (n.labelColor ? ' style=\"background:' + esc(n.labelColor) + '\"' : '') + '>' + esc(n.label) + '<\/span>';\n    if (n.inner){\n      var cnt = n.inner.nodes.filter(function(x){ return x.type !== 'port'; }).length;\n      inner += '<span class=\"vbadge\"><button data-enter=\"' + esc(n.id) + '\">\u2922 ' + cnt + '<\/button><button data-enter=\"' + esc(n.id) + '\">\u958b\u304f<\/button><\/span>';\n    }\n    if (n.url){ el.style.cursor = 'pointer'; el.setAttribute('data-url', n.url); el.title = n.url; }\n    el.innerHTML = inner;\n    nodesEl.appendChild(el);\n  });\n  L.edges.forEach(function(e){ if (!flowVis(e)) return;\n    var d = pathFor(L, e);\n    var p = document.createElementNS(NS, 'path');\n    p.setAttribute('d', d);\n    p.setAttribute('stroke', e.color || '#8b949e');\n    p.setAttribute('stroke-width', e.width || 2);\n    if (e.dash === 'dash') p.setAttribute('stroke-dasharray', '7 5');\n    else if (e.dash === 'dot'){ p.setAttribute('stroke-dasharray', '0.1 5'); p.setAttribute('stroke-linecap', 'round'); }\n    var arrows = e.arrows || 'end';\n    if (arrows === 'end' || arrows === 'both') p.setAttribute('marker-end', 'url(#arr)');\n    if (arrows === 'both' || arrows === 'start') p.setAttribute('marker-start', 'url(#arrS)');\n    svg.appendChild(p);\n    if (e.label){\n      try {\n        var len = p.getTotalLength(), mid = p.getPointAtLength(len * (typeof e.labelPos === 'number' ? e.labelPos : 0.5));\n        var tx = document.createElementNS(NS, 'text');\n        tx.setAttribute('x', mid.x); tx.setAttribute('y', mid.y - 6);\n        tx.setAttribute('text-anchor', 'middle');\n        tx.textContent = e.label;\n        svg.appendChild(tx);\n      } catch (err) {}\n    }\n  });\n  renderCrumbs();\n  applyView();\n}\nfunction renderCrumbs(){\n  var c = document.getElementById('crumbs');\n  c.innerHTML = '';\n  var mk = function(label, depth){\n    var b = document.createElement('button');\n    b.textContent = label;\n    b.addEventListener('click', function(){ path = path.slice(0, depth); render(); fit(); });\n    return b;\n  };\n  c.appendChild(mk('\u5168\u4f53', 0));\n  path.forEach(function(id, i){\n    var sep = document.createElement('span'); sep.textContent = '>';\n    c.appendChild(sep);\n    var n = null, nodes = DOC.nodes;\n    for (var k = 0; k <= i; k++){ n = nodeById(nodes, path[k]); nodes = n && n.inner ? n.inner.nodes : []; }\n    c.appendChild(mk(n ? (n.text || n.type) : id, i + 1));\n  });\n}\nfunction applyView(){ world.style.transform = 'translate(' + view.x + 'px,' + view.y + 'px) scale(' + view.scale + ')'; }\nfunction fit(){\n  var L = curLevel();\n  var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;\n  var add = function(x, y){ minX = Math.min(minX, x); minY = Math.min(minY, y); maxX = Math.max(maxX, x); maxY = Math.max(maxY, y); };\n  L.nodes.forEach(function(n){ add(n.x, n.y); add(n.x + n.width, n.y + n.height); });\n  L.edges.forEach(function(e){ if (!flowVis(e)) return;\n    ['source', 'target'].forEach(function(k){\n      var p = anchorPt(L, e, k); add(p.x, p.y);\n      if (e.points) e.points.forEach(function(pt){ add(pt.x, pt.y); });\n    });\n  });\n  if (L.frame){ add(L.frame.x, L.frame.y); add(L.frame.x + L.frame.w, L.frame.y + L.frame.h); }\n  if (!isFinite(minX)){ view = { x: 40, y: 40, scale: 1 }; applyView(); return; }\n  var w = vp.clientWidth, h = vp.clientHeight;\n  var sc = Math.min(1.5, Math.min((w - 80) / Math.max(1, maxX - minX), (h - 80) / Math.max(1, maxY - minY)));\n  view.scale = sc;\n  view.x = (w - (maxX - minX) * sc) / 2 - minX * sc;\n  view.y = (h - (maxY - minY) * sc) / 2 - minY * sc;\n  applyView();\n}\nfunction enter(id){ path.push(id); render(); fit(); }\nfunction up(){ if (path.length){ path.pop(); render(); fit(); } }\nnodesEl.addEventListener('click', function(e){\n  var b = e.target.closest ? e.target.closest('[data-enter]') : null;\n  if (b) enter(b.getAttribute('data-enter'));\n  var ve = (!b && e.target.closest) ? e.target.closest('[data-url]') : null;\n  if (ve){ var u2 = ve.getAttribute('data-url'); if (!/^(https?:\\/\\/|mailto:)/i.test(u2)) u2 = 'https://' + u2; window.open(u2, '_blank', 'noopener'); }\n});\ndocument.getElementById('btn-fit').addEventListener('click', fit);\ndocument.getElementById('btn-zin').addEventListener('click', function(){ view.scale = Math.min(5, view.scale * 1.25); applyView(); });\ndocument.getElementById('btn-zout').addEventListener('click', function(){ view.scale = Math.max(0.1, view.scale / 1.25); applyView(); });\ndocument.addEventListener('keydown', function(e){ if (e.key === 'Escape') up(); });\nvar drag = null;\nvp.addEventListener('pointerdown', function(e){ drag = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y }; vp.setPointerCapture(e.pointerId); });\nvp.addEventListener('pointermove', function(e){\n  if (!drag) return;\n  view.x = drag.vx + (e.clientX - drag.x);\n  view.y = drag.vy + (e.clientY - drag.y);\n  applyView();\n});\nvp.addEventListener('pointerup', function(){ drag = null; });\nvp.addEventListener('wheel', function(e){\n  e.preventDefault();\n  var r = vp.getBoundingClientRect();\n  var mx = e.clientX - r.left, my = e.clientY - r.top;\n  var f = Math.exp(-e.deltaY * 0.0012);\n  var ns = Math.min(5, Math.max(0.1, view.scale * f));\n  view.x = mx - (mx - view.x) * (ns / view.scale);\n  view.y = my - (my - view.y) * (ns / view.scale);\n  view.scale = ns;\n  applyView();\n}, { passive: false });\nrender();\nfit();\n<\/script>\n<\/body>\n<\/html>\n";
 window.FileManager.exportHTML = function() {
         if (!Store.nodes.length && !(Store._doc && Store._doc.nodes.length)) { alert('ノードがありません'); return; }
         const json = Store.serialize();
@@ -4125,7 +4166,7 @@ window.FileManager._fallbackCopy = function(text, done) {
     ta.remove(); if (done) done();
 };
 =====FILE: js/context.js=====
-// version: 1.13.0
+// version: 1.14.0
 window.ContextMenu = {
     el: null,
     init() {
@@ -4200,7 +4241,7 @@ window.ContextMenu = {
     }
 };
 =====FILE: js/panel.js=====
-// version: 1.13.0
+// version: 1.14.0
 window.StylePanel = {
     init() {
         const $ = id => document.getElementById(id);
@@ -4388,6 +4429,11 @@ window.StylePanel = {
             if (window.History) History.push();
         });
         $('pe-cat-manage')?.addEventListener('click', () => this.openCatManager());
+        // ★v1.14.0: フロー
+        $('pe-flow-manage')?.addEventListener('click', () => this.openFlowManager());
+        $('flow-close')?.addEventListener('click', () => this.closeFlowManager());
+        $('flow-modal')?.addEventListener('click', (ev) => { if (ev.target.id === 'flow-modal') this.closeFlowManager(); });
+        $('flow-add')?.addEventListener('click', () => { Store.flows.push(this.newFlow()); this._flowDirty = true; this.renderFlowManager(); this.renderFlowLegend(); });
         $('cat-close')?.addEventListener('click', () => this.closeCatManager());
         $('cat-modal')?.addEventListener('click', (ev) => { if (ev.target.id === 'cat-modal') this.closeCatManager(); });
         $('cat-global-add')?.addEventListener('click', () => { Store.edgeCategories.push(this.newCategory()); this._catDirty = true; this.renderCatManager(); this.renderLegend(); });
@@ -4488,6 +4534,91 @@ window.StylePanel = {
         document.getElementById('cat-modal')?.classList.add('hidden');
         if (this._catDirty && window.History) History.push();
         this._catDirty = false; this.renderLegend(); this.refresh();
+    },
+    // ===== ★v1.14.0: フロー (第2の凡例) =====
+    _flowDirty: false,
+    newFlow() {
+        const colors = ['#38bdf8', '#f59e0b', '#22c55e', '#a78bfa', '#f472b6', '#94a3b8'];
+        return { id: 'flow_' + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36), name: '新しいフロー', color: colors[(Store.flows || []).length % colors.length] };
+    },
+    _flowTargets() {
+        const ids = (Store.selectedEdgeIds && Store.selectedEdgeIds.length) ? Store.selectedEdgeIds : (Store.selectedEdgeId ? [Store.selectedEdgeId] : []);
+        return ids.map(id => Store.edges.find(v => v.id === id)).filter(Boolean);
+    },
+    buildFlowChecks() {
+        const wrap = document.getElementById('pe-flows'); if (!wrap) return;
+        const targets = this._flowTargets();
+        const flows = Store.flows || [];
+        if (!flows.length) { wrap.innerHTML = '<div class="text-[11px] text-textMuted">フローが未登録です (「編集」から追加)</div>'; return; }
+        const esc = window.NodeManager.escapeHtml;
+        wrap.innerHTML = flows.map(f => {
+            const all = targets.length > 0 && targets.every(e => (e.flowIds || []).includes(f.id));
+            const some = targets.some(e => (e.flowIds || []).includes(f.id));
+            return `<label class="flex items-center gap-1.5 py-0.5 cursor-pointer"><input type="checkbox" data-flow-check="${f.id}" ${all ? 'checked' : ''}><span class="w-2.5 h-2.5 rounded-sm shrink-0" style="background:${f.color}"></span><span class="truncate">${esc(f.name)}</span>${some && !all ? '<span class="text-[10px] text-textMuted">(一部)</span>' : ''}</label>`;
+        }).join('');
+        wrap.querySelectorAll('[data-flow-check]').forEach(cb => cb.addEventListener('change', () => {
+            const fid = cb.dataset.flowCheck;
+            this._flowTargets().forEach(e => {
+                const arr = new Set(e.flowIds || []);
+                if (cb.checked) arr.add(fid); else arr.delete(fid);
+                e.flowIds = [...arr];
+                if (!e.flowIds.length) delete e.flowIds;
+            });
+            window.LineManager.renderAll();
+            this.renderFlowLegend();
+            if (window.History) History.push();
+        }));
+    },
+    renderFlowLegend() {
+        const el = document.getElementById('flow-legend'); if (!el) return;
+        const esc = window.NodeManager.escapeHtml;
+        const flows = Store.flows || [];
+        if (!flows.length) { el.classList.add('hidden'); el.innerHTML = ''; return; }
+        const counts = {};
+        this.walkAllEdges(e => (e.flowIds || []).forEach(id => { counts[id] = (counts[id] || 0) + 1; }));
+        el.innerHTML = `<div class="flex items-center justify-between mb-0.5"><span class="font-bold">フロー</span><button id="flow-edit" class="px-1.5 py-0.5 bg-panelBorder hover:bg-slate-600 rounded text-[10px]">編集</button></div>`
+            + flows.map(f => {
+                const off = Store.hiddenFlows.has(f.id);
+                return `<div class="flex items-center gap-2 py-0.5 ${off ? 'opacity-45' : ''}"><span class="w-3 h-3 rounded-sm shrink-0" style="background:${f.color}"></span><span class="flex-1 truncate">${esc(f.name)}</span><span class="text-[10px] text-textMuted">${counts[f.id] || 0}本</span><button data-flow-eye="${f.id}" class="px-1 hover:bg-panelBorder rounded" title="表示/非表示">${off ? '🙈' : '👁'}</button></div>`;
+            }).join('');
+        el.classList.remove('hidden');
+        document.getElementById('flow-edit')?.addEventListener('click', () => this.openFlowManager());
+        el.querySelectorAll('[data-flow-eye]').forEach(b => b.addEventListener('click', () => this.toggleFlow(b.dataset.flowEye)));
+    },
+    toggleFlow(id) {
+        if (Store.hiddenFlows.has(id)) Store.hiddenFlows.delete(id); else Store.hiddenFlows.add(id);
+        if (Store.selectedEdgeId) { const e = Store.edges.find(v => v.id === Store.selectedEdgeId); if (e && !Store.edgeVisible(e)) { Store.selectedEdgeId = null; Store.selectedEdgeIds = []; } }
+        window.LineManager.renderAll();
+        this.renderFlowLegend();
+        this.refresh();
+    },
+    openFlowManager() { this._flowDirty = false; this.renderFlowManager(); document.getElementById('flow-modal')?.classList.remove('hidden'); },
+    closeFlowManager() {
+        document.getElementById('flow-modal')?.classList.add('hidden');
+        if (this._flowDirty && window.History) History.push();
+        this._flowDirty = false; this.renderFlowLegend(); this.refresh();
+    },
+    renderFlowManager() {
+        const esc = window.NodeManager.escapeHtml;
+        const list = document.getElementById('flow-list'); if (!list) return;
+        list.innerHTML = (Store.flows || []).map(f => `<div class="flex items-center gap-1.5" data-flow-row="${f.id}">`
+            + `<input type="color" class="flow-color w-8 h-6 bg-transparent cursor-pointer shrink-0" value="${f.color}">`
+            + `<input type="text" class="flow-name flex-1 min-w-0 bg-appBg border border-panelBorder rounded px-1.5 py-1" value="${esc(f.name)}">`
+            + `<button class="flow-del px-1.5 py-1 bg-panelBorder hover:bg-red-900 rounded text-xs shrink-0" title="このフローを削除">✕</button></div>`).join('')
+            || '<div class="text-[11px] text-textMuted">フローがありません。「＋ フローを追加」から作ってください</div>';
+        list.querySelectorAll('[data-flow-row]').forEach(row => {
+            const f = Store.findFlow(row.dataset.flowRow); if (!f) return;
+            row.querySelector('.flow-name').addEventListener('input', (ev) => { f.name = ev.target.value; this._flowDirty = true; this.renderFlowLegend(); });
+            row.querySelector('.flow-color').addEventListener('input', (ev) => { f.color = ev.target.value; this._flowDirty = true; this.renderFlowLegend(); });
+            row.querySelector('.flow-del').addEventListener('click', () => {
+                if (!confirm('フロー「' + f.name + '」を削除しますか？ (線への所属も消えます)')) return;
+                Store.flows = Store.flows.filter(v => v.id !== f.id);
+                Store.hiddenFlows.delete(f.id);
+                this.walkAllEdges(e => { if (e.flowIds) { e.flowIds = e.flowIds.filter(id => id !== f.id); if (!e.flowIds.length) delete e.flowIds; } });
+                this._flowDirty = true; this.renderFlowManager(); this.renderFlowLegend();
+                window.LineManager.renderAll();
+            });
+        });
     },
     renderCatManager() {
         const esc = window.NodeManager.escapeHtml;
@@ -4657,8 +4788,10 @@ window.StylePanel = {
             set('pe-labelpos', Math.round((typeof edge.labelPos === 'number' ? edge.labelPos : 0.5) * 100));
             { const rc = $('pe-rounded'); if (rc) rc.checked = !!edge.rounded; }
             this.buildCategoryOptions(edge);
+            this.buildFlowChecks();
         }
         this.renderLegend();
+        this.renderFlowLegend();
         // レイヤー一覧
         const list = $('layer-list');
         if (list) {
@@ -4806,7 +4939,7 @@ window.Minimap = {
     }
 };
 =====FILE: js/layer.js=====
-// version: 1.13.0
+// version: 1.14.0
 // 内部レイヤ編集 (ドリルイン)・境界ポート・展開ビュー (表示変換のみ) を担う。
 window.LayerNav = {
     stack: [],   // [{ id, label }] ルートから現在のコンテナまでの経路
@@ -5389,7 +5522,7 @@ window.LayerNav = {
 if (document.readyState !== 'loading') LayerNav.init();
 else document.addEventListener('DOMContentLoaded', () => LayerNav.init());
 =====FILE: js/app.js=====
- // version: 1.13.0
+ // version: 1.14.0
 // ===== v1.7.0: タブ (複数ファイルの並行編集) =====
 // 各タブは自分の文書 (nodes/edges)・ビュー・分類・Undo履歴を持つ。
 // ライブ状態 (Store._doc 等) は常にアクティブタブのもので、切替時に退避・復元する。
@@ -5403,6 +5536,7 @@ window.TabManager = {
             doc: { nodes: p.nodes, edges: p.edges },
             view: p.view || { x: 0, y: 0, scale: 1 },
             categories: p.edgeCategories || [],
+            flows: p.flows || [],
             hist: { stack: [], index: -1 } };
     },
     captureCurrent() {
@@ -5416,6 +5550,7 @@ window.TabManager = {
         }
         if (Store._doc) t.doc = { nodes: Store._doc.nodes, edges: Store._doc.edges };
         t.categories = Store.edgeCategories || [];
+        t.flows = Store.flows || [];
         t.hist = { stack: [...History.stack], index: History.index };
     },
     activate(tab) {
@@ -5425,6 +5560,8 @@ window.TabManager = {
         Store.nodes = tab.doc.nodes; Store.edges = tab.doc.edges;
         Store.view = { x: tab.view.x, y: tab.view.y, scale: tab.view.scale };
         Store.edgeCategories = tab.categories || [];
+        Store.flows = tab.flows || [];
+        Store.hiddenFlows = new Set();
         Store.selectedNodes = []; Store.selectedEdgeId = null; Store.selectedEdgeIds = [];
         if (window.LayerNav) LayerNav.reset();
         if (tab.hist && tab.hist.stack.length) { History.stack = [...tab.hist.stack]; History.index = tab.hist.index; }
@@ -5451,7 +5588,7 @@ window.TabManager = {
         const t = this.tabs.find(v => v.id === id); if (!t) return;
         if (this.tabs.length === 1) {
             if ((t.doc.nodes.length || t.doc.edges.length) && !confirm('最後のタブの内容を消して新規作成しますか？')) return;
-            t.doc = { nodes: [], edges: [] }; t.view = { x: 0, y: 0, scale: 1 }; t.categories = []; t.hist = { stack: [], index: -1 }; t.name = '無題';
+            t.doc = { nodes: [], edges: [] }; t.view = { x: 0, y: 0, scale: 1 }; t.categories = []; t.flows = []; t.hist = { stack: [], index: -1 }; t.name = '無題';
             this.captureCurrent();
             this.activate(t); return;
         }
@@ -5467,7 +5604,7 @@ window.TabManager = {
     },
     bootstrap() {
         if (this.tabs.length) return;
-        const t = this.makeTab('無題', { nodes: Store.nodes, edges: Store.edges, view: { x: Store.view.x, y: Store.view.y, scale: Store.view.scale }, edgeCategories: Store.edgeCategories || [] });
+        const t = this.makeTab('無題', { nodes: Store.nodes, edges: Store.edges, view: { x: Store.view.x, y: Store.view.y, scale: Store.view.scale }, edgeCategories: Store.edgeCategories || [], flows: Store.flows || [] });
         if (Store._doc) t.doc = { nodes: Store._doc.nodes, edges: Store._doc.edges };
         this.tabs = [t]; this.activeId = t.id;
         this.renderTabs();
@@ -5475,7 +5612,7 @@ window.TabManager = {
     serializeAll() {
         this.captureCurrent();
         return JSON.stringify({ savedAt: Date.now(),
-            tabs: this.tabs.map(t => ({ name: t.name, data: JSON.stringify({ format: 'infra-editor', version: Store.FORMAT_VERSION, nodes: t.doc.nodes, edges: t.doc.edges, view: t.view, edgeCategories: t.categories || [] }) })),
+            tabs: this.tabs.map(t => ({ name: t.name, data: JSON.stringify({ format: 'infra-editor', version: Store.FORMAT_VERSION, nodes: t.doc.nodes, edges: t.doc.edges, view: t.view, edgeCategories: t.categories || [], flows: t.flows || [] }) })),
             active: Math.max(0, this.tabs.findIndex(t => t.id === this.activeId)) });
     },
     restoreFromAutosave(raw) {
