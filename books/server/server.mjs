@@ -264,6 +264,13 @@ return { res, url: current, text: await res.text() };
 throw new Error('too_many_redirects');
 }
 const decodeEntities = s => String(s || '').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+// 属性は " と ' の両対応で読む (Amazonのページは両方が混在する)
+function parseAttrs(tag) {
+const attrs = {};
+for (const am of tag.matchAll(/([\w-]+)\s*=\s*"([^"]*)"/g)) attrs[am[1].toLowerCase()] = decodeEntities(am[2]);
+for (const am of tag.matchAll(/([\w-]+)\s*=\s*'([^']*)'/g)) if (!(am[1].toLowerCase() in attrs)) attrs[am[1].toLowerCase()] = decodeEntities(am[2]);
+return attrs;
+}
 function parseForms(html) {
 const forms = [];
 const re = /<form[^>]*>/gi;
@@ -272,31 +279,100 @@ while ((m = re.exec(html))) {
 const tag = m[0];
 const end = html.indexOf('</form>', re.lastIndex);
 const inner = html.slice(re.lastIndex, end < 0 ? undefined : end);
-const attrs = {};
-for (const am of tag.matchAll(/([\w-]+)="([^"]*)"/g)) attrs[am[1].toLowerCase()] = decodeEntities(am[2]);
+const attrs = parseAttrs(tag);
 const fields = {};
+const inputs = [];
 for (const im of inner.matchAll(/<input[^>]*>/gi)) {
-const a = {};
-for (const am of im[0].matchAll(/([\w-]+)="([^"]*)"/g)) a[am[1].toLowerCase()] = decodeEntities(am[2]);
-if (a.name) fields[a.name] = a.value || '';
+const a = parseAttrs(im[0]);
+if (a.name) { fields[a.name] = a.value || ''; inputs.push({ name: a.name, id: a.id || '', type: (a.type || '').toLowerCase(), value: a.value || '' }); }
 }
-forms.push({ action: attrs.action || '', method: (attrs.method || 'GET').toUpperCase(), id: attrs.id || '', fields });
+// <button name=...> や submit input の name/value も送信に必要なページがある
+const buttons = [];
+for (const bm of inner.matchAll(/<button[^>]*>/gi)) {
+const a = parseAttrs(bm[0]);
+if (a.name) buttons.push({ name: a.name, value: a.value || '' });
+}
+for (const inp of inputs) if (inp.type === 'submit' && inp.name) buttons.push({ name: inp.name, value: inp.value || '' });
+// <select> は選択中 (なければ先頭) の option 値を入れる
+for (const sm of inner.matchAll(/<select[^>]*>[\s\S]*?<\/select>/gi)) {
+const a = parseAttrs(sm[0].slice(0, sm[0].indexOf('>') + 1));
+if (!a.name) continue;
+const opts = [...sm[0].matchAll(/<option[^>]*>/gi)].map(om => parseAttrs(om[0]));
+const sel = opts.find(o => 'selected' in o) || opts[0];
+fields[a.name] = sel ? (sel.value || '') : '';
+}
+forms.push({ action: attrs.action || '', method: (attrs.method || 'GET').toUpperCase(), id: attrs.id || '', name: attrs.name || '', fields, inputs, buttons });
 }
 return forms;
 }
-function detectAmazonChallenge(html, url, jar) {
-if (/opfcaptcha|auth-captcha|id="captchacharacters"|文字を入力してください/i.test(html)) return { kind: 'captcha' };
-const forms = parseForms(html);
-const mfaForm = forms.find(f => /otpCode/i.test(JSON.stringify(f.fields))) ||
-(/\/ap\/mfa/.test(url) || /auth-mfa/.test(html) ? forms[0] : null);
-if ((/otpCode|auth-mfa-otpcode/i.test(html) || /\/ap\/mfa/.test(url)) && mfaForm) return { kind: 'mfa', form: mfaForm, url };
+const stripTags = s => decodeEntities(String(s || '').replace(/<script[\s\S]*?<\/script>/gi, ' ').replace(/<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
+// Amazonの「見えている」エラーテキストだけを抜く。要素の存在だけではエラー扱いしない
+// (旧実装は auth-error-message-box の文字列が含まれるだけで一律エラー判定していた)
+function extractVisibleError(html) {
+const texts = [];
+for (const re of [/id="auth-error-message-box"[^>]*>([\s\S]*?)<\/div>\s*<\/div>/gi, /a-alert-error[^>]*>([\s\S]*?)<\/div>/gi, /id="auth-error-[^"]*"[^>]*>([\s\S]*?)<\/div>/gi]) {
+for (const m of html.matchAll(re)) { const t = stripTags(m[1]); if (t && t.length > 3 && !/JavaScript/i.test(t)) texts.push(t); }
+}
+for (const kw of ['パスワードが正しくありません', 'コードが正しく', '入力したコード', 'アカウントが見つかりません', 'メールアドレスが正しくありません', 'サインインできません', '問題が発生しました']) {
+if (html.includes(kw) && !texts.length) { const i = html.indexOf(kw); texts.push(stripTags(html.slice(Math.max(0, i - 60), i + 120))); }
+}
+return [...new Set(texts)].join(' / ').slice(0, 300);
+}
+const pageTitle = html => { const m = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html || ''); return m ? stripTags(m[1]).slice(0, 80) : ''; };
+const pathOf = url => { try { return new URL(url).pathname; } catch { return ''; } };
+// 診断情報: 認証情報・OTP・hidden値そのものは入れない (パス/タイトル/フォームID/フィールド名/見えているエラー文だけ)
+function diagFor(html, url, status) {
+return {
+http: status || null,
+path: pathOf(url),
+title: pageTitle(html),
+forms: parseForms(html).slice(0, 4).map(f => ({ id: f.id || f.name || '', action: pathOf(new URL(f.action || url, url).toString()), fields: Object.keys(f.fields).slice(0, 25) })),
+visibleError: extractVisibleError(html) || '',
+};
+}
+function logSync(stage, info) {
+try { console.log('[sync]', stage, JSON.stringify(info)); } catch {}
+}
+// コード入力欄の実フィールド名を特定する (ページのバリアントで otpCode / code / cvf-input-code 等が違う)
+const CODE_FIELD_CANDIDATES = ['otpCode', 'code', 'cvf-input-code', 'otp', 'auth-mfa-otpcode'];
+function codeFieldOf(form) {
+if (!form) return null;
+for (const inp of form.inputs || []) {
+if (CODE_FIELD_CANDIDATES.includes(inp.name)) return inp.name;
+if (/otpcode/i.test(inp.id)) return inp.name;
+}
+for (const k of Object.keys(form.fields || {})) if (CODE_FIELD_CANDIDATES.includes(k)) return k;
+if (/otpcode/i.test(JSON.stringify(form.inputs || []))) return (form.inputs.find(i => /otpcode/i.test(i.id)) || {}).name || null;
 return null;
 }
-function isAmazonAuthError(html) {
-return html.includes('auth-error-message-box') || html.includes('パスワードが正しくありません') ||
-html.includes('パスワードが間違って') || html.includes('アカウントが見つかりません') ||
-html.includes('メールアドレスが正しくありません') || html.includes('サインインできません');
+// ページ種別の判別。優先順位: CAPTCHA > 認証Cookie(成功) > コード入力 > 送信先選択 > パスワード > その他
+function classifyAmazon(html, url, jar) {
+const diag = diagFor(html, url, null);
+if (/opfcaptcha|auth-captcha|captchacharacters|文字を入力してください/i.test(html)) return { kind: 'captcha', diag };
+if (hasAuthCookie(jar)) return { kind: 'ok', diag };
+const forms = parseForms(html);
+for (const f of forms) { const cf = codeFieldOf(f); if (cf) return { kind: 'mfa', form: f, codeField: cf, url, diag }; }
+// 注: URLが /ap/mfa というだけでコード入力画面とみなさない (旧実装は送信先選択フォームを
+// コード入力フォームと取り違え、無関係なフォームに otpCode を足して送信していた)
+// OTP送信先の選択ページ (デバイス選択) — コード入力欄はまだ無い
+const devForm = forms.find(f => Object.keys(f.fields).some(k => /device|otpDeviceContext/i.test(k)) || (f.inputs || []).some(i => /device/i.test(i.name)));
+if (devForm) return { kind: 'mfa_device_select', form: devForm, url, diag };
+if (/\/ax\/claim\/intent/.test(url) || html.includes('アカウントを作成しましょう')) return { kind: 'auth_error', errorText: 'アカウントが見つからないか、作成誘導画面に遷移しました', diag };
+const pwForm = forms.find(f => 'password' in f.fields || 'email' in f.fields);
+if (pwForm) { const et = extractVisibleError(html); return { kind: 'password', form: pwForm, errorText: et, diag }; }
+const et = extractVisibleError(html);
+if (et) return { kind: 'auth_error', errorText: et, diag };
+if (/承認してください|アプリで承認|notification.*approv|approv.*notification/i.test(html)) return { kind: 'approval', diag };
+return { kind: 'unknown', diag };
 }
+function detectAmazonChallenge(html, url, jar) {
+const c = classifyAmazon(html, url, jar);
+if (c.kind === 'captcha') return { kind: 'captcha' };
+if (c.kind === 'mfa') return { kind: 'mfa', form: c.form, url: c.url, codeField: c.codeField, diag: c.diag };
+if (c.kind === 'mfa_device_select') return { kind: 'mfa_device_select', form: c.form, url: c.url, diag: c.diag };
+return null;
+}
+function isAmazonAuthError(html) { return !!extractVisibleError(html); }
 const hasAuthCookie = jar => jar.has('at-main') || jar.has('sess-at-main');
 // 実地調査メモ (2026-12-06): amazon.co.jp のログインは旧 /ap/signin ではなく
 // 統合フロー /ax/claim に遷移する。フォームは email+password 同時送信型で、
@@ -311,30 +387,44 @@ const signinUrl = 'https://www.amazon.co.jp/ap/signin?openid.pape.max_auth_age=0
 '&openid.ns=' + encodeURIComponent('http://specs.openid.net/auth/2.0');
 let page = await httpFetch(jar, signinUrl);
 let submittedPassword = false;
-for (let step = 0; step < 4; step++) {
-const d = detectAmazonChallenge(page.text, page.url, jar);
-if (d) return d;
-if (/\/ax\/claim\/intent/.test(page.url) || page.text.includes('アカウントを作成しましょう')) return { kind: 'auth_error' };
-if (submittedPassword && isAmazonAuthError(page.text)) return { kind: 'auth_error' };
-if (hasAuthCookie(jar)) return { kind: 'ok' };
-const forms = parseForms(page.text);
-const form = forms.find(f => 'email' in f.fields || 'password' in f.fields);
-if (!form) break;
+for (let step = 0; step < 7; step++) {
+const c = classifyAmazon(page.text, page.url, jar);
+logSync('login-step', { step, kind: c.kind, path: c.diag.path, title: c.diag.title, visibleError: c.diag.visibleError || undefined });
+if (c.kind === 'ok') return { kind: 'ok' };
+if (c.kind === 'captcha') return { kind: 'captcha', diag: c.diag };
+if (c.kind === 'mfa') return { kind: 'mfa', form: c.form, url: page.url, codeField: c.codeField, diag: c.diag };
+if (c.kind === 'approval') return { kind: 'approval', diag: c.diag };
+if (c.kind === 'auth_error') return { kind: 'auth_error', errorText: c.errorText, diag: c.diag };
+if (c.kind === 'mfa_device_select') {
+// 送信先選択ページ: 先頭の選択肢を選んでコード入力画面へ進める
+const fields = { ...c.form.fields };
+const radio = (c.form.inputs || []).find(i => i.type === 'radio');
+if (radio) fields[radio.name] = radio.value;
+const btn = (c.form.buttons || [])[0];
+if (btn && btn.name) fields[btn.name] = btn.value;
+const action = new URL(c.form.action || page.url, page.url).toString();
+page = await httpFetch(jar, action, { method: c.form.method === 'GET' ? 'GET' : 'POST', body: c.form.method === 'GET' ? undefined : new URLSearchParams(fields), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
+continue;
+}
+if (c.kind !== 'password') return { kind: 'unknown', finalPath: c.diag.path, diag: c.diag };
+const form = c.form;
 const fields = { ...form.fields };
 let acted = false;
 if ('email' in fields) { fields.email = loginId; acted = true; }
 if ('password' in fields) { fields.password = password; acted = true; submittedPassword = true; }
-if (!acted) break;
+if (!acted) return { kind: 'unknown', finalPath: c.diag.path, diag: c.diag };
 const action = new URL(form.action || page.url, page.url).toString();
 page = await httpFetch(jar, action, { method: 'POST', body: new URLSearchParams(fields), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
 }
-const d = detectAmazonChallenge(page.text, page.url, jar);
-if (d) return d;
-if (/\/ax\/claim\/intent/.test(page.url) || page.text.includes('アカウントを作成しましょう')) return { kind: 'auth_error' };
-if (hasAuthCookie(jar)) return { kind: 'ok' };
-const stillLogin = parseForms(page.text).some(f => 'password' in f.fields);
-if (submittedPassword && (stillLogin || isAmazonAuthError(page.text))) return { kind: 'auth_error' };
-return { kind: 'unknown', finalPath: (() => { try { return new URL(page.url).pathname; } catch { return ''; } })() };
+const c = classifyAmazon(page.text, page.url, jar);
+logSync('login-final', { kind: c.kind, path: c.diag.path, title: c.diag.title, visibleError: c.diag.visibleError || undefined });
+if (c.kind === 'ok') return { kind: 'ok' };
+if (c.kind === 'mfa') return { kind: 'mfa', form: c.form, url: page.url, codeField: c.codeField, diag: c.diag };
+if (c.kind === 'captcha') return { kind: 'captcha', diag: c.diag };
+if (c.kind === 'approval') return { kind: 'approval', diag: c.diag };
+if (submittedPassword && c.kind === 'password') return { kind: 'auth_error', errorText: c.errorText || extractVisibleError(page.text), diag: c.diag };
+if (c.kind === 'auth_error') return { kind: 'auth_error', errorText: c.errorText, diag: c.diag };
+return { kind: 'unknown', finalPath: c.diag.path, diag: c.diag };
 }
 function collectBookObjects(node, out, depth) {
 if (!node || depth > 8) return;
@@ -406,11 +496,12 @@ acc.last_sync_result = { fetched: lib.items.length, imported, matched, error: nu
 saveNow();
 return { ok: true, status: acc.connection_status, result: acc.last_sync_result };
 }
-function setSyncFailure(acc, status, error, message) {
+function setSyncFailure(acc, status, error, message, diag) {
 acc.connection_status = status;
 acc.last_sync_at = new Date().toISOString();
-acc.last_sync_result = { fetched: 0, imported: 0, matched: 0, error, message };
+acc.last_sync_result = { fetched: 0, imported: 0, matched: 0, error, message, ...(diag ? { diag } : {}) };
 saveNow();
+logSync('failure', { account: acc.id, status, error, path: diag && diag.path, title: diag && diag.title, visibleError: diag && diag.visibleError || undefined });
 return { ok: false, status, result: acc.last_sync_result };
 }
 async function runKindleSync(acc) {
@@ -421,13 +512,14 @@ const jar = new CookieJar();
 let login;
 try { login = await amazonLogin(acc.loginId || acc.loginIdHint || '', plain, jar); }
 catch (e) { return setSyncFailure(acc, 'sync_error', 'login_network_error', 'Amazonへの接続でエラーが発生しました'); }
-if (login.kind === 'captcha') return setSyncFailure(acc, 'auth_error', 'captcha_required', 'AmazonのCAPTCHAのため自動ログインできませんでした。代替：ログイン済みブラウザでライブラリをエクスポートし、インポート機能で取り込んでください');
-if (login.kind === 'auth_error') return setSyncFailure(acc, 'auth_error', 'invalid_credentials', 'ログインIDまたはパスワードが正しくないか、Amazon側で拒否されました');
+if (login.kind === 'captcha') return setSyncFailure(acc, 'auth_error', 'captcha_required', 'AmazonのCAPTCHAのため自動ログインできませんでした。代替：ログイン済みブラウザでライブラリをエクスポートし、インポート機能で取り込んでください', login.diag);
+if (login.kind === 'approval') return setSyncFailure(acc, 'auth_error', 'approval_required', 'Amazonアプリへの承認リクエスト（プッシュ通知）の確認待ち画面になりました。コード入力型ではないため、この方式では続行できません', login.diag);
+if (login.kind === 'auth_error') return setSyncFailure(acc, 'auth_error', 'invalid_credentials', 'ログインIDまたはパスワードが正しくないか、Amazon側で拒否されました' + (login.errorText ? '（Amazonの表示: ' + login.errorText + '）' : ''), login.diag);
 if (login.kind === 'mfa') {
-pendingMfa.set(acc.id, { jar, form: login.form, url: login.url, expires: Date.now() + 10 * 60 * 1000 });
-return setSyncFailure(acc, 'twofa_pending', 'twofa_required', '2FAコードの入力待ちです（10分以内に入力してください。コードは保存されません）');
+pendingMfa.set(acc.id, { jar, form: login.form, url: login.url, codeField: login.codeField || 'otpCode', expires: Date.now() + 10 * 60 * 1000 });
+return setSyncFailure(acc, 'twofa_pending', 'twofa_required', '2FAコードの入力待ちです（10分以内に入力してください。コードは保存されません）', login.diag);
 }
-if (login.kind !== 'ok') return setSyncFailure(acc, 'sync_error', 'login_unknown', 'ログイン結果を確認できませんでした（想定外の画面遷移: ' + (login.finalPath || '') + '）');
+if (login.kind !== 'ok') return setSyncFailure(acc, 'sync_error', 'login_unknown', 'ログイン結果を確認できませんでした（想定外の画面: ' + (login.diag ? login.diag.path + ' / ' + login.diag.title : (login.finalPath || '')) + '）', login.diag);
 try { return await finishKindleSync(acc, jar); }
 catch (e) { return setSyncFailure(acc, 'sync_error', 'library_network_error', 'ライブラリ取得でエラーが発生しました'); }
 }
@@ -554,15 +646,66 @@ const code = String(b.code || '').replace(/\s/g, '');
 if (!code) return sendJson(res, 400, { error: 'code_required'});
 syncBusy = true;
 try {
-const fields = { ...pend.form.fields, otpCode: code, rememberDevice: 'true' };
+// コードはフォームの実フィールド名 (バリアントで otpCode / code / cvf-input-code 等) に入れる。
+// 旧実装は otpCode 決め打ちで、フィールド名が違うページでは空欄のまま送信されていた。
+const fields = { ...pend.form.fields };
+const cf = pend.codeField || codeFieldOf(pend.form) || 'otpCode';
+fields[cf] = code;
+for (const k of Object.keys(fields)) if (/remember/i.test(k) && fields[k] === '') fields[k] = 'true';
+const btn = (pend.form.buttons || []).find(b => b.name);
+if (btn && !(btn.name in fields)) fields[btn.name] = btn.value;
 const action = new URL(pend.form.action || pend.url, pend.url).toString();
-const page = await httpFetch(pend.jar, action, { method: 'POST', body: new URLSearchParams(fields), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
-pendingMfa.delete(acc.id); // コードもセッションも使い切り。コード自体は保存していない
-const d = detectAmazonChallenge(page.text, page.url, pend.jar);
-if (d && d.kind === 'captcha') return sendJson(res, 200, setSyncFailure(acc, 'auth_error', 'captcha_required', 'CAPTCHAのため続行できませんでした'));
-if (isAmazonAuthError(page.text) || /\/ap\/mfa|\/ax\/claim/.test(page.url) || !hasAuthCookie(pend.jar)) return sendJson(res, 200, setSyncFailure(acc, 'auth_error', 'twofa_failed', '2FAコードが正しくないか、認証に失敗しました'));
-const r = await finishKindleSync(acc, pend.jar);
-return sendJson(res, 200, r);
+let page = await httpFetch(pend.jar, action, { method: 'POST', body: new URLSearchParams(fields), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
+// OTP後の遷移は1回で終わらないことがある (送信先選択/パスワード再入力/続行フォーム) ため、
+// 「URLが /ap/mfa や /ax/claim のまま＝失敗」という旧判定はやめ、画面種別で最大4ステップ追う。
+let passwordResubmits = 0;
+for (let step = 0; step < 4; step++) {
+const c = classifyAmazon(page.text, page.url, pend.jar);
+logSync('2fa-step', { step, kind: c.kind, path: c.diag.path, title: c.diag.title, visibleError: c.diag.visibleError || undefined, codeField: cf });
+if (c.kind === 'ok') { pendingMfa.delete(acc.id); const r = await finishKindleSync(acc, pend.jar); return sendJson(res, 200, r); }
+if (c.kind === 'captcha') { pendingMfa.delete(acc.id); return sendJson(res, 200, setSyncFailure(acc, 'auth_error', 'captcha_required', 'CAPTCHAのため続行できませんでした', c.diag)); }
+if (c.kind === 'approval') { pendingMfa.delete(acc.id); return sendJson(res, 200, setSyncFailure(acc, 'auth_error', 'approval_required', 'Amazonアプリへの承認リクエスト（プッシュ通知）の確認待ち画面になりました。コード入力型ではないため、この方式では続行できません', c.diag)); }
+if (c.kind === 'mfa') {
+// コードが本当に弾かれた: Amazon自身のエラー文があればそれを出す。セッションは保持し、再入力できるようにする
+const et = c.diag.visibleError;
+pendingMfa.set(acc.id, { jar: pend.jar, form: c.form, url: page.url, codeField: c.codeField || cf, expires: Date.now() + 10 * 60 * 1000 });
+return sendJson(res, 200, setSyncFailure(acc, 'twofa_pending', 'twofa_rejected', et ? 'Amazonがコードを拒否しました（Amazonの表示: ' + et + '）。コードを再入力できます' : 'コード送信後もコード入力画面に戻りました（Amazon側のエラー文は取得できませんでした）。コードを再入力できます', c.diag));
+}
+if (c.kind === 'mfa_device_select') {
+const f2 = { ...c.form.fields };
+const radio = (c.form.inputs || []).find(i => i.type === 'radio');
+if (radio) f2[radio.name] = radio.value;
+const b2 = (c.form.buttons || [])[0];
+if (b2 && b2.name) f2[b2.name] = b2.value;
+const a2 = new URL(c.form.action || page.url, page.url).toString();
+page = await httpFetch(pend.jar, a2, { method: 'POST', body: new URLSearchParams(f2), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
+continue;
+}
+if (c.kind === 'password' && passwordResubmits < 1) {
+// OTP後にパスワード再入力を求められた: 保存済み認証情報で1回だけ自動で応答する
+const plain = decryptCredential(acc.credentialEnc);
+if (!plain) break;
+passwordResubmits++;
+const f3 = { ...c.form.fields };
+if ('email' in f3) f3.email = acc.loginId || acc.loginIdHint || '';
+if ('password' in f3) f3.password = plain;
+const a3 = new URL(c.form.action || page.url, page.url).toString();
+page = await httpFetch(pend.jar, a3, { method: 'POST', body: new URLSearchParams(f3), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
+continue;
+}
+if (c.kind === 'auth_error') { pendingMfa.delete(acc.id); return sendJson(res, 200, setSyncFailure(acc, 'auth_error', 'twofa_auth_error', '認証に失敗しました' + (c.errorText ? '（Amazonの表示: ' + c.errorText + '）' : ''), c.diag)); }
+// それ以外のフォーム (続行ボタンだけ等) は1回だけそのまま送信して追う
+const contForm = parseForms(page.text).find(f => !('password' in f.fields) && !codeFieldOf(f));
+if (contForm && step < 2) {
+const a4 = new URL(contForm.action || page.url, page.url).toString();
+page = await httpFetch(pend.jar, a4, { method: contForm.method === 'GET' ? 'GET' : 'POST', body: contForm.method === 'GET' ? undefined : new URLSearchParams(contForm.fields), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
+continue;
+}
+pendingMfa.delete(acc.id);
+return sendJson(res, 200, setSyncFailure(acc, 'sync_error', 'twofa_unknown', 'OTP後の画面遷移を確認できませんでした（画面: ' + c.diag.path + ' / ' + c.diag.title + '）。次回失敗時もこの診断が残ります', c.diag));
+}
+pendingMfa.delete(acc.id);
+return sendJson(res, 200, setSyncFailure(acc, 'sync_error', 'twofa_unknown', 'OTP後の画面遷移が想定より多く、確認できませんでした', diagFor(page.text, page.url, null)));
 } catch (e) {
 return sendJson(res, 200, setSyncFailure(acc, 'sync_error', 'twofa_network_error', '2FA続行でエラーが発生しました'));
 } finally { syncBusy = false; }
@@ -634,3 +777,5 @@ if (!res.headersSent) sendJson(res, 500, { error: 'server_error'});
 }
 });
 server.listen(PORT, () => console.log(`books server listening on ${PORT}`));
+// 切り分け・テスト用に内部関数を公開する (APIとしては露出しない)
+export { parseForms, classifyAmazon, extractVisibleError, codeFieldOf, CookieJar };
