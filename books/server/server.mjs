@@ -1154,7 +1154,12 @@ return { status: res.status, json };
 function unextAuthFailed(r) {
 if (r.status === 401 || r.status === 403) return true;
 const errs = (r.json && r.json.errors) || [];
-return errs.some(e => /auth|unauthor|forbidden|ログイン|認証/i.test(String(e.message || '') + ' ' + String((e.extensions && e.extensions.code) || '')));
+if (errs.some(e => /auth|unauthor|forbidden|ログイン|認証/i.test(String(e.message || '') + ' ' + String((e.extensions && e.extensions.code) || '')))) return true;
+// データ本体が無くエラーだけが返る場合は、保存セッション失効として扱い
+// ブラウザ再ログインへフォールバックする (gql_http_200 で詰まらせない)
+const bp = r.json && r.json.data && r.json.data.bookPurchased;
+if (!bp && errs.length) return true;
+return false;
 }
 async function unextCollect(cookieHeader) {
 const books = [];
@@ -2616,7 +2621,7 @@ const parsed = parseAuthData(authData);
 if (!parsed || !parsed.userPresent || !rpHashOk(parsed)) return sendJson(res, 400, { error: 'bad_auth_data' });
 const signed = Buffer.concat([authData, crypto.createHash('sha256').update(b64uDec(b.response.clientDataJSON)).digest()]);
 const key = crypto.createPublicKey({ key: Buffer.from(pk.publicKeySpki, 'base64'), format: 'der', type: 'spki' });
-if (!crypto.verify(null, signed, key, b64uDec(b.response.signature))) { await audit(pk.userId, 'passkey_login_failed', null); return sendJson(res, 401, { error: 'bad_signature', message: MSG.passkeyVerifyFailed }); }
+if (!crypto.verify(null, signed, { key, dsaEncoding: 'ieee-p1363' }, b64uDec(b.response.signature))) { await audit(pk.userId, 'passkey_login_failed', null); return sendJson(res, 401, { error: 'bad_signature', message: MSG.passkeyVerifyFailed }); }
 if (parsed.signCount && pk.signCount && parsed.signCount <= pk.signCount) { await audit(pk.userId, 'passkey_login_failed', { reason: 'counter' }); return sendJson(res, 401, { error: 'bad_counter' }); }
 pk.signCount = parsed.signCount; pk.lastUsedAt = new Date().toISOString(); saveNow();
 const user = await userById(pk.userId);
@@ -2652,7 +2657,7 @@ if (!keyObj) return sendJson(res, 400, { error: 'unsupported_key' });
 if (fmt === 'packed') {
 const sig = attStmt && attStmt.get('sig');
 const signed = Buffer.concat([authData, crypto.createHash('sha256').update(b64uDec(b.response.clientDataJSON)).digest()]);
-if (!sig || !crypto.verify(null, signed, keyObj, sig)) return sendJson(res, 400, { error: 'bad_attestation' });
+if (!sig || !crypto.verify(null, signed, { key: keyObj, dsaEncoding: 'ieee-p1363' }, sig)) return sendJson(res, 400, { error: 'bad_attestation' });
 } else if (fmt !== 'none') return sendJson(res, 400, { error: 'unsupported_fmt', message: MSG.unsupportedPasskey });
 const credId = b64u(parsed.attested.credId);
 if (state.passkeys.some(k => k.id === credId)) return sendJson(res, 400, { error: 'already_registered' });
