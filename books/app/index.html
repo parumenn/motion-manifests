@@ -46,6 +46,20 @@ main{padding:16px 20px 40px;max-width:1400px;margin:0 auto}
 .badge.err{color:var(--danger);border-color:var(--danger)}
 .progress{height:5px;background:#171310;border-radius:3px;overflow:hidden;margin-top:auto}
 .progress i{display:block;height:100%;background:var(--accent2)}
+/* shelf view switch (visible / secret / hidden) */
+.seg{display:flex;gap:0}
+.seg button{border-radius:0}
+.seg button:first-child{border-radius:8px 0 0 8px}
+.seg button:last-child{border-radius:0 8px 8px 0}
+.seg button + button{border-left:none}
+/* per-book edit button (card / list) */
+.book{position:relative}
+.editbtn{position:absolute;top:6px;right:6px;z-index:3;min-width:38px;min-height:38px;padding:6px 9px;border-radius:8px;background:rgba(23,19,16,.88);font-size:15px;line-height:1}
+@media (hover:hover){ .book .editbtn{opacity:0} .book:hover .editbtn,.book:focus-within .editbtn{opacity:1} }
+td .editbtn{position:static;opacity:1;min-width:44px}
+/* secret lock panel */
+#secretLock{max-width:420px;margin:6vh auto;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:24px;text-align:center}
+#secretLock input{width:100%;margin:12px 0}
 /* list */
 table{width:100%;border-collapse:collapse;background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}
 th,td{padding:9px 12px;border-bottom:1px solid var(--line);text-align:left;font-size:13px;vertical-align:top}
@@ -96,6 +110,9 @@ a{color:var(--accent)}
   .toolbar .grow{flex:1 1 100%;min-width:0}
   #tab-shelf .toolbar select{flex:1 1 calc(50% - 3px);min-width:0}
   #tab-shelf .toolbar button{flex:1 1 calc(50% - 3px)}
+  #tab-shelf .toolbar .seg{flex:1 1 100%}
+  #tab-shelf .toolbar .seg button{flex:1 1 0}
+  .editbtn{min-width:44px;min-height:44px}
   /* accounts toolbar: stack every field full width */
   #tab-accounts .toolbar>*{flex:1 1 100%;min-width:0}
   /* shelf grid: 3 columns of covers */
@@ -175,9 +192,22 @@ a{color:var(--accent)}
       </select>
       <button id="viewGrid" class="on">グリッド</button>
       <button id="viewList">リスト</button>
+      <div class="seg" id="visSeg">
+        <button data-vis="visible" class="on">通常の本棚</button>
+        <button data-vis="secret">🔒 シークレット</button>
+        <button data-vis="hidden">非表示</button>
+      </div>
+      <button id="lockSecret" class="hidden">🔒 シークレットをロック</button>
     </div>
     <div class="stats" id="stats"></div>
     <div class="stats" id="syncSummary"></div>
+    <div id="secretLock" class="hidden">
+      <div style="font-size:34px">🔒</div>
+      <p class="note" style="text-align:center">シークレット本棚はロックされています。<br>開くにはログインパスワードを再入力してください。</p>
+      <input type="password" id="secretPw" placeholder="ログインパスワード" autocomplete="current-password">
+      <div class="err" id="secretErr"></div>
+      <button class="primary" id="secretUnlockBtn" style="width:100%">解錠する</button>
+    </div>
     <div id="shelfGrid" class="grid"></div>
     <div id="shelfList" class="hidden"></div>
     <p class="note" id="emptyNote">まだ本がありません。「＋ 本を追加」か「インポート」（CSV/JSON）で取り込んでください。</p>
@@ -212,6 +242,13 @@ a{color:var(--accent)}
   <h2 id="dTitle"></h2>
   <div id="dMeta" class="note"></div>
   <div id="dHoldings" style="margin-top:14px"></div>
+  <h3 style="margin:16px 0 8px;font-size:14px">表示状態</h3>
+  <div id="dVisState" class="note"></div>
+  <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
+    <button data-visact="secret">🔒 シークレット本棚へ移動</button>
+    <button data-visact="hidden">非表示にする</button>
+    <button data-visact="visible">通常の本棚に戻す</button>
+  </div>
   <h3 style="margin:16px 0 8px;font-size:14px">書誌情報の編集</h3>
   <div class="form" id="dForm"></div>
   <div style="display:flex;gap:8px;margin-top:16px;flex-wrap:wrap">
@@ -278,6 +315,8 @@ const pfName = id => (PLATFORMS.find(p=>p.id===id)||{}).name || id || '不明';
 const pfReader = id => (PLATFORMS.find(p=>p.id===id)||{}).reader || '';
 let S = {accounts:[], works:[], platforms:{}};
 let view = 'grid';
+let shelfView = 'visible'; // visible | secret | hidden
+const visOf = w => ['secret','hidden'].includes(w.visibility) ? w.visibility : 'visible';
 const $ = s => document.querySelector(s);
 const esc = s => String(s??'').replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 async function api(path, opt={}) {
@@ -305,6 +344,7 @@ function filteredWorks(){
   const q = $('#q').value.trim().toLowerCase();
   const pf = $('#fPlatform').value, ac = $('#fAccount').value, sort = $('#fSort').value;
   let ws = S.works.filter(w=>{
+    if (visOf(w) !== shelfView) return false;
     if (pf && !w.holdings.some(h=>h.platform===pf)) return false;
     if (ac && !w.holdings.some(h=>h.accountId===ac)) return false;
     if (q && !(w.title+' '+w.author+' '+w.series).toLowerCase().includes(q)) return false;
@@ -318,11 +358,36 @@ function filteredWorks(){
   if (sort==='recent') ws.sort((a,b)=>latest(b).localeCompare(latest(a)));
   return ws;
 }
+function readerUrl(w){
+  for (const h of w.holdings) if (h.openUrl) return h.openUrl;
+  for (const h of w.holdings) { const r = pfReader(h.platform); if (r) return r; }
+  return '';
+}
+function openBook(id){
+  const w = S.works.find(x=>x.id===id); if(!w) return;
+  const u = readerUrl(w);
+  if (u) window.open(u, '_blank', 'noopener'); else openDetail(id);
+}
 function renderShelf(){
+  // シークレットビューは解錠済みの時だけ中身を出す (未解錠はロック画面のみ)
+  const locked = shelfView==='secret' && !S.secretUnlocked;
+  $('#secretLock').classList.toggle('hidden', !locked);
+  $('#lockSecret').classList.toggle('hidden', !S.secretUnlocked);
+  if (locked) {
+    $('#shelfGrid').innerHTML=''; $('#shelfList').innerHTML='';
+    $('#shelfGrid').classList.add('hidden'); $('#shelfList').classList.add('hidden');
+    $('#emptyNote').style.display='none';
+    $('#stats').textContent = `シークレット本棚（${(S.counts&&S.counts.secret)||0}冊）はロック中です`;
+    return;
+  }
   const ws = filteredWorks();
-  const totalH = S.works.reduce((n,w)=>n+w.holdings.length,0);
-  $('#stats').textContent = `全${S.works.length}冊（所持 ${totalH}件） / 表示 ${ws.length}冊`;
-  $('#emptyNote').style.display = S.works.length ? 'none':'block';
+  const totalW = S.totals ? S.totals.works : S.works.length;
+  const totalH = S.totals ? S.totals.holdings : S.works.reduce((n,w)=>n+w.holdings.length,0);
+  $('#stats').textContent = `全${totalW}冊（所持 ${totalH}件） / 表示 ${ws.length}冊`;
+  $('#emptyNote').textContent = shelfView==='secret' ? 'シークレット本棚は空です。本の編集画面から「シークレット本棚へ移動」で移せます。'
+    : shelfView==='hidden' ? '非表示の本はありません。本の編集画面から「非表示にする」で移せます。'
+    : 'まだ本がありません。「＋ 本を追加」か「インポート」（CSV/JSON）で取り込んでください。';
+  $('#emptyNote').style.display = ws.length ? 'none':'block';
   const cover = w => (w.coverUrl || w.asin) ? `<img src="/api/cover/${w.id}" alt="" loading="lazy" onerror="this.remove()" onload="if(this.naturalWidth===0)this.remove()">` : '';
   $('#shelfGrid').innerHTML = ws.map(w=>{
     const fullTitle = `${w.title}${w.volume?` ${w.volume}`:''}`;
@@ -330,6 +395,7 @@ function renderShelf(){
     return `
     <div class="bookcell">
       <div class="book" data-open="${w.id}">
+        <button class="editbtn" data-edit="${w.id}" title="編集（詳細・表示状態）">✎</button>
         <div class="cover">${cover(w)}<div class="ct" title="${esc(w.title)}">${esc(w.title)}</div><div class="ca" title="${esc(w.author)}">${esc(w.author)}</div></div>
         <div class="bt" title="${esc(fullTitle)}">${esc(fullTitle)}</div>
         <div class="ba" title="${esc(authorLine)}">${esc(authorLine)}</div>
@@ -339,20 +405,23 @@ function renderShelf(){
       <div class="shelfbar"></div>
     </div>`;
   }).join('');
-  $('#shelfList').innerHTML = `<table><tr><th></th><th>タイトル</th><th>著者</th><th>所持</th><th>進捗</th></tr>` + ws.map(w=>`
+  $('#shelfList').innerHTML = `<table><tr><th></th><th>タイトル</th><th>著者</th><th>所持</th><th>進捗</th><th></th></tr>` + ws.map(w=>`
     <tr class="row" data-open="${w.id}">
       <td>${(w.coverUrl||w.asin)?`<img class="thumb" src="/api/cover/${w.id}" onerror="this.remove()" onload="if(this.naturalWidth===0)this.remove()">`:''}</td>
       <td title="${esc(`${w.title}${w.volume?` ${w.volume}`:''}`)}"><b>${esc(w.title)}</b>${w.volume?` ${esc(w.volume)}`:''}<br><span style="color:var(--muted)">${esc(w.series||'')}</span></td>
       <td title="${esc(w.author)}">${esc(w.author)}</td>
       <td>${w.holdings.map(h=>`<span class="badge pf">${esc(pfName(h.platform))}</span> <span style="color:var(--muted)">${esc((S.accounts.find(a=>a.id===h.accountId)||{}).label||'')}</span>`).join('<br>')}</td>
       <td>${w.holdings.map(h=>`${h.progress||0}%`).join(' / ')}</td>
+      <td><button class="editbtn" data-edit="${w.id}" title="編集（詳細・表示状態）">✎ 編集</button></td>
     </tr>`).join('') + '</table>';
   $('#shelfGrid').classList.toggle('hidden', view!=='grid');
   $('#shelfList').classList.toggle('hidden', view!=='list');
-  document.querySelectorAll('[data-open]').forEach(el=>el.onclick=()=>openDetail(el.dataset.open));
+  // 本体クリック = 公式リーダーを開く (URLが無い本だけ詳細モーダル)。編集ボタンはモーダルへ
+  document.querySelectorAll('[data-open]').forEach(el=>el.onclick=()=>openBook(el.dataset.open));
+  document.querySelectorAll('[data-edit]').forEach(el=>el.onclick=e=>{ e.stopPropagation(); openDetail(el.dataset.edit); });
 }
 function renderPlatforms(){
-  const mk = p => `<div class="card"><h3>${esc(p.name)} <span class="badge">Tier ${p.tier}</span></h3><p>${esc(p.note)}</p><p>公式リーダー: <a href="${esc(p.reader)}" target="_blank" rel="noopener">${esc(p.reader)}</a></p><div class="switch"><button data-pf="${p.id}" class="${S.platforms[p.id]!==false?'on':''}">${S.platforms[p.id]!==false?'対象にする：ON':'対象にする：OFF'}</button><span style="color:var(--muted);font-size:12px">登録済み ${S.works.filter(w=>w.holdings.some(h=>h.platform===p.id)).length}冊 / アカウント ${S.accounts.filter(a=>a.platform===p.id).length}件${S.accounts.filter(a=>a.platform===p.id).length?`（${S.accounts.filter(a=>a.platform===p.id).map(a=>`${esc(a.label)}: ${CONN[a.connection_status]?CONN[a.connection_status][0]:''}`).join('、')}）`:''}</span></div></div>`;
+  const mk = p => `<div class="card"><h3>${esc(p.name)} <span class="badge">Tier ${p.tier}</span></h3><p>${esc(p.note)}</p><p>公式リーダー: <a href="${esc(p.reader)}" target="_blank" rel="noopener">${esc(p.reader)}</a></p><div class="switch"><button data-pf="${p.id}" class="${S.platforms[p.id]!==false?'on':''}">${S.platforms[p.id]!==false?'対象にする：ON':'対象にする：OFF'}</button><span style="color:var(--muted);font-size:12px">登録済み ${(S.pfCounts && S.pfCounts[p.id]) ?? S.works.filter(w=>w.holdings.some(h=>h.platform===p.id)).length}冊 / アカウント ${S.accounts.filter(a=>a.platform===p.id).length}件${S.accounts.filter(a=>a.platform===p.id).length?`（${S.accounts.filter(a=>a.platform===p.id).map(a=>`${esc(a.label)}: ${CONN[a.connection_status]?CONN[a.connection_status][0]:''}`).join('、')}）`:''}</span></div></div>`;
   $('#pfTier1').innerHTML = PLATFORMS.filter(p=>p.tier===1).map(mk).join('');
   $('#pfTier2').innerHTML = PLATFORMS.filter(p=>p.tier===2).map(mk).join('');
   document.querySelectorAll('[data-pf]').forEach(b=>b.onclick=async()=>{
@@ -378,7 +447,7 @@ function renderSyncSummary(){
 function renderAccounts(){
   $('#accList').innerHTML = S.accounts.length ? S.accounts.map(a=>`
     <div class="card"><h3>${esc(pfName(a.platform))} / ${esc(a.label)} ${connBadge(a)}</h3>
-    <p>${maskLoginId(a)?`ログインID: ${maskLoginId(a)}<br>`:''}登録日: ${esc((a.createdAt||'').slice(0,10))} ・ 所持 ${S.works.filter(w=>w.holdings.some(h=>h.accountId===a.id)).length}冊<br>
+    <p>${maskLoginId(a)?`ログインID: ${maskLoginId(a)}<br>`:''}登録日: ${esc((a.createdAt||'').slice(0,10))} ・ 所持 ${(S.accCounts && S.accCounts[a.id]) ?? S.works.filter(w=>w.holdings.some(h=>h.accountId===a.id)).length}冊<br>
     ${a.last_sync_at?`最終同期: ${esc(a.last_sync_at.slice(0,16).replace('T',' '))}<br>`:''}
     ${a.last_sync_result?`同期結果: ${esc(a.last_sync_result.message||a.last_sync_result.error||'')}`:''}</p>
     <div style="display:flex;gap:6px;flex-wrap:wrap">
@@ -435,6 +504,16 @@ function openDetail(id){
     const url = h.openUrl || pfReader(h.platform);
     return `<div class="holding"><div class="row"><b>${esc(pfName(h.platform))}</b><span class="badge">${esc(h.type||'購入')}</span><span style="color:var(--muted)">${esc(accLabel(h.accountId))}</span>${h.purchasedAt?`<span style="color:var(--muted)">${esc(h.purchasedAt)}購入</span>`:''}<span style="flex:1"></span>${url?`<a href="${esc(url)}" target="_blank" rel="noopener"><button>公式リーダーで開く</button></a>`:''}<button class="danger" data-delh="${h.id}">所持を削除</button></div><div class="progress"><i style="width:${h.progress||0}%"></i></div><div class="note">進捗 ${h.progress||0}%</div></div>`;
   }).join('') : '<p class="note">所持情報がありません。</p>';
+  const VISLABEL = { visible:'通常の本棚', secret:'🔒 シークレット本棚', hidden:'非表示' };
+  const cv = visOf(curWork);
+  $('#dVisState').textContent = `現在の状態： ${VISLABEL[cv]}`;
+  document.querySelectorAll('[data-visact]').forEach(b=>{
+    b.classList.toggle('hidden', b.dataset.visact===cv);
+    b.onclick=async()=>{
+      await api('/api/works/'+curWork.id+'/visibility',{method:'PUT',body:JSON.stringify({visibility:b.dataset.visact})});
+      $('#detailOverlay').classList.remove('show'); load();
+    };
+  });
   const F = [['title','タイトル'],['author','著者'],['series','シリーズ'],['volume','巻数'],['publisher','出版社'],['isbn','ISBN'],['asin','ASIN'],['coverUrl','表紙画像URL']];
   $('#dForm').innerHTML = F.map(([k,l])=>`<div class="${k==='coverUrl'?'full':''}"><label>${l}</label><input data-f="${k}" value="${esc(curWork[k]||'')}"></div>`).join('');
   document.querySelectorAll('[data-delh]').forEach(b=>b.onclick=async()=>{
@@ -530,6 +609,21 @@ document.querySelectorAll('nav.tabs button').forEach(b=>b.onclick=()=>{
 });
 $('#viewGrid').onclick=()=>{ view='grid'; $('#viewGrid').classList.add('on'); $('#viewList').classList.remove('on'); renderShelf(); };
 $('#viewList').onclick=()=>{ view='list'; $('#viewList').classList.add('on'); $('#viewGrid').classList.remove('on'); renderShelf(); };
+/* shelf view (visible / secret / hidden) */
+document.querySelectorAll('#visSeg [data-vis]').forEach(b=>b.onclick=()=>{
+  shelfView = b.dataset.vis;
+  document.querySelectorAll('#visSeg [data-vis]').forEach(x=>x.classList.toggle('on', x===b));
+  renderShelf();
+});
+async function doUnlockSecret(){
+  const r = await fetch('/api/secret/unlock',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:$('#secretPw').value})});
+  if (r.ok){ $('#secretPw').value=''; $('#secretErr').textContent=''; load(); }
+  else $('#secretErr').textContent = 'パスワードが違います';
+}
+$('#secretUnlockBtn').onclick=doUnlockSecret;
+$('#secretPw').addEventListener('keydown',e=>{ if(e.key==='Enter') doUnlockSecret(); });
+$('#lockSecret').onclick=async()=>{ await api('/api/secret/lock',{method:'POST',body:'{}'}); shelfView='visible';
+  document.querySelectorAll('#visSeg [data-vis]').forEach(x=>x.classList.toggle('on', x.dataset.vis==='visible')); load(); };
 ['q','fPlatform','fAccount','fSort'].forEach(id=>{ $('#'+id).addEventListener('input', renderShelf); $('#'+id).addEventListener('change', renderShelf); });
 
 /* login */

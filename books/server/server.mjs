@@ -50,6 +50,10 @@ if (!('last_sync_at' in a)) a.last_sync_at = null;
 if (!('last_sync_result' in a)) a.last_sync_result = null;
 if (!('loginId' in a)) a.loginId = '';
 }
+// v2.7 表示状態 (visibility) 移行: 既存の本はすべて visible として扱う
+const VISIBILITIES = ['visible', 'secret', 'hidden'];
+const visOf = w => VISIBILITIES.includes(w && w.visibility) ? w.visibility : 'visible';
+for (const w of state.works) w.visibility = visOf(w);
 let saveTimer = null;
 function saveState() {
 clearTimeout(saveTimer);
@@ -148,6 +152,11 @@ res.setHeader('Set-Cookie', `${COOKIE_NAME}=${token}; Path=/; HttpOnly; Secure; 
 function clearSessionCookie(res) {
 res.setHeader('Set-Cookie', `${COOKIE_NAME}=; Path=/; HttpOnly; Secure; SameSite=Lax; Expires=Thu, 01 Jan 1970 00:00:00 GMT`);
 }
+// シークレット本棚の解錠状態はセッション単位で保持する（ログアウト／セッション切れで再ロック）
+function secretUnlocked(req) {
+const s = getSession(req);
+return !!(s && s.session && s.session.secretUnlocked);
+}
 
 // ---------- matching ----------
 const norm = s => String(s || '').normalize('NFKC').toLowerCase().replace(/[\s　・:：/／\-―ー~〜!！?？「」『』（）()]/g, '');
@@ -185,6 +194,7 @@ isbn: String(item.isbn || '').slice(0, 30),
 asin: String(item.asin || '').slice(0, 30),
 publisher: String(item.publisher || '').slice(0, 200),
 coverUrl: String(item.coverUrl || '').slice(0, 2000),
+visibility: 'visible',
 holdings: [],
 };
 state.works.push(work);
@@ -1154,6 +1164,8 @@ return false;
 }
 async function serveCover(req, res, workId) {
 const work = state.works.find(w => w.id === workId);
+// シークレットの本の表紙は、解錠済みセッション以外には存在自体を返さない
+if (work && visOf(work) === 'secret' && !secretUnlocked(req)) return sendJson(res, 404, { error: 'not_found' });
 const source = work ? coverSourceFor(work) : '';
 if (!source) return sendJson(res, 404, { error: 'no_cover' });
 const key = crypto.createHash('sha256').update(source).digest('hex').slice(0, 24);
@@ -1226,8 +1238,36 @@ if (p.startsWith('/api/')) {
 if (!getSession(req)) return sendJson(res, 401, { error: 'unauthorized'});
 const coverMatch = /^\/api\/cover\/([A-Za-z0-9_-]+)$/.exec(p);
 if (coverMatch && req.method === 'GET') return serveCover(req, res, coverMatch[1]);
+if (p === '/api/secret/unlock' && req.method === 'POST') {
+const b = await readBody(req).catch(() => ({}));
+if (!PASSWORD_HASH) return sendJson(res, 503, { error: 'password_not_set' });
+// 間違いは 401 ではなく 403 (フロントの api() がログイン切れと誤認しないため)
+if (!b.password || !(await verifyPassword(String(b.password)))) return sendJson(res, 403, { error: 'invalid_password' });
+const s = getSession(req);
+s.session.secretUnlocked = true;
+saveNow();
+return sendJson(res, 200, { ok: true, secretUnlocked: true });
+}
+if (p === '/api/secret/lock' && req.method === 'POST') {
+const s = getSession(req);
+if (s && s.session) { s.session.secretUnlocked = false; saveNow(); }
+return sendJson(res, 200, { ok: true, secretUnlocked: false });
+}
 if (p === '/api/state' && req.method === 'GET') {
-return sendJson(res, 200, { accounts: state.accounts.map(publicAccount), works: state.works, platforms: state.platforms, vaultReady: vaultReady() });
+const unlocked = secretUnlocked(req);
+// 集計は全状態込みの実数 (所持冊数など)。本の実データは secret を解錠時のみ含める
+const counts = { visible: 0, secret: 0, hidden: 0 };
+const pfCounts = {}, accCounts = {};
+let totalHoldings = 0;
+for (const w of state.works) {
+counts[visOf(w)]++;
+totalHoldings += w.holdings.length;
+for (const pf of new Set(w.holdings.map(h => h.platform).filter(Boolean))) pfCounts[pf] = (pfCounts[pf] || 0) + 1;
+for (const aid of new Set(w.holdings.map(h => h.accountId).filter(Boolean))) accCounts[aid] = (accCounts[aid] || 0) + 1;
+}
+const works = unlocked ? state.works : state.works.filter(w => visOf(w) !== 'secret');
+return sendJson(res, 200, { accounts: state.accounts.map(publicAccount), works, platforms: state.platforms, vaultReady: vaultReady(),
+secretUnlocked: unlocked, counts, totals: { works: state.works.length, holdings: totalHoldings }, pfCounts, accCounts });
 }
 if (p === '/api/accounts' && req.method === 'POST') {
 const b = await readBody(req);
@@ -1406,10 +1446,21 @@ if (r.matched) matchedExisting++; else imported++;
 saveNow();
 return sendJson(res, 200, { imported, matchedExisting, total: state.works.length});
 }
+const workVis = /^\/api\/works\/([A-Za-z0-9_]+)\/visibility$/.exec(p);
+if (workVis && req.method === 'PUT') {
+const w = state.works.find(x => x.id === workVis[1]);
+// 未解錠の secret な本は存在自体を返さない (戻す操作も解錠後ビューから行う)
+if (!w || (visOf(w) === 'secret' && !secretUnlocked(req))) return sendJson(res, 404, { error: 'not_found'});
+const b = await readBody(req);
+if (!VISIBILITIES.includes(b.visibility)) return sendJson(res, 400, { error: 'invalid_visibility'});
+w.visibility = b.visibility;
+saveNow();
+return sendJson(res, 200, { work: w });
+}
 const workId = /^\/api\/works\/([A-Za-z0-9_]+)$/.exec(p);
 if (workId && req.method === 'PUT') {
 const w = state.works.find(x => x.id === workId[1]);
-if (!w) return sendJson(res, 404, { error: 'not_found'});
+if (!w || (visOf(w) === 'secret' && !secretUnlocked(req))) return sendJson(res, 404, { error: 'not_found'});
 const b = await readBody(req);
 for (const k of ['title', 'author', 'series', 'volume', 'isbn', 'asin', 'publisher', 'coverUrl']) {
 if (typeof b[k] === 'string') w[k] = b[k].slice(0, 2000);
@@ -1418,6 +1469,8 @@ saveNow();
 return sendJson(res, 200, { work: w});
 }
 if (workId && req.method === 'DELETE') {
+const w = state.works.find(x => x.id === workId[1]);
+if (w && visOf(w) === 'secret' && !secretUnlocked(req)) return sendJson(res, 404, { error: 'not_found'});
 state.works = state.works.filter(x => x.id!== workId[1]);
 saveNow();
 return sendJson(res, 200, { ok: true});
@@ -1425,6 +1478,7 @@ return sendJson(res, 200, { ok: true});
 const holdDel = /^\/api\/works\/([A-Za-z0-9_]+)\/holdings\/([A-Za-z0-9_]+)$/.exec(p);
 if (holdDel && req.method === 'DELETE') {
 const w = state.works.find(x => x.id === holdDel[1]);
+if (w && visOf(w) === 'secret' && !secretUnlocked(req)) return sendJson(res, 404, { error: 'not_found'});
 if (w) w.holdings = w.holdings.filter(h => h.id!== holdDel[2]);
 saveNow();
 return sendJson(res, 200, { ok: true});
