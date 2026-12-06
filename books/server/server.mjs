@@ -1136,7 +1136,11 @@ const ILOGIN_CDP = process.env.BOOKS_CDP_URL || UNEXT_CDP;
 const ILOGIN_TIMEOUT_MS = Math.max(15000, Number(process.env.BOOKS_ILOGIN_TIMEOUT_MS || 5 * 60 * 1000));
 const BROWSER_LOGIN_CONFIGS = {
 readerstore: {
-loginUrl: 'https://ebookstore.sony.jp/login/rsid/start',
+// 開始URLは「サインイン方法の選択画面」にする。/login/rsid/start は Reader Store
+// アカウント（メール+パスワード）専用フォームで、Google等のSSOボタンが存在せず、
+// SSO ユーザーが入口で詰まる（2026-12-06 実測で確定）。選択画面には Reader Store
+// アカウント／ソニーアカウント／Google／LINE／Apple／X が並ぶ。
+loginUrl: 'https://ebookstore.sony.jp/login/start?backToApp=false&noCaution=true',
 loginHost: 'ebookstore.sony.jp',
 cookieDomainSuffix: 'sony.jp',
 loginPathRe: /\/login\//,
