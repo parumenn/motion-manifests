@@ -42,15 +42,6 @@
   <h1>リサーチ掲示板</h1>
   <div class="op">読書・本好き・マンガ好きコミュニティのリサーチ集約（言語別・各400件目標）／ 運営：ここにゃす</div>
 
-  <div class="card" id="tokenCard">
-    <h2>APIトークン</h2>
-    <div class="row">
-      <div><input type="password" id="tokenInput" placeholder="トークンを貼り付け"></div>
-      <div style="flex:0"><button id="tokenSave">保存して読み込む</button></div>
-    </div>
-    <div class="msg" id="tokenMsg"></div>
-  </div>
-
   <div class="card">
     <h2>進捗（言語別） <span id="totalLine" class="memo"></span></h2>
     <div class="grid" id="statsGrid"><div class="memo">読み込み中…</div></div>
@@ -86,23 +77,21 @@
       <div style="flex:0"><button class="ghost" id="recentBtn">最近の登録</button></div>
     </div>
     <div class="msg" id="listMsg"></div>
-    <table><thead><tr><th>名前</th><th>言語</th><th>種別</th><th>投稿者</th><th>登録日時</th></tr></thead><tbody id="tbody"></tbody></table>
+    <table><thead><tr><th>名前</th><th>言語</th><th>種別</th><th>投稿者</th><th>登録日時</th><th></th></tr></thead><tbody id="tbody"></tbody></table>
     <div style="margin-top:10px"><button class="ghost" id="moreBtn">もっと見る</button></div>
   </div>
 </div>
 
 <script>
 const $ = id => document.getElementById(id);
-let token = localStorage.getItem('rboard_token') || '';
 let langs = [];
 let curOffset = 0, curQuery = null;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const jst = s => { try { return new Date(s).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo' }); } catch { return s; } };
 
 async function api(path, opts = {}) {
-  const r = await fetch(path, { ...opts, headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token, ...(opts.headers || {}) } });
+  const r = await fetch(path, { ...opts, headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) } });
   const j = await r.json().catch(() => ({}));
-  if (r.status === 401) throw new Error('トークンが違います');
   return { status: r.status, body: j };
 }
 
@@ -131,19 +120,20 @@ async function loadList(reset) {
   const rows = r.body.entries || [];
   $('tbody').insertAdjacentHTML('beforeend', rows.map(e => `
     <tr><td><a href="${esc(e.url)}" target="_blank" rel="noopener">${esc(e.name)}</a><div class="memo">${esc(e.memo)}</div></td>
-    <td><span class="badge">${esc(e.lang_label)}</span></td><td>${esc(e.kind)}</td><td>${esc(e.author)}</td><td>${jst(e.created_at)}</td></tr>`).join(''));
+    <td><span class="badge">${esc(e.lang_label)}</span></td><td>${esc(e.kind)}</td><td>${esc(e.author)}</td><td>${jst(e.created_at)}</td>
+    <td><button class="ghost" onclick="delEntry(${e.id}, this)">削除</button></td></tr>`).join(''));
   curOffset += rows.length;
   $('listMsg').textContent = `全 ${r.body.total} 件中 ${curOffset} 件表示`;
   $('moreBtn').style.display = curOffset < r.body.total ? '' : 'none';
 }
-$('tokenSave').onclick = async () => {
-  token = $('tokenInput').value.trim();
-  if (!token) return;
-  localStorage.setItem('rboard_token', token);
-  $('tokenMsg').textContent = '';
-  try { await loadAll(); $('tokenCard').classList.add('hidden'); }
-  catch (e) { $('tokenMsg').textContent = e.message; $('tokenMsg').className = 'msg ng'; }
-};
+async function delEntry(id, btn) {
+  if (!confirm('このエントリを削除しますか？（重複確認済みのものだけ削除してください。削除ログは残ります）')) return;
+  const reason = prompt('削除理由', '重複確認済み');
+  if (reason === null) return;
+  const r = await api('/api/entries/' + id, { method: 'DELETE', body: JSON.stringify({ reason, deleted_by: 'ここにゃす>>muse0' }) });
+  if (r.status === 200) { btn.closest('tr').remove(); await loadStats(); }
+  else alert('削除に失敗しました: ' + (r.body.error || r.status));
+}
 $('postBtn').onclick = async () => {
   const data = { name: $('fName').value, url: $('fUrl').value, lang: $('fLang').value, kind: $('fKind').value, author: $('fAuthor').value, memo: $('fMemo').value };
   const m = $('postMsg');
@@ -158,7 +148,7 @@ $('searchBtn').onclick = async () => { curQuery = $('q').value.trim(); await loa
 $('recentBtn').onclick = async () => { curQuery = null; $('q').value = ''; await loadList(true); };
 $('moreBtn').onclick = () => loadList(false);
 $('fAuthor').value = localStorage.getItem('rboard_author') || '';
-if (token) { loadAll().then(() => $('tokenCard').classList.add('hidden')).catch(() => {}); }
+loadAll().catch(e => { $('listMsg').textContent = '読み込みに失敗しました: ' + e.message; });
 </script>
 </body>
 </html>

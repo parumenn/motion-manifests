@@ -10,7 +10,6 @@ import path from 'node:path';
 
 const PORT = Number(process.env.PORT || 8080);
 const STATIC_DIR = process.env.STATIC_DIR || path.join(process.cwd(), 'app');
-const TOKEN = process.env.RBOARD_TOKEN || '';
 const GOAL_PER_LANG = Number(process.env.RBOARD_GOAL_PER_LANG || 400);
 const PG_CFG = { host: process.env.RBOARD_PG_HOST || 'postgres-svc', port: Number(process.env.RBOARD_PG_PORT || 5432), user: process.env.RBOARD_PG_USER || 'rboard', db: process.env.RBOARD_PG_DB || 'rboard_db', password: process.env.RBOARD_PG_PASSWORD || '' };
 
@@ -193,20 +192,32 @@ async function initDb() {
   )`);
   await dbQuery(`CREATE INDEX IF NOT EXISTS entries_lang_idx ON entries(lang)`);
   await dbQuery(`CREATE INDEX IF NOT EXISTS entries_created_idx ON entries(created_at DESC)`);
+  // 削除ログ: 物理削除したエントリの内容をここに残し、後から追えるようにする。
+  // url_norm に UNIQUE は付けない (削除済みURLの再登録を妨げないため)。
+  await dbQuery(`CREATE TABLE IF NOT EXISTS deletion_log (
+    id BIGSERIAL PRIMARY KEY,
+    entry_id BIGINT NOT NULL,
+    name TEXT NOT NULL,
+    url TEXT NOT NULL,
+    url_norm TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT '',
+    lang TEXT NOT NULL DEFAULT '',
+    memo TEXT NOT NULL DEFAULT '',
+    author TEXT NOT NULL DEFAULT '',
+    entry_created_at TIMESTAMPTZ,
+    deleted_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    deleted_by TEXT NOT NULL DEFAULT '',
+    reason TEXT NOT NULL DEFAULT ''
+  )`);
 }
 
 // ---------- HTTP ----------
+// 認証なし (まさき決定 2026-12-06): リサーチ期間だけの一時的な掲示板のため、
+// 投稿・検索・件数・削除のすべてを認証なしで叩ける形にする。終わったらクローズする前提。
 function sendJson(res, status, obj) {
   const body = JSON.stringify(obj);
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': Buffer.byteLength(body) });
   res.end(body);
-}
-function authed(req) {
-  if (!TOKEN) return false;
-  const h = req.headers['authorization'] || '';
-  const t = h.startsWith('Bearer ') ? h.slice(7) : (req.headers['x-board-token'] || '');
-  if (!t || t.length !== TOKEN.length) return false;
-  try { return crypto.timingSafeEqual(Buffer.from(t), Buffer.from(TOKEN)); } catch { return false; }
 }
 function rowOut(r) {
   return { id: Number(r.id), name: r.name, url: r.url, kind: r.kind, lang: r.lang, lang_label: LANG_LABEL[r.lang] || r.lang, memo: r.memo, author: r.author, created_at: r.created_at };
@@ -229,7 +240,6 @@ const server = http.createServer(async (req, res) => {
       return res.end(html);
     }
     if (!p.startsWith('/api/')) return sendJson(res, 404, { ok: false, error: 'not_found' });
-    if (!authed(req)) return sendJson(res, 401, { ok: false, error: 'unauthorized', message: 'APIトークンが必要です (Authorization: Bearer <token>)' });
     if (!pgReady) return sendJson(res, 503, { ok: false, error: 'db_unavailable' });
 
     if (p === '/api/langs' && req.method === 'GET') {
@@ -319,6 +329,31 @@ const server = http.createServer(async (req, res) => {
         }
         throw e;
       }
+    }
+
+    // 管理者による重複エントリの削除 (物理削除 + 削除ログ記録、URLは再登録可能に戻る)
+    const delMatch = /^\/api\/entries\/(\d+)$/.exec(p);
+    if (delMatch && req.method === 'DELETE') {
+      const id = Number(delMatch[1]);
+      let data = {};
+      try { data = JSON.parse(await readBody(req) || '{}'); } catch {}
+      const reason = String(data.reason || '重複確認済み').slice(0, 500);
+      const deletedBy = String(data.deleted_by || 'ここにゃす>>muse0').slice(0, 100);
+      const rows = await dbQuery(`WITH del AS (DELETE FROM entries WHERE id=${id} RETURNING *)
+        INSERT INTO deletion_log(entry_id,name,url,url_norm,kind,lang,memo,author,entry_created_at,deleted_by,reason)
+        SELECT id,name,url,url_norm,kind,lang,memo,author,created_at,${lit(deletedBy)},${lit(reason)} FROM del
+        RETURNING id AS log_id, entry_id, name, url, lang, author, deleted_at`);
+      if (!rows.length) return sendJson(res, 404, { ok: false, error: 'not_found', message: 'そのIDのエントリはありません' });
+      const r = rows[0];
+      return sendJson(res, 200, { ok: true, deleted: { id: Number(r.entry_id), name: r.name, url: r.url, lang: r.lang, lang_label: LANG_LABEL[r.lang] || r.lang, author: r.author }, log_id: Number(r.log_id), deleted_at: r.deleted_at, reason });
+    }
+
+    if (p === '/api/deletion-log' && req.method === 'GET') {
+      const limit = Math.min(200, Math.max(1, Number(u.searchParams.get('limit') || 50)));
+      const offset = Math.max(0, Number(u.searchParams.get('offset') || 0));
+      const totalRows = await dbQuery(`SELECT COUNT(*)::int AS cnt FROM deletion_log`);
+      const rows = await dbQuery(`SELECT * FROM deletion_log ORDER BY deleted_at DESC, id DESC LIMIT ${limit} OFFSET ${offset}`);
+      return sendJson(res, 200, { ok: true, total: Number(totalRows[0].cnt), limit, offset, logs: rows.map(r => ({ log_id: Number(r.id), entry_id: Number(r.entry_id), name: r.name, url: r.url, kind: r.kind, lang: r.lang, lang_label: LANG_LABEL[r.lang] || r.lang, memo: r.memo, author: r.author, entry_created_at: r.entry_created_at, deleted_at: r.deleted_at, deleted_by: r.deleted_by, reason: r.reason })) });
     }
 
     return sendJson(res, 404, { ok: false, error: 'not_found' });

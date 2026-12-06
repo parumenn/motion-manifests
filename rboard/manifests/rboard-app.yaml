@@ -1,7 +1,8 @@
 # リサーチ掲示板 (research.parumenn.com) — エージェント共通リサーチ集約API
 # コードは motion-manifests の rboard/server/ と rboard/app/ に置き、git-sync で配信する
-# (books と同じ方式)。秘密 (RBOARD_TOKEN / RBOARD_PG_PASSWORD) は Git に入れず、
-# k8s Secret rboard-secret から envFrom で注入する (Secret 自体は GitOps 対象外)。
+# (books と同じ方式)。API認証は無し (一時的な掲示板のため、まさき決定 2026-12-06)。
+# DBパスワード (RBOARD_PG_PASSWORD) は Git に入れず、k8s Secret rboard-secret から
+# envFrom で注入する (Secret 自体は GitOps 対象外)。
 # データは PostgreSQL (postgres-svc / rboard_db) に保存する。
 apiVersion: v1
 kind: PersistentVolume
@@ -53,7 +54,7 @@ spec:
         app: rboard-app
       annotations:
         # server.mjs を差し替えたらこの値を更新して Pod をロールさせる（値は rboard/server/server.mjs の sha256 先頭16桁）
-        rboard/src-sha256: "a489521640c2ed85"
+        rboard/src-sha256: "8dbb8feb2f035913"
     spec:
       containers:
       - name: git-sync
