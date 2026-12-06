@@ -386,10 +386,27 @@ const fmtDT = iso => { if(!iso) return ''; const d = new Date(iso); if(isNaN(d))
 const fmtD = iso => { if(!iso) return ''; const d = new Date(iso); if(isNaN(d)) return String(iso).slice(0,10);
   return new Intl.DateTimeFormat('ja-JP',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(d).replace(/\//g,'-'); };
 async function api(path, opt={}) {
-  const r = await fetch(path, {headers:{'Content-Type':'application/json'}, ...opt});
+  let r;
+  try { r = await fetch(path, {headers:{'Content-Type':'application/json'}, ...opt}); }
+  catch(e) { throw new Error('サーバに接続できませんでした（通信エラー）'); }
   if (r.status === 401) { showLogin(); throw new Error('unauthorized'); }
-  return r.json();
+  let data = null;
+  try { data = await r.json(); } catch(e) { /* 502等ではJSONでない応答が返る */ }
+  if (!data) throw new Error(`サーバエラーが発生しました（HTTP ${r.status}）`);
+  if (!r.ok && !data.error) return { ...data, error: 'http_' + r.status, message: `サーバエラーが発生しました（HTTP ${r.status}）` };
+  return data;
 }
+/* API失敗が呼び出し側で処理されなかった場合の最終受け皿。
+   「押しても無反応に見える」無言の失敗を防ぐため、理由つきトーストを出す (連発は抑制) */
+let lastFailToast = 0;
+window.addEventListener('unhandledrejection', e => {
+  const msg = (e.reason && e.reason.message) || '';
+  if (msg === 'unauthorized') return;
+  const now = Date.now();
+  if (now - lastFailToast < 6000) return;
+  lastFailToast = now;
+  showToast('通信に失敗しました' + (msg ? `：${msg}` : '') + '。時間をおいてもう一度お試しください');
+});
 function showLogin(){ $('#appView').classList.add('hidden'); $('#loginView').classList.remove('hidden'); }
 function showApp(){ $('#loginView').classList.add('hidden'); $('#appView').classList.remove('hidden'); }
 let prefsDone = false;
@@ -606,7 +623,7 @@ async function syncAccount(id){
     if(r && r.status === 'twofa_pending'){ setSyncBusy(false); await load(); return twofaContinue(id); }
     if(r && r.result) showToast('同期が完了しました');
     else if(r && r.error) alert('同期できませんでした: ' + (r.message || r.error));
-  } catch(e) { /* 401時は api() 側でログイン画面へ */ }
+  } catch(e) { if(e.message !== 'unauthorized') alert('同期できませんでした: ' + e.message); }
   setSyncBusy(false);
   load();
 }
@@ -665,14 +682,18 @@ $('#cSubmit').onclick=async()=>{
     if(lid && lid !== ((a && a.loginId) || '')) body.loginId = lid;
     if($('#cPw').value) body.password = $('#cPw').value;
     if(!Object.keys(body).length){ $('#cErr').textContent = '変更がありません'; return; }
-    const r = await api('/api/accounts/'+accId+'/credential',{method:'PUT',body:JSON.stringify(body)});
+    let r;
+    try { r = await api('/api/accounts/'+accId+'/credential',{method:'PUT',body:JSON.stringify(body)}); }
+    catch(e){ $('#cErr').textContent = e.message || '通信に失敗しました'; return; }
     if(r && r.error){ $('#cErr').textContent = r.message || r.error; return; }
     $('#credOverlay').classList.remove('show'); credCtx = null;
     showToast('認証情報を更新しました'); load();
   } else {
     const code = $('#cCode').value.trim();
     if(!code){ $('#cErr').textContent = 'コードを入力してください'; return; }
-    const r = await api('/api/accounts/'+accId+'/sync/2fa',{method:'POST',body:JSON.stringify({code})});
+    let r;
+    try { r = await api('/api/accounts/'+accId+'/sync/2fa',{method:'POST',body:JSON.stringify({code})}); }
+    catch(e){ $('#cErr').textContent = e.message || '通信に失敗しました'; return; }
     if(r && r.result){ $('#credOverlay').classList.remove('show'); credCtx = null; showToast('同期が完了しました'); load(); }
     else $('#cErr').textContent = '続行できませんでした: ' + ((r && (r.message || r.error)) || '不明なエラー');
   }
@@ -700,7 +721,9 @@ window.addEventListener('pagehide', ()=>{
 });
 async function openBrowserLogin(accId){
   const a = S.accounts.find(x=>x.id===accId); if(!a) return;
-  const r = await api('/api/accounts/'+accId+'/browser-login/start',{method:'POST',body:'{}'});
+  let r;
+  try { r = await api('/api/accounts/'+accId+'/browser-login/start',{method:'POST',body:'{}'}); }
+  catch(e){ alert('ブラウザログインを開始できませんでした: ' + e.message); return; }
   if(!r || r.error){ alert('ブラウザログインを開始できませんでした: ' + ((r && (r.message || r.error)) || '不明なエラー')); return; }
   blCleanup(true);
   bl = { accId, sid: r.sessionId, ws: null, pollTimer: null, clockTimer: null, blobUrl: null, done: false, expiresAt: r.expiresAt };
@@ -808,7 +831,9 @@ $('#blText').addEventListener('keydown', e=>{ if(e.key === 'Enter'){ e.preventDe
 $('#blFinish').onclick = async()=>{
   if(!bl) return;
   blSetStatus('ログイン状態を確認しています…');
-  const r = await api('/api/accounts/'+bl.accId+'/browser-login/finish',{method:'POST',body:'{}'});
+  let r;
+  try { r = await api('/api/accounts/'+bl.accId+'/browser-login/finish',{method:'POST',body:'{}'}); }
+  catch(e){ blSetStatus('エラー: ' + e.message); return; }
   if(r && r.completed) blOnDone();
   else blSetStatus((r && r.message) || 'まだログイン完了を確認できませんでした。');
 };
@@ -874,7 +899,9 @@ $('#aSave').onclick=async()=>{
     publisher:$('#aPublisher').value, isbn:$('#aIsbn').value, asin:$('#aAsin').value, coverUrl:$('#aCover').value,
     holding:{ accountId: accId||null, platform: acc?acc.platform:'', type:$('#aType').value, progress:Math.min(100,Math.max(0,Number($('#aProgress').value)||0)), purchasedAt:$('#aPurchased').value, openUrl:$('#aOpenUrl').value } };
   if(!body.title){ $('#aErr').textContent='タイトルは必須です'; return; }
-  const r = await api('/api/books',{method:'POST',body:JSON.stringify(body)});
+  let r;
+  try { r = await api('/api/books',{method:'POST',body:JSON.stringify(body)}); }
+  catch(e){ $('#aErr').textContent = e.message || '通信に失敗しました'; return; }
   if(r && r.error){ $('#aErr').textContent = r.message || r.error; return; }
   $('#aErr').textContent='';
   $('#addOverlay').classList.remove('show');
@@ -915,7 +942,10 @@ $('#impRun').onclick=async()=>{
   catch(e){ $('#impMsg').textContent='形式を読み取れませんでした: '+e.message; return; }
   items = items.filter(i=>i.title);
   if(!items.length){ $('#impMsg').textContent='タイトルがある行がありません'; return; }
-  const r = await api('/api/import',{method:'POST',body:JSON.stringify({items})});
+  let r;
+  try { r = await api('/api/import',{method:'POST',body:JSON.stringify({items})}); }
+  catch(e){ $('#impMsg').textContent = e.message || '通信に失敗しました'; return; }
+  if(r && r.error){ $('#impMsg').textContent = r.message || r.error; return; }
   $('#impMsg').textContent = `取り込み完了：新規 ${r.imported}冊 / 既存に統合 ${r.matchedExisting}件（全${r.total}冊）`;
   load();
 };
@@ -932,7 +962,9 @@ $('#accAdd').onclick=async()=>{
   if(password) body.password = password;
   const dup = loginId && S.accounts.find(a=>a.platform===body.platform && a.loginId && a.loginId.toLowerCase()===loginId.toLowerCase());
   if(dup && !confirm(`同じサービス・同じログインIDのアカウント（${dup.label}）が既にあります。もう1つ追加しますか？`)) return;
-  const r = await api('/api/accounts',{method:'POST',body:JSON.stringify(body)});
+  let r;
+  try { r = await api('/api/accounts',{method:'POST',body:JSON.stringify(body)}); }
+  catch(e){ $('#accErr').textContent = e.message || '通信に失敗しました'; return; }
   if(r && r.error){ $('#accErr').textContent = r.message || r.error; return; }
   $('#accErr').textContent='';
   $('#accLabel').value=''; $('#accLoginId').value=''; $('#accPassword').value=''; load();
@@ -975,7 +1007,7 @@ $('#loginBtn').onclick=doLogin;
 $('#loginPw').addEventListener('keydown',e=>{ if(e.key==='Enter') doLogin(); });
 $('#logoutBtn').onclick=async()=>{ await fetch('/auth-api/logout',{method:'POST'}); location.reload(); };
 
-(async()=>{ const s = await (await fetch('/auth-api/session')).json(); if(s.loggedIn){ showApp(); load(); } else showLogin(); })();
+(async()=>{ try { const s = await (await fetch('/auth-api/session')).json(); if(s.loggedIn){ showApp(); load(); } else showLogin(); } catch(e){ showLogin(); } })();
 </script>
 </body>
 </html>
