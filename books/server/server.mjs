@@ -735,9 +735,9 @@ cdp.close();
 }
 const rsToBook = (b, accountId) => ({ title: b.title, coverUrl: b.coverUrl, holding: { accountId, platform: 'readerstore', type: '購入', openUrl: b.openUrl } });
 async function runReaderStoreSync(acc) {
-const plain = credentialOf(acc);
-if (!plain) return setSyncFailure(acc, 'not_linked', 'no_credential', '認証情報が登録されていません');
 acc.connection_status = 'syncing'; saveNow();
+// 保存セッション (対話型ブラウザログイン等で取得) があれば ID/PASS より優先して使う。
+// Google SSO 等、ID/PASS 預かり方式が原理的に通用しないアカウントはこの経路で同期する。
 let cookieHeader = acc.sessionEnc ? decryptCredential(acc.sessionEnc) : null;
 if (cookieHeader) {
 try {
@@ -747,6 +747,8 @@ if (!r.authFailed) return setSyncFailure(acc, 'sync_error', 'library_error', 'Re
 } catch (e) { return setSyncFailure(acc, 'sync_error', 'network_error', 'Reader Storeへの接続でエラーが発生しました'); }
 cookieHeader = null; // セッション失効 → ブラウザで再ログイン
 }
+const plain = credentialOf(acc);
+if (!plain) return setSyncFailure(acc, 'not_linked', 'no_credential', '保存セッションが失効し、ID/パスワードも登録されていません。「ブラウザでログイン」から連携し直してください');
 const login = await readerStoreBrowserLogin(acc.loginId || acc.loginIdHint || '', plain);
 if (login.kind === 'captcha_challenge') return setSyncFailure(acc, 'auth_error', 'captcha_required', 'Reader StoreのreCAPTCHAで画像選択などの対話型チャレンジが表示されたため、自動ログインできませんでした。代替：ログイン済みブラウザで本棚を開いてエクスポートし、インポート機能で取り込んでください');
 if (login.kind === 'captcha_rejected') return setSyncFailure(acc, 'auth_error', 'captcha_rejected', 'Reader StoreのreCAPTCHA検証で「不正なアクセス」と判定され、ID/パスワードの照合に到達できませんでした。時間をおいて再試行してください。代替：ブラウザ側エクスポート→インポートをご利用ください');
@@ -998,21 +1000,28 @@ return t.webSocketDebuggerUrl;
 }
 class Cdp {
 constructor(ws) {
-this.ws = ws; this.seq = 0; this.pending = new Map();
+this.ws = ws; this.seq = 0; this.pending = new Map(); this.handlers = new Map();
 ws.onmessage = ev => {
 let m; try { m = JSON.parse(ev.data); } catch { return; }
 if (m.id && this.pending.has(m.id)) {
 const p = this.pending.get(m.id); this.pending.delete(m.id);
 m.error ? p.rej(new Error('cdp_error')) : p.res(m.result);
+return;
+}
+if (m.method && this.handlers.has(m.method)) {
+for (const h of this.handlers.get(m.method)) { try { h(m.params || {}); } catch {} }
 }
 };
 }
-static async connect() {
+on(method, fn) { if (!this.handlers.has(method)) this.handlers.set(method, []); this.handlers.get(method).push(fn); }
+static async connectTo(wsUrl) {
 if (typeof WebSocket === 'undefined') throw new Error('websocket_unavailable');
-const url = await cdpPageWsUrl();
-const ws = new WebSocket(url);
+const ws = new WebSocket(wsUrl);
 await new Promise((res, rej) => { ws.onopen = res; ws.onerror = () => rej(new Error('cdp_connect_failed')); });
 return new Cdp(ws);
+}
+static async connect() {
+return Cdp.connectTo(await cdpPageWsUrl());
 }
 call(method, params = {}) {
 const id = ++this.seq;
@@ -1110,6 +1119,245 @@ return setSyncFailure(acc, 'sync_error', r2.error || 'gql_error', 'ログイン�
 return finishUnextSync(acc, r2.books, false);
 }
 
+
+// ---------- interactive browser login (対話型ログイン / マネーフォワード式) ----------
+// ID/PASS 預かり方式が原理的に通用しないPF (Google SSO・Yahoo!ログイン・対話型CAPTCHA等) のため、
+// sync-chrome サイドカーの実ブラウザ画面をユーザー本人に中継し、ログイン操作そのものを
+// 本人に行ってもらう方式。システム側は認証情報を入力・保持しない。ログイン完了を検知したら
+// セッションCookieだけを回収し、既存の暗号化ボールト (sessionEnc, アカウント単位) に保存する。
+// - 同時に1セッションだけ。同時実行の同期 (syncBusy) とも排他にする。
+// - アカウント分離: ログインセッションごとに CDP の BrowserContext を新規作成し、その中でだけ
+//   ページを開く。Cookie の回収は Storage.getCookies(browserContextId) で当該コンテキストに
+//   限定する。終了時はコンテキストごと破棄するので、共用 Chrome でも他アカウントの
+//   ログイン状態・Cookie が混ざらない／残らない (1サービス複数アカウント対応の要)。
+// - 放置タイムアウト (既定5分) で自動的にコンテキストを破棄して初期化する。
+// - 画面フレーム・入力内容・Cookie値はログに残さない (stage と host/パスのみ)。
+const ILOGIN_CDP = process.env.BOOKS_CDP_URL || UNEXT_CDP;
+const ILOGIN_TIMEOUT_MS = Math.max(15000, Number(process.env.BOOKS_ILOGIN_TIMEOUT_MS || 5 * 60 * 1000));
+const BROWSER_LOGIN_CONFIGS = {
+readerstore: {
+loginUrl: 'https://ebookstore.sony.jp/login/rsid/start',
+loginHost: 'ebookstore.sony.jp',
+cookieDomainSuffix: 'sony.jp',
+loginPathRe: /\/login\//,
+// 本棚取得が実際に通ればログイン完了とみなす (着地ページの見た目では判定しない)
+validate: async cookieHeader => { try { const r = await readerStoreCollect(cookieHeader); return !!(r && r.ok); } catch { return false; } },
+},
+// 将来PF (kobo 等) はここに { loginUrl, loginHost, cookieDomainSuffix, loginPathRe, validate } を足すだけで載る
+};
+let ilogin = null; // 進行中の対話型ログインセッション (同時に1つだけ)
+const iloginPubUrl = u => { try { const x = new URL(u); return x.hostname + x.pathname; } catch { return ''; } };
+async function cdpBrowserWsUrl() {
+const v = await (await fetch(ILOGIN_CDP + '/json/version', { signal: AbortSignal.timeout(5000) })).json();
+if (!v.webSocketDebuggerUrl) throw new Error('no_browser_ws');
+return v.webSocketDebuggerUrl;
+}
+async function waitPageWsUrl(targetId) {
+for (let i = 0; i < 12; i++) {
+try {
+const list = await (await fetch(ILOGIN_CDP + '/json/list', { signal: AbortSignal.timeout(5000) })).json();
+const t = list.find(x => x.id === targetId);
+if (t && t.webSocketDebuggerUrl) return t.webSocketDebuggerUrl;
+} catch {}
+await sleepMs(500);
+}
+throw new Error('page_target_not_found');
+}
+// 当該セッションの BrowserContext 内の Cookie だけを回収する (他コンテキスト・既定コンテキストは混ざらない)
+async function iloginContextCookies(s) {
+const r = await s.browserCdp.call('Storage.getCookies', { browserContextId: s.browserContextId });
+const map = new Map();
+for (const c of (r.cookies || [])) {
+const d = String(c.domain || '');
+if (d === s.cfg.cookieDomainSuffix || d.endsWith('.' + s.cfg.cookieDomainSuffix)) map.set(c.name, c.value);
+}
+return { header: [...map.entries()].map(([k, v]) => `${k}=${v}`).join('; '), names: [...map.keys()] };
+}
+function iloginBroadcast(s, obj) {
+const text = JSON.stringify(obj);
+for (const c of s.clients) { try { c.sendText(text); } catch {} }
+}
+async function iloginRefresh(s) {
+const url = await s.pageCdp.evl('location.href').catch(() => '');
+if (url) s.lastUrl = url;
+const ck = await iloginContextCookies(s);
+s.cookieHeader = ck.header; s.cookieNames = ck.names;
+}
+async function iloginComplete(s) {
+if (ilogin !== s || s.status !== 'active') return;
+s.status = 'completing';
+const acc = state.accounts.find(a => a.id === s.accountId);
+const enc = acc && s.cookieHeader ? encryptCredential(s.cookieHeader) : null;
+if (!acc || !enc) {
+iloginBroadcast(s, { type: 'error', message: 'セッションの保存に失敗しました。もう一度お試しください' });
+await iloginCleanup(s, 'error');
+return;
+}
+acc.sessionEnc = enc;
+acc.connection_status = 'linked';
+acc.last_sync_at = new Date().toISOString();
+acc.last_sync_result = { fetched: 0, imported: 0, matched: 0, error: null, message: 'ブラウザログインで連携しました。「今すぐ同期」で本棚を取得できます' };
+saveNow();
+logSync('ilogin', { stage: 'complete', account: acc.id, platform: acc.platform, cookies: (s.cookieNames || []).length });
+iloginBroadcast(s, { type: 'done' });
+await iloginCleanup(s, 'done');
+}
+// ログイン完了の判定: PFドメイン上でログイン画面を離れていて、回収した Cookie で
+// 本棚取得 (validate) が実際に通ること。SSO の外部ドメイン滞在中は判定しない。
+// force=true (ユーザーの「ログインできたら押す」) ではパス条件を外し validate の結果だけで決める。
+async function iloginTryComplete(s, force) {
+if (!s || ilogin !== s || s.status !== 'active' || s.validating) return false;
+s.validating = true;
+try {
+await iloginRefresh(s);
+if (!s.cookieHeader) return false;
+let host = '', pth = '';
+try { const u = new URL(s.lastUrl); host = u.hostname; pth = u.pathname; } catch {}
+const onPf = host === s.cfg.cookieDomainSuffix || host.endsWith('.' + s.cfg.cookieDomainSuffix);
+if (!force && !(onPf && !s.cfg.loginPathRe.test(pth))) return false;
+if (await s.cfg.validate(s.cookieHeader)) { await iloginComplete(s); return true; }
+return false;
+} catch { return false; }
+finally { if (ilogin === s) s.validating = false; }
+}
+async function iloginPoll(s) {
+if (ilogin !== s || s.status !== 'active') return;
+try {
+const url = await s.pageCdp.evl('location.href').catch(() => '');
+if (url && url !== s.lastUrl) s.lastUrl = url;
+iloginBroadcast(s, { type: 'status', status: s.status, url: iloginPubUrl(s.lastUrl), expiresAt: s.expiresAt });
+const now = Date.now();
+if (now - (s.lastValidateAt || 0) > 8000) { s.lastValidateAt = now; await iloginTryComplete(s, false); }
+} catch {}
+}
+async function iloginCleanup(s, reason) {
+if (ilogin === s) ilogin = null;
+if (s.pollTimer) clearInterval(s.pollTimer);
+if (s.endTimer) clearTimeout(s.endTimer);
+if (reason !== 'done') iloginBroadcast(s, { type: 'ended', reason });
+for (const c of s.clients) { try { c.close(); } catch {} }
+s.clients.clear();
+try { await s.pageCdp.call('Page.stopScreencast'); } catch {}
+try { s.pageCdp.close(); } catch {}
+// コンテキストごと破棄する: このアカウントのブラウザ状態 (Cookie/ストレージ) は Chrome 内に残らない
+try { await s.browserCdp.call('Target.disposeBrowserContext', { browserContextId: s.browserContextId }); } catch {}
+try { s.browserCdp.close(); } catch {}
+logSync('ilogin', { stage: 'cleanup', reason, account: s.accountId, platform: s.platform });
+}
+async function iloginStart(acc) {
+const cfg = BROWSER_LOGIN_CONFIGS[acc.platform];
+if (!cfg) return { code: 400, body: { error: 'browser_login_not_supported', message: 'このプラットフォームはブラウザログイン連携に未対応です' } };
+if (!vaultReady()) return { code: 503, body: { error: 'vault_not_configured', message: '暗号化ボールト（BOOKS_VAULT_KEY）が未設定のためセッションを保存できません' } };
+if (ilogin) return { code: 409, body: { error: 'browser_login_busy', message: '別のブラウザログインが進行中です。終了してからお試しください' } };
+if (syncBusy) return { code: 409, body: { error: 'sync_busy', message: '同期の実行中です。終わってからお試しください' } };
+let browserCdp = null, pageCdp = null, browserContextId = null;
+try {
+browserCdp = await Cdp.connectTo(await cdpBrowserWsUrl());
+const ctx = await browserCdp.call('Target.createBrowserContext', {});
+browserContextId = ctx.browserContextId;
+const tgt = await browserCdp.call('Target.createTarget', { url: cfg.loginUrl, browserContextId });
+const pageWs = await waitPageWsUrl(tgt.targetId);
+pageCdp = await Cdp.connectTo(pageWs);
+await pageCdp.call('Page.enable'); await pageCdp.call('Runtime.enable'); await pageCdp.call('Network.enable');
+} catch (e) {
+try { if (pageCdp) pageCdp.close(); } catch {}
+try { if (browserCdp && browserContextId) await browserCdp.call('Target.disposeBrowserContext', { browserContextId }); } catch {}
+try { if (browserCdp) browserCdp.close(); } catch {}
+return { code: 503, body: { error: 'browser_unavailable', message: '同期用ブラウザ（サイドカー）に接続できませんでした' } };
+}
+const s = { id: newId('bl'), accountId: acc.id, platform: acc.platform, cfg, browserCdp, pageCdp, browserContextId,
+startedAt: Date.now(), expiresAt: Date.now() + ILOGIN_TIMEOUT_MS, status: 'active', clients: new Set(),
+lastUrl: cfg.loginUrl, viewW: 1280, viewH: 900, validating: false, lastValidateAt: 0, cookieHeader: '', cookieNames: [], inputChain: Promise.resolve() };
+ilogin = s;
+try { const w = await pageCdp.evl('window.innerWidth'); const h = await pageCdp.evl('window.innerHeight'); if (w) s.viewW = w; if (h) s.viewH = h; } catch {}
+pageCdp.on('Page.screencastFrame', params => {
+const buf = Buffer.from(params.data, 'base64');
+for (const c of s.clients) { try { c.sendBinary(buf); } catch {} }
+pageCdp.call('Page.screencastFrameAck', { sessionId: params.sessionId }).catch(() => {});
+});
+try { await pageCdp.call('Page.startScreencast', { format: 'jpeg', quality: 55, maxWidth: s.viewW, maxHeight: s.viewH, everyNthFrame: 1 }); } catch {}
+s.pollTimer = setInterval(() => { iloginPoll(s).catch(() => {}); }, 2500);
+s.endTimer = setTimeout(() => { if (ilogin === s) { iloginCleanup(s, 'timeout').catch(() => {}); } }, ILOGIN_TIMEOUT_MS);
+logSync('ilogin', { stage: 'start', account: acc.id, platform: acc.platform });
+return { code: 200, body: { ok: true, sessionId: s.id, expiresAt: s.expiresAt, width: s.viewW, height: s.viewH } };
+}
+function iloginQueueInput(s, ev) {
+s.inputChain = s.inputChain.then(() => iloginDispatchInput(s, ev)).catch(() => {});
+return s.inputChain;
+}
+async function iloginDispatchInput(s, ev) {
+if (ilogin !== s || s.status !== 'active') return;
+const cdp = s.pageCdp;
+if (!ev || typeof ev !== 'object') return;
+if (ev.kind === 'mouse') {
+const x = Math.max(0, Math.min(s.viewW - 1, Math.round((Number(ev.nx) || 0) * s.viewW)));
+const y = Math.max(0, Math.min(s.viewH - 1, Math.round((Number(ev.ny) || 0) * s.viewH)));
+const params = { type: String(ev.type || 'mousePressed'), x, y, button: ['left', 'middle', 'right'].includes(ev.button) ? ev.button : 'left', clickCount: Math.max(1, Math.min(3, Number(ev.clickCount) || 1)) };
+if (params.type === 'mouseMoved' && ev.buttons) params.buttons = Number(ev.buttons) || 0;
+await cdp.call('Input.dispatchMouseEvent', params);
+} else if (ev.kind === 'wheel') {
+const x = Math.max(0, Math.min(s.viewW - 1, Math.round((Number(ev.nx) || 0) * s.viewW)));
+const y = Math.max(0, Math.min(s.viewH - 1, Math.round((Number(ev.ny) || 0) * s.viewH)));
+const clamp = v => Math.max(-1200, Math.min(1200, Number(v) || 0));
+await cdp.call('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: clamp(ev.deltaX), deltaY: clamp(ev.deltaY) });
+} else if (ev.kind === 'key') {
+const params = { type: ev.type === 'keyUp' ? 'keyUp' : 'keyDown', key: String(ev.key || '').slice(0, 40), code: String(ev.code || '').slice(0, 40), windowsVirtualKeyCode: Number(ev.keyCode) || 0, nativeVirtualKeyCode: Number(ev.keyCode) || 0, modifiers: Number(ev.modifiers) || 0 };
+if (ev.text && params.type === 'keyDown') params.text = String(ev.text).slice(0, 4);
+await cdp.call('Input.dispatchKeyEvent', params);
+} else if (ev.kind === 'text') {
+const t = String(ev.text || '').slice(0, 2000);
+if (t) await cdp.call('Input.insertText', { text: t });
+}
+}
+// --- 画面中継用 WebSocket (依存ゼロのため RFC6455 の最小実装: 単一接続・テキスト/バイナリ・ping/pong・close) ---
+class RelayConn {
+constructor(socket, onText) {
+this.socket = socket; this.onText = onText; this.buf = Buffer.alloc(0); this.frags = []; this.fragOp = 0; this.closed = false;
+socket.on('data', d => { try { this.feed(d); } catch { this.close(); } });
+socket.on('close', () => { this.closed = true; });
+socket.on('error', () => { this.closed = true; });
+}
+feed(d) {
+this.buf = Buffer.concat([this.buf, d]);
+for (;;) {
+if (this.buf.length < 2) return;
+const b0 = this.buf[0], b1 = this.buf[1];
+const fin = !!(b0 & 0x80), op = b0 & 0x0f, masked = !!(b1 & 0x80);
+let len = b1 & 0x7f, off = 2;
+if (len === 126) { if (this.buf.length < 4) return; len = this.buf.readUInt16BE(2); off = 4; }
+else if (len === 127) { if (this.buf.length < 10) return; const big = this.buf.readBigUInt64BE(2); if (big > 1024n * 1024n) throw new Error('frame_too_big'); len = Number(big); off = 10; }
+let maskKey = null;
+if (masked) { if (this.buf.length < off + 4) return; maskKey = this.buf.subarray(off, off + 4); off += 4; }
+if (this.buf.length < off + len) return;
+const payload = Buffer.from(this.buf.subarray(off, off + len));
+this.buf = this.buf.subarray(off + len);
+if (maskKey) for (let i = 0; i < payload.length; i++) payload[i] ^= maskKey[i % 4];
+if (op === 0x8) { this.close(); return; }
+if (op === 0x9) { this.sendFrame(0xA, payload); continue; }
+if (op === 0xA) continue;
+if (op !== 0x0 && this.frags.length === 0) this.fragOp = op;
+this.frags.push(payload);
+if (fin) {
+const full = Buffer.concat(this.frags); this.frags = [];
+if (full.length > 256 * 1024) { this.close(); return; }
+if (this.fragOp === 0x1) { try { this.onText(full.toString('utf8')); } catch {} }
+this.fragOp = 0;
+}
+}
+}
+sendFrame(op, payload) {
+if (this.closed || this.socket.destroyed) return false;
+const len = payload.length;
+let head;
+if (len < 126) { head = Buffer.from([0x80 | op, len]); }
+else if (len < 65536) { head = Buffer.alloc(4); head[0] = 0x80 | op; head[1] = 126; head.writeUInt16BE(len, 2); }
+else { head = Buffer.alloc(10); head[0] = 0x80 | op; head[1] = 127; head.writeBigUInt64BE(BigInt(len), 2); }
+try { this.socket.write(Buffer.concat([head, payload])); return true; } catch { return false; }
+}
+sendText(str) { return this.sendFrame(0x1, Buffer.from(String(str), 'utf8')); }
+sendBinary(buf) { if (this.socket.writableLength > 1024 * 1024) return false; return this.sendFrame(0x2, buf); }
+close() { if (this.closed) return; this.closed = true; try { this.sendFrame(0x8, Buffer.alloc(0)); } catch {} try { this.socket.end(); } catch {} }
+}
 
 // ---------- cover image proxy ----------
 // 表紙は外部CDN直リンクにせず自サーバ経由で配信する（ホットリンク制限・mixed content の影響を受けない）。
@@ -1267,6 +1515,7 @@ for (const aid of new Set(w.holdings.map(h => h.accountId).filter(Boolean))) acc
 }
 const works = unlocked ? state.works : state.works.filter(w => visOf(w) !== 'secret');
 return sendJson(res, 200, { accounts: state.accounts.map(publicAccount), works, platforms: state.platforms, vaultReady: vaultReady(),
+browserLoginPlatforms: Object.keys(BROWSER_LOGIN_CONFIGS),
 secretUnlocked: unlocked, counts, totals: { works: state.works.length, holdings: totalHoldings }, pfCounts, accCounts });
 }
 if (p === '/api/accounts' && req.method === 'POST') {
@@ -1315,7 +1564,8 @@ const accSync = /^\/api\/accounts\/([A-Za-z0-9_]+)\/sync$/.exec(p);
 if (accSync && req.method === 'POST') {
 const acc = state.accounts.find(a => a.id === accSync[1]);
 if (!acc) return sendJson(res, 404, { error: 'not_found'});
-if (!acc.credentialEnc) return sendJson(res, 400, { error: 'no_credential', message: '先にログインIDとパスワードを登録してください'});
+if (!acc.credentialEnc && !acc.sessionEnc) return sendJson(res, 400, { error: 'no_credential', message: '先に認証情報を登録するか、「ブラウザでログイン」で連携してください'});
+if (ilogin) return sendJson(res, 409, { error: 'browser_login_active', message: 'ブラウザログインのセッション中です。終了してから同期してください'});
 if (syncBusy) return sendJson(res, 409, { error: 'sync_busy', message: '別の同期が実行中です（同期は直列実行のみ）'});
 const handler = SYNC_HANDLERS[acc.platform];
 if (!handler) {
@@ -1419,6 +1669,30 @@ return sendJson(res, 200, setSyncFailure(acc, 'sync_error', 'twofa_unknown', 'OT
 return sendJson(res, 200, setSyncFailure(acc, 'sync_error', 'twofa_network_error', '2FA続行でエラーが発生しました'));
 } finally { syncBusy = false; }
 }
+const accBlogin = /^\/api\/accounts\/([A-Za-z0-9_]+)\/browser-login\/(start|status|finish|end)$/.exec(p);
+if (accBlogin && (req.method === 'POST' || req.method === 'GET')) {
+const acc = state.accounts.find(a => a.id === accBlogin[1]);
+if (!acc) return sendJson(res, 404, { error: 'not_found'});
+const action = accBlogin[2];
+if (action === 'start' && req.method === 'POST') {
+const r = await iloginStart(acc);
+return sendJson(res, r.code, r.body);
+}
+if (action === 'status' && req.method === 'GET') {
+if (ilogin && ilogin.accountId === acc.id) return sendJson(res, 200, { active: true, status: ilogin.status, url: iloginPubUrl(ilogin.lastUrl), startedAt: ilogin.startedAt, expiresAt: ilogin.expiresAt });
+return sendJson(res, 200, { active: false, busy: !!ilogin });
+}
+if (action === 'finish' && req.method === 'POST') {
+if (!ilogin || ilogin.accountId !== acc.id) return sendJson(res, 409, { error: 'no_active_session', message: '進行中のブラウザログインがありません'});
+const done = await iloginTryComplete(ilogin, true);
+return sendJson(res, 200, { completed: done, message: done ? 'ログインを確認し、連携しました' : 'まだログイン完了を確認できませんでした。マイページ等が表示された状態で再度押してください' });
+}
+if (action === 'end' && req.method === 'POST') {
+if (ilogin && ilogin.accountId === acc.id) await iloginCleanup(ilogin, 'user');
+return sendJson(res, 200, { ok: true });
+}
+return sendJson(res, 405, { error: 'method_not_allowed' });
+}
 const accDel = /^\/api\/accounts\/([A-Za-z0-9_]+)$/.exec(p);
 if (accDel && req.method === 'DELETE') {
 state.accounts = state.accounts.filter(a => a.id!== accDel[1]);
@@ -1499,6 +1773,28 @@ console.error(e);
 if (!res.headersSent) sendJson(res, 500, { error: 'server_error'});
 }
 });
+// 対話型ログインの画面中継 WebSocket (認証は books ログインセッション必須、対象は進行中セッションのみ)
+server.on('upgrade', (req, socket, head) => {
+try {
+const u = new URL(req.url, 'http://internal');
+if (u.pathname !== '/api/browser-login/ws') { socket.destroy(); return; }
+if (!getSession(req)) { socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n'); socket.destroy(); return; }
+const s = ilogin;
+if (!s || u.searchParams.get('sid') !== s.id) { socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n'); socket.destroy(); return; }
+const key = req.headers['sec-websocket-key'];
+if (!key) { socket.destroy(); return; }
+const accept = crypto.createHash('sha1').update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n');
+const conn = new RelayConn(socket, text => {
+try { const ev = JSON.parse(text); if (ev && ev.kind) iloginQueueInput(s, ev); } catch {}
+});
+s.clients.add(conn);
+socket.on('close', () => { s.clients.delete(conn); });
+conn.sendText(JSON.stringify({ type: 'hello', width: s.viewW, height: s.viewH, expiresAt: s.expiresAt }));
+conn.sendText(JSON.stringify({ type: 'status', status: s.status, url: iloginPubUrl(s.lastUrl), expiresAt: s.expiresAt }));
+if (head && head.length) conn.feed(head);
+} catch { try { socket.destroy(); } catch {} }
+});
 server.listen(PORT, () => console.log(`books server listening on ${PORT}`));
 // 切り分け・テスト用に内部関数を公開する (APIとしては露出しない)
-export { parseForms, classifyAmazon, extractVisibleError, codeFieldOf, CookieJar, hasAuthCookie, probeKindleLibrary, asinCoverUrl, coverSourceFor };
+export { parseForms, classifyAmazon, extractVisibleError, codeFieldOf, CookieJar, hasAuthCookie, probeKindleLibrary, asinCoverUrl, coverSourceFor, RelayConn, BROWSER_LOGIN_CONFIGS };
