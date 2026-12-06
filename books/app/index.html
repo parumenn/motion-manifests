@@ -369,7 +369,7 @@ const PLATFORMS = [
  {id:'dmm', name:'DMMブックス', tier:2, reader:'https://book.dmm.com/', note:'同期：購入済みの本を自動で取得します。'},
  {id:'ebookjapan', name:'eBookJapan', tier:2, reader:'https://ebookjapan.yahoo.co.jp/', note:'同期：Yahoo! JAPANログインで文字認証が必要なため、このサービスから自動でログインすることはできません。お使いのブラウザで本棚を開いてエクスポートし、インポート機能で取り込んでください。'},
  {id:'honto', name:'honto', tier:2, reader:'https://honto.jp/', note:'同期：購入済みの本を自動で取得します。'},
- {id:'googleplay', name:'Google Playブックス', tier:2, reader:'https://play.google.com/books', note:'同期：Googleのセキュリティ仕様により、このサービスがあなたのGoogleアカウントでサインインして購入済みの本を自動で取得することはできません。Google Playの購入履歴をエクスポートし、インポート機能で取り込んでください。'},
+ {id:'googleplay', name:'Google Playブックス', tier:2, reader:'https://play.google.com/books', note:'同期：「ブラウザでログイン」で連携すると、購入済みの本を自動で取得します（公式のログイン画面で、ご自身のGoogleアカウントにログインする方式です）。Googleのセキュリティ仕様により、ログインIDとパスワードでの自動ログインはできません。連携がうまくいかない場合は、購入履歴をエクスポートし、インポート機能でも取り込めます。'},
  {id:'applebooks', name:'Apple Books', tier:2, reader:'https://books.apple.com/jp/', note:'同期：Apple Booksには、Web上で購入済みの本の一覧を取得する方法が用意されていないため、自動で取り込むことはできません。インポート機能で手動で追加してください。'},
 ];
 const pfName = id => (PLATFORMS.find(p=>p.id===id)||{}).name || id || '不明';
@@ -560,7 +560,7 @@ function renderPlatforms(){
 }
 const CONN = { not_linked:['未連携',''], linked:['連携済み','ok'], auth_error:['認証エラー','err'], twofa_pending:['2FA待ち','warn'], syncing:['同期中','warn'], sync_error:['同期エラー','err'] };
 /* 再試行しても直らない同期エラー (CAPTCHA/SSO/方式自体が不可)。この場合は「今すぐ同期」を出さず理由側に寄せる */
-const HARD_SYNC_ERRORS = ['captcha_required','rakuten_challenger_required','google_login_not_supported','apple_library_not_available'];
+const HARD_SYNC_ERRORS = ['captcha_required','rakuten_challenger_required','apple_library_not_available'];
 const hardSyncBlock = a => !!(a.last_sync_result && HARD_SYNC_ERRORS.includes(a.last_sync_result.error));
 const canSync = a => (a.hasCredential || a.hasSession) && a.connection_status !== 'twofa_pending' && !hardSyncBlock(a);
 function connBadge(a){ const [label, cls] = CONN[a.connection_status] || ['未連携','']; return `<span class="badge ${cls}">${label}</span>`; }

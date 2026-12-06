@@ -508,7 +508,7 @@ const lib = await fetchKindleLibrary(jar);
 acc.last_sync_at = new Date().toISOString();
 if (lib.error) {
 acc.connection_status = 'sync_error';
-acc.last_sync_result = { fetched: 0, imported: 0, matched: 0, error: lib.error, message: 'ライブラリ取得に失敗しました（' + lib.error + '）' };
+acc.last_sync_result = { fetched: 0, imported: 0, matched: 0, error: lib.error, message: 'ライブラリの取得に失敗しました。時間をおいて再試行してください' };
 saveNow();
 return { ok: false, status: acc.connection_status, result: acc.last_sync_result };
 }
@@ -540,14 +540,14 @@ const jar = new CookieJar();
 let login;
 try { login = await amazonLogin(acc.loginId || acc.loginIdHint || '', plain, jar); }
 catch (e) { return setSyncFailure(acc, 'sync_error', 'login_network_error', 'Amazonへの接続でエラーが発生しました'); }
-if (login.kind === 'captcha') return setSyncFailure(acc, 'auth_error', 'captcha_required', 'AmazonのCAPTCHAのため自動ログインできませんでした。代替：ログイン済みブラウザでライブラリをエクスポートし、インポート機能で取り込んでください', login.diag);
-if (login.kind === 'approval') return setSyncFailure(acc, 'auth_error', 'approval_required', 'Amazonアプリへの承認リクエスト（プッシュ通知）の確認待ち画面になりました。コード入力型ではないため、この方式では続行できません', login.diag);
+if (login.kind === 'captcha') return setSyncFailure(acc, 'auth_error', 'captcha_required', 'Amazonの認証チェック（CAPTCHA）が表示されたため、自動でログインできませんでした。お使いのブラウザでAmazonにログインし、ライブラリをエクスポートして、インポート機能で取り込んでください', login.diag);
+if (login.kind === 'approval') return setSyncFailure(acc, 'auth_error', 'approval_required', 'Amazonアプリでの承認（プッシュ通知）が必要なログイン方式のため、このサービスからは続行できません。お使いのブラウザでライブラリをエクスポートし、インポート機能で取り込んでください', login.diag);
 if (login.kind === 'auth_error') return setSyncFailure(acc, 'auth_error', 'invalid_credentials', 'ログインIDまたはパスワードが正しくないか、Amazon側で拒否されました' + (login.errorText ? '（Amazonの表示: ' + login.errorText + '）' : ''), login.diag);
 if (login.kind === 'mfa') {
 pendingMfa.set(acc.id, { jar, form: login.form, url: login.url, codeField: login.codeField || 'otpCode', expires: Date.now() + 10 * 60 * 1000 });
 return setSyncFailure(acc, 'twofa_pending', 'twofa_required', '2FAコードの入力待ちです（10分以内に入力してください。コードは保存されません）', login.diag);
 }
-if (login.kind !== 'ok' && !(login.kind === 'unknown' && await probeKindleLibrary(jar))) return setSyncFailure(acc, 'sync_error', 'login_unknown', 'ログイン結果を確認できませんでした（想定外の画面: ' + (login.diag ? login.diag.path + ' / ' + login.diag.title : (login.finalPath || '')) + '）', login.diag);
+if (login.kind !== 'ok' && !(login.kind === 'unknown' && await probeKindleLibrary(jar))) return setSyncFailure(acc, 'sync_error', 'login_unknown', 'ログイン結果を確認できませんでした。時間をおいて再試行してください', login.diag);
 try { return await finishKindleSync(acc, jar); }
 catch (e) { return setSyncFailure(acc, 'sync_error', 'library_network_error', 'ライブラリ取得でエラーが発生しました'); }
 }
@@ -575,7 +575,9 @@ catch (e) { return setSyncFailure(acc, 'sync_error', 'library_network_error', '�
 // - honto: honto.jp/reg/login.html のフォーム (dy_lginId/dy_pw)。ダミーでは「現在ログインできません」表示
 //   (ID/PW誤りか一時ブロックか判別不能な文言)。成功後の本棚形式は未検証のため寛容パース。
 // - eBookJapan: 本棚は Yahoo! JAPAN ログインに遷移し、入口で文字認証 (ncaptcha) が必須 → captcha_required。
-// - Google Playブックス: Googleサインインは運用ルール (ジョブでGoogleログインを開始しない) のため自動化対象外。
+// - Google Playブックス: ID/PASS での自動ログインは Google のセキュリティ仕様上できないため、
+//   対話型ログイン (本人が画面操作で Google にサインイン) でセッションを取得し、そのセッションで
+//   ライブラリを取得する。それも使えない場合の代替は購入履歴のエクスポート→インポート。
 // - Apple Books: Webで所持本一覧を取得する手段がない (Apple IDは2FA必須・公式APIなし) → 対象外として明示。
 function finishLibrarySync(acc, platform, books) {
 acc.last_sync_at = new Date().toISOString();
@@ -802,11 +804,11 @@ cookieHeader = null; // セッション失効 → ブラウザで再ログイン
 const plain = credentialOf(acc);
 if (!plain) return setSyncFailure(acc, 'not_linked', 'no_credential', '保存セッションが失効し、ID/パスワードも登録されていません。「ブラウザでログイン」から連携し直してください');
 const login = await readerStoreBrowserLogin(acc.loginId || acc.loginIdHint || '', plain);
-if (login.kind === 'captcha_challenge') return setSyncFailure(acc, 'auth_error', 'captcha_required', 'Reader StoreのreCAPTCHAで画像選択などの対話型チャレンジが表示されたため、自動ログインできませんでした。代替：ログイン済みブラウザで本棚を開いてエクスポートし、インポート機能で取り込んでください');
-if (login.kind === 'captcha_rejected') return setSyncFailure(acc, 'auth_error', 'captcha_rejected', 'Reader StoreのreCAPTCHA検証で「不正なアクセス」と判定され、ID/パスワードの照合に到達できませんでした。時間をおいて再試行してください。代替：ブラウザ側エクスポート→インポートをご利用ください');
-if (login.kind === 'invalid_credentials') return setSyncFailure(acc, 'auth_error', 'invalid_credentials', 'Reader Store側で「サインインできませんでした」と表示されました（reCAPTCHAは通過し、照合まで到達しています）。登録済みのメールアドレス／パスワードが現在有効なものと違う可能性があります。アカウント画面の「パスワード変更」で正しい認証情報を登録し直してから、もう一度同期してください');
-if (login.kind === 'browser_unavailable') return setSyncFailure(acc, 'sync_error', 'browser_unavailable', '同期用ブラウザ（サイドカー）に接続できませんでした');
-if (login.kind !== 'ok') return setSyncFailure(acc, 'sync_error', 'login_unknown', 'Reader Storeログイン結果を確認できませんでした（想定外の画面遷移）');
+if (login.kind === 'captcha_challenge') return setSyncFailure(acc, 'auth_error', 'captcha_required', 'Reader Storeの認証チェック（画像選択など）が表示されたため、自動でログインできませんでした。「ブラウザでログイン」から連携するか、お使いのブラウザで本棚をエクスポートしてインポート機能で取り込んでください');
+if (login.kind === 'captcha_rejected') return setSyncFailure(acc, 'auth_error', 'captcha_rejected', 'Reader Storeの認証チェックで「不正なアクセス」と判定され、ログインできませんでした。時間をおいて再試行してください。それでも解消しない場合は、「ブラウザでログイン」から連携するか、インポート機能をご利用ください');
+if (login.kind === 'invalid_credentials') return setSyncFailure(acc, 'auth_error', 'invalid_credentials', 'Reader Storeにサインインできませんでした。登録済みのメールアドレス／パスワードが、現在お使いのものと違う可能性があります。「パスワード変更」から正しい認証情報を登録し直して、もう一度同期してください。GoogleなどのSSOでログインしている場合は、「ブラウザでログイン」をご利用ください');
+if (login.kind === 'browser_unavailable') return setSyncFailure(acc, 'sync_error', 'browser_unavailable', 'ログイン処理に必要なブラウザに接続できませんでした。時間をおいて再試行してください');
+if (login.kind !== 'ok') return setSyncFailure(acc, 'sync_error', 'login_unknown', 'Reader Storeへのログイン結果を確認できませんでした。時間をおいて再試行してください');
 acc.sessionEnc = encryptCredential(login.cookieHeader);
 saveNow();
 try {
@@ -827,9 +829,9 @@ const jar = new CookieJar();
 try {
 const page = await httpFetch(jar, 'https://books.rakuten.co.jp/e-book/kobo/library/');
 if (/r10-challenger|challenger\.api|login\.account\.rakuten\.com/.test(page.text + ' ' + page.url)) {
-return setSyncFailure(acc, 'auth_error', 'rakuten_challenger_required', '楽天ログインは不正検知チャレンジ（JavaScript必須）のため、サーバからの自動ログインができませんでした。代替：ログイン済みブラウザで楽天Koboライブラリを開いてエクスポートし、インポート機能で取り込んでください');
+return setSyncFailure(acc, 'auth_error', 'rakuten_challenger_required', '楽天のセキュリティチェックのため、このサービスから自動でログインできませんでした。お使いのブラウザで楽天Koboのライブラリを開いてエクスポートし、インポート機能で取り込んでください');
 }
-return setSyncFailure(acc, 'sync_error', 'login_unknown', '楽天ログイン画面の形式を確認できませんでした');
+return setSyncFailure(acc, 'sync_error', 'login_unknown', '楽天へのログイン処理を完了できませんでした。時間をおいて再試行してください');
 } catch (e) {
 return setSyncFailure(acc, 'sync_error', 'network_error', '楽天Koboへの接続でエラーが発生しました');
 }
@@ -843,20 +845,20 @@ try {
 const loginPage = await httpFetch(jar, 'https://member.bookwalker.jp/app/03/login/');
 const forms = parseForms(loginPage.text);
 const form = forms.find(f => 'j_username' in f.fields || 'j_password' in f.fields) || forms[0];
-if (!form) return setSyncFailure(acc, 'sync_error', 'login_form_changed', 'BOOK☆WALKERのログイン画面の形式が変わったため処理できませんでした');
+if (!form) return setSyncFailure(acc, 'sync_error', 'login_form_changed', 'BOOK☆WALKERのログイン画面が変更されたため、このサービスからログインできませんでした');
 const fields = { ...form.fields, j_username: acc.loginId || acc.loginIdHint || '', j_password: plain };
 const action = new URL(form.action || loginPage.url, loginPage.url).toString();
 const page = await httpFetch(jar, action, { method: 'POST', body: new URLSearchParams(fields), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
-if (page.res.status === 403) return setSyncFailure(acc, 'sync_error', 'login_blocked_403', 'BOOK☆WALKER側のアクセス制限（403）のためログインできませんでした');
+if (page.res.status === 403) return setSyncFailure(acc, 'sync_error', 'login_blocked_403', 'BOOK☆WALKER側のアクセス制限のため、ログインできませんでした。時間をおいて再試行してください');
 if (page.text.includes('メールアドレスまたはパスワードが正しくありません')) return setSyncFailure(acc, 'auth_error', 'invalid_credentials', 'ログインIDまたはパスワードが正しくありません');
 // 実測: 初回は認証照合まで到達したが、同じ送信元からの反復試行は E99999 (Could not sign-in) で
 // 照合前に拒否された。BOOK☆WALKER側の不正検知 (reCAPTCHA連動) とみられるため、理由を分けて返す。
-if (page.text.includes('E99999') || page.text.includes('Could not sign-in')) return setSyncFailure(acc, 'auth_error', 'signin_blocked_e99999', 'BOOK☆WALKER側の不正検知（E99999）のため、ID/パスワードの照合前にサインインが拒否されました。時間をおくと通る場合があります。代替：ブラウザ側エクスポート→インポートをご利用ください');
+if (page.text.includes('E99999') || page.text.includes('Could not sign-in')) return setSyncFailure(acc, 'auth_error', 'signin_blocked_e99999', 'BOOK☆WALKER側のセキュリティチェック（エラー E99999）のため、サインインが拒否されました。時間をおくと解消する場合があります。それでも解消しない場合は、お使いのブラウザでエクスポートし、インポート機能で取り込んでください');
 await httpFetch(jar, 'https://bookwalker.jp/bookshelf/');
 const api = await httpFetch(jar, 'https://bookwalker.jp/prx/holdBooks-api/hold-book-list/', { headers: { Accept: 'application/json' } });
-if (api.res.status === 401 || api.res.status === 403) return setSyncFailure(acc, 'sync_error', 'session_not_established', 'ログインセッションを本棚APIに引き継げませんでした');
+if (api.res.status === 401 || api.res.status === 403) return setSyncFailure(acc, 'sync_error', 'session_not_established', 'ログインはできましたが、本棚の取得に失敗しました。時間をおいて再試行してください');
 let data;
-try { data = JSON.parse(api.text); } catch { return setSyncFailure(acc, 'sync_error', 'library_not_json', '本棚APIの応答形式を確認できませんでした'); }
+try { data = JSON.parse(api.text); } catch { return setSyncFailure(acc, 'sync_error', 'library_not_json', '本棚の取得に失敗しました。時間をおいて再試行してください'); }
 const objs = [];
 genericCollectBooks(data, objs, 0);
 return finishLibrarySync(acc, 'bookwalker', objs.map(o => genericBookToBook(o, acc.id, 'bookwalker', 'https://bookwalker.jp/bookshelf/')));
@@ -874,15 +876,15 @@ const loginUrl = 'https://accounts.dmm.com/service/login/password?path=' + encod
 const loginPage = await httpFetch(jar, loginUrl);
 const forms = parseForms(loginPage.text);
 const form = forms.find(f => 'login_id' in f.fields || 'password' in f.fields) || forms[0];
-if (!form) return setSyncFailure(acc, 'sync_error', 'login_form_changed', 'DMMのログイン画面の形式が変わったため処理できませんでした');
+if (!form) return setSyncFailure(acc, 'sync_error', 'login_form_changed', 'DMMのログイン画面が変更されたため、このサービスからログインできませんでした');
 const fields = { ...form.fields, login_id: acc.loginId || acc.loginIdHint || '', password: plain, recaptchaToken: form.fields.recaptchaToken || '' };
 const action = new URL(form.action || loginPage.url, loginPage.url).toString();
 const page = await httpFetch(jar, action, { method: 'POST', body: new URLSearchParams(fields), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
 if (page.text.includes('メールアドレスまたはパスワードが正しくありません')) return setSyncFailure(acc, 'auth_error', 'invalid_credentials', 'ログインIDまたはパスワードが正しくありません');
 const stillLogin = parseForms(page.text).some(f => 'password' in f.fields);
 if (stillLogin) {
-if (/recaptcha|ロボットではありません/i.test(page.text)) return setSyncFailure(acc, 'auth_error', 'captcha_required', 'DMMログインでreCAPTCHAが要求されたため自動ログインできませんでした。代替：ブラウザ側エクスポート→インポートをご利用ください');
-return setSyncFailure(acc, 'sync_error', 'login_unknown', 'ログイン結果を確認できませんでした（想定外の画面遷移）');
+if (/recaptcha|ロボットではありません/i.test(page.text)) return setSyncFailure(acc, 'auth_error', 'captcha_required', 'DMMのログインで認証チェック（reCAPTCHA）が表示されたため、自動でログインできませんでした。お使いのブラウザでエクスポートし、インポート機能で取り込んでください');
+return setSyncFailure(acc, 'sync_error', 'login_unknown', 'ログイン結果を確認できませんでした。時間をおいて再試行してください');
 }
 const shelf = await httpFetch(jar, 'https://book.dmm.com/shelf/');
 const objs = [];
@@ -906,13 +908,13 @@ try {
 const loginPage = await httpFetch(jar, 'https://honto.jp/reg/login.html');
 const forms = parseForms(loginPage.text);
 const form = forms.find(f => 'dy_lginId' in f.fields || 'dy_pw' in f.fields) || forms[0];
-if (!form) return setSyncFailure(acc, 'sync_error', 'login_form_changed', 'hontoのログイン画面の形式が変わったため処理できませんでした');
+if (!form) return setSyncFailure(acc, 'sync_error', 'login_form_changed', 'hontoのログイン画面が変更されたため、このサービスからログインできませんでした');
 const fields = { ...form.fields, dy_lginId: acc.loginId || acc.loginIdHint || '', dy_pw: plain, posted: form.fields.posted || '1' };
 const action = new URL(form.action || loginPage.url, loginPage.url).toString();
 const page = await httpFetch(jar, action, { method: 'POST', body: new URLSearchParams(fields), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
 if (page.text.includes('現在ログインできません')) return setSyncFailure(acc, 'auth_error', 'invalid_credentials_or_blocked', 'hontoにログインできませんでした（ID/パスワードの誤り、または一時的なブロックの可能性があります。時間をおいて再試行してください）');
 const stillLogin = parseForms(page.text).some(f => 'dy_pw' in f.fields);
-if (stillLogin) return setSyncFailure(acc, 'sync_error', 'login_unknown', 'ログイン結果を確認できませんでした（想定外の画面遷移）');
+if (stillLogin) return setSyncFailure(acc, 'sync_error', 'login_unknown', 'ログイン結果を確認できませんでした。時間をおいて再試行してください');
 const my = await httpFetch(jar, 'https://honto.jp/my/');
 const objs = [];
 for (const m of my.text.matchAll(/<a[^>]+href="([^"]+)"[^>]*title="([^"]{2,120})"/g)) objs.push({ title: decodeEntities(m[2]), url: new URL(m[1], my.url).toString() });
@@ -932,18 +934,59 @@ const page = await httpFetch(jar, 'https://ebookjapan.yahoo.co.jp/bookshelf/');
 // Cookie有りでも config/login のWebログイン画面止まりで、ID/PASSの単純POSTでは完走できない
 // (途中で文字認証や追加認証が挟まる)。どちらも「Yahooログインに到達した」時点で CAPTCHA 扱いにする。
 if (/ncaptcha|文字認証/.test(page.text + ' ' + page.url) || /login\.yahoo\.co\.jp/.test(page.url)) {
-return setSyncFailure(acc, 'auth_error', 'captcha_required', 'eBookJapanのYahoo! JAPANログインは文字認証（CAPTCHA）が必須のため、サーバからの自動ログインができませんでした。代替：ログイン済みブラウザで本棚を開いてエクスポートし、インポート機能で取り込んでください');
+return setSyncFailure(acc, 'auth_error', 'captcha_required', 'eBookJapanのYahoo! JAPANログインでは文字認証が必要なため、このサービスから自動でログインできませんでした。お使いのブラウザで本棚を開いてエクスポートし、インポート機能で取り込んでください');
 }
-return setSyncFailure(acc, 'sync_error', 'login_unknown', 'Yahoo! JAPANログイン画面の形式を確認できませんでした');
+return setSyncFailure(acc, 'sync_error', 'login_unknown', 'Yahoo! JAPANへのログイン処理を完了できませんでした。時間をおいて再試行してください');
 } catch (e) {
 return setSyncFailure(acc, 'sync_error', 'network_error', 'eBookJapanへの接続でエラーが発生しました');
 }
 }
+// Google Playブックス: ID/PASS での自動ログインは Google のセキュリティ仕様上できない。
+// 対話型ログイン (本人が画面操作で Google にサインイン) で取得したセッションを使い、
+// ライブラリページが実際に引けることでログイン状態を判定する。
+// 未ログイン時は play.google.com/library/books が accounts.google.com へリダイレクトされる (実測)。
+async function googlePlayCollect(cookieHeader) {
+let res;
+try {
+res = await fetch('https://play.google.com/library/books', { headers: { 'User-Agent': SYNC_UA, 'Accept-Language': 'ja', Cookie: cookieHeader }, signal: AbortSignal.timeout(25000), redirect: 'follow' });
+} catch { return { ok: false, error: 'network_error' }; }
+if (/accounts\.google\.com/.test(res.url || '')) return { ok: false, authFailed: true };
+if (!res.ok) return { ok: false, error: 'library_http_' + res.status };
+const html = await res.text();
+const objs = [];
+for (const m of html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)) {
+const t = m[1].trim();
+if (!t.startsWith('{') && !t.startsWith('[')) continue;
+try { genericCollectBooks(JSON.parse(t), objs, 0); } catch {}
+}
+// 埋め込みJSONで拾えない場合の保険: 書籍詳細へのリンク (title 属性つき) から拾う
+if (!objs.length) {
+for (const m of html.matchAll(/<a[^>]+href="(\/store\/books\/details\?id=[^"]+)"[^>]*title="([^"]{2,300})"/g)) {
+objs.push({ title: decodeEntities(m[2]), url: new URL(m[1], 'https://play.google.com').toString() });
+}
+}
+const seen = new Set();
+const books = [];
+for (const o of objs) {
+const key = String(o.title || o.bookTitle || o.name || '') + '|' + String(o.author || o.authorName || '');
+if (!key.trim() || seen.has(key)) continue;
+seen.add(key); books.push(o);
+}
+return { ok: true, books, parseFailed: books.length === 0 };
+}
 async function runGooglePlaySync(acc) {
-return setSyncFailure(acc, 'sync_error', 'google_login_not_supported', 'Googleアカウントへのサインインは運用ルールで自動化対象外のため、サーバ同期は行いません。代替：Google Playの購入履歴をエクスポートし、インポート機能で取り込んでください');
+const cookieHeader = acc.sessionEnc ? decryptCredential(acc.sessionEnc) : null;
+if (cookieHeader) {
+const r = await googlePlayCollect(cookieHeader);
+if (r.ok && !r.parseFailed) return finishLibrarySync(acc, 'googleplay', r.books.map(o => genericBookToBook(o, acc.id, 'googleplay', 'https://play.google.com/books')));
+if (r.ok && r.parseFailed) return setSyncFailure(acc, 'sync_error', 'library_error', 'Google Playブックスの本棚を取得できませんでした。時間をおいて再試行してください');
+if (!r.authFailed) return setSyncFailure(acc, 'sync_error', 'library_error', 'Google Playブックスの本棚取得に失敗しました。時間をおいて再試行してください');
+acc.sessionEnc = null; saveNow(); // セッション失効 → 下の連携案内へ
+}
+return setSyncFailure(acc, 'not_linked', 'browser_login_required', 'Google Playブックスの取り込みには「ブラウザでログイン」での連携が必要です。カードの「ブラウザでログイン」から、ご自身のGoogleアカウントでログインして連携してください');
 }
 async function runAppleBooksSync(acc) {
-return setSyncFailure(acc, 'sync_error', 'apple_library_not_available', 'Apple BooksにはWebで所持本一覧を取得する手段がないため（Apple IDの2段階認証が必須で公式APIもありません）、サーバ同期は行えません。代替：インポート機能をご利用ください');
+return setSyncFailure(acc, 'sync_error', 'apple_library_not_available', 'Apple Booksには、Web上で購入済みの本の一覧を取得する方法が用意されていないため、このサービスでは自動で取り込めません。お手数ですが、インポート機能で本を追加してください');
 }
 const SYNC_HANDLERS = {
 kindle: runKindleSync,
@@ -1141,7 +1184,7 @@ if (r.matched) matched++; else imported++;
 }
 acc.connection_status = 'linked';
 acc.last_sync_at = new Date().toISOString();
-acc.last_sync_result = { fetched: books.length, imported, matched, error: null, message: `取得 ${books.length} 件（新規 ${imported} / 統合 ${matched}）` + (viaSession ? ' ※保存済みセッションで取得' : '') };
+acc.last_sync_result = { fetched: books.length, imported, matched, error: null, message: `取得 ${books.length} 件（新規 ${imported} / 統合 ${matched}）` };
 saveNow();
 return { ok: true, status: acc.connection_status, result: acc.last_sync_result };
 }
@@ -1153,21 +1196,21 @@ let cookieHeader = acc.sessionEnc ? decryptCredential(acc.sessionEnc) : null;
 if (cookieHeader) {
 const r = await unextCollect(cookieHeader);
 if (r.ok) return finishUnextSync(acc, r.books, true);
-if (!r.authFailed) return setSyncFailure(acc, 'sync_error', r.error || 'gql_error', 'U-NEXTライブラリの取得に失敗しました（' + (r.error || '不明') + '）。時間をおいて再試行してください');
+if (!r.authFailed) return setSyncFailure(acc, 'sync_error', r.error || 'gql_error', 'U-NEXTのライブラリ取得に失敗しました。時間をおいて再試行してください');
 cookieHeader = null; // セッション失効 → ブラウザで再ログイン
 }
 const login = await unextBrowserLogin(acc.loginId || acc.loginIdHint || '', plain);
-if (login.kind === 'captcha') return setSyncFailure(acc, 'auth_error', 'captcha_required', 'U-NEXTの認証チェック（reCAPTCHA）を通過できませんでした。代替：ブラウザ側エクスポート→インポートをご利用ください');
-if (login.kind === 'twofa') return setSyncFailure(acc, 'auth_error', 'twofa_required', 'U-NEXT側の追加認証（コード入力）が必要でした。自動同期での続行は未対応のため、ブラウザ側エクスポート→インポートをご利用ください');
+if (login.kind === 'captcha') return setSyncFailure(acc, 'auth_error', 'captcha_required', 'U-NEXTの認証チェック（reCAPTCHA）を通過できませんでした。お使いのブラウザでエクスポートし、インポート機能で取り込んでください');
+if (login.kind === 'twofa') return setSyncFailure(acc, 'auth_error', 'twofa_required', 'U-NEXT側の追加認証（コード入力）が必要でした。このサービスではその手続きに対応していないため、同期できませんでした。お使いのブラウザでエクスポートし、インポート機能で取り込んでください');
 if (login.kind === 'auth_error') return setSyncFailure(acc, 'auth_error', 'invalid_credentials', 'ログインIDまたはパスワードが正しくないか、U-NEXT側で拒否されました');
-if (login.kind === 'browser_unavailable') return setSyncFailure(acc, 'sync_error', 'browser_unavailable', '同期用ブラウザ（サイドカー）に接続できませんでした');
-if (login.kind !== 'ok') return setSyncFailure(acc, 'sync_error', 'login_unknown', 'U-NEXTログイン結果を確認できませんでした（想定外の画面遷移）');
+if (login.kind === 'browser_unavailable') return setSyncFailure(acc, 'sync_error', 'browser_unavailable', 'ログイン処理に必要なブラウザに接続できませんでした。時間をおいて再試行してください');
+if (login.kind !== 'ok') return setSyncFailure(acc, 'sync_error', 'login_unknown', 'U-NEXTへのログイン結果を確認できませんでした。時間をおいて再試行してください');
 acc.sessionEnc = encryptCredential(login.cookieHeader);
 saveNow();
 const r2 = await unextCollect(login.cookieHeader);
 if (!r2.ok) {
 acc.sessionEnc = null;
-return setSyncFailure(acc, 'sync_error', r2.error || 'gql_error', 'ログイン後のライブラリ取得に失敗しました（' + (r2.error || '不明') + '）');
+return setSyncFailure(acc, 'sync_error', r2.error || 'gql_error', 'ログイン後のライブラリ取得に失敗しました。時間をおいて再試行してください');
 }
 return finishUnextSync(acc, r2.books, false);
 }
@@ -1199,6 +1242,16 @@ cookieDomainSuffix: 'sony.jp',
 loginPathRe: /\/login\//,
 // 本棚取得が実際に通ればログイン完了とみなす (着地ページの見た目では判定しない)
 validate: async cookieHeader => { try { const r = await readerStoreCollect(cookieHeader); return !!(r && r.ok); } catch { return false; } },
+},
+googleplay: {
+// 開始URLはライブラリページにする。未ログインだと Google のサインイン画面へ
+// リダイレクトされ (実測)、ログイン後はそのままライブラリに戻る。
+// 完了検知は validate = 回収したセッションでライブラリが実際に引けること。
+loginUrl: 'https://play.google.com/library/books',
+loginHost: 'play.google.com',
+cookieDomainSuffix: 'google.com',
+loginPathRe: /signin|ServiceLogin/,
+validate: async cookieHeader => { try { const r = await googlePlayCollect(cookieHeader); return !!(r && r.ok); } catch { return false; } },
 },
 // 将来PF (kobo 等) はここに { loginUrl, loginHost, cookieDomainSuffix, loginPathRe, validate } を足すだけで載る
 };
@@ -1305,8 +1358,8 @@ logSync('ilogin', { stage: 'cleanup', reason, account: s.accountId, platform: s.
 }
 async function iloginStart(acc) {
 const cfg = BROWSER_LOGIN_CONFIGS[acc.platform];
-if (!cfg) return { code: 400, body: { error: 'browser_login_not_supported', message: 'このプラットフォームはブラウザログイン連携に未対応です' } };
-if (!vaultReady()) return { code: 503, body: { error: 'vault_not_configured', message: '暗号化ボールト（BOOKS_VAULT_KEY）が未設定のためセッションを保存できません' } };
+if (!cfg) return { code: 400, body: { error: 'browser_login_not_supported', message: 'このサービスは「ブラウザでログイン」に対応していません' } };
+if (!vaultReady()) return { code: 503, body: { error: 'vault_not_configured', message: 'セッションを保存できませんでした。時間をおいて再度お試しください' } };
 if (ilogin && Date.now() > ilogin.expiresAt) await iloginCleanup(ilogin, 'expired'); // 期限切れが残っていたら掃除してから進む (タイマ不発への防御)
 if (ilogin) return { code: 409, body: { error: 'browser_login_busy', message: '別のブラウザログインが進行中です。終了してからお試しください' } };
 if (syncBusy) return { code: 409, body: { error: 'sync_busy', message: '同期の実行中です。終わってからお試しください' } };
@@ -1323,7 +1376,7 @@ await pageCdp.call('Page.enable'); await pageCdp.call('Runtime.enable'); await p
 try { if (pageCdp) pageCdp.close(); } catch {}
 try { if (browserCdp && browserContextId) await browserCdp.call('Target.disposeBrowserContext', { browserContextId }); } catch {}
 try { if (browserCdp) browserCdp.close(); } catch {}
-return { code: 503, body: { error: 'browser_unavailable', message: '同期用ブラウザ（サイドカー）に接続できませんでした' } };
+return { code: 503, body: { error: 'browser_unavailable', message: 'ログイン用ブラウザに接続できませんでした。時間をおいて再試行してください' } };
 }
 const s = { id: newId('bl'), accountId: acc.id, platform: acc.platform, cfg, browserCdp, pageCdp, browserContextId,
 startedAt: Date.now(), expiresAt: Date.now() + ILOGIN_TIMEOUT_MS, status: 'active', clients: new Set(),
@@ -1588,7 +1641,7 @@ if (!b.platform) return sendJson(res, 400, { error: 'platform_required'});
 let credentialEnc = null;
 if (b.password) {
 credentialEnc = encryptCredential(String(b.password));
-if (!credentialEnc) return sendJson(res, 503, { error: 'vault_not_configured', message: '暗号化ボールト（BOOKS_VAULT_KEY）が未設定のためパスワードを保存できません'});
+if (!credentialEnc) return sendJson(res, 503, { error: 'vault_not_configured', message: 'パスワードを保存できませんでした。時間をおいて再度お試しください'});
 }
 const acc = { id: newId('a'), platform: String(b.platform).slice(0, 50), label: String(b.label || 'メイン').slice(0, 100),
 loginId: String(b.loginId || '').slice(0, 200), loginIdHint: String(b.loginIdHint || '').slice(0, 200),
@@ -1630,11 +1683,11 @@ const acc = state.accounts.find(a => a.id === accSync[1]);
 if (!acc) return sendJson(res, 404, { error: 'not_found'});
 if (!acc.credentialEnc && !acc.sessionEnc) return sendJson(res, 400, { error: 'no_credential', message: '先に認証情報を登録するか、「ブラウザでログイン」で連携してください'});
 if (ilogin) return sendJson(res, 409, { error: 'browser_login_active', message: 'ブラウザログインのセッション中です。終了してから同期してください'});
-if (syncBusy) return sendJson(res, 409, { error: 'sync_busy', message: '別の同期が実行中です（同期は直列実行のみ）'});
+if (syncBusy) return sendJson(res, 409, { error: 'sync_busy', message: '別の同期が実行中です。終わってからお試しください'});
 const handler = SYNC_HANDLERS[acc.platform];
 if (!handler) {
 acc.last_sync_at = new Date().toISOString();
-acc.last_sync_result = { fetched: 0, imported: 0, matched: 0, error: 'scraper_not_implemented', message: 'このプラットフォームの自動同期は未実装です。ブラウザ側エクスポート→インポートをご利用ください' };
+acc.last_sync_result = { fetched: 0, imported: 0, matched: 0, error: 'scraper_not_implemented', message: 'このサービスは自動同期に対応していません。お使いのブラウザでエクスポートし、インポート機能で取り込んでください' };
 saveNow();
 return sendJson(res, 501, { ok: false, status: acc.connection_status, result: acc.last_sync_result });
 }
@@ -1677,12 +1730,12 @@ c.diag.chainSteps = chainSteps;
 logSync('2fa-step', { step, kind: c.kind, host: c.diag.host, path: c.diag.path, title: c.diag.title, cookies: pend.jar.names(), chain: page.chain, visibleError: c.diag.visibleError || undefined, codeField: cf });
 if (c.kind === 'ok') { pendingMfa.delete(acc.id); const r = await finishKindleSync(acc, pend.jar); return sendJson(res, 200, r); }
 if (c.kind === 'captcha') { pendingMfa.delete(acc.id); return sendJson(res, 200, setSyncFailure(acc, 'auth_error', 'captcha_required', 'CAPTCHAのため続行できませんでした', c.diag)); }
-if (c.kind === 'approval') { pendingMfa.delete(acc.id); return sendJson(res, 200, setSyncFailure(acc, 'auth_error', 'approval_required', 'Amazonアプリへの承認リクエスト（プッシュ通知）の確認待ち画面になりました。コード入力型ではないため、この方式では続行できません', c.diag)); }
+if (c.kind === 'approval') { pendingMfa.delete(acc.id); return sendJson(res, 200, setSyncFailure(acc, 'auth_error', 'approval_required', 'Amazonアプリでの承認（プッシュ通知）が必要なログイン方式のため、このサービスからは続行できません', c.diag)); }
 if (c.kind === 'mfa') {
 // コードが本当に弾かれた: Amazon自身のエラー文があればそれを出す。セッションは保持し、再入力できるようにする
 const et = c.diag.visibleError;
 pendingMfa.set(acc.id, { jar: pend.jar, form: c.form, url: page.url, codeField: c.codeField || cf, expires: Date.now() + 10 * 60 * 1000 });
-return sendJson(res, 200, setSyncFailure(acc, 'twofa_pending', 'twofa_rejected', et ? 'Amazonがコードを拒否しました（Amazonの表示: ' + et + '）。コードを再入力できます' : 'コード送信後もコード入力画面に戻りました（Amazon側のエラー文は取得できませんでした）。コードを再入力できます', c.diag));
+return sendJson(res, 200, setSyncFailure(acc, 'twofa_pending', 'twofa_rejected', et ? 'Amazonがコードを拒否しました（Amazonの表示: ' + et + '）。コードを再入力できます' : '入力したコードを確認できませんでした。コードを再入力できます', c.diag));
 }
 if (c.kind === 'mfa_device_select') {
 const f2 = { ...c.form.fields };
@@ -1725,10 +1778,10 @@ continue;
 logSync('2fa-contform-blocked', { step, actionHost: a4u.hostname, actionPath: a4u.pathname });
 }
 pendingMfa.delete(acc.id);
-return sendJson(res, 200, setSyncFailure(acc, 'sync_error', 'twofa_unknown', 'OTP後の画面遷移を確認できませんでした（画面: ' + c.diag.path + ' / ' + c.diag.title + '）。次回失敗時もこの診断が残ります', c.diag));
+return sendJson(res, 200, setSyncFailure(acc, 'sync_error', 'twofa_unknown', 'コード入力後の確認ができませんでした。時間をおいて同期をやり直してください', c.diag));
 }
 pendingMfa.delete(acc.id);
-return sendJson(res, 200, setSyncFailure(acc, 'sync_error', 'twofa_unknown', 'OTP後の画面遷移が想定より多く、確認できませんでした', diagFor(page.text, page.url, null, pend.jar)));
+return sendJson(res, 200, setSyncFailure(acc, 'sync_error', 'twofa_unknown', 'コード入力後の確認ができませんでした。時間をおいて同期をやり直してください', diagFor(page.text, page.url, null, pend.jar)));
 } catch (e) {
 return sendJson(res, 200, setSyncFailure(acc, 'sync_error', 'twofa_network_error', '2FA続行でエラーが発生しました'));
 } finally { syncBusy = false; }
