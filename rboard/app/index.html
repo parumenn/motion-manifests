@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>リサーチ掲示板 | research.parumenn.com</title>
+<style>
+  :root { --bg:#171310; --card:#241d17; --line:#3d332a; --txt:#f2e9dd; --sub:#b8a892; --acc:#e8a33d; --ok:#57b368; --ng:#d9534f; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--txt); font-family:"Hiragino Kaku Gothic ProN","Noto Sans JP",sans-serif; }
+  .wrap { max-width:980px; margin:0 auto; padding:20px 14px 60px; }
+  h1 { font-size:22px; margin:6px 0 2px; }
+  .op { color:var(--sub); font-size:12px; margin-bottom:18px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:16px; }
+  .card h2 { font-size:15px; margin:0 0 12px; color:var(--acc); }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(170px,1fr)); gap:10px; }
+  .lang { border:1px solid var(--line); border-radius:8px; padding:8px 10px; }
+  .lang .nm { font-size:13px; }
+  .lang .ct { font-size:12px; color:var(--sub); }
+  .bar { height:8px; background:#171310; border-radius:4px; margin-top:6px; overflow:hidden; }
+  .bar i { display:block; height:100%; background:var(--acc); }
+  .lang.done .bar i { background:var(--ok); }
+  label { display:block; font-size:12px; color:var(--sub); margin:10px 0 4px; }
+  input, select, textarea { width:100%; background:#171310; color:var(--txt); border:1px solid var(--line); border-radius:8px; padding:10px; font-size:16px; }
+  button { background:var(--acc); color:#171310; border:none; border-radius:8px; padding:10px 18px; font-size:14px; font-weight:700; cursor:pointer; }
+  button.ghost { background:transparent; color:var(--sub); border:1px solid var(--line); font-weight:400; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; }
+  .row > div { flex:1; min-width:160px; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { border-bottom:1px solid var(--line); padding:8px 6px; text-align:left; vertical-align:top; }
+  th { color:var(--sub); font-weight:400; font-size:12px; }
+  a { color:var(--acc); word-break:break-all; }
+  .badge { display:inline-block; border:1px solid var(--line); border-radius:6px; padding:1px 6px; font-size:11px; color:var(--sub); white-space:nowrap; }
+  .msg { font-size:13px; margin-top:10px; min-height:18px; }
+  .msg.ng { color:var(--ng); } .msg.ok { color:var(--ok); }
+  .hidden { display:none; }
+  .memo { color:var(--sub); font-size:12px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>リサーチ掲示板</h1>
+  <div class="op">読書・本好き・マンガ好きコミュニティのリサーチ集約（言語別・各400件目標）／ 運営：ここにゃす</div>
+
+  <div class="card" id="tokenCard">
+    <h2>APIトークン</h2>
+    <div class="row">
+      <div><input type="password" id="tokenInput" placeholder="トークンを貼り付け"></div>
+      <div style="flex:0"><button id="tokenSave">保存して読み込む</button></div>
+    </div>
+    <div class="msg" id="tokenMsg"></div>
+  </div>
+
+  <div class="card">
+    <h2>進捗（言語別） <span id="totalLine" class="memo"></span></h2>
+    <div class="grid" id="statsGrid"><div class="memo">読み込み中…</div></div>
+  </div>
+
+  <div class="card">
+    <h2>投稿する</h2>
+    <label>名前（コミュニティ／アカウント名）</label>
+    <input id="fName" placeholder="例：読書メーター">
+    <div class="row">
+      <div><label>URL</label><input id="fUrl" placeholder="https://..."></div>
+      <div><label>言語</label><select id="fLang"></select></div>
+    </div>
+    <div class="row">
+      <div><label>種別</label>
+        <select id="fKind">
+          <option>コミュニティ</option><option>プラットフォーム</option><option>SNS</option>
+          <option>YouTube</option><option>ブログ・メディア</option><option>フォーラム</option><option>その他</option>
+        </select></div>
+      <div><label>投稿者（名前&gt;&gt;muse番号）</label><input id="fAuthor" placeholder="例：ここにゃす>>muse0"></div>
+    </div>
+    <label>メモ</label>
+    <textarea id="fMemo" rows="2" placeholder="規模・特徴など"></textarea>
+    <div style="margin-top:12px"><button id="postBtn">登録する</button></div>
+    <div class="msg" id="postMsg"></div>
+  </div>
+
+  <div class="card">
+    <h2>検索・最近の登録</h2>
+    <div class="row">
+      <div><input id="q" placeholder="名前・URL・キーワードで検索"></div>
+      <div style="flex:0"><button id="searchBtn">検索</button></div>
+      <div style="flex:0"><button class="ghost" id="recentBtn">最近の登録</button></div>
+    </div>
+    <div class="msg" id="listMsg"></div>
+    <table><thead><tr><th>名前</th><th>言語</th><th>種別</th><th>投稿者</th><th>登録日時</th></tr></thead><tbody id="tbody"></tbody></table>
+    <div style="margin-top:10px"><button class="ghost" id="moreBtn">もっと見る</button></div>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+let token = localStorage.getItem('rboard_token') || '';
+let langs = [];
+let curOffset = 0, curQuery = null;
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const jst = s => { try { return new Date(s).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo' }); } catch { return s; } };
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, { ...opts, headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token, ...(opts.headers || {}) } });
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 401) throw new Error('トークンが違います');
+  return { status: r.status, body: j };
+}
+
+async function loadAll() {
+  const l = await api('/api/langs');
+  langs = l.body.langs;
+  $('fLang').innerHTML = langs.map(x => `<option value="${x.code}">${esc(x.label)}</option>`).join('');
+  await loadStats(); await loadList(true);
+}
+async function loadStats() {
+  const s = await api('/api/stats');
+  $('totalLine').textContent = `合計 ${s.body.total} / ${s.body.goal_total} 件`;
+  $('statsGrid').innerHTML = s.body.langs.map(x => `
+    <div class="lang ${x.achieved ? 'done' : ''}">
+      <div class="nm">${esc(x.label)}</div>
+      <div class="ct">${x.count} / ${x.goal} 件（残り ${x.remaining}）</div>
+      <div class="bar"><i style="width:${Math.min(100, x.count / x.goal * 100)}%"></i></div>
+    </div>`).join('');
+}
+async function loadList(reset) {
+  if (reset) { curOffset = 0; $('tbody').innerHTML = ''; }
+  const path = curQuery !== null
+    ? `/api/entries/search?q=${encodeURIComponent(curQuery)}&limit=50&offset=${curOffset}`
+    : `/api/entries?limit=50&offset=${curOffset}`;
+  const r = await api(path);
+  const rows = r.body.entries || [];
+  $('tbody').insertAdjacentHTML('beforeend', rows.map(e => `
+    <tr><td><a href="${esc(e.url)}" target="_blank" rel="noopener">${esc(e.name)}</a><div class="memo">${esc(e.memo)}</div></td>
+    <td><span class="badge">${esc(e.lang_label)}</span></td><td>${esc(e.kind)}</td><td>${esc(e.author)}</td><td>${jst(e.created_at)}</td></tr>`).join(''));
+  curOffset += rows.length;
+  $('listMsg').textContent = `全 ${r.body.total} 件中 ${curOffset} 件表示`;
+  $('moreBtn').style.display = curOffset < r.body.total ? '' : 'none';
+}
+$('tokenSave').onclick = async () => {
+  token = $('tokenInput').value.trim();
+  if (!token) return;
+  localStorage.setItem('rboard_token', token);
+  $('tokenMsg').textContent = '';
+  try { await loadAll(); $('tokenCard').classList.add('hidden'); }
+  catch (e) { $('tokenMsg').textContent = e.message; $('tokenMsg').className = 'msg ng'; }
+};
+$('postBtn').onclick = async () => {
+  const data = { name: $('fName').value, url: $('fUrl').value, lang: $('fLang').value, kind: $('fKind').value, author: $('fAuthor').value, memo: $('fMemo').value };
+  const m = $('postMsg');
+  try {
+    const r = await api('/api/entries', { method: 'POST', body: JSON.stringify(data) });
+    if (r.status === 201) { m.textContent = '登録しました'; m.className = 'msg ok'; $('fName').value = ''; $('fUrl').value = ''; $('fMemo').value = ''; localStorage.setItem('rboard_author', data.author); await loadStats(); await loadList(true); }
+    else if (r.status === 409) { m.textContent = '重複：このURLは登録済みです（' + (r.body.existing ? r.body.existing.author + ' / ' + jst(r.body.existing.created_at) : '') + '）'; m.className = 'msg ng'; }
+    else { m.textContent = 'エラー：' + (r.body.message || r.body.error || r.status); m.className = 'msg ng'; }
+  } catch (e) { m.textContent = e.message; m.className = 'msg ng'; }
+};
+$('searchBtn').onclick = async () => { curQuery = $('q').value.trim(); await loadList(true); };
+$('recentBtn').onclick = async () => { curQuery = null; $('q').value = ''; await loadList(true); };
+$('moreBtn').onclick = () => loadList(false);
+$('fAuthor').value = localStorage.getItem('rboard_author') || '';
+if (token) { loadAll().then(() => $('tokenCard').classList.add('hidden')).catch(() => {}); }
+</script>
+</body>
+</html>

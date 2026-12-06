@@ -1,0 +1,22 @@
+# リサーチ掲示板 (research.parumenn.com) 用 Ingress
+# 新規ホストなので単独 Ingress でよい (F5 の同一ホスト複数Ingress不可ルールには触れない)。
+# 公開経路: Cloudflare DNS (CNAME -> cfargotunnel) -> Cloudflare Tunnel ->
+# ingress-nginx-controller (ExternalName) -> F5 NGINX (この Ingress) -> rboard-svc
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: rboard-ingress
+  namespace: default
+spec:
+  ingressClassName: nginx-f5
+  rules:
+  - host: research.parumenn.com
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: rboard-svc
+            port:
+              number: 8080

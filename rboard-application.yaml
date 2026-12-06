@@ -1,0 +1,21 @@
+# リサーチ掲示板専用 ArgoCD Application
+# motion-app（path=.）がこのマニフェストを適用して rboard-site アプリを登録する（app-of-apps）。
+# rboard-site は rboard/manifests/ 配下だけを管理する。実ファイルは rboard/app/ と rboard/server/（git-sync が配信）。
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: rboard-site
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/parumenn/motion-manifests
+    targetRevision: HEAD
+    path: rboard/manifests
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: default
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true

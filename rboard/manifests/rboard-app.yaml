@@ -1,0 +1,135 @@
+# リサーチ掲示板 (research.parumenn.com) — エージェント共通リサーチ集約API
+# コードは motion-manifests の rboard/server/ と rboard/app/ に置き、git-sync で配信する
+# (books と同じ方式)。秘密 (RBOARD_TOKEN / RBOARD_PG_PASSWORD) は Git に入れず、
+# k8s Secret rboard-secret から envFrom で注入する (Secret 自体は GitOps 対象外)。
+# データは PostgreSQL (postgres-svc / rboard_db) に保存する。
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: rboard-git-pv
+spec:
+  capacity:
+    storage: 2Gi
+  accessModes:
+    - ReadWriteOnce
+  persistentVolumeReclaimPolicy: Retain
+  hostPath:
+    path: /home/parumenn-admin/rboard-git
+    type: DirectoryOrCreate
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: rboard-git
+  namespace: default
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 2Gi
+  volumeName: rboard-git-pv
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rboard-app
+  namespace: default
+  labels:
+    app: rboard-app
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: rboard-app
+  template:
+    metadata:
+      labels:
+        app: rboard-app
+      annotations:
+        # server.mjs を差し替えたらこの値を更新して Pod をロールさせる（値は rboard/server/server.mjs の sha256 先頭16桁）
+        rboard/src-sha256: "a489521640c2ed85"
+    spec:
+      containers:
+      - name: git-sync
+        image: registry.k8s.io/git-sync/git-sync:v4.2.4
+        # 永続化先の hostPath は kubelet が root 所有で作るため、既定ユーザ (65533) では
+        # .git を作れず clone が失敗する。git-sync だけ root で動かす (書込先はこの専用PVのみ)。
+        securityContext:
+          runAsUser: 0
+        args:
+        - --repo=https://github.com/parumenn/motion-manifests
+        - --ref=main
+        - --root=/git
+        - --link=rboardcurrent
+        - --period=120s
+        - --max-failures=30
+        resources:
+          requests: { memory: "32Mi", cpu: "10m" }
+          limits: { memory: "128Mi", cpu: "200m" }
+        volumeMounts:
+        - name: content
+          mountPath: /git
+      - name: app
+        image: node:20-alpine
+        command:
+        - sh
+        - -c
+        - while [ ! -f /git/rboardcurrent/rboard/server/server.mjs ]; do sleep 2; done; exec node /git/rboardcurrent/rboard/server/server.mjs
+        ports:
+        - containerPort: 8080
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: 8080
+          initialDelaySeconds: 5
+          periodSeconds: 5
+          failureThreshold: 24
+        env:
+        - name: PORT
+          value: "8080"
+        - name: STATIC_DIR
+          value: /git/rboardcurrent/rboard/app
+        - name: RBOARD_PG_HOST
+          value: "postgres-svc"
+        - name: RBOARD_PG_PORT
+          value: "5432"
+        - name: RBOARD_PG_USER
+          value: "rboard"
+        - name: RBOARD_PG_DB
+          value: "rboard_db"
+        - name: RBOARD_GOAL_PER_LANG
+          value: "400"
+        envFrom:
+        - secretRef:
+            name: rboard-secret
+        resources:
+          requests: { memory: "32Mi", cpu: "25m" }
+          limits: { memory: "128Mi", cpu: "250m" }
+        volumeMounts:
+        - name: content
+          mountPath: /git
+          readOnly: true
+      volumes:
+      - name: content
+        persistentVolumeClaim:
+          claimName: rboard-git
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: rboard-svc
+  namespace: default
+spec:
+  selector:
+    app: rboard-app
+  ports:
+  - protocol: TCP
+    port: 8080
+    targetPort: 8080
+  type: ClusterIP
