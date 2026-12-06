@@ -20,10 +20,40 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath} from 'node:url';
+import { AsyncLocalStorage } from 'node:async_hooks';
 
 const PORT = Number(process.env.PORT || 8080);
 const DATA_DIR = process.env.DATA_DIR || '/data';
 const STATIC_DIR = process.env.STATIC_DIR || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'app');
+
+// ---------- i18n (B26): 文字列カタログ (app/i18n/<lang>.json) ----------
+const LANGS = ['ja','en','ko','zh-Hans','zh-Hant','fr','es','ru','pt','de','it','id','vi','th','hi'];
+const CATALOGS = {};
+for (const l of LANGS) { try { CATALOGS[l] = JSON.parse(fs.readFileSync(path.join(STATIC_DIR, 'i18n', l + '.json'), 'utf8')); } catch (e) { console.error('[i18n] catalog load failed:', l, e.message); } }
+const als = new AsyncLocalStorage();
+function currentLang() { const st = als.getStore(); return (st && LANGS.includes(st.lang)) ? st.lang : 'ja'; }
+function msgFor(lang, key, vars) {
+  let v = (CATALOGS[lang] && CATALOGS[lang][key]) || (CATALOGS.ja && CATALOGS.ja[key]) || key;
+  if (vars) for (const k of Object.keys(vars)) v = String(v).split('{' + k + '}').join(String(vars[k]));
+  return v;
+}
+function langOfUser(uid) { const l = uid && state.langPref && state.langPref[uid]; return LANGS.includes(l) ? l : 'ja'; }
+function langFromAccept(h) {
+  for (const part of String(h || '').split(',')) {
+    const tag = part.split(';')[0].trim(); if (!tag) continue;
+    if (tag === 'zh-TW' || tag === 'zh-HK' || tag.startsWith('zh-Hant')) return 'zh-Hant';
+    if (tag === 'zh' || tag.startsWith('zh')) return 'zh-Hans';
+    const p = tag.split('-')[0]; if (LANGS.includes(tag)) return tag; if (LANGS.includes(p)) return p;
+  }
+  return 'ja';
+}
+function parseCookies(req) { const out = {}; for (const part of String(req.headers.cookie || '').split(';')) { const i = part.indexOf('='); if (i > 0) out[part.slice(0, i).trim()] = part.slice(i + 1).trim(); } return out; }
+function langOfReq(req) {
+  try { const c = parseCookies(req); const cl = c.books_lang && decodeURIComponent(c.books_lang); if (LANGS.includes(cl)) return cl; } catch {}
+  try { const uid = curUserId(req); if (uid) { const l = langOfUser(uid); if (l !== 'ja') return l; } } catch {}
+  return langFromAccept(req.headers['accept-language']);
+}
+
 const PASSWORD_HASH = process.env.BOOKS_ADMIN_PASSWORD_HASH || '';
 const VAULT_KEY_B64 = process.env.BOOKS_VAULT_KEY || '';
 const COOKIE_NAME = '__Host-booksadmin';
@@ -645,7 +675,7 @@ const lib = await fetchKindleLibrary(jar);
 acc.last_sync_at = new Date().toISOString();
 if (lib.error) {
 acc.connection_status = 'sync_error';
-acc.last_sync_result = { fetched: 0, imported: 0, matched: 0, error: lib.error, message: 'ライブラリの取得に失敗しました。時間をおいて再試行してください' };
+acc.last_sync_result = { fetched: 0, imported: 0, matched: 0, error: lib.error, message: msgFor(currentLang(), 'srv.001') };
 saveNow();
 return { ok: false, status: acc.connection_status, result: acc.last_sync_result };
 }
@@ -658,7 +688,7 @@ if (r.matched) matched++; else imported++;
 }
 acc.connection_status = 'linked';
 clearAttention(acc);
-acc.last_sync_result = { fetched: lib.items.length, imported, matched, error: null, message: `取得 ${lib.items.length} 件（新規 ${imported} / 統合 ${matched}）` };
+acc.last_sync_result = { fetched: lib.items.length, imported, matched, error: null, message: msgFor(currentLang(), 'srv.002', { lib_items_length: lib.items.length, imported, matched }) };
 saveNow();
 return { ok: true, status: acc.connection_status, result: acc.last_sync_result };
 }
@@ -673,22 +703,22 @@ return { ok: false, status, result: acc.last_sync_result };
 }
 async function runKindleSync(acc) {
 const plain = decryptFor(acc, acc.credentialEnc);
-if (!plain) return setSyncFailure(acc, 'not_linked', 'no_credential', '認証情報が登録されていません');
+if (!plain) return setSyncFailure(acc, 'not_linked', 'no_credential', msgFor(langOfUser(acc.ownerId), 'srv.031'));
 acc.connection_status = 'syncing'; saveNow();
 const jar = new CookieJar();
 let login;
 try { login = await amazonLogin(acc.loginId || acc.loginIdHint || '', plain, jar); }
-catch (e) { return setSyncFailure(acc, 'sync_error', 'login_network_error', 'Amazonへの接続でエラーが発生しました'); }
-if (login.kind === 'captcha') return setSyncFailure(acc, 'auth_error', 'captcha_required', 'Amazonの認証チェック（CAPTCHA）が表示されたため、自動でログインできませんでした。お使いのブラウザでAmazonにログインし、ライブラリをエクスポートして、インポート機能で取り込んでください', login.diag);
-if (login.kind === 'approval') return setSyncFailure(acc, 'auth_error', 'approval_required', 'Amazonアプリでの承認（プッシュ通知）が必要なログイン方式のため、このサービスからは続行できません。お使いのブラウザでライブラリをエクスポートし、インポート機能で取り込んでください', login.diag);
-if (login.kind === 'auth_error') return setSyncFailure(acc, 'auth_error', 'invalid_credentials', 'ログインIDまたはパスワードが正しくないか、Amazon側で拒否されました' + (login.errorText ? '（Amazonの表示: ' + login.errorText + '）' : ''), login.diag);
+catch (e) { return setSyncFailure(acc, 'sync_error', 'login_network_error', msgFor(langOfUser(acc.ownerId), 'srv.032')); }
+if (login.kind === 'captcha') return setSyncFailure(acc, 'auth_error', 'captcha_required', msgFor(langOfUser(acc.ownerId), 'srv.033'), login.diag);
+if (login.kind === 'approval') return setSyncFailure(acc, 'auth_error', 'approval_required', msgFor(langOfUser(acc.ownerId), 'srv.034'), login.diag);
+if (login.kind === 'auth_error') return setSyncFailure(acc, 'auth_error', 'invalid_credentials', msgFor(langOfUser(acc.ownerId), 'srv.035') + (login.errorText ? msgFor(langOfUser(acc.ownerId), 'srv.106') +  + login.errorText + '）' : ''), login.diag);
 if (login.kind === 'mfa') {
 pendingMfa.set(acc.id, { jar, form: login.form, url: login.url, codeField: login.codeField || 'otpCode', expires: Date.now() + 10 * 60 * 1000 });
-return setSyncFailure(acc, 'twofa_pending', 'twofa_required', '2FAコードの入力待ちです（10分以内に入力してください。コードは保存されません）', login.diag);
+return setSyncFailure(acc, 'twofa_pending', 'twofa_required', msgFor(langOfUser(acc.ownerId), 'srv.036'), login.diag);
 }
-if (login.kind !== 'ok' && !(login.kind === 'unknown' && await probeKindleLibrary(jar))) return setSyncFailure(acc, 'sync_error', 'login_unknown', 'ログイン結果を確認できませんでした。時間をおいて再試行してください', login.diag);
+if (login.kind !== 'ok' && !(login.kind === 'unknown' && await probeKindleLibrary(jar))) return setSyncFailure(acc, 'sync_error', 'login_unknown', msgFor(langOfUser(acc.ownerId), 'srv.037'), login.diag);
 try { return await finishKindleSync(acc, jar); }
-catch (e) { return setSyncFailure(acc, 'sync_error', 'library_network_error', 'ライブラリ取得でエラーが発生しました'); }
+catch (e) { return setSyncFailure(acc, 'sync_error', 'library_network_error', msgFor(langOfUser(acc.ownerId), 'srv.038')); }
 }
 
 // ---------- platform sync (Reader Store / Kobo / BOOK☆WALKER / Tier2) ----------
@@ -728,7 +758,7 @@ if (r.matched) matched++; else imported++;
 }
 acc.connection_status = 'linked';
 clearAttention(acc);
-acc.last_sync_result = { fetched: books.length, imported, matched, error: null, message: `取得 ${books.length} 件（新規 ${imported} / 統合 ${matched}）` };
+acc.last_sync_result = { fetched: books.length, imported, matched, error: null, message: msgFor(currentLang(), 'srv.003', { books_length: books.length, imported, matched }) };
 saveNow();
 return { ok: true, status: acc.connection_status, result: acc.last_sync_result };
 }
@@ -934,80 +964,80 @@ let cookieHeader = acc.sessionEnc ? decryptFor(acc, acc.sessionEnc) : null;
 if (cookieHeader) {
 try {
 const r = await readerStoreCollect(cookieHeader);
-if (r.parseFailed) return setSyncFailure(acc, 'sync_error', 'library_parse_error', 'Reader Storeの本棚ページから本を読み取れませんでした（ページの形式が変更された可能性があります）。時間をおいて再試行してください');
+if (r.parseFailed) return setSyncFailure(acc, 'sync_error', 'library_parse_error', msgFor(langOfUser(acc.ownerId), 'srv.039'));
 if (r.ok) return finishLibrarySync(acc, 'readerstore', r.books.map(b => rsToBook(b, acc.id)));
-if (!r.authFailed) return setSyncFailure(acc, 'sync_error', 'library_error', 'Reader Storeの本棚取得に失敗しました。時間をおいて再試行してください');
-} catch (e) { return setSyncFailure(acc, 'sync_error', 'network_error', 'Reader Storeへの接続でエラーが発生しました'); }
+if (!r.authFailed) return setSyncFailure(acc, 'sync_error', 'library_error', msgFor(langOfUser(acc.ownerId), 'srv.040'));
+} catch (e) { return setSyncFailure(acc, 'sync_error', 'network_error', msgFor(langOfUser(acc.ownerId), 'srv.041')); }
 cookieHeader = null; // セッション失効 → ブラウザで再ログイン
 }
 const plain = credentialOf(acc);
-if (!plain) return setSyncFailure(acc, 'not_linked', 'no_credential', '保存セッションが失効し、ID/パスワードも登録されていません。「ブラウザでログイン」から連携し直してください');
+if (!plain) return setSyncFailure(acc, 'not_linked', 'no_credential', msgFor(langOfUser(acc.ownerId), 'srv.042'));
 const login = await readerStoreBrowserLogin(acc.loginId || acc.loginIdHint || '', plain);
-if (login.kind === 'captcha_challenge') return setSyncFailure(acc, 'auth_error', 'captcha_required', 'Reader Storeの認証チェック（画像選択など）が表示されたため、自動でログインできませんでした。「ブラウザでログイン」から連携するか、お使いのブラウザで本棚をエクスポートしてインポート機能で取り込んでください');
-if (login.kind === 'captcha_rejected') return setSyncFailure(acc, 'auth_error', 'captcha_rejected', 'Reader Storeの認証チェックで「不正なアクセス」と判定され、ログインできませんでした。時間をおいて再試行してください。それでも解消しない場合は、「ブラウザでログイン」から連携するか、インポート機能をご利用ください');
-if (login.kind === 'invalid_credentials') return setSyncFailure(acc, 'auth_error', 'invalid_credentials', 'Reader Storeにサインインできませんでした。登録済みのメールアドレス／パスワードが、現在お使いのものと違う可能性があります。「パスワード変更」から正しい認証情報を登録し直して、もう一度同期してください。GoogleなどのSSOでログインしている場合は、「ブラウザでログイン」をご利用ください');
-if (login.kind === 'browser_unavailable') return setSyncFailure(acc, 'sync_error', 'browser_unavailable', 'ログイン処理に必要なブラウザに接続できませんでした。時間をおいて再試行してください');
-if (login.kind !== 'ok') return setSyncFailure(acc, 'sync_error', 'login_unknown', 'Reader Storeへのログイン結果を確認できませんでした。時間をおいて再試行してください');
+if (login.kind === 'captcha_challenge') return setSyncFailure(acc, 'auth_error', 'captcha_required', msgFor(langOfUser(acc.ownerId), 'srv.043'));
+if (login.kind === 'captcha_rejected') return setSyncFailure(acc, 'auth_error', 'captcha_rejected', msgFor(langOfUser(acc.ownerId), 'srv.044'));
+if (login.kind === 'invalid_credentials') return setSyncFailure(acc, 'auth_error', 'invalid_credentials', msgFor(langOfUser(acc.ownerId), 'srv.045'));
+if (login.kind === 'browser_unavailable') return setSyncFailure(acc, 'sync_error', 'browser_unavailable', msgFor(langOfUser(acc.ownerId), 'srv.046'));
+if (login.kind !== 'ok') return setSyncFailure(acc, 'sync_error', 'login_unknown', msgFor(langOfUser(acc.ownerId), 'srv.047'));
 acc.sessionEnc = encryptFor(acc, login.cookieHeader);
 saveNow();
 try {
 const r = await readerStoreCollect(login.cookieHeader);
-if (!r.ok) { acc.sessionEnc = null; return setSyncFailure(acc, 'sync_error', 'library_error', 'ログイン後の本棚取得に失敗しました'); }
-if (r.parseFailed) return setSyncFailure(acc, 'sync_error', 'library_parse_error', 'Reader Storeの本棚ページから本を読み取れませんでした（ページの形式が変更された可能性があります）。時間をおいて再試行してください');
+if (!r.ok) { acc.sessionEnc = null; return setSyncFailure(acc, 'sync_error', 'library_error', msgFor(langOfUser(acc.ownerId), 'srv.048')); }
+if (r.parseFailed) return setSyncFailure(acc, 'sync_error', 'library_parse_error', msgFor(langOfUser(acc.ownerId), 'srv.049'));
 return finishLibrarySync(acc, 'readerstore', r.books.map(b => rsToBook(b, acc.id)));
 } catch (e) {
 acc.sessionEnc = null;
-return setSyncFailure(acc, 'sync_error', 'network_error', 'Reader Storeへの接続でエラーが発生しました');
+return setSyncFailure(acc, 'sync_error', 'network_error', msgFor(langOfUser(acc.ownerId), 'srv.050'));
 }
 }
 async function runKoboSync(acc) {
 const plain = credentialOf(acc);
-if (!plain) return setSyncFailure(acc, 'not_linked', 'no_credential', '認証情報が登録されていません');
+if (!plain) return setSyncFailure(acc, 'not_linked', 'no_credential', msgFor(langOfUser(acc.ownerId), 'srv.051'));
 acc.connection_status = 'syncing'; saveNow();
 const jar = new CookieJar();
 try {
 const page = await httpFetch(jar, 'https://books.rakuten.co.jp/e-book/kobo/library/');
 if (/r10-challenger|challenger\.api|login\.account\.rakuten\.com/.test(page.text + ' ' + page.url)) {
-return setSyncFailure(acc, 'auth_error', 'rakuten_challenger_required', '楽天のセキュリティチェックのため、このサービスから自動でログインできませんでした。お使いのブラウザで楽天Koboのライブラリを開いてエクスポートし、インポート機能で取り込んでください');
+return setSyncFailure(acc, 'auth_error', 'rakuten_challenger_required', msgFor(langOfUser(acc.ownerId), 'srv.052'));
 }
-return setSyncFailure(acc, 'sync_error', 'login_unknown', '楽天へのログイン処理を完了できませんでした。時間をおいて再試行してください');
+return setSyncFailure(acc, 'sync_error', 'login_unknown', msgFor(langOfUser(acc.ownerId), 'srv.053'));
 } catch (e) {
-return setSyncFailure(acc, 'sync_error', 'network_error', '楽天Koboへの接続でエラーが発生しました');
+return setSyncFailure(acc, 'sync_error', 'network_error', msgFor(langOfUser(acc.ownerId), 'srv.054'));
 }
 }
 async function runBookWalkerSync(acc) {
 const plain = credentialOf(acc);
-if (!plain) return setSyncFailure(acc, 'not_linked', 'no_credential', '認証情報が登録されていません');
+if (!plain) return setSyncFailure(acc, 'not_linked', 'no_credential', msgFor(langOfUser(acc.ownerId), 'srv.055'));
 acc.connection_status = 'syncing'; saveNow();
 const jar = new CookieJar();
 try {
 const loginPage = await httpFetch(jar, 'https://member.bookwalker.jp/app/03/login/');
 const forms = parseForms(loginPage.text);
 const form = forms.find(f => 'j_username' in f.fields || 'j_password' in f.fields) || forms[0];
-if (!form) return setSyncFailure(acc, 'sync_error', 'login_form_changed', 'BOOK☆WALKERのログイン画面が変更されたため、このサービスからログインできませんでした');
+if (!form) return setSyncFailure(acc, 'sync_error', 'login_form_changed', msgFor(langOfUser(acc.ownerId), 'srv.056'));
 const fields = { ...form.fields, j_username: acc.loginId || acc.loginIdHint || '', j_password: plain };
 const action = new URL(form.action || loginPage.url, loginPage.url).toString();
 const page = await httpFetch(jar, action, { method: 'POST', body: new URLSearchParams(fields), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
-if (page.res.status === 403) return setSyncFailure(acc, 'sync_error', 'login_blocked_403', 'BOOK☆WALKER側のアクセス制限のため、ログインできませんでした。時間をおいて再試行してください');
-if (page.text.includes('メールアドレスまたはパスワードが正しくありません')) return setSyncFailure(acc, 'auth_error', 'invalid_credentials', 'ログインIDまたはパスワードが正しくありません');
+if (page.res.status === 403) return setSyncFailure(acc, 'sync_error', 'login_blocked_403', msgFor(langOfUser(acc.ownerId), 'srv.057'));
+if (page.text.includes('メールアドレスまたはパスワードが正しくありません')) return setSyncFailure(acc, 'auth_error', 'invalid_credentials', msgFor(langOfUser(acc.ownerId), 'srv.058'));
 // 実測: 初回は認証照合まで到達したが、同じ送信元からの反復試行は E99999 (Could not sign-in) で
 // 照合前に拒否された。BOOK☆WALKER側の不正検知 (reCAPTCHA連動) とみられるため、理由を分けて返す。
-if (page.text.includes('E99999') || page.text.includes('Could not sign-in')) return setSyncFailure(acc, 'auth_error', 'signin_blocked_e99999', 'BOOK☆WALKER側のセキュリティチェック（エラー E99999）のため、サインインが拒否されました。時間をおくと解消する場合があります。それでも解消しない場合は、お使いのブラウザでエクスポートし、インポート機能で取り込んでください');
+if (page.text.includes('E99999') || page.text.includes('Could not sign-in')) return setSyncFailure(acc, 'auth_error', 'signin_blocked_e99999', msgFor(langOfUser(acc.ownerId), 'srv.059'));
 await httpFetch(jar, 'https://bookwalker.jp/bookshelf/');
 const api = await httpFetch(jar, 'https://bookwalker.jp/prx/holdBooks-api/hold-book-list/', { headers: { Accept: 'application/json' } });
-if (api.res.status === 401 || api.res.status === 403) return setSyncFailure(acc, 'sync_error', 'session_not_established', 'ログインはできましたが、本棚の取得に失敗しました。時間をおいて再試行してください');
+if (api.res.status === 401 || api.res.status === 403) return setSyncFailure(acc, 'sync_error', 'session_not_established', msgFor(langOfUser(acc.ownerId), 'srv.060'));
 let data;
-try { data = JSON.parse(api.text); } catch { return setSyncFailure(acc, 'sync_error', 'library_not_json', '本棚の取得に失敗しました。時間をおいて再試行してください'); }
+try { data = JSON.parse(api.text); } catch { return setSyncFailure(acc, 'sync_error', 'library_not_json', msgFor(langOfUser(acc.ownerId), 'srv.061')); }
 const objs = [];
 genericCollectBooks(data, objs, 0);
 return finishLibrarySync(acc, 'bookwalker', objs.map(o => genericBookToBook(o, acc.id, 'bookwalker', 'https://bookwalker.jp/bookshelf/')));
 } catch (e) {
-return setSyncFailure(acc, 'sync_error', 'network_error', 'BOOK☆WALKERへの接続でエラーが発生しました');
+return setSyncFailure(acc, 'sync_error', 'network_error', msgFor(langOfUser(acc.ownerId), 'srv.062'));
 }
 }
 async function runDmmSync(acc) {
 const plain = credentialOf(acc);
-if (!plain) return setSyncFailure(acc, 'not_linked', 'no_credential', '認証情報が登録されていません');
+if (!plain) return setSyncFailure(acc, 'not_linked', 'no_credential', msgFor(langOfUser(acc.ownerId), 'srv.063'));
 acc.connection_status = 'syncing'; saveNow();
 const jar = new CookieJar();
 try {
@@ -1015,15 +1045,15 @@ const loginUrl = 'https://accounts.dmm.com/service/login/password?path=' + encod
 const loginPage = await httpFetch(jar, loginUrl);
 const forms = parseForms(loginPage.text);
 const form = forms.find(f => 'login_id' in f.fields || 'password' in f.fields) || forms[0];
-if (!form) return setSyncFailure(acc, 'sync_error', 'login_form_changed', 'DMMのログイン画面が変更されたため、このサービスからログインできませんでした');
+if (!form) return setSyncFailure(acc, 'sync_error', 'login_form_changed', msgFor(langOfUser(acc.ownerId), 'srv.064'));
 const fields = { ...form.fields, login_id: acc.loginId || acc.loginIdHint || '', password: plain, recaptchaToken: form.fields.recaptchaToken || '' };
 const action = new URL(form.action || loginPage.url, loginPage.url).toString();
 const page = await httpFetch(jar, action, { method: 'POST', body: new URLSearchParams(fields), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
-if (page.text.includes('メールアドレスまたはパスワードが正しくありません')) return setSyncFailure(acc, 'auth_error', 'invalid_credentials', 'ログインIDまたはパスワードが正しくありません');
+if (page.text.includes('メールアドレスまたはパスワードが正しくありません')) return setSyncFailure(acc, 'auth_error', 'invalid_credentials', msgFor(langOfUser(acc.ownerId), 'srv.065'));
 const stillLogin = parseForms(page.text).some(f => 'password' in f.fields);
 if (stillLogin) {
-if (/recaptcha|ロボットではありません/i.test(page.text)) return setSyncFailure(acc, 'auth_error', 'captcha_required', 'DMMのログインで認証チェック（reCAPTCHA）が表示されたため、自動でログインできませんでした。お使いのブラウザでエクスポートし、インポート機能で取り込んでください');
-return setSyncFailure(acc, 'sync_error', 'login_unknown', 'ログイン結果を確認できませんでした。時間をおいて再試行してください');
+if (/recaptcha|ロボットではありません/i.test(page.text)) return setSyncFailure(acc, 'auth_error', 'captcha_required', msgFor(langOfUser(acc.ownerId), 'srv.066'));
+return setSyncFailure(acc, 'sync_error', 'login_unknown', msgFor(langOfUser(acc.ownerId), 'srv.067'));
 }
 const shelf = await httpFetch(jar, 'https://book.dmm.com/shelf/');
 const objs = [];
@@ -1035,36 +1065,36 @@ for (const m of shelf.text.matchAll(/<a[^>]+href="([^"]+)"[^>]*title="([^"]{2,12
 }
 return finishLibrarySync(acc, 'dmm', objs.map(o => genericBookToBook(o, acc.id, 'dmm', 'https://book.dmm.com/shelf/')));
 } catch (e) {
-return setSyncFailure(acc, 'sync_error', 'network_error', 'DMMへの接続でエラーが発生しました');
+return setSyncFailure(acc, 'sync_error', 'network_error', msgFor(langOfUser(acc.ownerId), 'srv.068'));
 }
 }
 async function runHontoSync(acc) {
 const plain = credentialOf(acc);
-if (!plain) return setSyncFailure(acc, 'not_linked', 'no_credential', '認証情報が登録されていません');
+if (!plain) return setSyncFailure(acc, 'not_linked', 'no_credential', msgFor(langOfUser(acc.ownerId), 'srv.069'));
 acc.connection_status = 'syncing'; saveNow();
 const jar = new CookieJar();
 try {
 const loginPage = await httpFetch(jar, 'https://honto.jp/reg/login.html');
 const forms = parseForms(loginPage.text);
 const form = forms.find(f => 'dy_lginId' in f.fields || 'dy_pw' in f.fields) || forms[0];
-if (!form) return setSyncFailure(acc, 'sync_error', 'login_form_changed', 'hontoのログイン画面が変更されたため、このサービスからログインできませんでした');
+if (!form) return setSyncFailure(acc, 'sync_error', 'login_form_changed', msgFor(langOfUser(acc.ownerId), 'srv.070'));
 const fields = { ...form.fields, dy_lginId: acc.loginId || acc.loginIdHint || '', dy_pw: plain, posted: form.fields.posted || '1' };
 const action = new URL(form.action || loginPage.url, loginPage.url).toString();
 const page = await httpFetch(jar, action, { method: 'POST', body: new URLSearchParams(fields), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
-if (page.text.includes('現在ログインできません')) return setSyncFailure(acc, 'auth_error', 'invalid_credentials_or_blocked', 'hontoにログインできませんでした（ID/パスワードの誤り、または一時的なブロックの可能性があります。時間をおいて再試行してください）');
+if (page.text.includes('現在ログインできません')) return setSyncFailure(acc, 'auth_error', 'invalid_credentials_or_blocked', msgFor(langOfUser(acc.ownerId), 'srv.071'));
 const stillLogin = parseForms(page.text).some(f => 'dy_pw' in f.fields);
-if (stillLogin) return setSyncFailure(acc, 'sync_error', 'login_unknown', 'ログイン結果を確認できませんでした。時間をおいて再試行してください');
+if (stillLogin) return setSyncFailure(acc, 'sync_error', 'login_unknown', msgFor(langOfUser(acc.ownerId), 'srv.072'));
 const my = await httpFetch(jar, 'https://honto.jp/my/');
 const objs = [];
 for (const m of my.text.matchAll(/<a[^>]+href="([^"]+)"[^>]*title="([^"]{2,120})"/g)) objs.push({ title: decodeEntities(m[2]), url: new URL(m[1], my.url).toString() });
 return finishLibrarySync(acc, 'honto', objs.map(o => genericBookToBook(o, acc.id, 'honto', 'https://honto.jp/')));
 } catch (e) {
-return setSyncFailure(acc, 'sync_error', 'network_error', 'hontoへの接続でエラーが発生しました');
+return setSyncFailure(acc, 'sync_error', 'network_error', msgFor(langOfUser(acc.ownerId), 'srv.073'));
 }
 }
 async function runEbookJapanSync(acc) {
 const plain = credentialOf(acc);
-if (!plain) return setSyncFailure(acc, 'not_linked', 'no_credential', '認証情報が登録されていません');
+if (!plain) return setSyncFailure(acc, 'not_linked', 'no_credential', msgFor(langOfUser(acc.ownerId), 'srv.074'));
 acc.connection_status = 'syncing'; saveNow();
 const jar = new CookieJar();
 try {
@@ -1073,11 +1103,11 @@ const page = await httpFetch(jar, 'https://ebookjapan.yahoo.co.jp/bookshelf/');
 // Cookie有りでも config/login のWebログイン画面止まりで、ID/PASSの単純POSTでは完走できない
 // (途中で文字認証や追加認証が挟まる)。どちらも「Yahooログインに到達した」時点で CAPTCHA 扱いにする。
 if (/ncaptcha|文字認証/.test(page.text + ' ' + page.url) || /login\.yahoo\.co\.jp/.test(page.url)) {
-return setSyncFailure(acc, 'auth_error', 'captcha_required', 'eBookJapanのYahoo! JAPANログインでは文字認証が必要なため、このサービスから自動でログインできませんでした。お使いのブラウザで本棚を開いてエクスポートし、インポート機能で取り込んでください');
+return setSyncFailure(acc, 'auth_error', 'captcha_required', msgFor(langOfUser(acc.ownerId), 'srv.075'));
 }
-return setSyncFailure(acc, 'sync_error', 'login_unknown', 'Yahoo! JAPANへのログイン処理を完了できませんでした。時間をおいて再試行してください');
+return setSyncFailure(acc, 'sync_error', 'login_unknown', msgFor(langOfUser(acc.ownerId), 'srv.076'));
 } catch (e) {
-return setSyncFailure(acc, 'sync_error', 'network_error', 'eBookJapanへの接続でエラーが発生しました');
+return setSyncFailure(acc, 'sync_error', 'network_error', msgFor(langOfUser(acc.ownerId), 'srv.077'));
 }
 }
 // Google Playブックス: ID/PASS での自動ログインは Google のセキュリティ仕様上できない。
@@ -1118,14 +1148,14 @@ const cookieHeader = acc.sessionEnc ? decryptFor(acc, acc.sessionEnc) : null;
 if (cookieHeader) {
 const r = await googlePlayCollect(cookieHeader);
 if (r.ok && !r.parseFailed) return finishLibrarySync(acc, 'googleplay', r.books.map(o => genericBookToBook(o, acc.id, 'googleplay', 'https://play.google.com/books')));
-if (r.ok && r.parseFailed) return setSyncFailure(acc, 'sync_error', 'library_error', 'Google Playブックスの本棚を取得できませんでした。時間をおいて再試行してください');
-if (!r.authFailed) return setSyncFailure(acc, 'sync_error', 'library_error', 'Google Playブックスの本棚取得に失敗しました。時間をおいて再試行してください');
+if (r.ok && r.parseFailed) return setSyncFailure(acc, 'sync_error', 'library_error', msgFor(langOfUser(acc.ownerId), 'srv.078'));
+if (!r.authFailed) return setSyncFailure(acc, 'sync_error', 'library_error', msgFor(langOfUser(acc.ownerId), 'srv.079'));
 acc.sessionEnc = null; saveNow(); // セッション失効 → 下の連携案内へ
 }
-return setSyncFailure(acc, 'not_linked', 'browser_login_required', 'Google Playブックスの取り込みには「ブラウザでログイン」での連携が必要です。カードの「ブラウザでログイン」から、ご自身のGoogleアカウントでログインして連携してください');
+return setSyncFailure(acc, 'not_linked', 'browser_login_required', msgFor(langOfUser(acc.ownerId), 'srv.080'));
 }
 async function runAppleBooksSync(acc) {
-return setSyncFailure(acc, 'sync_error', 'apple_library_not_available', 'Apple Booksには、Web上で購入済みの本の一覧を取得する方法が用意されていないため、このサービスでは自動で取り込めません。お手数ですが、インポート機能で本を追加してください');
+return setSyncFailure(acc, 'sync_error', 'apple_library_not_available', msgFor(langOfUser(acc.ownerId), 'srv.081'));
 }
 
 // ---------- platform sync (ピッコマ / piccoma) ----------
@@ -1260,8 +1290,8 @@ async function runPiccomaSync(acc) {
   if (cookieHeader) {
     const r = await piccomaCollect(cookieHeader);
     if (r.ok && !r.parseFailed) return finishPiccomaSync(acc, r.items);
-    if (r.ok && r.parseFailed) return setSyncFailure(acc, 'sync_error', 'library_parse_failed', 'ピッコマの本棚を取得できませんでした（形式が変わった可能性があります）。時間をおいて再試行してください');
-    if (!r.authFailed) return setSyncFailure(acc, 'sync_error', 'library_error', 'ピッコマの本棚取得に失敗しました。時間をおいて再試行してください');
+    if (r.ok && r.parseFailed) return setSyncFailure(acc, 'sync_error', 'library_parse_failed', msgFor(langOfUser(acc.ownerId), 'srv.082'));
+    if (!r.authFailed) return setSyncFailure(acc, 'sync_error', 'library_error', msgFor(langOfUser(acc.ownerId), 'srv.083'));
     acc.sessionEnc = null; saveNow(); // セッション失効 -> ID/PASS試行 / 対話型ログイン案内へ
   }
   const plain = credentialOf(acc);
@@ -1273,13 +1303,13 @@ async function runPiccomaSync(acc) {
       if (jarHeader) { const enc = encryptFor(acc, jarHeader); if (enc) acc.sessionEnc = enc; }
       return finishPiccomaSync(acc, r.items);
     }
-    if (r.kind === 'sms_required') return setSyncFailure(acc, 'auth_error', 'sms_required', 'ピッコマWEBのログインにSMS認証が必要です。「ブラウザでログイン」から、ご自身でSMS認証まで完了して連携してください', r.diag);
-    if (r.kind === 'auth_error') return setSyncFailure(acc, 'auth_error', 'invalid_credentials', 'ログインIDまたはパスワードが正しくないか、ピッコマ側で拒否されました' + (r.errorText ? '（ピッコマの表示: ' + r.errorText + '）' : ''), r.diag);
-    if (r.kind === 'parse_failed') return setSyncFailure(acc, 'sync_error', 'library_parse_failed', 'ピッコマの本棚を取得できませんでした（形式が変わった可能性があります）。時間をおいて再試行してください', r.diag);
-    if (r.kind === 'network_error') return setSyncFailure(acc, 'sync_error', 'network_error', 'ピッコマへの接続でエラーが発生しました');
-    return setSyncFailure(acc, 'sync_error', 'login_unknown', 'ピッコマのログイン結果を確認できませんでした。「ブラウザでログイン」での連携もお試しください', r.diag);
+    if (r.kind === 'sms_required') return setSyncFailure(acc, 'auth_error', 'sms_required', msgFor(langOfUser(acc.ownerId), 'srv.084'), r.diag);
+    if (r.kind === 'auth_error') return setSyncFailure(acc, 'auth_error', 'invalid_credentials', msgFor(langOfUser(acc.ownerId), 'srv.085') + (r.errorText ? msgFor(langOfUser(acc.ownerId), 'srv.107') +  + r.errorText + '）' : ''), r.diag);
+    if (r.kind === 'parse_failed') return setSyncFailure(acc, 'sync_error', 'library_parse_failed', msgFor(langOfUser(acc.ownerId), 'srv.086'), r.diag);
+    if (r.kind === 'network_error') return setSyncFailure(acc, 'sync_error', 'network_error', msgFor(langOfUser(acc.ownerId), 'srv.087'));
+    return setSyncFailure(acc, 'sync_error', 'login_unknown', msgFor(langOfUser(acc.ownerId), 'srv.088'), r.diag);
   }
-  return setSyncFailure(acc, 'not_linked', 'browser_login_required', 'ピッコマの取り込みには「ブラウザでログイン」での連携がおすすめです。カードの「ブラウザでログイン」から、ご自身のアカウントでログインして連携してください（SMS認証が表示される場合があります）');
+  return setSyncFailure(acc, 'not_linked', 'browser_login_required', msgFor(langOfUser(acc.ownerId), 'srv.089'));
 }
 const SYNC_HANDLERS = {
 kindle: runKindleSync,
@@ -1505,33 +1535,33 @@ if (r.matched) matched++; else imported++;
 }
 acc.connection_status = 'linked';
 acc.last_sync_at = new Date().toISOString();
-acc.last_sync_result = { fetched: books.length, imported, matched, error: null, message: `取得 ${books.length} 件（新規 ${imported} / 統合 ${matched}）` };
+acc.last_sync_result = { fetched: books.length, imported, matched, error: null, message: msgFor(currentLang(), 'srv.004', { books_length: books.length, imported, matched }) };
 saveNow();
 return { ok: true, status: acc.connection_status, result: acc.last_sync_result };
 }
 async function runUnextSync(acc) {
 const plain = decryptFor(acc, acc.credentialEnc);
-if (!plain) return setSyncFailure(acc, 'not_linked', 'no_credential', '認証情報が登録されていません');
+if (!plain) return setSyncFailure(acc, 'not_linked', 'no_credential', msgFor(langOfUser(acc.ownerId), 'srv.090'));
 acc.connection_status = 'syncing'; saveNow();
 let cookieHeader = acc.sessionEnc ? decryptFor(acc, acc.sessionEnc) : null;
 if (cookieHeader) {
 const r = await unextCollect(cookieHeader);
 if (r.ok) return finishUnextSync(acc, r.books, true);
-if (!r.authFailed) return setSyncFailure(acc, 'sync_error', r.error || 'gql_error', 'U-NEXTのライブラリ取得に失敗しました。時間をおいて再試行してください');
+if (!r.authFailed) return setSyncFailure(acc, 'sync_error', r.error || 'gql_error', msgFor(langOfUser(acc.ownerId), 'srv.112'));
 cookieHeader = null; // セッション失効 → ブラウザで再ログイン
 }
 const login = await unextBrowserLogin(acc.loginId || acc.loginIdHint || '', plain);
-if (login.kind === 'captcha') return setSyncFailure(acc, 'auth_error', 'captcha_required', 'U-NEXTの認証チェック（reCAPTCHA）を通過できませんでした。お使いのブラウザでエクスポートし、インポート機能で取り込んでください');
-if (login.kind === 'twofa') return setSyncFailure(acc, 'auth_error', 'twofa_required', 'U-NEXT側の追加認証（コード入力）が必要でした。このサービスではその手続きに対応していないため、同期できませんでした。お使いのブラウザでエクスポートし、インポート機能で取り込んでください');
-if (login.kind === 'auth_error') return setSyncFailure(acc, 'auth_error', 'invalid_credentials', 'ログインIDまたはパスワードが正しくないか、U-NEXT側で拒否されました');
-if (login.kind === 'browser_unavailable') return setSyncFailure(acc, 'sync_error', 'browser_unavailable', 'ログイン処理に必要なブラウザに接続できませんでした。時間をおいて再試行してください');
-if (login.kind !== 'ok') return setSyncFailure(acc, 'sync_error', 'login_unknown', 'U-NEXTへのログイン結果を確認できませんでした。時間をおいて再試行してください');
+if (login.kind === 'captcha') return setSyncFailure(acc, 'auth_error', 'captcha_required', msgFor(langOfUser(acc.ownerId), 'srv.091'));
+if (login.kind === 'twofa') return setSyncFailure(acc, 'auth_error', 'twofa_required', msgFor(langOfUser(acc.ownerId), 'srv.092'));
+if (login.kind === 'auth_error') return setSyncFailure(acc, 'auth_error', 'invalid_credentials', msgFor(langOfUser(acc.ownerId), 'srv.093'));
+if (login.kind === 'browser_unavailable') return setSyncFailure(acc, 'sync_error', 'browser_unavailable', msgFor(langOfUser(acc.ownerId), 'srv.094'));
+if (login.kind !== 'ok') return setSyncFailure(acc, 'sync_error', 'login_unknown', msgFor(langOfUser(acc.ownerId), 'srv.095'));
 acc.sessionEnc = encryptFor(acc, login.cookieHeader);
 saveNow();
 const r2 = await unextCollect(login.cookieHeader);
 if (!r2.ok) {
 acc.sessionEnc = null;
-return setSyncFailure(acc, 'sync_error', r2.error || 'gql_error', 'ログイン後のライブラリ取得に失敗しました。時間をおいて再試行してください');
+return setSyncFailure(acc, 'sync_error', r2.error || 'gql_error', msgFor(langOfUser(acc.ownerId), 'srv.113'));
 }
 return finishUnextSync(acc, r2.books, false);
 }
@@ -1734,7 +1764,7 @@ s.status = 'completing';
 const acc = state.accounts.find(a => a.id === s.accountId);
 const enc = acc && s.cookieHeader ? encryptFor(acc, s.cookieHeader) : null;
 if (!acc || !enc) {
-iloginBroadcast(s, { type: 'error', message: 'セッションの保存に失敗しました。もう一度お試しください' });
+iloginBroadcast(s, { type: 'error', message: msgFor(currentLang(), 'srv.005') });
 await iloginCleanup(s, 'error');
 return;
 }
@@ -1742,7 +1772,7 @@ acc.sessionEnc = enc;
 acc.connection_status = 'linked';
 clearAttention(acc);
 acc.last_sync_at = new Date().toISOString();
-acc.last_sync_result = { fetched: 0, imported: 0, matched: 0, error: null, message: 'ブラウザログインで連携しました。「今すぐ同期」で本棚を取得できます' };
+acc.last_sync_result = { fetched: 0, imported: 0, matched: 0, error: null, message: msgFor(currentLang(), 'srv.006') };
 saveNow();
 logSync('ilogin', { stage: 'complete', account: acc.id, platform: acc.platform, cookies: (s.cookieNames || []).length });
 await audit(acc.ownerId, 'browser_login_completed', { account: acc.id, platform: acc.platform });
@@ -1802,8 +1832,8 @@ function iloginPromoteQueue() {
 }
 async function iloginStart(acc) {
 const cfg = BROWSER_LOGIN_CONFIGS[acc.platform];
-if (!cfg) return { code: 400, body: { error: 'browser_login_not_supported', message: 'このサービスは「ブラウザでログイン」に対応していません' } };
-if (!vaultReady()) return { code: 503, body: { error: 'vault_not_configured', message: 'セッションを保存できませんでした。時間をおいて再度お試しください' } };
+if (!cfg) return { code: 400, body: { error: 'browser_login_not_supported', message: msgFor(currentLang(), 'srv.007') } };
+if (!vaultReady()) return { code: 503, body: { error: 'vault_not_configured', message: msgFor(currentLang(), 'srv.008') } };
 for (const x of [...ilogins.values()]) if (Date.now() > x.expiresAt) await iloginCleanup(x, 'expired');
 if (iloginForAccount(acc.id)) return { code: 409, body: { error: 'browser_login_busy', message: MSG.browserLoginBusyAccount } };
 if (syncRunning.has(acc.id)) return { code: 409, body: { error: 'sync_busy', message: MSG.browserLoginSyncBusy } };
@@ -1845,7 +1875,7 @@ await pageCdp.call('Page.navigate', { url: cfg.loginUrl });
 try { if (pageCdp) pageCdp.close(); } catch {}
 try { if (browserCdp && browserContextId) await browserCdp.call('Target.disposeBrowserContext', { browserContextId }); } catch {}
 try { if (browserCdp) browserCdp.close(); } catch {}
-return { code: 503, body: { error: 'browser_unavailable', message: 'ログイン用ブラウザに接続できませんでした。時間をおいて再試行してください' } };
+return { code: 503, body: { error: 'browser_unavailable', message: msgFor(currentLang(), 'srv.009') } };
 }
 const s = { id: newId('bl'), accountId: acc.id, platform: acc.platform, cfg, browserCdp, pageCdp, browserContextId,
 startedAt: Date.now(), expiresAt: Date.now() + ILOGIN_TIMEOUT_MS, status: 'active', clients: new Set(),
@@ -2532,10 +2562,9 @@ const ttl = kind === 'verify'? 24 * 3600 * 1000: 3600 * 1000;
 await tokenDeleteForUser(user.id, kind);
 await tokenCreate(user.id, kind, tokenHash(token), Date.now() + ttl);
 const pathQ = kind === 'verify'? '/auth-api/verify?token=' + token: '/?mode=reset&token=' + token;
-const subj = kind === 'verify'? 'メールアドレスの確認': 'パスワード再設定のご案内';
-const bodyText = kind === 'verify'
-? '共通本棚へのご登録ありがとうございます。\n次のリンクを開いてメールアドレスの確認を完了してください（24時間有効）。\n\n' + PUBLIC_URL + pathQ + '\n\n心当たりがない場合はこのメールを破棄してください。\n運営: ここにゃす'
-: '共通本棚のパスワード再設定を受け付けました。\n次のリンクから1時間以内に新しいパスワードを設定してください。\n\n' + PUBLIC_URL + pathQ + '\n\n心当たりがない場合はこのメールを破棄してください。\n運営: ここにゃす';
+const mailLang = langOfUser(user.id);
+const subj = msgFor(mailLang, kind === 'verify' ? 'mail.verifySubject' : 'mail.resetSubject');
+const bodyText = msgFor(mailLang, kind === 'verify' ? 'mail.verifyBody' : 'mail.resetBody', { url: PUBLIC_URL + pathQ });
 return sendMail(user.email, subj, bodyText);
 }
 
@@ -2652,38 +2681,7 @@ if (pgReady) scheduleDbSave();
 // ================= Phase 2 (B4/B5/B8/B16/B17/A8): MFA・セッション管理・レート制限・監査・運営者 =================
 // ユーザー向け文言 (Phase 2 追加分) はここに集約する。多言語化 (B26) の際は
 // この MSG と、フロント側の T オブジェクトをカタログ化すればよい。
-const MSG = {
-  mfaExpired: '確認の有効期限が切れました。ログインし直してください',
-  invalidCode: 'コードが違います',
-  passkeyNotFound: 'パスキーが見つかりません',
-  retryAgain: 'もう一度お試しください',
-  passkeyVerifyFailed: 'パスキーを確認できませんでした',
-  emailNotVerified: 'メールアドレスの確認が完了していません。確認メール内のリンクを開いてください',
-  unsupportedPasskey: 'このパスキーの形式には対応していません',
-  passkeyRegisterFailed: 'パスキーを登録できませんでした',
-  alreadyEnabled: 'すでに設定されています。無効化してから再設定してください',
-  noPendingSetup: '設定の途中の状態がありません',
-  invalidPassword: 'パスワードが違います',
-  rateLimited: 'リクエストが多すぎます。少し待ってお試しください',
-  registerTooMany: '登録の試行が多すぎます。時間をおいてお試しください',
-  importRateLimited: 'インポートが続いています。少し待ってお試しください',
-  syncBlocked: '短時間に同期が集中したため、このアカウントの同期を一時的に制限しています。時間をおいてお試しください',
-  syncCapacity: '同期が混み合っています。少し待ってからお試しください',
-  syncAccountBusy: 'このアカウントの同期が実行中です',
-  browserLoginBusyAccount: 'このアカウントのブラウザログインが進行中です',
-  browserLoginSyncBusy: 'このアカウントの同期が実行中です。終わってからお試しください',
-  browserLoginQueueTimeout: '順番待ちが長くなっています。時間をおいてお試しください',
-  browserLoginQueueFull: '混み合っています。時間をおいてお試しください',
-  mfaRequiredMsg: '認証アプリのコードを入力してください',
-  // Phase 3 (B9/B10/B14/B18) 追加分
-  contactTooMany: '問い合わせの送信が続いています。時間をおいてお試しください',
-  contactTooShort: 'お問い合わせ内容を入力してください',
-  contactSendFailed: '送信できませんでした。時間をおいて再度お試しください',
-  contactSent: 'お問い合わせを送信しました',
-  contactMailSubject: '[共通本棚] お問い合わせ',
-  attentionMailSubject: '[共通本棚] 連携アカウントの確認が必要です',
-  noticeTitleRequired: 'タイトルを入力してください',
-};
+const MSG = new Proxy({}, { get: (_, k) => (typeof k === 'string' ? msgFor(currentLang(), 'msg.' + k) : undefined) });
 const RP_ID = (() => { try { return new URL(PUBLIC_URL).hostname; } catch { return 'books.parumenn.com'; } })();
 const b64u = buf => Buffer.from(buf).toString('base64url');
 const b64uDec = s => Buffer.from(String(s || ''), 'base64url');
@@ -2831,11 +2829,7 @@ function clearAttention(acc) { if (acc && acc.attention) acc.attention = null; }
 async function sendAttentionMail(acc, att) {
   const user = await userById(acc.ownerId).catch(() => null);
   if (!user || !user.email) return { ok: false };
-  const body = '共通本棚の自動同期で、確認が必要な状態になりました。\n\n'
-    + 'サービス: ' + acc.platform + ' / ' + (acc.label || '') + '\n'
-    + '状態: ' + (att.message || att.error || '') + '\n\n'
-    + 'お手数ですが、共通本棚にログインし、アカウントタブでこのアカウントの状態を確認してください。\n'
-    + PUBLIC_URL + '\n\n運営: ここにゃす';
+  const body = msgFor(langOfUser(user.id), 'mail.attentionBody', { platform: acc.platform, label: acc.label || '', message: att.message || att.error || '', url: PUBLIC_URL });
   return sendMail(user.email, MSG.attentionMailSubject, body);
 }
 
@@ -2953,13 +2947,25 @@ const full = path.normalize(path.join(STATIC_DIR, rel));
 if (!full.startsWith(path.normalize(STATIC_DIR)) ||!fs.existsSync(full) || fs.statSync(full).isDirectory()) {
 res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8'}); return res.end('not found');
 }
-res.writeHead(200, { 'Content-Type': MIME[path.extname(full)] || 'application/octet-stream', 'Cache-Control': 'no-cache'});
+const mime = MIME[path.extname(full)] || 'application/octet-stream';
+if (full.endsWith('.html')) {
+  let htmlText = fs.readFileSync(full, 'utf8');
+  const lang = langOfReq(req);
+  const merged = { ...(CATALOGS.ja || {}), ...(CATALOGS[lang] || {}) };
+  const inject = '<script>window.__LANG=' + JSON.stringify(lang) + ';window.__CAT=' + JSON.stringify(merged).replace(/</g, '\\u003c') + ';</script>';
+  htmlText = htmlText.replace(/<html[^>]*>/, m0 => m0.replace(/lang="[^"]*"/, 'lang="' + lang + '"'));
+  htmlText = htmlText.includes('</head>') ? htmlText.replace('</head>', inject + '</head>') : inject + htmlText;
+  res.writeHead(200, { 'Content-Type': mime, 'Cache-Control': 'no-cache' });
+  return res.end(htmlText);
+}
+res.writeHead(200, { 'Content-Type': mime, 'Cache-Control': 'no-cache' });
 fs.createReadStream(full).pipe(res);
 }
 
 const server = http.createServer(async (req, res) => {
 const u = new URL(req.url, 'http://internal');
 const p = u.pathname;
+try { als.enterWith({ lang: langOfReq(req) }); } catch {}
 setSecurityHeaders(res);
 res.on('finish', () => {
   if (p === '/api/admin/access-log' || p === '/api/admin/overview') return;
@@ -2977,21 +2983,21 @@ const guard = authCheck(req, 'register');
 if (guard.blocked) { res.setHeader('Retry-After', String(guard.retryAfterSec)); return sendJson(res, 429, { error: 'too_many_attempts', retryAfterSec: guard.retryAfterSec }); }
 const b = await readBody(req).catch(() => ({}));
 const email = String(b.email || '').trim().toLowerCase();
-if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 200) return sendJson(res, 400, { error: 'invalid_email', message: 'メールアドレスの形式が正しくありません' });
-if (!b.password || String(b.password).length < 8) return sendJson(res, 400, { error: 'weak_password', message: 'パスワードは8文字以上で設定してください' });
-if (b.agreeTerms !== true) return sendJson(res, 400, { error: 'terms_required', message: '利用規約への同意が必要です' });
+if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 200) return sendJson(res, 400, { error: 'invalid_email', message: msgFor(currentLang(), 'srv.010') });
+if (!b.password || String(b.password).length < 8) return sendJson(res, 400, { error: 'weak_password', message: msgFor(currentLang(), 'srv.011') });
+if (b.agreeTerms !== true) return sendJson(res, 400, { error: 'terms_required', message: msgFor(currentLang(), 'srv.012') });
 const existing = await userByEmail(email);
-if (existing) { await authDelay(authRegisterFailure(req, 'register')); return sendJson(res, 200, { ok: true, message: '確認メールを送信しました。メール内のリンクから登録を完了してください' }); }
+if (existing) { await authDelay(authRegisterFailure(req, 'register')); return sendJson(res, 200, { ok: true, message: msgFor(currentLang(), 'srv.013') }); }
 const user = { id: newId('u'), email, password_hash: await hashPassword(String(b.password)), role: 'member', email_verified_at: null, terms_version: TERMS_VERSION, terms_agreed_at: new Date().toISOString() };
 await userCreate(user);
 const mail = await sendAuthMail(user, 'verify');
 await audit(user.id, 'registered', { mailSent: mail.ok });
-if (!mail.ok) return sendJson(res, 502, { error: 'mail_send_failed', message: '確認メールを送信できませんでした。時間をおいて再度お試しください' });
-return sendJson(res, 200, { ok: true, message: '確認メールを送信しました。メール内のリンクから登録を完了してください' });
+if (!mail.ok) return sendJson(res, 502, { error: 'mail_send_failed', message: msgFor(currentLang(), 'srv.014') });
+return sendJson(res, 200, { ok: true, message: msgFor(currentLang(), 'srv.015') });
 }
 if (p === '/auth-api/verify' && req.method === 'GET') {
 const t = await tokenConsume(tokenHash(String(u.searchParams.get('token') || '')), 'verify');
-if (!t) { res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' }); return res.end('リンクが無効か期限切れです。再度お試しください。'); }
+if (!t) { res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' }); return res.end(msgFor(currentLang(), 'srv.108')); }
 await userUpdate(t.user_id, { email_verified_at: new Date().toISOString() });
 await audit(t.user_id, 'email_verified', null);
 res.writeHead(302, { Location: '/?verified=1' }); return res.end();
@@ -3008,8 +3014,8 @@ if (guard.blocked) { res.setHeader('Retry-After', String(guard.retryAfterSec)); 
 const b = await readBody(req).catch(() => ({}));
 const email = String(b.email || '').trim().toLowerCase();
 const user = email ? await userByEmail(email) : null;
-if (!user || !b.password || !(await verifyPasswordHash(String(b.password), user.password_hash))) { await authDelay(authRegisterFailure(req, 'login')); await audit(user ? user.id : null, 'login_failed', { emailHash: crypto.createHash('sha256').update(email).digest('hex').slice(0, 16) }); return sendJson(res, 401, { error: 'invalid_credentials', message: 'メールアドレスまたはパスワードが違います' }); }
-if (!user.email_verified_at) return sendJson(res, 403, { error: 'email_not_verified', message: 'メールアドレスの確認が完了していません。確認メール内のリンクを開いてください' });
+if (!user || !b.password || !(await verifyPasswordHash(String(b.password), user.password_hash))) { await authDelay(authRegisterFailure(req, 'login')); await audit(user ? user.id : null, 'login_failed', { emailHash: crypto.createHash('sha256').update(email).digest('hex').slice(0, 16) }); return sendJson(res, 401, { error: 'invalid_credentials', message: msgFor(currentLang(), 'srv.016') }); }
+if (!user.email_verified_at) return sendJson(res, 403, { error: 'email_not_verified', message: msgFor(currentLang(), 'srv.017') });
 authRegisterSuccess(req, 'login');
 if (totpEnabled(user.id)) {
 const mfaToken = crypto.randomBytes(24).toString('base64url');
@@ -3027,13 +3033,13 @@ if (guard.blocked) { res.setHeader('Retry-After', String(guard.retryAfterSec)); 
 const b = await readBody(req).catch(() => ({}));
 const user = await userByEmail(String(b.email || '').trim().toLowerCase());
 if (user && user.email_verified_at) { const mail = await sendAuthMail(user, 'reset'); await audit(user.id, 'password_reset_requested', { mailSent: mail.ok }); }
-return sendJson(res, 200, { ok: true, message: '登録されているメールアドレス宛に再設定の案内を送信しました' });
+return sendJson(res, 200, { ok: true, message: msgFor(currentLang(), 'srv.018') });
 }
 if (p === '/auth-api/reset' && req.method === 'POST') {
 const b = await readBody(req).catch(() => ({}));
-if (!b.password || String(b.password).length < 8) return sendJson(res, 400, { error: 'weak_password', message: 'パスワードは8文字以上で設定してください' });
+if (!b.password || String(b.password).length < 8) return sendJson(res, 400, { error: 'weak_password', message: msgFor(currentLang(), 'srv.019') });
 const t = await tokenConsume(tokenHash(String(b.token || '')), 'reset');
-if (!t) return sendJson(res, 400, { error: 'invalid_token', message: 'リンクが無効か期限切れです。再度お試しください' });
+if (!t) return sendJson(res, 400, { error: 'invalid_token', message: msgFor(currentLang(), 'srv.020') });
 await userUpdate(t.user_id, { password_hash: await hashPassword(String(b.password)) });
 revokeUserSessions(t.user_id, null);
 await audit(t.user_id, 'password_reset', null);
@@ -3043,8 +3049,8 @@ if (p === '/auth-api/change-password' && req.method === 'POST') {
 const user = await curUser(req);
 if (!user) return sendJson(res, 401, { error: 'unauthorized' });
 const b = await readBody(req).catch(() => ({}));
-if (!b.currentPassword || !(await verifyPasswordHash(String(b.currentPassword), user.password_hash))) return sendJson(res, 403, { error: 'invalid_password', message: '現在のパスワードが違います' });
-if (!b.newPassword || String(b.newPassword).length < 8) return sendJson(res, 400, { error: 'weak_password', message: 'パスワードは8文字以上で設定してください' });
+if (!b.currentPassword || !(await verifyPasswordHash(String(b.currentPassword), user.password_hash))) return sendJson(res, 403, { error: 'invalid_password', message: msgFor(currentLang(), 'srv.021') });
+if (!b.newPassword || String(b.newPassword).length < 8) return sendJson(res, 400, { error: 'weak_password', message: msgFor(currentLang(), 'srv.022') });
 await userUpdate(user.id, { password_hash: await hashPassword(String(b.newPassword)) });
 revokeUserSessions(user.id, null);
 clearSessionCookie(res);
@@ -3056,7 +3062,7 @@ const user = await curUser(req);
 if (!user) return sendJson(res, 401, { error: 'unauthorized' });
 const b = await readBody(req).catch(() => ({}));
 if (!b.password || !(await verifyPasswordHash(String(b.password), user.password_hash))) return sendJson(res, 403, { error: 'invalid_password', message: MSG.invalidPassword });
-if (user.role === 'owner') return sendJson(res, 400, { error: 'owner_cannot_delete', message: '運営者アカウントはこの画面からは退会できません' });
+if (user.role === 'owner') return sendJson(res, 400, { error: 'owner_cannot_delete', message: msgFor(currentLang(), 'srv.023') });
 const uid = user.id;
 const myAccIds = new Set(state.accounts.filter(a => a.ownerId === uid).map(a => a.id));
 state.accounts = state.accounts.filter(a => a.ownerId !== uid);
@@ -3148,7 +3154,7 @@ if (p === '/auth-api/passkey/register/options' && req.method === 'POST') {
 const user = await curUser(req);
 if (!user) return sendJson(res, 401, { error: 'unauthorized' });
 const challenge = waChallenge(user.id, 'create');
-return sendJson(res, 200, { challenge, rp: { id: RP_ID, name: '共通本棚' }, user: { id: b64u(Buffer.from(user.id, 'utf8')), name: user.email, displayName: user.email }, pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }], authenticatorSelection: { residentKey: 'preferred', userVerification: 'preferred' }, timeout: 60000, attestation: 'none', excludeCredentials: state.passkeys.filter(k => k.userId === user.id).map(k => ({ type: 'public-key', id: k.id })) });
+return sendJson(res, 200, { challenge, rp: { id: RP_ID, name: msgFor(currentLang(), 'app.name') }, user: { id: b64u(Buffer.from(user.id, 'utf8')), name: user.email, displayName: user.email }, pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }], authenticatorSelection: { residentKey: 'preferred', userVerification: 'preferred' }, timeout: 60000, attestation: 'none', excludeCredentials: state.passkeys.filter(k => k.userId === user.id).map(k => ({ type: 'public-key', id: k.id })) });
 }
 if (p === '/auth-api/passkey/register/verify' && req.method === 'POST') {
 const user = await curUser(req);
@@ -3173,7 +3179,7 @@ if (!sig || !crypto.verify(null, signed, { key: keyObj, dsaEncoding: 'ieee-p1363
 } else if (fmt !== 'none') return sendJson(res, 400, { error: 'unsupported_fmt', message: MSG.unsupportedPasskey });
 const credId = b64u(parsed.attested.credId);
 if (state.passkeys.some(k => k.id === credId)) return sendJson(res, 400, { error: 'already_registered' });
-state.passkeys.push({ id: credId, userId: user.id, publicKeySpki: keyObj.export({ format: 'der', type: 'spki' }).toString('base64'), signCount: parsed.signCount, name: String(b.name || 'パスキー').slice(0, 50), createdAt: new Date().toISOString(), lastUsedAt: null });
+state.passkeys.push({ id: credId, userId: user.id, publicKeySpki: keyObj.export({ format: 'der', type: 'spki' }).toString('base64'), signCount: parsed.signCount, name: String(b.name || msgFor(currentLang(), 't.passkeyName')).slice(0, 50), createdAt: new Date().toISOString(), lastUsedAt: null });
 saveNow();
 await audit(user.id, 'passkey_registered', null);
 return sendJson(res, 200, { ok: true });
@@ -3212,7 +3218,7 @@ if (!state.totp) state.totp = {};
 state.totp[user.id] = { secretEnc: enc, enabled: false, recovery: [] };
 saveNow();
 await audit(user.id, 'totp_setup_started', null);
-return sendJson(res, 200, { secret, otpauthUrl: 'otpauth://totp/' + encodeURIComponent('共通本棚:' + user.email) + '?secret=' + secret + '&issuer=' + encodeURIComponent('共通本棚') });
+return sendJson(res, 200, { secret, otpauthUrl: 'otpauth://totp/' + encodeURIComponent(msgFor(currentLang(), 'app.name') + ':' + user.email) + '?secret=' + secret + '&issuer=' + encodeURIComponent(msgFor(currentLang(), 'app.name')) });
 }
 if (p === '/auth-api/totp/confirm' && req.method === 'POST') {
 const user = await curUser(req);
@@ -3316,7 +3322,7 @@ return sendJson(res, 200, { accounts: myAccounts.map(a => { const pa = publicAcc
 notices: activeNotices(),
 browserLoginPlatforms: Object.keys(BROWSER_LOGIN_CONFIGS),
 secretUnlocked: unlocked, counts, totals: { works: myWorks.length, holdings: totalHoldings }, pfCounts, accCounts,
-me: me ? { email: me.email, role: me.role } : null, security: { passkeys: state.passkeys.filter(k => k.userId === uid).length, totpEnabled: totpEnabled(uid) } });
+me: me ? { email: me.email, role: me.role, language: langOfUser(uid) } : null, security: { passkeys: state.passkeys.filter(k => k.userId === uid).length, totpEnabled: totpEnabled(uid) } });
 }
 if (p === '/api/accounts' && req.method === 'POST') {
 const b = await readBody(req);
@@ -3324,9 +3330,9 @@ if (!b.platform) return sendJson(res, 400, { error: 'platform_required'});
 let credentialEnc = null;
 if (b.password) {
 credentialEnc = encryptCredential(String(b.password), curUserId(req));
-if (!credentialEnc) return sendJson(res, 503, { error: 'vault_not_configured', message: 'パスワードを保存できませんでした。時間をおいて再度お試しください'});
+if (!credentialEnc) return sendJson(res, 503, { error: 'vault_not_configured', message: msgFor(currentLang(), 'srv.024')});
 }
-const acc = { id: newId('a'), platform: String(b.platform).slice(0, 50), label: String(b.label || 'メイン').slice(0, 100),
+const acc = { id: newId('a'), platform: String(b.platform).slice(0, 50), label: String(b.label || msgFor(currentLang(), 'srv.111')).slice(0, 100),
 loginId: String(b.loginId || '').slice(0, 200), loginIdHint: String(b.loginIdHint || '').slice(0, 200),
 credentialEnc, connection_status: credentialEnc ? 'linked' : 'not_linked', last_sync_at: null, last_sync_result: null,
 status: 'active', createdAt: new Date().toISOString(), ownerId: curUserId(req)};
@@ -3369,13 +3375,13 @@ const accSync = /^\/api\/accounts\/([A-Za-z0-9_]+)\/sync$/.exec(p);
 if (accSync && req.method === 'POST') {
 const acc = ownAccount(req, accSync[1]);
 if (!acc) return sendJson(res, 404, { error: 'not_found'});
-if (!acc.credentialEnc && !acc.sessionEnc) return sendJson(res, 400, { error: 'no_credential', message: '先に認証情報を登録するか、「ブラウザでログイン」で連携してください'});
-if (iloginForAccount(acc.id)) return sendJson(res, 409, { error: 'browser_login_active', message: 'このアカウントのブラウザログイン中です。終了してから同期してください'});
+if (!acc.credentialEnc && !acc.sessionEnc) return sendJson(res, 400, { error: 'no_credential', message: msgFor(currentLang(), 'srv.025')});
+if (iloginForAccount(acc.id)) return sendJson(res, 409, { error: 'browser_login_active', message: msgFor(currentLang(), 'srv.026')});
 if (syncBlockCheck(acc.ownerId)) { await audit(acc.ownerId, 'sync_blocked_dos', { account: acc.id }); return sendJson(res, 429, { error: 'sync_blocked', message: MSG.syncBlocked }); }
 const handler = SYNC_HANDLERS[acc.platform];
 if (!handler) {
 acc.last_sync_at = new Date().toISOString();
-acc.last_sync_result = { fetched: 0, imported: 0, matched: 0, error: 'scraper_not_implemented', message: 'このサービスは自動同期に対応していません。お使いのブラウザでエクスポートし、インポート機能で取り込んでください' };
+acc.last_sync_result = { fetched: 0, imported: 0, matched: 0, error: 'scraper_not_implemented', message: msgFor(currentLang(), 'srv.027') };
 saveNow();
 return sendJson(res, 501, { ok: false, status: acc.connection_status, result: acc.last_sync_result });
 }
@@ -3392,7 +3398,7 @@ if (accSync2fa && req.method === 'POST') {
 const acc = ownAccount(req, accSync2fa[1]);
 if (!acc) return sendJson(res, 404, { error: 'not_found'});
 const pend = pendingMfa.get(acc.id);
-if (!pend || Date.now() > pend.expires) { pendingMfa.delete(acc.id); return sendJson(res, 410, { error: 'twofa_expired', message: '2FA待ちセッションが期限切れです。同期をやり直してください'}); }
+if (!pend || Date.now() > pend.expires) { pendingMfa.delete(acc.id); return sendJson(res, 410, { error: 'twofa_expired', message: msgFor(currentLang(), 'srv.028')}); }
 if (syncRunning.has(acc.id)) return sendJson(res, 409, { error: 'sync_busy'});
 const b = await readBody(req);
 const code = String(b.code || '').replace(/\s/g, '');
@@ -3421,13 +3427,13 @@ chainSteps.push({ step, kind: c.kind, host: c.diag.host, path: c.diag.path, titl
 c.diag.chainSteps = chainSteps;
 logSync('2fa-step', { step, kind: c.kind, host: c.diag.host, path: c.diag.path, title: c.diag.title, cookies: pend.jar.names(), chain: page.chain, visibleError: c.diag.visibleError || undefined, codeField: cf });
 if (c.kind === 'ok') { pendingMfa.delete(acc.id); const r = await finishKindleSync(acc, pend.jar); return sendJson(res, 200, r); }
-if (c.kind === 'captcha') { pendingMfa.delete(acc.id); return sendJson(res, 200, setSyncFailure(acc, 'auth_error', 'captcha_required', 'CAPTCHAのため続行できませんでした', c.diag)); }
-if (c.kind === 'approval') { pendingMfa.delete(acc.id); return sendJson(res, 200, setSyncFailure(acc, 'auth_error', 'approval_required', 'Amazonアプリでの承認（プッシュ通知）が必要なログイン方式のため、このサービスからは続行できません', c.diag)); }
+if (c.kind === 'captcha') { pendingMfa.delete(acc.id); return sendJson(res, 200, setSyncFailure(acc, 'auth_error', 'captcha_required', msgFor(langOfUser(acc.ownerId), 'srv.096'), c.diag)); }
+if (c.kind === 'approval') { pendingMfa.delete(acc.id); return sendJson(res, 200, setSyncFailure(acc, 'auth_error', 'approval_required', msgFor(langOfUser(acc.ownerId), 'srv.097'), c.diag)); }
 if (c.kind === 'mfa') {
 // コードが本当に弾かれた: Amazon自身のエラー文があればそれを出す。セッションは保持し、再入力できるようにする
 const et = c.diag.visibleError;
 pendingMfa.set(acc.id, { jar: pend.jar, form: c.form, url: page.url, codeField: c.codeField || cf, expires: Date.now() + 10 * 60 * 1000 });
-return sendJson(res, 200, setSyncFailure(acc, 'twofa_pending', 'twofa_rejected', et ? 'Amazonがコードを拒否しました（Amazonの表示: ' + et + '）。コードを再入力できます' : '入力したコードを確認できませんでした。コードを再入力できます', c.diag));
+return sendJson(res, 200, setSyncFailure(acc, 'twofa_pending', 'twofa_rejected', et ? msgFor(langOfUser(acc.ownerId), 'srv.102', { error: et }) : msgFor(langOfUser(acc.ownerId), 'srv.103'), c.diag));
 }
 if (c.kind === 'mfa_device_select') {
 const f2 = { ...c.form.fields };
@@ -3451,7 +3457,7 @@ const a3 = new URL(c.form.action || page.url, page.url).toString();
 page = await httpFetch(pend.jar, a3, { method: 'POST', body: new URLSearchParams(f3), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
 continue;
 }
-if (c.kind === 'auth_error') { pendingMfa.delete(acc.id); return sendJson(res, 200, setSyncFailure(acc, 'auth_error', 'twofa_auth_error', '認証に失敗しました' + (c.errorText ? '（Amazonの表示: ' + c.errorText + '）' : ''), c.diag)); }
+if (c.kind === 'auth_error') { pendingMfa.delete(acc.id); return sendJson(res, 200, setSyncFailure(acc, 'auth_error', 'twofa_auth_error', msgFor(langOfUser(acc.ownerId), 'srv.098') + (c.errorText ? msgFor(langOfUser(acc.ownerId), 'srv.106') +  + c.errorText + '）' : ''), c.diag)); }
 if (c.kind === 'unknown') {
 const probeOk = await probeKindleLibrary(pend.jar);
 logSync('2fa-probe', { step, ok: probeOk, host: c.diag.host, path: c.diag.path });
@@ -3470,12 +3476,12 @@ continue;
 logSync('2fa-contform-blocked', { step, actionHost: a4u.hostname, actionPath: a4u.pathname });
 }
 pendingMfa.delete(acc.id);
-return sendJson(res, 200, setSyncFailure(acc, 'sync_error', 'twofa_unknown', 'コード入力後の確認ができませんでした。時間をおいて同期をやり直してください', c.diag));
+return sendJson(res, 200, setSyncFailure(acc, 'sync_error', 'twofa_unknown', msgFor(langOfUser(acc.ownerId), 'srv.099'), c.diag));
 }
 pendingMfa.delete(acc.id);
-return sendJson(res, 200, setSyncFailure(acc, 'sync_error', 'twofa_unknown', 'コード入力後の確認ができませんでした。時間をおいて同期をやり直してください', diagFor(page.text, page.url, null, pend.jar)));
+return sendJson(res, 200, setSyncFailure(acc, 'sync_error', 'twofa_unknown', msgFor(langOfUser(acc.ownerId), 'srv.100'), diagFor(page.text, page.url, null, pend.jar)));
 } catch (e) {
-return sendJson(res, 200, setSyncFailure(acc, 'sync_error', 'twofa_network_error', '2FA続行でエラーが発生しました'));
+return sendJson(res, 200, setSyncFailure(acc, 'sync_error', 'twofa_network_error', msgFor(langOfUser(acc.ownerId), 'srv.101')));
 } finally { syncRelease(acc.id); }
 }
 const accBlogin = /^\/api\/accounts\/([A-Za-z0-9_]+)\/browser-login\/(start|status|finish|end)$/.exec(p);
@@ -3496,9 +3502,9 @@ return sendJson(res, 200, { active: false, busy: ilogins.size > 0 });
 }
 if (action === 'finish' && req.method === 'POST') {
 const mine2 = iloginForAccount(acc.id);
-if (!mine2) return sendJson(res, 409, { error: 'no_active_session', message: '進行中のブラウザログインがありません'});
+if (!mine2) return sendJson(res, 409, { error: 'no_active_session', message: msgFor(currentLang(), 'srv.029')});
 const done = await iloginTryComplete(mine2, true);
-return sendJson(res, 200, { completed: done, message: done ? 'ログインを確認し、連携しました' : 'まだログイン完了を確認できませんでした。マイページ等が表示された状態で再度押してください' });
+return sendJson(res, 200, { completed: done, message: done ? msgFor(currentLang(), 'srv.109') : msgFor(currentLang(), 'srv.110') });
 }
 if (action === 'end' && req.method === 'POST') {
 const mine3 = iloginForAccount(acc.id);
@@ -3574,7 +3580,7 @@ if (workId && req.method === 'PUT') {
 const w = state.works.find(x => x.id === workId[1]);
 if (!w || !ownsWork(w, curUserId(req)) || (visFor(w, curUserId(req)) === 'secret' && !secretUnlocked(req))) return sendJson(res, 404, { error: 'not_found'});
 const b = await readBody(req);
-if (typeof b.coverUrl === 'string' && b.coverUrl.trim() !== '' && !validateCoverUrlSyntax(b.coverUrl)) return sendJson(res, 400, { error: 'invalid_cover_url', message: '表紙URLは対応サービスの画像CDNのものだけ登録できます' });
+if (typeof b.coverUrl === 'string' && b.coverUrl.trim() !== '' && !validateCoverUrlSyntax(b.coverUrl)) return sendJson(res, 400, { error: 'invalid_cover_url', message: msgFor(currentLang(), 'srv.030') });
 for (const k of ['title', 'author', 'series', 'volume', 'isbn', 'asin', 'publisher', 'coverUrl']) {
 if (typeof b[k] === 'string') w[k] = b[k].slice(0, 2000);
 }
@@ -3617,10 +3623,21 @@ const mailBody = '共通本棚へのお問い合わせがありました。\n\n'
   + 'カテゴリ: ' + category + '\n'
   + '送信者: ' + cUser.email + '\n\n'
   + message + '\n';
-const mail = await sendMail(CONTACT_TO || OWNER_EMAIL, MSG.contactMailSubject, mailBody, { 'Reply-To': cUser.email });
+const mail = await sendMail(CONTACT_TO || OWNER_EMAIL, msgFor('ja', 'msg.contactMailSubject'), mailBody, { 'Reply-To': cUser.email });
 await audit(cUser.id, 'contact_sent', { category, delivered: mail.ok });
 if (!mail.ok) return sendJson(res, 502, { error: 'mail_send_failed', message: MSG.contactSendFailed });
 return sendJson(res, 200, { ok: true, message: MSG.contactSent });
+}
+if (p === '/api/settings/language' && req.method === 'POST') {
+const uid = curUserId(req);
+if (!uid) return sendJson(res, 401, { error: 'unauthorized' });
+const b = await readBody(req);
+if (!LANGS.includes(b.language)) return sendJson(res, 400, { error: 'bad_language', message: msgFor(currentLang(), 'msg.retryAgain') });
+state.langPref = state.langPref || {};
+state.langPref[uid] = b.language;
+saveNow();
+res.setHeader('Set-Cookie', 'books_lang=' + encodeURIComponent(b.language) + '; Path=/; Max-Age=31536000; SameSite=Lax; Secure');
+return sendJson(res, 200, { ok: true, language: b.language });
 }
 if (p.startsWith('/api/admin/')) {
 const meA = await curUser(req);

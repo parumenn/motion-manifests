@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>利用規約 | 共通本棚</title>
+<title data-i18n="legal.terms.001">利用規約 | 共通本棚</title>
 <style>
   body{font-family:system-ui,-apple-system,"Hiragino Kaku Gothic ProN","Noto Sans JP",sans-serif;background:#f6f3ec;color:#2b2620;margin:0;line-height:1.8}
   main{max-width:760px;margin:0 auto;padding:32px 20px 64px}
@@ -16,55 +16,76 @@
 </head>
 <body>
 <main>
-<h1>利用規約</h1>
-<p class="meta">共通本棚（books.parumenn.com）／ 運営：ここにゃす</p>
-<p>この利用規約（以下「本規約」）は、共通本棚（以下「本サービス」）の利用条件を定めるものです。利用者は、本サービスを利用することにより本規約に同意したものとみなします。</p>
+<select id="legalLangSel" aria-label="Language" style="margin:16px 0"></select>
+<script>
+(function(){
+  var LANGS=['ja','en','ko','zh-Hans','zh-Hant','fr','es','ru','pt','de','it','id','vi','th','hi'];
+  var NAMES={ja:'日本語',en:'English',ko:'한국어','zh-Hans':'简体中文','zh-Hant':'繁體中文',fr:'Français',es:'Español',ru:'Русский',pt:'Português',de:'Deutsch',it:'Italiano',id:'Bahasa Indonesia',vi:'Tiếng Việt',th:'ไทย',hi:'हिन्दी'};
+  function cookieLang(){ var m=document.cookie.match(/(?:^|; )books_lang=([^;]*)/); return m?decodeURIComponent(m[1]):null; }
+  function guess(){ var c=cookieLang(); if(c&&LANGS.indexOf(c)>=0) return c; var n=(navigator.language||'ja'); if(n.indexOf('zh')===0) return /TW|HK|Hant/i.test(n)?'zh-Hant':'zh-Hans'; var p=n.split('-')[0]; return LANGS.indexOf(p)>=0?p:'ja'; }
+  var lang=guess(); document.documentElement.lang=lang;
+  var sel=document.getElementById('legalLangSel');
+  LANGS.forEach(function(l){ var o=document.createElement('option'); o.value=l; o.textContent=NAMES[l]; if(l===lang)o.selected=true; sel.appendChild(o); });
+  sel.onchange=function(){ document.cookie='books_lang='+encodeURIComponent(sel.value)+'; Path=/; Max-Age=31536000; SameSite=Lax; Secure'; location.reload(); };
+  if(lang==='ja') return;
+  fetch('/i18n/'+lang+'.json').then(function(r){return r.json();}).then(function(c){
+    document.querySelectorAll('[data-i18n]').forEach(function(el){
+      var v=c[el.getAttribute('data-i18n')]; if(!v) return;
+      for(var i=0;i<el.childNodes.length;i++){ var nd=el.childNodes[i]; if(nd.nodeType===3&&nd.textContent.trim()){ nd.textContent=v; break; } }
+    });
+  }).catch(function(){});
+})();
+</script>
 
-<h2>第1条（サービス内容）</h2>
-<p>本サービスは、利用者が複数の電子書籍サービスで購入・所持している電子書籍の情報を一つの本棚に集約し、検索・閲覧できるようにするサービスです。本サービスは書籍の内容そのものを提供するものではなく、各書籍の閲覧は各電子書籍サービスの公式リーダー等で行います。</p>
+<h1 data-i18n="legal.terms.002">利用規約</h1>
+<p class="meta" data-i18n="legal.terms.003">共通本棚（books.parumenn.com）／ 運営：ここにゃす</p>
+<p data-i18n="legal.terms.004">この利用規約（以下「本規約」）は、共通本棚（以下「本サービス」）の利用条件を定めるものです。利用者は、本サービスを利用することにより本規約に同意したものとみなします。</p>
 
-<h2>第2条（アカウント）</h2>
+<h2 data-i18n="legal.terms.005">第1条（サービス内容）</h2>
+<p data-i18n="legal.terms.006">本サービスは、利用者が複数の電子書籍サービスで購入・所持している電子書籍の情報を一つの本棚に集約し、検索・閲覧できるようにするサービスです。本サービスは書籍の内容そのものを提供するものではなく、各書籍の閲覧は各電子書籍サービスの公式リーダー等で行います。</p>
+
+<h2 data-i18n="legal.terms.007">第2条（アカウント）</h2>
 <ol>
-<li>利用者は、メールアドレスとパスワードを登録してアカウントを作成します。</li>
-<li>利用者は、自分のアカウントの認証情報を自己の責任で管理するものとします。認証情報の管理不備による損害について、運営者は故意または重過失がある場合を除き責任を負いません。</li>
-<li>利用者は、いつでも設定画面から退会し、アカウントと登録データの削除を行うことができます。</li>
+<li data-i18n="legal.terms.008">利用者は、メールアドレスとパスワードを登録してアカウントを作成します。</li>
+<li data-i18n="legal.terms.009">利用者は、自分のアカウントの認証情報を自己の責任で管理するものとします。認証情報の管理不備による損害について、運営者は故意または重過失がある場合を除き責任を負いません。</li>
+<li data-i18n="legal.terms.010">利用者は、いつでも設定画面から退会し、アカウントと登録データの削除を行うことができます。</li>
 </ol>
 
-<h2>第3条（電子書籍サービスとの連携）</h2>
+<h2 data-i18n="legal.terms.011">第3条（電子書籍サービスとの連携）</h2>
 <ol>
-<li>利用者は、連携する電子書籍サービスにおける自分自身のアカウントの認証情報（ログインID・パスワード）またはログインセッションを、本サービスに登録できます。登録された認証情報は暗号化して保管し、本棚情報の取得（同期）のためだけに使用します。</li>
-<li>利用者は、自分が正当な権利を持つアカウントの認証情報だけを登録するものとします。他人のアカウントの認証情報を登録してはいけません。</li>
-<li>同期は各電子書籍サービスの仕様に依存します。各サービスの仕様変更・障害・セキュリティ対策等により、同期ができなくなる場合があります。</li>
-<li>連携先サービスの利用にあたっては、各サービスの利用規約もあわせて遵守してください。</li>
+<li data-i18n="legal.terms.012">利用者は、連携する電子書籍サービスにおける自分自身のアカウントの認証情報（ログインID・パスワード）またはログインセッションを、本サービスに登録できます。登録された認証情報は暗号化して保管し、本棚情報の取得（同期）のためだけに使用します。</li>
+<li data-i18n="legal.terms.013">利用者は、自分が正当な権利を持つアカウントの認証情報だけを登録するものとします。他人のアカウントの認証情報を登録してはいけません。</li>
+<li data-i18n="legal.terms.014">同期は各電子書籍サービスの仕様に依存します。各サービスの仕様変更・障害・セキュリティ対策等により、同期ができなくなる場合があります。</li>
+<li data-i18n="legal.terms.015">連携先サービスの利用にあたっては、各サービスの利用規約もあわせて遵守してください。</li>
 </ol>
 
-<h2>第4条（禁止事項）</h2>
-<p>利用者は、次の行為をしてはいけません。</p>
+<h2 data-i18n="legal.terms.016">第4条（禁止事項）</h2>
+<p data-i18n="legal.terms.017">利用者は、次の行為をしてはいけません。</p>
 <ol>
-<li>法令または公序良俗に違反する行為</li>
-<li>他人の認証情報の登録、他人へのなりすまし</li>
-<li>本サービスの運営を妨害する行為（過剰なリクエストの送信、不正アクセスの試み等）</li>
-<li>本サービスの不具合を悪用する行為</li>
-<li>その他、運営者が不適切と判断する行為</li>
+<li data-i18n="legal.terms.018">法令または公序良俗に違反する行為</li>
+<li data-i18n="legal.terms.019">他人の認証情報の登録、他人へのなりすまし</li>
+<li data-i18n="legal.terms.020">本サービスの運営を妨害する行為（過剰なリクエストの送信、不正アクセスの試み等）</li>
+<li data-i18n="legal.terms.021">本サービスの不具合を悪用する行為</li>
+<li data-i18n="legal.terms.022">その他、運営者が不適切と判断する行為</li>
 </ol>
 
-<h2>第5条（サービスの変更・停止）</h2>
-<p>運営者は、利用者への事前の通知をもって（緊急の場合は通知なく）、本サービスの内容の変更、提供の一時停止または終了を行うことができます。本サービスは現在、無料で提供しています。将来、有料プランを設ける場合は、事前に本サービス上で案内します。</p>
+<h2 data-i18n="legal.terms.023">第5条（サービスの変更・停止）</h2>
+<p data-i18n="legal.terms.024">運営者は、利用者への事前の通知をもって（緊急の場合は通知なく）、本サービスの内容の変更、提供の一時停止または終了を行うことができます。本サービスは現在、無料で提供しています。将来、有料プランを設ける場合は、事前に本サービス上で案内します。</p>
 
-<h2>第6条（免責）</h2>
+<h2 data-i18n="legal.terms.025">第6条（免責）</h2>
 <ol>
-<li>運営者は、本サービスに登録された情報の正確性・完全性（同期結果が連携先サービスの実態と一致すること等）を保証しません。</li>
-<li>連携先サービスの仕様変更等により同期が停止した場合でも、運営者は故意または重過失がある場合を除き責任を負いません。</li>
-<li>本サービスの利用により利用者に生じた損害について、運営者は故意または重過失がある場合を除き責任を負いません。</li>
+<li data-i18n="legal.terms.026">運営者は、本サービスに登録された情報の正確性・完全性（同期結果が連携先サービスの実態と一致すること等）を保証しません。</li>
+<li data-i18n="legal.terms.027">連携先サービスの仕様変更等により同期が停止した場合でも、運営者は故意または重過失がある場合を除き責任を負いません。</li>
+<li data-i18n="legal.terms.028">本サービスの利用により利用者に生じた損害について、運営者は故意または重過失がある場合を除き責任を負いません。</li>
 </ol>
 
-<h2>第7条（規約の変更）</h2>
-<p>運営者は、本規約を変更することがあります。変更後の規約は、本サービス上に表示した時点から効力を生じます。重要な変更については、本サービス上のお知らせで案内します。</p>
+<h2 data-i18n="legal.terms.029">第7条（規約の変更）</h2>
+<p data-i18n="legal.terms.030">運営者は、本規約を変更することがあります。変更後の規約は、本サービス上に表示した時点から効力を生じます。重要な変更については、本サービス上のお知らせで案内します。</p>
 
-<h2>第8条（お問い合わせ）</h2>
-<p>本サービスに関するお問い合わせは、ログイン後の画面にある「お問い合わせ」からお願いします。運営者情報については、請求があった場合に遅滞なく開示します。</p>
+<h2 data-i18n="legal.terms.031">第8条（お問い合わせ）</h2>
+<p data-i18n="legal.terms.032">本サービスに関するお問い合わせは、ログイン後の画面にある「お問い合わせ」からお願いします。運営者情報については、請求があった場合に遅滞なく開示します。</p>
 
-<p class="meta" style="margin-top:40px">制定日：2026年12月6日 ／ <a href="/">共通本棚トップへ戻る</a></p>
+<p class="meta" style="margin-top:40px" data-i18n="legal.terms.033">制定日：2026年12月6日 ／ <a href="/" data-i18n="legal.terms.034">共通本棚トップへ戻る</a></p>
 </main>
 </body>
 </html>

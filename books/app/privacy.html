@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>プライバシーポリシー | 共通本棚</title>
+<title data-i18n="legal.privacy.001">プライバシーポリシー | 共通本棚</title>
 <style>
   body{font-family:system-ui,-apple-system,"Hiragino Kaku Gothic ProN","Noto Sans JP",sans-serif;background:#f6f3ec;color:#2b2620;margin:0;line-height:1.8}
   main{max-width:760px;margin:0 auto;padding:32px 20px 64px}
@@ -16,52 +16,73 @@
 </head>
 <body>
 <main>
-<h1>プライバシーポリシー</h1>
-<p class="meta">共通本棚（books.parumenn.com）／ 運営：ここにゃす</p>
-<p>共通本棚（以下「本サービス」）における利用者の情報の取り扱いについて、次のとおり定めます。</p>
+<select id="legalLangSel" aria-label="Language" style="margin:16px 0"></select>
+<script>
+(function(){
+  var LANGS=['ja','en','ko','zh-Hans','zh-Hant','fr','es','ru','pt','de','it','id','vi','th','hi'];
+  var NAMES={ja:'日本語',en:'English',ko:'한국어','zh-Hans':'简体中文','zh-Hant':'繁體中文',fr:'Français',es:'Español',ru:'Русский',pt:'Português',de:'Deutsch',it:'Italiano',id:'Bahasa Indonesia',vi:'Tiếng Việt',th:'ไทย',hi:'हिन्दी'};
+  function cookieLang(){ var m=document.cookie.match(/(?:^|; )books_lang=([^;]*)/); return m?decodeURIComponent(m[1]):null; }
+  function guess(){ var c=cookieLang(); if(c&&LANGS.indexOf(c)>=0) return c; var n=(navigator.language||'ja'); if(n.indexOf('zh')===0) return /TW|HK|Hant/i.test(n)?'zh-Hant':'zh-Hans'; var p=n.split('-')[0]; return LANGS.indexOf(p)>=0?p:'ja'; }
+  var lang=guess(); document.documentElement.lang=lang;
+  var sel=document.getElementById('legalLangSel');
+  LANGS.forEach(function(l){ var o=document.createElement('option'); o.value=l; o.textContent=NAMES[l]; if(l===lang)o.selected=true; sel.appendChild(o); });
+  sel.onchange=function(){ document.cookie='books_lang='+encodeURIComponent(sel.value)+'; Path=/; Max-Age=31536000; SameSite=Lax; Secure'; location.reload(); };
+  if(lang==='ja') return;
+  fetch('/i18n/'+lang+'.json').then(function(r){return r.json();}).then(function(c){
+    document.querySelectorAll('[data-i18n]').forEach(function(el){
+      var v=c[el.getAttribute('data-i18n')]; if(!v) return;
+      for(var i=0;i<el.childNodes.length;i++){ var nd=el.childNodes[i]; if(nd.nodeType===3&&nd.textContent.trim()){ nd.textContent=v; break; } }
+    });
+  }).catch(function(){});
+})();
+</script>
 
-<h2>1. 取得する情報</h2>
+<h1 data-i18n="legal.privacy.002">プライバシーポリシー</h1>
+<p class="meta" data-i18n="legal.privacy.003">共通本棚（books.parumenn.com）／ 運営：ここにゃす</p>
+<p data-i18n="legal.privacy.004">共通本棚（以下「本サービス」）における利用者の情報の取り扱いについて、次のとおり定めます。</p>
+
+<h2 data-i18n="legal.privacy.005">1. 取得する情報</h2>
 <ol>
-<li><b>アカウント情報</b>：メールアドレス、パスワード（復元できない形にハッシュ化して保管します）</li>
-<li><b>連携先サービスの認証情報</b>：利用者が登録した各電子書籍サービスのログインID・パスワード、および「ブラウザでログイン」で連携した際のログインセッション（Cookie）。本棚の同期のために利用者本人が登録する情報です。</li>
-<li><b>本棚データ</b>：連携・取り込みにより取得した書籍の情報（タイトル、著者、表紙画像のURL、所持状況、読書の進捗等）</li>
-<li><b>利用状況の記録</b>：ログイン・同期等の操作記録（監査ログ）、アクセス元の国コード等の統計情報。アクセス記録にはIPアドレスそのものは保存しません。</li>
+<li><b data-i18n="legal.privacy.006">アカウント情報</b><span data-i18n="legal.privacy.007">：メールアドレス、パスワード（復元できない形にハッシュ化して保管します）</span></li>
+<li><b data-i18n="legal.privacy.008">連携先サービスの認証情報</b><span data-i18n="legal.privacy.009">：利用者が登録した各電子書籍サービスのログインID・パスワード、および「ブラウザでログイン」で連携した際のログインセッション（Cookie）。本棚の同期のために利用者本人が登録する情報です。</span></li>
+<li><b data-i18n="legal.privacy.010">本棚データ</b><span data-i18n="legal.privacy.011">：連携・取り込みにより取得した書籍の情報（タイトル、著者、表紙画像のURL、所持状況、読書の進捗等）</span></li>
+<li><b data-i18n="legal.privacy.012">利用状況の記録</b><span data-i18n="legal.privacy.013">：ログイン・同期等の操作記録（監査ログ）、アクセス元の国コード等の統計情報。アクセス記録にはIPアドレスそのものは保存しません。</span></li>
 </ol>
 
-<h2>2. 利用目的</h2>
+<h2 data-i18n="legal.privacy.014">2. 利用目的</h2>
 <ol>
-<li>本サービスの提供（本棚の表示・同期・検索）のため</li>
-<li>本人確認、パスワード再設定、セキュリティ確保（不正アクセスの検知・対応）のため</li>
-<li>同期の失敗など、利用者への連絡が必要な場合の通知のため</li>
-<li>お問い合わせへの対応のため</li>
-<li>サービスの改善・障害対応のための統計的な把握のため</li>
+<li data-i18n="legal.privacy.015">本サービスの提供（本棚の表示・同期・検索）のため</li>
+<li data-i18n="legal.privacy.016">本人確認、パスワード再設定、セキュリティ確保（不正アクセスの検知・対応）のため</li>
+<li data-i18n="legal.privacy.017">同期の失敗など、利用者への連絡が必要な場合の通知のため</li>
+<li data-i18n="legal.privacy.018">お問い合わせへの対応のため</li>
+<li data-i18n="legal.privacy.019">サービスの改善・障害対応のための統計的な把握のため</li>
 </ol>
 
-<h2>3. 保管方法と安全管理</h2>
+<h2 data-i18n="legal.privacy.020">3. 保管方法と安全管理</h2>
 <ol>
-<li>連携先サービスのパスワードとログインセッションは、AES-256-GCM 方式で暗号化し、暗号文だけを保管します。平文で保存することはありません。暗号化の鍵は利用者ごとに分離し、さらに上位の鍵で保護しています。</li>
-<li>本サービスのパスワードは、推測困難な方式（scrypt）でハッシュ化して保管します。</li>
-<li>登録データは定期的にバックアップを取得します（バックアップも暗号化します）。</li>
-<li>運営者による利用者データへのアクセスは、問い合わせ対応・不正利用対応等の必要な場合に限るものとし、その操作は記録します。</li>
+<li data-i18n="legal.privacy.021">連携先サービスのパスワードとログインセッションは、AES-256-GCM 方式で暗号化し、暗号文だけを保管します。平文で保存することはありません。暗号化の鍵は利用者ごとに分離し、さらに上位の鍵で保護しています。</li>
+<li data-i18n="legal.privacy.022">本サービスのパスワードは、推測困難な方式（scrypt）でハッシュ化して保管します。</li>
+<li data-i18n="legal.privacy.023">登録データは定期的にバックアップを取得します（バックアップも暗号化します）。</li>
+<li data-i18n="legal.privacy.024">運営者による利用者データへのアクセスは、問い合わせ対応・不正利用対応等の必要な場合に限るものとし、その操作は記録します。</li>
 </ol>
 
-<h2>4. 第三者提供</h2>
-<p>法令に基づく場合を除き、利用者の情報を第三者に提供しません。本棚の同期にあたっては、利用者が連携した電子書籍サービスの公式サイトに対して、利用者本人の認証情報を使ってアクセスします。これは同期機能の実行そのものであり、認証情報を他の第三者に渡すものではありません。表紙画像は、各サービスの画像配信サーバから取得して本サービス経由で表示します。</p>
+<h2 data-i18n="legal.privacy.025">4. 第三者提供</h2>
+<p data-i18n="legal.privacy.026">法令に基づく場合を除き、利用者の情報を第三者に提供しません。本棚の同期にあたっては、利用者が連携した電子書籍サービスの公式サイトに対して、利用者本人の認証情報を使ってアクセスします。これは同期機能の実行そのものであり、認証情報を他の第三者に渡すものではありません。表紙画像は、各サービスの画像配信サーバから取得して本サービス経由で表示します。</p>
 
-<h2>5. 削除・利用停止の請求</h2>
+<h2 data-i18n="legal.privacy.027">5. 削除・利用停止の請求</h2>
 <ol>
-<li>利用者は、いつでも設定画面から退会できます。退会すると、本棚データ、暗号化された認証情報・セッションを含む登録データは削除されます（不正対応等のため、削除の事実のみを記録として残す場合があります）。</li>
-<li>個別の連携アカウントについても、連携解除により認証情報だけをいつでも削除できます。</li>
-<li>自分の情報の開示・訂正・削除に関する請求は、ログイン後の画面にある「お問い合わせ」からお願いします。</li>
+<li data-i18n="legal.privacy.028">利用者は、いつでも設定画面から退会できます。退会すると、本棚データ、暗号化された認証情報・セッションを含む登録データは削除されます（不正対応等のため、削除の事実のみを記録として残す場合があります）。</li>
+<li data-i18n="legal.privacy.029">個別の連携アカウントについても、連携解除により認証情報だけをいつでも削除できます。</li>
+<li data-i18n="legal.privacy.030">自分の情報の開示・訂正・削除に関する請求は、ログイン後の画面にある「お問い合わせ」からお願いします。</li>
 </ol>
 
-<h2>6. 運営者について</h2>
-<p>本サービスの運営者は「ここにゃす」です。運営者の氏名・住所等の情報については、請求があった場合に遅滞なく開示します。請求は「お問い合わせ」からお願いします。</p>
+<h2 data-i18n="legal.privacy.031">6. 運営者について</h2>
+<p data-i18n="legal.privacy.032">本サービスの運営者は「ここにゃす」です。運営者の氏名・住所等の情報については、請求があった場合に遅滞なく開示します。請求は「お問い合わせ」からお願いします。</p>
 
-<h2>7. 改定</h2>
-<p>本ポリシーを改定する場合は、本サービス上のお知らせで案内します。</p>
+<h2 data-i18n="legal.privacy.033">7. 改定</h2>
+<p data-i18n="legal.privacy.034">本ポリシーを改定する場合は、本サービス上のお知らせで案内します。</p>
 
-<p class="meta" style="margin-top:40px">制定日：2026年12月6日 ／ <a href="/">共通本棚トップへ戻る</a></p>
+<p class="meta" style="margin-top:40px" data-i18n="legal.privacy.035">制定日：2026年12月6日 ／ <a href="/" data-i18n="legal.privacy.036">共通本棚トップへ戻る</a></p>
 </main>
 </body>
 </html>

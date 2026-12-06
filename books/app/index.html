@@ -3,8 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>共通本棚 | books.parumenn.com</title>
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📚</text></svg>">
+<title data-i18n="ui.001">共通本棚 | books.parumenn.com</title>
+<script>
+window.LANGS=['ja','en','ko','zh-Hans','zh-Hant','fr','es','ru','pt','de','it','id','vi','th','hi'];
+window.LANG_NAMES={ja:'日本語',en:'English',ko:'한국어','zh-Hans':'简体中文','zh-Hant':'繁體中文',fr:'Français',es:'Español',ru:'Русский',pt:'Português',de:'Deutsch',it:'Italiano',id:'Bahasa Indonesia',vi:'Tiếng Việt',th:'ไทย',hi:'हिन्दी'};
+window.LOCALE_MAP={ja:'ja-JP',en:'en-US',ko:'ko-KR','zh-Hans':'zh-CN','zh-Hant':'zh-TW',fr:'fr-FR',es:'es-ES',ru:'ru-RU',pt:'pt-PT',de:'de-DE',it:'it-IT',id:'id-ID',vi:'vi-VN',th:'th-TH',hi:'hi-IN'};
+window.LANG=window.__LANG||'ja'; window.LOCALE=window.LOCALE_MAP[window.LANG]||'ja-JP'; window.CAT=window.__CAT||{};
+function t(k,vars){ var v=window.CAT[k]||k; v=String(v).replace(/\\n/g,'\n'); if(vars) for(var key in vars) v=String(v).split('{'+key+'}').join(String(vars[key])); return v; }
+const ICON={warn:'<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#b3261e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg> '};
+window.PF_PRIORITY={ja:[['kindle',1],['piccoma',2],['kobo',4],['unext',5],['readerstore',6],['bookwalker',7]],ko:[], 'zh-Hans':[], 'zh-Hant':[['kobo',2]],en:[['kindle',1],['kobo',2],['applebooks',3],['googleplay',4]],fr:[['kindle',1],['kobo',2]],es:[['kindle',1],['kobo',2]],ru:[],pt:[['kindle',1],['googleplay',2]],de:[['kindle',1],['applebooks',3]],it:[['kindle',1],['kobo',2],['applebooks',3]],id:[['googleplay',1]],vi:[],th:[],hi:[['kindle',1],['googleplay',2],['kobo',3]]};
+document.documentElement.lang=window.LANG;
+</script>
+
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%232a7f62' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 19.5A2.5 2.5 0 0 1 6.5 17H20V4H6.5A2.5 2.5 0 0 0 4 6.5v13z'/%3E%3Cpath d='M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5'/%3E%3C/svg%3E">
 <style>
 :root{--bg:#171310;--panel:#241d17;--panel2:#2e251d;--line:#453729;--text:#f2e9dc;--muted:#b8a78f;--accent:#e8a33d;--accent2:#7fb069;--danger:#e4572e}
 *{box-sizing:border-box}
@@ -177,138 +188,138 @@ a{color:var(--accent)}
 <body>
 
 <div id="loginView" class="hidden">
-  <div style="font-size:40px">📚</div>
-  <h2>共通本棚</h2>
-  <p class="note">ログインしてください</p>
-  <input type="email" id="loginEmail" placeholder="メールアドレス" autocomplete="username">
-  <input type="password" id="loginPw" placeholder="パスワード" autocomplete="current-password">
+  <div><svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#2a7f62" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V4H6.5A2.5 2.5 0 0 0 4 6.5v13z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/></svg></div><div style="margin:10px 0"><select class="langSel" aria-label="Language"></select></div>
+  <h2 data-i18n="ui.003">共通本棚</h2>
+  <p class="note" data-i18n="ui.004">ログインしてください</p>
+  <input type="email" id="loginEmail" placeholder="メールアドレス" autocomplete="username" data-i18n-attr="placeholder:ui.160">
+  <input type="password" id="loginPw" placeholder="パスワード" autocomplete="current-password" data-i18n-attr="placeholder:ui.161">
   <div class="err" id="loginErr"></div>
   <div class="note" id="loginMsg" style="color:var(--ok,#2a7)"></div>
-  <button class="primary" id="loginBtn" style="width:100%">ログイン</button>
+  <button class="primary" id="loginBtn" style="width:100%" data-i18n="ui.005">ログイン</button>
   <div id="mfaBox" class="hidden">
-    <p class="note">認証アプリのコード（または回復コード）を入力してください</p>
-    <input type="text" id="mfaCode" placeholder="6桁コード / 回復コード" autocomplete="one-time-code" style="width:100%;margin:8px 0">
+    <p class="note" data-i18n="ui.006">認証アプリのコード（または回復コード）を入力してください</p>
+    <input type="text" id="mfaCode" placeholder="6桁コード / 回復コード" autocomplete="one-time-code" style="width:100%;margin:8px 0" data-i18n-attr="placeholder:ui.162">
     <div class="err" id="mfaErr"></div>
-    <button class="primary" id="mfaBtn" style="width:100%">確認してログイン</button>
+    <button class="primary" id="mfaBtn" style="width:100%" data-i18n="ui.007">確認してログイン</button>
   </div>
-  <button id="passkeyLoginBtn" style="width:100%;margin-top:8px">パスキーでログイン</button>
-  <p class="note"><a href="#" id="toRegister">会員登録はこちら</a> ／ <a href="#" id="toForgot">パスワードをお忘れの方</a></p>
+  <button id="passkeyLoginBtn" style="width:100%;margin-top:8px" data-i18n="ui.008">パスキーでログイン</button>
+  <p class="note"><a href="#" id="toRegister" data-i18n="ui.009">会員登録はこちら</a> ／ <a href="#" id="toForgot" data-i18n="ui.010">パスワードをお忘れの方</a></p>
 </div>
 
 <div id="registerView" class="hidden" style="max-width:380px;margin:12vh auto;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:28px;text-align:center">
-  <div style="font-size:40px">📚</div>
-  <h2>会員登録</h2>
-  <input type="email" id="regEmail" placeholder="メールアドレス" autocomplete="email" style="width:100%;margin:8px 0">
-  <input type="password" id="regPw" placeholder="パスワード（8文字以上）" autocomplete="new-password" style="width:100%;margin:8px 0">
-  <label class="note" style="display:block;text-align:left;margin:8px 0"><input type="checkbox" id="regAgree"> <a href="/terms.html" target="_blank" rel="noopener">利用規約</a>と<a href="/privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>に同意します</label>
+  <div><svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#2a7f62" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V4H6.5A2.5 2.5 0 0 0 4 6.5v13z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/></svg></div>
+  <h2 data-i18n="ui.011">会員登録</h2>
+  <input type="email" id="regEmail" placeholder="メールアドレス" autocomplete="email" style="width:100%;margin:8px 0" data-i18n-attr="placeholder:ui.163">
+  <input type="password" id="regPw" placeholder="パスワード（8文字以上）" autocomplete="new-password" style="width:100%;margin:8px 0" data-i18n-attr="placeholder:ui.164">
+  <label class="note" style="display:block;text-align:left;margin:8px 0"><input type="checkbox" id="regAgree"> <a href="/terms.html" target="_blank" rel="noopener" data-i18n="ui.012">利用規約</a><span data-i18n="ui.013">と</span><a href="/privacy.html" target="_blank" rel="noopener" data-i18n="ui.014">プライバシーポリシー</a><span data-i18n="ui.015">に同意します</span></label>
   <div class="err" id="regErr"></div>
   <div class="note" id="regMsg" style="color:var(--ok,#2a7)"></div>
-  <button class="primary" id="regBtn" style="width:100%">確認メールを送信</button>
-  <p class="note"><a href="#" id="toLogin1">ログインに戻る</a></p>
+  <button class="primary" id="regBtn" style="width:100%" data-i18n="ui.016">確認メールを送信</button>
+  <p class="note"><a href="#" id="toLogin1" data-i18n="ui.017">ログインに戻る</a></p>
 </div>
 
 <div id="forgotView" class="hidden" style="max-width:380px;margin:12vh auto;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:28px;text-align:center">
-  <h2>パスワード再設定</h2>
-  <p class="note">登録メールアドレス宛に再設定リンクを送ります</p>
-  <input type="email" id="fgEmail" placeholder="メールアドレス" autocomplete="email" style="width:100%;margin:8px 0">
+  <h2 data-i18n="ui.018">パスワード再設定</h2>
+  <p class="note" data-i18n="ui.019">登録メールアドレス宛に再設定リンクを送ります</p>
+  <input type="email" id="fgEmail" placeholder="メールアドレス" autocomplete="email" style="width:100%;margin:8px 0" data-i18n-attr="placeholder:ui.165">
   <div class="note" id="fgMsg" style="color:var(--ok,#2a7)"></div>
-  <button class="primary" id="fgBtn" style="width:100%">送信</button>
-  <p class="note"><a href="#" id="toLogin2">ログインに戻る</a></p>
+  <button class="primary" id="fgBtn" style="width:100%" data-i18n="ui.020">送信</button>
+  <p class="note"><a href="#" id="toLogin2" data-i18n="ui.021">ログインに戻る</a></p>
 </div>
 
 <div id="resetView" class="hidden" style="max-width:380px;margin:12vh auto;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:28px;text-align:center">
-  <h2>新しいパスワード</h2>
-  <input type="password" id="rsPw" placeholder="新しいパスワード（8文字以上）" autocomplete="new-password" style="width:100%;margin:8px 0">
+  <h2 data-i18n="ui.022">新しいパスワード</h2>
+  <input type="password" id="rsPw" placeholder="新しいパスワード（8文字以上）" autocomplete="new-password" style="width:100%;margin:8px 0" data-i18n-attr="placeholder:ui.166">
   <div class="err" id="rsErr"></div>
-  <button class="primary" id="rsBtn" style="width:100%">パスワードを設定</button>
+  <button class="primary" id="rsBtn" style="width:100%" data-i18n="ui.023">パスワードを設定</button>
 </div>
 
 <div id="appView" class="hidden">
 <header>
-  <h1>📚 共通本棚</h1>
+  <h1><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#2a7f62" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-4px"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V4H6.5A2.5 2.5 0 0 0 4 6.5v13z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/></svg><span data-i18n="ui.024"> 共通本棚</span></h1><select class="langSel" aria-label="Language"></select>
   <span class="sub">books.parumenn.com</span>
   <div class="spacer"></div>
-  <button id="addBookBtn" class="primary">＋ 本を追加</button>
-  <button id="importBtn">インポート</button>
-  <button id="adminBtn" class="hidden">運営者</button>
-  <button id="contactBtn">お問い合わせ</button>
-  <button id="securityBtn">セキュリティ</button>
-  <button id="pwChangeBtn">パスワード変更</button>
-  <button id="deleteAccountBtn">退会</button>
-  <button id="logoutBtn">ログアウト</button>
+  <button id="addBookBtn" class="primary" data-i18n="ui.025">＋ 本を追加</button>
+  <button id="importBtn" data-i18n="ui.026">インポート</button>
+  <button id="adminBtn" class="hidden" data-i18n="ui.027">運営者</button>
+  <button id="contactBtn" data-i18n="ui.028">お問い合わせ</button>
+  <button id="securityBtn" data-i18n="ui.029">セキュリティ</button>
+  <button id="pwChangeBtn" data-i18n="ui.030">パスワード変更</button>
+  <button id="deleteAccountBtn" data-i18n="ui.031">退会</button>
+  <button id="logoutBtn" data-i18n="ui.032">ログアウト</button>
 </header>
 <nav class="tabs">
-  <button data-tab="shelf" class="on">本棚</button>
-  <button data-tab="platforms">プラットフォーム</button>
-  <button data-tab="accounts">アカウント</button>
+  <button data-tab="shelf" class="on" data-i18n="ui.033">本棚</button>
+  <button data-tab="platforms" data-i18n="ui.034">プラットフォーム</button>
+  <button data-tab="accounts" data-i18n="ui.035">アカウント</button>
 </nav>
 <main>
 <div id="noticeBanner"></div>
 <div id="passkeySuggest" class="hidden" style="background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px;margin:12px 0">
-  <b>パスキーの登録がおすすめです</b>
-  <p class="note">パスキーを登録すると、次回から指紋・顔認証などで安全にログインできます。パスワードも引き続き使えます。</p>
-  <button class="primary" id="suggestPasskeyBtn">パスキーを登録する</button>
-  <button id="suggestSkipBtn">あとで</button>
+  <b data-i18n="ui.036">パスキーの登録がおすすめです</b>
+  <p class="note" data-i18n="ui.037">パスキーを登録すると、次回から指紋・顔認証などで安全にログインできます。パスワードも引き続き使えます。</p>
+  <button class="primary" id="suggestPasskeyBtn" data-i18n="ui.038">パスキーを登録する</button>
+  <button id="suggestSkipBtn" data-i18n="ui.039">あとで</button>
 </div>
   <!-- SHELF -->
   <section id="tab-shelf">
     <div class="toolbar">
-      <span class="qwrap grow"><input id="q" type="search" placeholder="タイトル・著者・シリーズで検索"><button id="qClear" class="hidden" title="検索をクリア" aria-label="検索をクリア">✕</button></span>
-      <select id="fPlatform"><option value="">すべてのプラットフォーム</option></select>
-      <select id="fAccount"><option value="">すべてのアカウント</option></select>
+      <span class="qwrap grow"><input id="q" type="search" placeholder="タイトル・著者・シリーズで検索" data-i18n-attr="placeholder:ui.167"><button id="qClear" class="hidden" title="検索をクリア" aria-label="検索をクリア" data-i18n-attr="title:ui.168;aria-label:ui.169"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" style="vertical-align:-2px"><path d="M18 6 6 18M6 6l12 12"/></svg></button></span>
+      <select id="fPlatform"><option value="" data-i18n="ui.040">すべてのプラットフォーム</option></select>
+      <select id="fAccount"><option value="" data-i18n="ui.041">すべてのアカウント</option></select>
       <select id="fSort">
-        <option value="title">タイトル順</option>
-        <option value="author">著者順</option>
-        <option value="recent">購入が新しい順</option>
-        <option value="progress">進捗順</option>
+        <option value="title" data-i18n="ui.042">タイトル順</option>
+        <option value="author" data-i18n="ui.043">著者順</option>
+        <option value="recent" data-i18n="ui.044">購入が新しい順</option>
+        <option value="progress" data-i18n="ui.045">進捗順</option>
       </select>
       <div class="seg" id="viewSeg">
-        <button id="viewGrid" class="on">グリッド</button>
-        <button id="viewList">リスト</button>
+        <button id="viewGrid" class="on" data-i18n="ui.046">グリッド</button>
+        <button id="viewList" data-i18n="ui.047">リスト</button>
       </div>
       <div class="seg" id="visSeg">
-        <button data-vis="visible" class="on">通常の本棚</button>
-        <button data-vis="secret">🔒 シークレット</button>
-        <button data-vis="hidden">非表示</button>
+        <button data-vis="visible" class="on" data-i18n="ui.048">通常の本棚</button>
+        <button data-vis="secret"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg><span data-i18n="ui.049"> シークレット</span></button>
+        <button data-vis="hidden" data-i18n="ui.050">非表示</button>
       </div>
-      <button id="lockSecret" class="hidden">🔒 シークレットをロック</button>
+      <button id="lockSecret" class="hidden"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg><span data-i18n="ui.051"> シークレットをロック</span></button>
     </div>
     <div class="stats" id="stats"></div>
     <div class="stats" id="syncSummary"></div>
     <div id="secretLock" class="hidden">
-      <div style="font-size:34px">🔒</div>
-      <p class="note" style="text-align:center">シークレット本棚はロックされています。<br>開くにはログインパスワードを再入力してください。</p>
-      <input type="password" id="secretPw" placeholder="ログインパスワード" autocomplete="current-password">
+      <div><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></div>
+      <p class="note" style="text-align:center" data-i18n="ui.052">シークレット本棚はロックされています。<br><span data-i18n="ui.053">開くにはログインパスワードを再入力してください。</span></p>
+      <input type="password" id="secretPw" placeholder="ログインパスワード" autocomplete="current-password" data-i18n-attr="placeholder:ui.170">
       <div class="err" id="secretErr"></div>
-      <button class="primary" id="secretUnlockBtn" style="width:100%">解錠する</button>
+      <button class="primary" id="secretUnlockBtn" style="width:100%" data-i18n="ui.054">解錠する</button>
     </div>
     <div id="shelfGrid" class="grid"></div>
     <div id="shelfList" class="hidden"></div>
-    <p class="note" id="emptyNote">まだ本がありません。「＋ 本を追加」か「インポート」（CSV/JSON）で取り込んでください。</p>
+    <p class="note" id="emptyNote" data-i18n="ui.055">まだ本がありません。「＋ 本を追加」か「インポート」（CSV/JSON）で取り込んでください。</p>
   </section>
   <!-- PLATFORMS -->
   <section id="tab-platforms" class="hidden">
-    <p class="note">連携できるサービスの一覧です。使っているサービスはアカウントを連携すると本棚へ自動で取り込まれます。各サービスの「アカウントを追加」から、そのまま連携を始められます。</p>
+    <p class="note" data-i18n="ui.056">連携できるサービスの一覧です。使っているサービスはアカウントを連携すると本棚へ自動で取り込まれます。各サービスの「アカウントを追加」から、そのまま連携を始められます。</p>
     <div class="cards" id="pfList"></div>
   </section>
   <!-- ACCOUNTS -->
   <section id="tab-accounts" class="hidden">
-    <p class="note">各サービスのログインIDとパスワードを登録すると、アカウント単位で本棚を自動同期できます（1サービスに複数アカウント可）。パスワードは暗号化して保存し、画面に表示しません。2FAが必要な場合は、同期の途中でコード入力を求めます（コードは保存しません）。<br>
-    <b>Google SSO等でログインしているサービス</b>は、パスワードを空欄のままアカウントを作成し、カードの「ブラウザでログイン」から公式ログイン画面をご自身で操作して連携してください（対応サービスのみ）。</p>
+    <p class="note" data-i18n="ui.057">各サービスのログインIDとパスワードを登録すると、アカウント単位で本棚を自動同期できます（1サービスに複数アカウント可）。パスワードは暗号化して保存し、画面に表示しません。2FAが必要な場合は、同期の途中でコード入力を求めます（コードは保存しません）。<br>
+    <b data-i18n="ui.058">Google SSO等でログインしているサービス</b><span data-i18n="ui.059">は、パスワードを空欄のままアカウントを作成し、カードの「ブラウザでログイン」から公式ログイン画面をご自身で操作して連携してください（対応サービスのみ）。</span></p>
     <div class="toolbar">
       <select id="accPlatform"></select>
-      <input id="accLabel" placeholder="ラベル（例：メイン / サブ）">
-      <input id="accLoginId" placeholder="ログインID（メールアドレス等）" autocomplete="username">
-      <input id="accPassword" type="password" placeholder="パスワード" autocomplete="new-password">
-      <button id="accAdd" class="primary">アカウントを連携</button>
-      <button id="accSyncAll">すべて同期</button>
+      <input id="accLabel" placeholder="ラベル（例：メイン / サブ）" data-i18n-attr="placeholder:ui.171">
+      <input id="accLoginId" placeholder="ログインID（メールアドレス等）" autocomplete="username" data-i18n-attr="placeholder:ui.172">
+      <input id="accPassword" type="password" placeholder="パスワード" autocomplete="new-password" data-i18n-attr="placeholder:ui.173">
+      <button id="accAdd" class="primary" data-i18n="ui.060">アカウントを連携</button>
+      <button id="accSyncAll" data-i18n="ui.061">すべて同期</button>
     </div>
     <div class="err" id="accErr"></div>
     <div class="cards" id="accList"></div>
   </section>
   <footer style="margin:28px 0 8px;padding-top:14px;border-top:1px solid var(--line);font-size:12px;color:var(--muted)">
-    <a href="/terms.html" target="_blank" rel="noopener">利用規約</a> ／ <a href="/privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a> ／ 運営：ここにゃす（お問い合わせは「お問い合わせ」から）
-  </footer>
+    <a href="/terms.html" target="_blank" rel="noopener" data-i18n="ui.062">利用規約</a> ／ <a href="/privacy.html" target="_blank" rel="noopener" data-i18n="ui.063">プライバシーポリシー</a><span data-i18n="ui.064"> ／ 運営：ここにゃす（お問い合わせは「お問い合わせ」から）
+  </span></footer>
 </main>
 </div>
 
@@ -319,121 +330,121 @@ a{color:var(--accent)}
   <h2 id="dTitle"></h2>
   <div id="dMeta" class="note"></div>
   <div id="dHoldings" style="margin-top:14px"></div>
-  <h3 style="margin:16px 0 8px;font-size:14px">表示状態</h3>
+  <h3 style="margin:16px 0 8px;font-size:14px" data-i18n="ui.065">表示状態</h3>
   <div id="dVisState" class="note"></div>
   <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
-    <button data-visact="secret">🔒 シークレット本棚へ移動</button>
-    <button data-visact="hidden">非表示にする</button>
-    <button data-visact="visible">通常の本棚に戻す</button>
+    <button data-visact="secret"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg><span data-i18n="ui.066"> シークレット本棚へ移動</span></button>
+    <button data-visact="hidden" data-i18n="ui.067">非表示にする</button>
+    <button data-visact="visible" data-i18n="ui.068">通常の本棚に戻す</button>
   </div>
-  <h3 style="margin:16px 0 8px;font-size:14px">シリーズ</h3>
+  <h3 style="margin:16px 0 8px;font-size:14px" data-i18n="ui.069">シリーズ</h3>
   <div id="dSeries"></div>
-  <h3 style="margin:16px 0 8px;font-size:14px">書誌情報の編集</h3>
+  <h3 style="margin:16px 0 8px;font-size:14px" data-i18n="ui.070">書誌情報の編集</h3>
   <div class="form" id="dForm"></div>
   <div style="display:flex;gap:8px;margin-top:16px;flex-wrap:wrap">
-    <button class="primary" id="dSave">保存</button>
-    <button class="danger" id="dDelete">この本を削除</button>
-    <button id="dClose">閉じる</button>
+    <button class="primary" id="dSave" data-i18n="ui.071">保存</button>
+    <button class="danger" id="dDelete" data-i18n="ui.072">この本を削除</button>
+    <button id="dClose" data-i18n="ui.073">閉じる</button>
   </div>
 </div></div>
 
 <!-- browser login (interactive) -->
 <div class="overlay" id="adminOverlay"><div class="modal" style="max-width:760px">
-  <h2>運営者コンソール</h2>
+  <h2 data-i18n="ui.074">運営者コンソール</h2>
   <p class="note" id="adminSummary"></p>
-  <h3>オンラインの利用者（15分以内）</h3>
+  <h3 data-i18n="ui.075">オンラインの利用者（15分以内）</h3>
   <div id="adminOnline"></div>
-  <h3 style="margin-top:20px">国別アクセス（直近30日）</h3>
+  <h3 style="margin-top:20px" data-i18n="ui.076">国別アクセス（直近30日）</h3>
   <div id="adminCountries"></div>
-  <h3 style="margin-top:20px">登録者数の推移（直近30日）</h3>
+  <h3 style="margin-top:20px" data-i18n="ui.077">登録者数の推移（直近30日）</h3>
   <div id="adminRegistrations"></div>
-  <h3 style="margin-top:20px">アクセスログ（最新100件）</h3>
+  <h3 style="margin-top:20px" data-i18n="ui.078">アクセスログ（最新100件）</h3>
   <div id="adminAccessLog" style="max-height:300px;overflow:auto"></div>
-  <h3 style="margin-top:20px">利用者一覧</h3>
+  <h3 style="margin-top:20px" data-i18n="ui.079">利用者一覧</h3>
   <div id="adminUsers2"></div>
-  <h3 style="margin-top:20px">お知らせ（全体案内）</h3>
+  <h3 style="margin-top:20px" data-i18n="ui.080">お知らせ（全体案内）</h3>
   <div id="adminNotices"></div>
   <div class="form" style="grid-template-columns:1fr;margin-top:10px">
-    <div><label>タイトル *</label><input id="nTitle"></div>
-    <div><label>本文</label><textarea id="nBody" rows="3" style="width:100%"></textarea></div>
-    <div><label>種別</label><select id="nLevel"><option value="info">お知らせ</option><option value="warn">重要（障害・メンテナンス等）</option></select></div>
-    <div><label>表示開始（空欄はすぐ）</label><input id="nStarts" type="datetime-local"></div>
-    <div><label>表示終了（空欄は無期限）</label><input id="nEnds" type="datetime-local"></div>
+    <div><label data-i18n="ui.081">タイトル *</label><input id="nTitle"></div>
+    <div><label data-i18n="ui.082">本文</label><textarea id="nBody" rows="3" style="width:100%"></textarea></div>
+    <div><label data-i18n="ui.083">種別</label><select id="nLevel"><option value="info" data-i18n="ui.084">お知らせ</option><option value="warn" data-i18n="ui.085">重要（障害・メンテナンス等）</option></select></div>
+    <div><label data-i18n="ui.086">表示開始（空欄はすぐ）</label><input id="nStarts" type="datetime-local"></div>
+    <div><label data-i18n="ui.087">表示終了（空欄は無期限）</label><input id="nEnds" type="datetime-local"></div>
   </div>
-  <p style="margin-top:8px"><button id="noticeAddBtn" class="primary">お知らせを登録</button></p>
-  <h3 style="margin-top:20px">自動同期</h3>
-  <p><button id="adminAutosyncBtn">自動同期を今すぐ実行（期限到来分）</button> <span id="adminAutosyncResult" class="note"></span></p>
-  <p style="margin-top:16px"><button id="adminRefreshBtn">更新</button> <button id="adminCloseBtn">閉じる</button></p>
+  <p style="margin-top:8px"><button id="noticeAddBtn" class="primary" data-i18n="ui.088">お知らせを登録</button></p>
+  <h3 style="margin-top:20px" data-i18n="ui.089">自動同期</h3>
+  <p><button id="adminAutosyncBtn" data-i18n="ui.090">自動同期を今すぐ実行（期限到来分）</button> <span id="adminAutosyncResult" class="note"></span></p>
+  <p style="margin-top:16px"><button id="adminRefreshBtn" data-i18n="ui.091">更新</button> <button id="adminCloseBtn" data-i18n="ui.092">閉じる</button></p>
 </div></div>
 <div class="overlay" id="securityOverlay"><div class="modal" style="max-width:640px">
-  <h2>セキュリティ</h2>
-  <h3>パスキー</h3>
-  <p class="note">パスキーは任意です。登録しなくてもすべての機能が使えます。</p>
+  <h2 data-i18n="ui.093">セキュリティ</h2>
+  <h3 data-i18n="ui.094">パスキー</h3>
+  <p class="note" data-i18n="ui.095">パスキーは任意です。登録しなくてもすべての機能が使えます。</p>
   <div id="passkeyList"></div>
-  <button class="primary" id="addPasskeyBtn">パスキーを追加</button>
-  <h3 style="margin-top:20px">認証アプリ（2段階認証）</h3>
-  <p class="note">任意です。設定すると、パスワードログイン時に認証アプリのコードも必要になります。</p>
+  <button class="primary" id="addPasskeyBtn" data-i18n="ui.096">パスキーを追加</button>
+  <h3 style="margin-top:20px" data-i18n="ui.097">認証アプリ（2段階認証）</h3>
+  <p class="note" data-i18n="ui.098">任意です。設定すると、パスワードログイン時に認証アプリのコードも必要になります。</p>
   <div id="totpArea"></div>
-  <h3 style="margin-top:20px">ログイン中の端末</h3>
+  <h3 style="margin-top:20px" data-i18n="ui.099">ログイン中の端末</h3>
   <div id="sessionList"></div>
-  <button id="revokeOthersBtn">他の端末をすべてログアウト</button>
-  <button id="revokeAllBtn">すべての端末をログアウト</button>
+  <button id="revokeOthersBtn" data-i18n="ui.100">他の端末をすべてログアウト</button>
+  <button id="revokeAllBtn" data-i18n="ui.101">すべての端末をログアウト</button>
   <div id="adminArea" class="hidden">
-    <h3 style="margin-top:20px">運営者</h3>
+    <h3 style="margin-top:20px" data-i18n="ui.102">運営者</h3>
     <div id="adminUsers"></div>
   </div>
-  <p style="margin-top:16px"><button id="securityCloseBtn">閉じる</button></p>
+  <p style="margin-top:16px"><button id="securityCloseBtn" data-i18n="ui.103">閉じる</button></p>
 </div></div>
 <div class="overlay" id="bloginOverlay"><div class="modal" style="max-width:920px">
-  <h2 id="blTitle">ブラウザでログイン</h2>
-  <p class="note">表示されるのは各サービスの公式ログインページです。ID・パスワードの入力、Google などの SSO、2段階認証、CAPTCHA は、この画面の中で<b>ご自身で操作</b>してください。入力した認証情報がサーバに保存されることはありません（ログイン完了後のセッションだけを暗号化して保存します）。画面はPC向けの表示のため、スマートフォンでは文字が小さく操作しづらいことがあります。PCでの操作をおすすめします。</p>
-  <div id="blStatus" class="note">接続しています…</div>
+  <h2 id="blTitle" data-i18n="ui.104">ブラウザでログイン</h2>
+  <p class="note" data-i18n="ui.105">表示されるのは各サービスの公式ログインページです。ID・パスワードの入力、Google などの SSO、2段階認証、CAPTCHA は、この画面の中で<b data-i18n="ui.106">ご自身で操作</b><span data-i18n="ui.107">してください。入力した認証情報がサーバに保存されることはありません（ログイン完了後のセッションだけを暗号化して保存します）。画面はPC向けの表示のため、スマートフォンでは文字が小さく操作しづらいことがあります。PCでの操作をおすすめします。</span></p>
+  <div id="blStatus" class="note" data-i18n="ui.108">接続しています…</div>
   <div id="blScopeWarn" class="hidden" style="background:#fdf3e0;border:1px solid #d9a441;border-radius:8px;padding:10px;margin:6px 0;font-size:13px"></div>
   <div id="blScreenWrap">
-    <div id="blWait">ブラウザを起動しています…</div>
+    <div id="blWait" data-i18n="ui.109">ブラウザを起動しています…</div>
     <img id="blImg" alt="ログイン画面" draggable="false" class="hidden">
   </div>
   <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
-    <input id="blText" placeholder="日本語入力・貼り付けはこちらに書いて「テキストを送信」" style="flex:1;min-width:220px">
-    <button id="blSendText">テキストを送信</button>
+    <input id="blText" placeholder="日本語入力・貼り付けはこちらに書いて「テキストを送信」" style="flex:1;min-width:220px" data-i18n-attr="placeholder:ui.174">
+    <button id="blSendText" data-i18n="ui.110">テキストを送信</button>
   </div>
-  <p class="note">クリック／タップとキー入力はそのまま画面に届きます。文字が直接入らない入力欄は、上の欄に書いて送信してください。</p>
+  <p class="note" data-i18n="ui.111">クリック／タップとキー入力はそのまま画面に届きます。文字が直接入らない入力欄は、上の欄に書いて送信してください。</p>
   <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;align-items:center">
-    <button class="primary" id="blFinish">ログインできたら押す（完了チェック）</button>
-    <button class="danger" id="blEnd">終了する</button>
+    <button class="primary" id="blFinish" data-i18n="ui.112">ログインできたら押す（完了チェック）</button>
+    <button class="danger" id="blEnd" data-i18n="ui.113">終了する</button>
     <span class="note" id="blTimer"></span>
   </div>
 </div></div>
 
 <!-- credential / 2FA (replaces prompt()) -->
 <div class="overlay" id="credOverlay"><div class="modal" style="max-width:440px">
-  <h2 id="cTitle">認証情報</h2>
+  <h2 id="cTitle" data-i18n="ui.114">認証情報</h2>
   <div class="form" style="grid-template-columns:1fr">
-    <div id="cLoginRow"><label>ログインID</label><input id="cLoginId" autocomplete="username"></div>
-    <div id="cPwRow"><label>パスワード</label><input id="cPw" type="password" autocomplete="new-password" placeholder="変更する場合のみ入力"></div>
-    <div id="cCodeRow" class="hidden"><label>2FAコード</label><input id="cCode" inputmode="numeric" autocomplete="one-time-code" placeholder="6桁のコード"></div>
+    <div id="cLoginRow"><label data-i18n="ui.115">ログインID</label><input id="cLoginId" autocomplete="username"></div>
+    <div id="cPwRow"><label data-i18n="ui.116">パスワード</label><input id="cPw" type="password" autocomplete="new-password" placeholder="変更する場合のみ入力" data-i18n-attr="placeholder:ui.175"></div>
+    <div id="cCodeRow" class="hidden"><label data-i18n="ui.117">2FAコード</label><input id="cCode" inputmode="numeric" autocomplete="one-time-code" placeholder="6桁のコード" data-i18n-attr="placeholder:ui.176"></div>
   </div>
   <p class="note" id="cNote" style="margin-top:10px"></p>
   <div class="err" id="cErr"></div>
   <div style="display:flex;gap:8px;margin-top:10px">
-    <button class="primary" id="cSubmit">保存</button>
-    <button id="cCancel">キャンセル</button>
+    <button class="primary" id="cSubmit" data-i18n="ui.118">保存</button>
+    <button id="cCancel" data-i18n="ui.119">キャンセル</button>
   </div>
 </div></div>
 
 <!-- contact (B18) -->
 <div class="overlay" id="contactOverlay"><div class="modal" style="max-width:520px">
-  <h2>お問い合わせ</h2>
-  <p class="note">運営者（ここにゃす）へのお問い合わせです。返信は登録メールアドレス宛に送ります。</p>
+  <h2 data-i18n="ui.120">お問い合わせ</h2>
+  <p class="note" data-i18n="ui.121">運営者（ここにゃす）へのお問い合わせです。返信は登録メールアドレス宛に送ります。</p>
   <div class="form" style="grid-template-columns:1fr">
-    <div><label>カテゴリ</label><select id="ctCategory"><option>連携・同期について</option><option>本の表示について</option><option>アカウントについて</option><option>不具合の報告</option><option>その他</option></select></div>
-    <div><label>内容</label><textarea id="ctMessage" rows="7" style="width:100%" placeholder="お問い合わせ内容を入力してください"></textarea></div>
+    <div><label data-i18n="ui.122">カテゴリ</label><select id="ctCategory"><option data-i18n="ui.123">連携・同期について</option><option data-i18n="ui.124">本の表示について</option><option data-i18n="ui.125">アカウントについて</option><option data-i18n="ui.126">不具合の報告</option><option data-i18n="ui.127">その他</option></select></div>
+    <div><label data-i18n="ui.128">内容</label><textarea id="ctMessage" rows="7" style="width:100%" placeholder="お問い合わせ内容を入力してください" data-i18n-attr="placeholder:ui.177"></textarea></div>
   </div>
   <div class="err" id="ctErr"></div>
   <div class="note" id="ctMsg" style="color:var(--ok,#2a7)"></div>
   <div style="display:flex;gap:8px;margin-top:10px">
-    <button class="primary" id="ctSend">送信する</button>
-    <button id="ctClose">閉じる</button>
+    <button class="primary" id="ctSend" data-i18n="ui.129">送信する</button>
+    <button id="ctClose" data-i18n="ui.130">閉じる</button>
   </div>
 </div></div>
 
@@ -442,73 +453,77 @@ a{color:var(--accent)}
   <h2 id="seriesTitle"></h2>
   <div id="seriesMeta" class="note"></div>
   <div id="seriesList" style="margin-top:12px"></div>
-  <h3 style="margin:18px 0 8px;font-size:14px">シリーズの管理</h3>
+  <h3 style="margin:18px 0 8px;font-size:14px" data-i18n="ui.131">シリーズの管理</h3>
   <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-    <input id="seriesNameInput" placeholder="シリーズ名" style="flex:1;min-width:180px">
-    <button id="seriesRenameBtn">シリーズ名を変更</button>
+    <input id="seriesNameInput" placeholder="シリーズ名" style="flex:1;min-width:180px" data-i18n-attr="placeholder:ui.178">
+    <button id="seriesRenameBtn" data-i18n="ui.132">シリーズ名を変更</button>
   </div>
   <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px">
     <select id="seriesMergeSel" style="flex:1;min-width:180px"></select>
-    <button id="seriesMergeBtn">選んだシリーズと統合</button>
+    <button id="seriesMergeBtn" data-i18n="ui.133">選んだシリーズと統合</button>
   </div>
-  <p style="margin-top:16px"><button id="seriesClose">閉じる</button></p>
+  <p style="margin-top:16px"><button id="seriesClose" data-i18n="ui.134">閉じる</button></p>
 </div></div>
 
 <!-- add book -->
 <div class="overlay" id="addOverlay"><div class="modal">
-  <h2>本を追加</h2>
+  <h2 data-i18n="ui.135">本を追加</h2>
   <div class="form">
-    <div class="full"><label>タイトル *</label><input id="aTitle"></div>
-    <div><label>著者</label><input id="aAuthor"></div>
-    <div><label>シリーズ</label><input id="aSeries"></div>
-    <div><label>巻数</label><input id="aVolume"></div>
-    <div><label>出版社</label><input id="aPublisher"></div>
+    <div class="full"><label data-i18n="ui.136">タイトル *</label><input id="aTitle"></div>
+    <div><label data-i18n="ui.137">著者</label><input id="aAuthor"></div>
+    <div><label data-i18n="ui.138">シリーズ</label><input id="aSeries"></div>
+    <div><label data-i18n="ui.139">巻数</label><input id="aVolume"></div>
+    <div><label data-i18n="ui.140">出版社</label><input id="aPublisher"></div>
     <div><label>ISBN</label><input id="aIsbn"></div>
     <div><label>ASIN</label><input id="aAsin"></div>
-    <div class="full"><label>表紙画像URL</label><input id="aCover"></div>
-    <div><label>所持アカウント</label><select id="aAccount"></select></div>
-    <div><label>種別</label><select id="aType"><option>購入</option><option>読み放題</option><option>無料</option><option>レンタル</option><option>その他</option></select></div>
-    <div><label>進捗（%）</label><input id="aProgress" type="number" min="0" max="100" value="0"></div>
-    <div><label>購入日</label><input id="aPurchased" type="date"></div>
-    <div class="full"><label>開くURL（公式リーダー）</label><input id="aOpenUrl" placeholder="空欄の場合は、そのサービスの公式リーダーを開きます"></div>
+    <div class="full"><label data-i18n="ui.141">表紙画像URL</label><input id="aCover"></div>
+    <div><label data-i18n="ui.142">所持アカウント</label><select id="aAccount"></select></div>
+    <div><label data-i18n="ui.143">種別</label><select id="aType"><option data-i18n="ui.144">購入</option><option data-i18n="ui.145">読み放題</option><option data-i18n="ui.146">無料</option><option data-i18n="ui.147">レンタル</option><option data-i18n="ui.148">その他</option></select></div>
+    <div><label data-i18n="ui.149">進捗（%）</label><input id="aProgress" type="number" min="0" max="100" value="0"></div>
+    <div><label data-i18n="ui.150">購入日</label><input id="aPurchased" type="date"></div>
+    <div class="full"><label data-i18n="ui.151">開くURL（公式リーダー）</label><input id="aOpenUrl" placeholder="空欄の場合は、そのサービスの公式リーダーを開きます" data-i18n-attr="placeholder:ui.179"></div>
   </div>
   <div class="err" id="aErr"></div>
   <div style="display:flex;gap:8px;margin-top:10px">
-    <button class="primary" id="aSave">追加</button>
-    <button id="aClose">キャンセル</button>
+    <button class="primary" id="aSave" data-i18n="ui.152">追加</button>
+    <button id="aClose" data-i18n="ui.153">キャンセル</button>
   </div>
-  <p class="note">ISBN / ASIN / タイトル+著者が既存の本と一致すると、新規登録ではなく、その本を所持している記録として自動で統合されます。</p>
+  <p class="note" data-i18n="ui.154">ISBN / ASIN / タイトル+著者が既存の本と一致すると、新規登録ではなく、その本を所持している記録として自動で統合されます。</p>
 </div></div>
 
 <!-- import -->
 <div class="overlay" id="importOverlay"><div class="modal">
-  <h2>インポート（CSV / JSON）</h2>
-  <p class="note">CSVの列：title,author,series,volume,isbn,asin,publisher,coverUrl,platform,accountLabel,type,progress,purchasedAt,openUrl<br>
-  JSONは同じキーを持つオブジェクトの配列。platform は kindle / unext / kobo / bookwalker / readerstore / dmm / ebookjapan / honto / googleplay / applebooks / piccoma。accountLabel が既存に無ければアカウントを自動作成します。ファイルと貼り付けの両方がある場合は、ファイルの内容を優先します。</p>
+  <h2 data-i18n="ui.155">インポート（CSV / JSON）</h2>
+  <p class="note" data-i18n="ui.156">CSVの列：title,author,series,volume,isbn,asin,publisher,coverUrl,platform,accountLabel,type,progress,purchasedAt,openUrl<br><span data-i18n="ui.157">
+  JSONは同じキーを持つオブジェクトの配列。platform は kindle / unext / kobo / bookwalker / readerstore / dmm / ebookjapan / honto / googleplay / applebooks / piccoma。accountLabel が既存に無ければアカウントを自動作成します。ファイルと貼り付けの両方がある場合は、ファイルの内容を優先します。</span></p>
   <input type="file" id="impFile" accept=".csv,.json,.txt">
-  <textarea id="impText" rows="9" style="width:100%;margin-top:10px" placeholder="ここにCSVまたはJSONを貼り付けてもOK"></textarea>
+  <textarea id="impText" rows="9" style="width:100%;margin-top:10px" placeholder="ここにCSVまたはJSONを貼り付けてもOK" data-i18n-attr="placeholder:ui.180"></textarea>
   <div class="err" id="impMsg"></div>
   <div style="display:flex;gap:8px;margin-top:10px">
-    <button class="primary" id="impRun">取り込む</button>
-    <button id="impClose">閉じる</button>
+    <button class="primary" id="impRun" data-i18n="ui.158">取り込む</button>
+    <button id="impClose" data-i18n="ui.159">閉じる</button>
   </div>
 </div></div>
 
 <script>
 const PLATFORMS = [
- {id:'kindle', name:'Kindle', tier:1, reader:'https://read.amazon.co.jp/', note:'同期：ライブラリを自動で取得し、表紙や読書の進み具合も取り込みます。2段階認証（2FA）はコード入力で続行できます。Webリーダーでそのまま開けます。'},
- {id:'unext', name:'U-NEXT', tier:1, reader:'https://video.unext.jp/', note:'同期：購入済みの本を自動で取得します（初回は「ブラウザでログイン」で連携し、以降は自動で同期します）。購入と読み放題を区別して表示します。'},
- {id:'kobo', name:'楽天Kobo', tier:1, reader:'https://books.rakuten.co.jp/e-book/', note:'同期：楽天のセキュリティチェックのため、このサービスから自動でログインすることはできません。お使いのブラウザで楽天Koboのライブラリを開いてエクスポートし、インポート機能で取り込んでください。'},
- {id:'bookwalker', name:'BOOK☆WALKER', tier:1, reader:'https://bookwalker.jp/', note:'同期：購入済みの本を自動で取得します。BOOK☆WALKER側のセキュリティチェックにより、ログインが拒否される場合があります。その場合は時間をおいて再試行するか、インポート機能をご利用ください。'},
- {id:'readerstore', name:'Reader Store (Sony)', tier:1, reader:'https://ebookstore.sony.jp/', note:'同期：連携済みのログイン状態で、本棚を自動で取得します。ログインは「ブラウザでログイン」がおすすめです（公式のログイン画面をそのまま操作する方式で、GoogleなどのSSOにも対応）。メールアドレスとパスワードでの自動ログインも使えます。'},
- {id:'dmm', name:'DMMブックス', tier:2, reader:'https://book.dmm.com/', note:'同期：購入済みの本を自動で取得します。'},
- {id:'ebookjapan', name:'eBookJapan', tier:2, reader:'https://ebookjapan.yahoo.co.jp/', note:'同期：Yahoo! JAPANログインで文字認証が必要なため、このサービスから自動でログインすることはできません。お使いのブラウザで本棚を開いてエクスポートし、インポート機能で取り込んでください。'},
- {id:'honto', name:'honto', tier:2, reader:'https://honto.jp/', note:'同期：購入済みの本を自動で取得します。'},
- {id:'googleplay', name:'Google Playブックス', tier:2, reader:'https://play.google.com/books', note:'同期：「ブラウザでログイン」で連携すると、購入済みの本を自動で取得します（公式のログイン画面で、ご自身のGoogleアカウントにログインする方式です）。Googleのセキュリティ仕様により、ログインIDとパスワードでの自動ログインはできません。連携がうまくいかない場合は、購入履歴をエクスポートし、インポート機能でも取り込めます。'},
- {id:'applebooks', name:'Apple Books', tier:2, reader:'https://books.apple.com/jp/', note:'同期：Apple Booksには、Web上で購入済みの本の一覧を取得する方法が用意されていないため、自動で取り込むことはできません。インポート機能で手動で追加してください。'},
- {id:'piccoma', name:'ピッコマ', tier:2, reader:'https://piccoma.com/web/', note:'同期：本棚の「購入作品」を自動で取得します。連携は「ブラウザでログイン」がおすすめです（SMS認証が表示される場合があります）。話読みと巻読みは分けて表示します。'},
+ {id:'kindle', name:'Kindle', tier:1, reader:'https://read.amazon.co.jp/', note:''},
+ {id:'unext', name:'U-NEXT', tier:1, reader:'https://video.unext.jp/', note:''},
+ {id:'kobo', name:t('js.001'), tier:1, reader:'https://books.rakuten.co.jp/e-book/', note:''},
+ {id:'bookwalker', name:'BOOK☆WALKER', tier:1, reader:'https://bookwalker.jp/', note:''},
+ {id:'readerstore', name:'Reader Store (Sony)', tier:1, reader:'https://ebookstore.sony.jp/', note:''},
+ {id:'dmm', name:t('js.002'), tier:2, reader:'https://book.dmm.com/', note:''},
+ {id:'ebookjapan', name:'eBookJapan', tier:2, reader:'https://ebookjapan.yahoo.co.jp/', note:''},
+ {id:'honto', name:'honto', tier:2, reader:'https://honto.jp/', note:''},
+ {id:'googleplay', name:t('js.003'), tier:2, reader:'https://play.google.com/books', note:''},
+ {id:'applebooks', name:'Apple Books', tier:2, reader:'https://books.apple.com/jp/', note:''},
+ {id:'piccoma', name:t('js.004'), tier:2, reader:'https://piccoma.com/web/', note:''},
 ];
-const pfName = id => (PLATFORMS.find(p=>p.id===id)||{}).name || id || '不明';
+PLATFORMS.forEach(p=>{ const v=t('pf.'+p.id+'.note'); if(v && v!==('pf.'+p.id+'.note')) p.note=v; });
+(function(){ const pr=(window.PF_PRIORITY&&window.PF_PRIORITY[window.LANG])||[]; const rank={}; pr.forEach(([id,r])=>{ rank[id]=r; }); PLATFORMS.sort((a,b)=>(rank[a.id]||999)-(rank[b.id]||999)); })();
+const DTYPE_KEYS = {'購入':'dtype.purchase','読み放題':'dtype.unlimited','無料':'dtype.free','レンタル':'dtype.rental','その他':'dtype.other'};
+const dtypeLabel = v => { if(!v) return t('js.129'); const k = DTYPE_KEYS[v]; return k ? t(k) : v; };
+const pfName = id => (PLATFORMS.find(p=>p.id===id)||{}).name || id || t('js.005');
 const pfReader = id => (PLATFORMS.find(p=>p.id===id)||{}).reader || '';
 let S = {accounts:[], works:[], platforms:{}};
 let view = 'grid';
@@ -518,18 +533,18 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s??'').replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 /* 時刻はサーバ保存の ISO (UTC) をそのまま出さず、JST に整形して表示する */
 const fmtDT = iso => { if(!iso) return ''; const d = new Date(iso); if(isNaN(d)) return String(iso).slice(0,16).replace('T',' ');
-  return new Intl.DateTimeFormat('ja-JP',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(d).replace(/\//g,'-'); };
+  return new Intl.DateTimeFormat(window.LOCALE,{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(d).replace(/\//g,'-'); };
 const fmtD = iso => { if(!iso) return ''; const d = new Date(iso); if(isNaN(d)) return String(iso).slice(0,10);
-  return new Intl.DateTimeFormat('ja-JP',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(d).replace(/\//g,'-'); };
+  return new Intl.DateTimeFormat(window.LOCALE,{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(d).replace(/\//g,'-'); };
 async function api(path, opt={}) {
   let r;
   try { r = await fetch(path, {headers:{'Content-Type':'application/json'}, ...opt}); }
-  catch(e) { throw new Error('サーバに接続できませんでした（通信エラー）'); }
+  catch(e) { throw new Error(t('js.006')); }
   if (r.status === 401) { showLogin(); throw new Error('unauthorized'); }
   let data = null;
   try { data = await r.json(); } catch(e) { /* 502等ではJSONでない応答が返る */ }
-  if (!data) throw new Error(`サーバエラーが発生しました（HTTP ${r.status}）`);
-  if (!r.ok && !data.error) return { ...data, error: 'http_' + r.status, message: `サーバエラーが発生しました（HTTP ${r.status}）` };
+  if (!data) throw new Error(`${t('js.007')}${r.status}）`);
+  if (!r.ok && !data.error) return { ...data, error: 'http_' + r.status, message: `${t('js.008')}${r.status}）` };
   return data;
 }
 /* API失敗が呼び出し側で処理されなかった場合の最終受け皿。
@@ -541,7 +556,7 @@ window.addEventListener('unhandledrejection', e => {
   const now = Date.now();
   if (now - lastFailToast < 6000) return;
   lastFailToast = now;
-  showToast('通信に失敗しました' + (msg ? `：${msg}` : '') + '。時間をおいてもう一度お試しください');
+  showToast(t('js.009') + (msg ? `：${msg}` : '') + t('js.010'));
 });
 function showLogin(){ $('#appView').classList.add('hidden'); $('#loginView').classList.remove('hidden'); }
 function showApp(){ $('#loginView').classList.add('hidden'); $('#appView').classList.remove('hidden'); }
@@ -566,17 +581,17 @@ function shelfPlatforms(){
   for (const w of S.works) for (const h of w.holdings) if (h.platform) ids.add(h.platform);
   return PLATFORMS.filter(p=>ids.has(p.id));
 }
-function accLabel(id){ const a=S.accounts.find(x=>x.id===id); return a? `${pfName(a.platform)} / ${a.label}` : 'アカウント未設定'; }
+function accLabel(id){ const a=S.accounts.find(x=>x.id===id); return a? `${pfName(a.platform)} / ${a.label}` : t('js.011'); }
 
 function renderFilters(){
   const fp = $('#fPlatform'); const cur = fp.value;
-  fp.innerHTML = '<option value="">すべてのプラットフォーム</option>' + shelfPlatforms().map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('');
+  fp.innerHTML = t('js.012') + shelfPlatforms().map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('');
   fp.value = cur;
   const fa = $('#fAccount'); const curA = fa.value;
-  fa.innerHTML = '<option value="">すべてのアカウント</option>' + S.accounts.map(a=>`<option value="${a.id}">${esc(pfName(a.platform))} / ${esc(a.label)}</option>`).join('');
+  fa.innerHTML = t('js.013') + S.accounts.map(a=>`<option value="${a.id}">${esc(pfName(a.platform))} / ${esc(a.label)}</option>`).join('');
   fa.value = curA;
   $('#accPlatform').innerHTML = PLATFORMS.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('');
-  $('#aAccount').innerHTML = '<option value="">（アカウントなし）</option>' + S.accounts.map(a=>`<option value="${a.id}">${esc(pfName(a.platform))} / ${esc(a.label)}</option>`).join('');
+  $('#aAccount').innerHTML = t('js.014') + S.accounts.map(a=>`<option value="${a.id}">${esc(pfName(a.platform))} / ${esc(a.label)}</option>`).join('');
 }
 function filteredWorks(){
   const q = $('#q').value.trim().toLowerCase();
@@ -619,7 +634,7 @@ function openBook(id){
     const h = t.holding;
     const acc = h && h.accountId ? S.accounts.find(a=>a.id===h.accountId) : null;
     const label = acc ? `${pfName(acc.platform)} / ${acc.label}` : (h ? pfName(h.platform) : '');
-    if (label) showToast(`${label} で開きます`);
+    if (label) showToast(`${label}${t('js.015')}`);
   } else openDetail(id);
 }
 /* シリーズまとめ表示 (B23): seriesKey を持つ本が2冊以上ある場合だけ1カードにまとめる。
@@ -630,10 +645,10 @@ function volCmp(a,b){ const va = a.seriesVolume==null?9999:a.seriesVolume, vb = 
 function buildShelfItems(ws){ const groups = seriesGroupsOf(ws); const seen = new Set(); const items = [];
   for (const w of ws){ if (w.seriesKey && groups.get(w.seriesKey).length >= 2){ if (seen.has(w.seriesKey)) continue; seen.add(w.seriesKey); items.push({ type:'series', key:w.seriesKey, name: w.seriesName || '', works:[...groups.get(w.seriesKey)].sort(volCmp) }); } else items.push({ type:'single', work:w }); }
   return items; }
-function volLabel(w){ if (w.seriesVolume!=null) return `第${w.seriesVolume}巻`; if (w.volume) return String(w.volume); return ''; }
+function volLabel(w){ if (w.seriesVolume!=null) return `${t('js.016')}${w.seriesVolume}${t('js.017')}`; if (w.volume) return String(w.volume); return ''; }
 function unitInfo(h){ if(!h || !h.unitType) return ''; const n = h.unitCount||0;
-  if (h.unitType==='episode') return h.totalUnits ? `全${h.totalUnits}話中 ${n}話購入` : `${n}話購入`;
-  return h.totalUnits ? `全${h.totalUnits}巻中 ${n}巻購入` : `${n}巻購入`; }
+  if (h.unitType==='episode') return h.totalUnits ? `${t('js.018')}${h.totalUnits}${t('js.019')}${n}${t('js.020')}` : `${n}${t('js.021')}`;
+  return h.totalUnits ? `${t('js.022')}${h.totalUnits}${t('js.023')}${n}${t('js.024')}` : `${n}${t('js.025')}`; }
 async function putSeries(workId, body){ return api('/api/works/'+workId+'/series',{method:'PUT',body:JSON.stringify(body)}); }
 let curSeriesKey = null;
 function seriesCardHtml(it, cover){
@@ -672,14 +687,14 @@ function openSeries(key){
   const name = members[0].seriesName || members[0].title;
   $('#seriesTitle').textContent = name;
   const pfs = [...new Set(members.flatMap(w=>w.holdings.map(h=>h.platform)))];
-  $('#seriesMeta').textContent = `${T.seriesBadge.replace('{n}', String(members.length))} ・ ${pfs.map(pfName).join(' / ')}`;
+  $('#seriesMeta').textContent = `${T.seriesBadge.replace('{n}', String(members.length))}${t('js.026')}${pfs.map(pfName).join(' / ')}`;
   $('#seriesList').innerHTML = members.map(w=>{
     const units = w.holdings.map(unitInfo).filter(Boolean);
-    return `<div class="holding"><div class="row">${(w.coverUrl||w.asin)?`<img class="thumb" src="/api/cover/${w.id}" alt="${esc(w.title)}" onerror="this.remove()" onload="if(this.naturalWidth===0)this.remove()">`:''}<b>${esc(w.title)}</b><span class="badge">${esc(volLabel(w) || T.seriesVolumesUnit)}</span>${units.length?`<span style="color:var(--muted)">${esc(units.join(' / '))}</span>`:''}<span style="flex:1"></span><button data-sopen="${w.id}">開く</button><button data-sedit="${w.id}">編集</button><button class="danger" data-sdetach="${w.id}">${esc(T.seriesDetach)}</button></div></div>`;
+    return `<div class="holding"><div class="row">${(w.coverUrl||w.asin)?`<img class="thumb" src="/api/cover/${w.id}" alt="${esc(w.title)}" onerror="this.remove()" onload="if(this.naturalWidth===0)this.remove()">`:''}<b>${esc(w.title)}</b><span class="badge">${esc(volLabel(w) || T.seriesVolumesUnit)}</span>${units.length?`<span style="color:var(--muted)">${esc(units.join(' / '))}</span>`:''}<span style="flex:1"></span><button data-sopen="${w.id}${t('js.027')}${w.id}${t('js.028')}${w.id}">${esc(T.seriesDetach)}</button></div></div>`;
   }).join('');
   $('#seriesNameInput').value = name;
   const others = [...seriesGroupsOf(S.works).entries()].filter(([k,v])=>k!==key && v.length>=1);
-  $('#seriesMergeSel').innerHTML = others.length ? others.map(([k,v])=>`<option value="${esc(k)}">${esc(v[0].seriesName || v[0].title)}（${v.length}冊）</option>`).join('') : '<option value="">（他のシリーズがありません）</option>';
+  $('#seriesMergeSel').innerHTML = others.length ? others.map(([k,v])=>`<option value="${esc(k)}">${esc(v[0].seriesName || v[0].title)}（${v.length}${t('js.029')}`).join('') : t('js.030');
   document.querySelectorAll('[data-sopen]').forEach(b=>b.onclick=()=>openBook(b.dataset.sopen));
   document.querySelectorAll('[data-sedit]').forEach(b=>b.onclick=()=>{ $('#seriesOverlay').classList.remove('show'); openDetail(b.dataset.sedit); });
   document.querySelectorAll('[data-sdetach]').forEach(b=>b.onclick=async()=>{ await putSeries(b.dataset.sdetach,{detached:true}); showToast(T.seriesDetachDone); await load(); openSeries(curSeriesKey); });
@@ -694,35 +709,33 @@ function renderShelf(){
     $('#shelfGrid').innerHTML=''; $('#shelfList').innerHTML='';
     $('#shelfGrid').classList.add('hidden'); $('#shelfList').classList.add('hidden');
     $('#emptyNote').style.display='none';
-    $('#stats').textContent = `シークレット本棚（${(S.counts&&S.counts.secret)||0}冊）はロック中です`;
+    $('#stats').textContent = `${t('js.031')}${(S.counts&&S.counts.secret)||0}${t('js.032')}`;
     return;
   }
   const ws = filteredWorks();
   const totalW = S.totals ? S.totals.works : S.works.length;
   const totalH = S.totals ? S.totals.holdings : S.works.reduce((n,w)=>n+w.holdings.length,0);
   const cnt = S.counts || { visible: totalW, secret: 0, hidden: 0 };
-  $('#stats').textContent = shelfView==='secret' ? `シークレット本棚 ${cnt.secret}冊 / 表示 ${ws.length}冊`
-    : shelfView==='hidden' ? `非表示 ${cnt.hidden}冊 / 表示 ${ws.length}冊`
-    : `通常の本棚 ${cnt.visible}冊 / 表示 ${ws.length}冊（全体 ${totalW}冊・所持 ${totalH}件）`;
+  $('#stats').textContent = shelfView==='secret' ? `${t('js.033')}${cnt.secret}${t('js.034')}${ws.length}${t('js.035')}`
+    : shelfView==='hidden' ? `${t('js.036')}${cnt.hidden}${t('js.037')}${ws.length}${t('js.038')}`
+    : `${t('js.039')}${cnt.visible}${t('js.040')}${ws.length}${t('js.041')}${totalW}${t('js.042')}${totalH}${t('js.043')}`;
   const anyFilter = !!($('#q').value.trim() || $('#fPlatform').value || $('#fAccount').value);
-  $('#emptyNote').textContent = (ws.length===0 && anyFilter) ? '条件に合う本がありません。検索や絞り込みを変えてみてください。'
-    : shelfView==='secret' ? 'シークレット本棚は空です。本の編集画面から「シークレット本棚へ移動」で移せます。'
-    : shelfView==='hidden' ? '非表示の本はありません。本の編集画面から「非表示にする」で移せます。'
-    : 'まだ本がありません。「＋ 本を追加」か「インポート」（CSV/JSON）で取り込んでください。';
+  $('#emptyNote').textContent = (ws.length===0 && anyFilter) ? t('js.044')
+    : shelfView==='secret' ? t('js.045')
+    : shelfView==='hidden' ? t('js.046')
+    : t('js.047');
   $('#emptyNote').style.display = ws.length ? 'none':'block';
   const cover = w => (w.coverUrl || w.asin) ? `<img src="/api/cover/${w.id}" alt="${esc(w.title)}" loading="lazy" onerror="this.remove()" onload="if(this.naturalWidth===0)this.remove()">` : '';
   const shelfItems = buildShelfItems(ws);
   const bookCard = w=>{
     const fullTitle = `${w.title}${w.volume?` ${w.volume}`:''}`;
-    const authorLine = `${w.author||''}${w.series?` ・ ${w.series}`:''}`;
+    const authorLine = `${w.author||''}${w.series?`${t('js.048')}${w.series}`:''}`;
     return `
     <div class="bookcell">
-      <div class="book" data-open="${w.id}" tabindex="0" role="button" aria-label="${esc(fullTitle)} を開く">
-        <button class="editbtn" data-edit="${w.id}" title="編集（詳細・表示状態）">✎</button>
-        <div class="cover">${cover(w)}<div class="ct" title="${esc(w.title)}">${esc(w.title)}</div><div class="ca" title="${esc(w.author)}">${esc(w.author)}</div></div>
+      <div class="book" data-open="${w.id}" tabindex="0" role="button" aria-label="${esc(fullTitle)}${t('js.050')}${w.id}${t('js.051')}${cover(w)}<div class="ct" title="${esc(w.title)}">${esc(w.title)}</div><div class="ca" title="${esc(w.author)}">${esc(w.author)}</div></div>
         <div class="bt" title="${esc(fullTitle)}">${esc(fullTitle)}</div>
         <div class="ba" title="${esc(authorLine)}">${esc(authorLine)}</div>
-        <div class="badges">${[...new Set(w.holdings.map(h=>h.platform))].map(p=>`<span class="badge pf">${esc(pfName(p))}</span>`).join('')}${w.holdings.length>1?`<span class="badge">${w.holdings.length}箇所に所持</span>`:''}</div>
+        <div class="badges">${[...new Set(w.holdings.map(h=>h.platform))].map(p=>`<span class="badge pf">${esc(pfName(p))}</span>`).join('')}${w.holdings.length>1?`<span class="badge">${w.holdings.length}${t('js.049')}`:''}</div>
         <div class="prow"><div class="progress"><i style="width:${w.holdings.length?Math.max(...w.holdings.map(h=>h.progress||0)):0}%"></i></div><span class="pnum">${w.holdings.length?Math.max(...w.holdings.map(h=>h.progress||0)):0}%</span></div>
       </div>
       <div class="shelfbar"></div>
@@ -736,9 +749,8 @@ function renderShelf(){
       <td title="${esc(w.author)}">${esc(w.author)}</td>
       <td>${w.holdings.map(h=>`<span class="badge pf">${esc(pfName(h.platform))}</span> <span style="color:var(--muted)">${esc((S.accounts.find(a=>a.id===h.accountId)||{}).label||'')}</span>`).join('<br>')}</td>
       <td>${w.holdings.map(h=>`${h.progress||0}%`).join(' / ')}</td>
-      <td><button class="editbtn" data-edit="${w.id}" title="編集（詳細・表示状態）">✎ 編集</button></td>
-    </tr>`;
-  $('#shelfList').innerHTML = `<table><tr><th></th><th>タイトル</th><th>著者</th><th>所持</th><th>進捗</th><th></th></tr>` + shelfItems.map(it=> it.type==='series' ? seriesRowHtml(it) : bookRow(it.work)).join('') + '</table>';
+      <td><button class="editbtn" data-edit="${w.id}${t('js.052')}`;
+  $('#shelfList').innerHTML = `${t('js.053')}` + shelfItems.map(it=> it.type==='series' ? seriesRowHtml(it) : bookRow(it.work)).join('') + '</table>';
   $('#shelfGrid').classList.toggle('hidden', view!=='grid');
   $('#shelfList').classList.toggle('hidden', view!=='list');
   // 本体クリック = 公式リーダーを開く (URLが無い本だけ詳細モーダル)。編集ボタンはモーダルへ
@@ -756,7 +768,7 @@ function renderPlatforms(){
   const mk = p => {
     const nBooks = (S.pfCounts && S.pfCounts[p.id]) ?? S.works.filter(w=>w.holdings.some(h=>h.platform===p.id)).length;
     const nAcc = S.accounts.filter(a=>a.platform===p.id).length;
-    return `<div class="card"><h3>${esc(p.name)}</h3><p>${esc(p.note)}</p><p><a href="${esc(p.reader)}" target="_blank" rel="noopener">公式リーダー ↗</a></p><div class="switch"><button data-addacc="${p.id}">アカウントを追加</button><span style="color:var(--muted);font-size:12px">登録済み ${nBooks}冊 / アカウント ${nAcc}件</span></div></div>`;
+    return `<div class="card"><h3>${esc(p.name)}</h3><p>${esc(p.note)}</p><p><a href="${esc(p.reader)}${t('js.054')}${p.id}${t('js.055')}${nBooks}${t('js.056')}${nAcc}${t('js.057')}`;
   };
   $('#pfList').innerHTML = PLATFORMS.map(mk).join('');
   document.querySelectorAll('[data-addacc]').forEach(b=>b.onclick=()=>{
@@ -766,12 +778,12 @@ function renderPlatforms(){
     $('#accLabel').focus();
   });
 }
-const CONN = { not_linked:['未連携',''], linked:['連携済み','ok'], auth_error:['認証エラー','err'], twofa_pending:['2FA待ち','warn'], syncing:['同期中','warn'], sync_error:['同期エラー','err'] };
+const CONN = { not_linked:[t('js.058'),''], linked:[t('js.059'),'ok'], auth_error:[t('js.060'),'err'], twofa_pending:[t('js.061'),'warn'], syncing:[t('js.062'),'warn'], sync_error:[t('js.063'),'err'] };
 /* 再試行しても直らない同期エラー (CAPTCHA/SSO/方式自体が不可)。この場合は「今すぐ同期」を出さず理由側に寄せる */
 const HARD_SYNC_ERRORS = ['captcha_required','rakuten_challenger_required','apple_library_not_available'];
 const hardSyncBlock = a => !!(a.last_sync_result && HARD_SYNC_ERRORS.includes(a.last_sync_result.error));
 const canSync = a => (a.hasCredential || a.hasSession) && a.connection_status !== 'twofa_pending' && !hardSyncBlock(a);
-function connBadge(a){ const [label, cls] = CONN[a.connection_status] || ['未連携','']; return `<span class="badge ${cls}">${label}</span>`; }
+function connBadge(a){ const [label, cls] = CONN[a.connection_status] || [t('js.064'),'']; return `<span class="badge ${cls}">${label}</span>`; }
 function maskLoginId(a){
   const id = a.loginId || a.loginIdHint || '';
   if(!id) return '';
@@ -786,32 +798,30 @@ function renderSyncSummary(){
   const bad = S.accounts.filter(a=>a.attention || ['auth_error','sync_error','twofa_pending'].includes(a.connection_status));
   if(!bad.length){ el.innerHTML=''; el.style.color=''; return; }
   el.style.color = 'var(--accent)';
-  el.innerHTML = '⚠ 要対応: ' + bad.map(a=>`${esc(pfName(a.platform))}/${esc(a.label)} ${CONN[a.connection_status]?CONN[a.connection_status][0]:''}`).join(' ・ ') + '（アカウントタブで確認してください）';
+  el.innerHTML = ICON.warn + t('js.065') + bad.map(a=>`${esc(pfName(a.platform))}/${esc(a.label)} ${CONN[a.connection_status]?CONN[a.connection_status][0]:''}`).join(t('js.066')) + t('js.067');
 }
 function renderAccounts(){
   $('#accList').innerHTML = S.accounts.length ? S.accounts.map(a=>`
     <div class="card"><h3>${esc(pfName(a.platform))} / ${esc(a.label)} ${connBadge(a)}</h3>
-    <p>${maskLoginId(a)?`ログインID: ${maskLoginId(a)}<br>`:''}登録日: ${esc(fmtD(a.createdAt))} ・ 所持 ${(S.accCounts && S.accCounts[a.id]) ?? S.works.filter(w=>w.holdings.some(h=>h.accountId===a.id)).length}冊<br>
-    ${a.last_sync_at?`最終同期: ${esc(fmtDT(a.last_sync_at))}<br>`:''}
-    ${a.last_sync_result?`同期結果: ${esc(a.last_sync_result.message||a.last_sync_result.error||'')}<br>`:''}
+    <p>${maskLoginId(a)?`${t('js.068')}${maskLoginId(a)}<br>`:''}${t('js.078')}${esc(fmtD(a.createdAt))}${t('js.079')}${(S.accCounts && S.accCounts[a.id]) ?? S.works.filter(w=>w.holdings.some(h=>h.accountId===a.id)).length}${t('js.080')}${a.last_sync_at?`${t('js.069')}${esc(fmtDT(a.last_sync_at))}<br>`:''}
+    ${a.last_sync_result?`${t('js.070')}${esc(a.last_sync_result.message||a.last_sync_result.error||'')}<br>`:''}
     ${a.attention?`<span style="color:var(--accent)">${esc(T.attentionLabel)}: ${esc(a.attention.message||'')}</span><br>`:''}
     ${(a.autoSync&&a.autoSync.nextAt)?`${esc(T.autoSyncNext)}: ${esc(fmtDT(a.autoSync.nextAt))}`:''}</p>
     <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
-      ${(S.browserLoginPlatforms||[]).includes(a.platform)?`<button class="primary" data-blogin="${a.id}">ブラウザでログイン</button>`:''}
-      ${canSync(a)?`<button data-sync="${a.id}">今すぐ同期</button>`:''}
-      ${hardSyncBlock(a)?`<span class="note">自動同期は利用できません</span>`:''}
-      ${a.connection_status==='twofa_pending'?`<button class="primary" data-twofa="${a.id}">2FAコードを入力して続行</button>`:''}
-      <button data-chpw="${a.id}">${a.hasCredential?'パスワード変更':'パスワード登録'}</button>
-      ${a.hasCredential?`<button data-unlink="${a.id}">連携解除</button>`:''}
-      <button class="danger" data-delacc="${a.id}" style="margin-left:auto">アカウント削除</button>
-    </div></div>`).join('')
-    : '<p class="note">まだアカウントが登録されていません。</p>';
+      ${(S.browserLoginPlatforms||[]).includes(a.platform)?`<button class="primary" data-blogin="${a.id}${t('js.071')}`:''}
+      ${canSync(a)?`<button data-sync="${a.id}${t('js.072')}`:''}
+      ${hardSyncBlock(a)?`${t('js.073')}`:''}
+      ${a.connection_status==='twofa_pending'?`<button class="primary" data-twofa="${a.id}${t('js.074')}`:''}
+      <button data-chpw="${a.id}">${a.hasCredential?t('js.075'):t('js.076')}</button>
+      ${a.hasCredential?`<button data-unlink="${a.id}${t('js.077')}`:''}
+      <button class="danger" data-delacc="${a.id}${t('js.081')}`).join('')
+    : t('js.082');
   document.querySelectorAll('[data-delacc]').forEach(b=>b.onclick=async()=>{
-    if(!confirm('このアカウントを削除しますか？（保存した認証情報も消えます。本の所持情報は残り、アカウント紐付けだけ外れます）')) return;
+    if(!confirm(t('js.083'))) return;
     await api('/api/accounts/'+b.dataset.delacc,{method:'DELETE'}); load();
   });
   document.querySelectorAll('[data-unlink]').forEach(b=>b.onclick=async()=>{
-    if(!confirm('連携を解除しますか？（保存したパスワードを削除します。アカウントと本の所持情報は残ります）')) return;
+    if(!confirm(t('js.084'))) return;
     await api('/api/accounts/'+b.dataset.unlink+'/credential',{method:'DELETE'}); load();
   });
   document.querySelectorAll('[data-chpw]').forEach(b=>b.onclick=()=>openCredModal(b.dataset.chpw));
@@ -822,7 +832,7 @@ function renderAccounts(){
 let syncBusy = false;
 function setSyncBusy(on){
   syncBusy = on;
-  document.querySelectorAll('[data-sync]').forEach(b=>{ b.disabled = on; b.textContent = on ? '同期中…' : '今すぐ同期'; });
+  document.querySelectorAll('[data-sync]').forEach(b=>{ b.disabled = on; b.textContent = on ? t('js.085') : t('js.086'); });
   const all = $('#accSyncAll'); if(all) all.disabled = on;
 }
 async function syncAccount(id){
@@ -831,16 +841,16 @@ async function syncAccount(id){
   try {
     const r = await api('/api/accounts/'+id+'/sync',{method:'POST',body:'{}'});
     if(r && r.status === 'twofa_pending'){ setSyncBusy(false); await load(); return twofaContinue(id); }
-    if(r && r.result) showToast('同期が完了しました');
-    else if(r && r.error) alert('同期できませんでした: ' + (r.message || r.error));
-  } catch(e) { if(e.message !== 'unauthorized') alert('同期できませんでした: ' + e.message); }
+    if(r && r.result) showToast(t('js.087'));
+    else if(r && r.error) alert(t('js.088') + (r.message || r.error));
+  } catch(e) { if(e.message !== 'unauthorized') alert(t('js.089') + e.message); }
   setSyncBusy(false);
   load();
 }
 async function syncAllAccounts(){
   if(syncBusy) return;
   const targets = S.accounts.filter(canSync);
-  if(!targets.length){ showToast('同期できるアカウントがありません'); return; }
+  if(!targets.length){ showToast(t('js.090')); return; }
   setSyncBusy(true);
   let need2fa = 0, failed = 0;
   for (const a of targets){
@@ -852,7 +862,7 @@ async function syncAllAccounts(){
   }
   setSyncBusy(false);
   await load();
-  showToast(`すべての同期が終わりました${need2fa?`（${need2fa}件は2FAコード入力待ちです）`:''}${failed?`（${failed}件失敗）`:''}`);
+  showToast(`${t('js.093')}${need2fa?`（${need2fa}${t('js.091')}`:''}${failed?`（${failed}${t('js.092')}`:''}`);
 }
 async function twofaContinue(id){ openTwofaModal(id); }
 /* 認証情報の変更と2FAコード入力は prompt() ではなくマスク付きモーダルで行う */
@@ -860,23 +870,23 @@ let credCtx = null; // { mode:'cred'|'2fa', accId }
 function openCredModal(accId){
   const a = S.accounts.find(x=>x.id===accId); if(!a) return;
   credCtx = { mode:'cred', accId };
-  $('#cTitle').textContent = `${pfName(a.platform)} / ${a.label} の認証情報`;
+  $('#cTitle').textContent = `${pfName(a.platform)} / ${a.label}${t('js.094')}`;
   $('#cLoginRow').classList.remove('hidden'); $('#cPwRow').classList.remove('hidden'); $('#cCodeRow').classList.add('hidden');
   $('#cLoginId').value = a.loginId || '';
   $('#cPw').value = '';
-  $('#cNote').textContent = 'パスワードは暗号化して保存し、画面に表示されません。パスワード欄が空欄の場合は、パスワードを変更しません。';
-  $('#cErr').textContent = ''; $('#cSubmit').textContent = '保存';
+  $('#cNote').textContent = t('js.095');
+  $('#cErr').textContent = ''; $('#cSubmit').textContent = t('js.096');
   $('#credOverlay').classList.add('show');
   $('#cPw').focus();
 }
 function openTwofaModal(accId){
   const a = S.accounts.find(x=>x.id===accId); if(!a) return;
   credCtx = { mode:'2fa', accId };
-  $('#cTitle').textContent = `${pfName(a.platform)} / ${a.label} の2FAコード入力`;
+  $('#cTitle').textContent = `${pfName(a.platform)} / ${a.label}${t('js.097')}`;
   $('#cLoginRow').classList.add('hidden'); $('#cPwRow').classList.add('hidden'); $('#cCodeRow').classList.remove('hidden');
   $('#cCode').value = '';
-  $('#cNote').textContent = 'コードは保存されません。同期の続行にだけ使います。';
-  $('#cErr').textContent = ''; $('#cSubmit').textContent = '続行';
+  $('#cNote').textContent = t('js.098');
+  $('#cErr').textContent = ''; $('#cSubmit').textContent = t('js.099');
   $('#credOverlay').classList.add('show');
   $('#cCode').focus();
 }
@@ -891,21 +901,21 @@ $('#cSubmit').onclick=async()=>{
     const lid = $('#cLoginId').value.trim();
     if(lid && lid !== ((a && a.loginId) || '')) body.loginId = lid;
     if($('#cPw').value) body.password = $('#cPw').value;
-    if(!Object.keys(body).length){ $('#cErr').textContent = '変更がありません'; return; }
+    if(!Object.keys(body).length){ $('#cErr').textContent = t('js.100'); return; }
     let r;
     try { r = await api('/api/accounts/'+accId+'/credential',{method:'PUT',body:JSON.stringify(body)}); }
-    catch(e){ $('#cErr').textContent = e.message || '通信に失敗しました'; return; }
+    catch(e){ $('#cErr').textContent = e.message || t('js.101'); return; }
     if(r && r.error){ $('#cErr').textContent = r.message || r.error; return; }
     $('#credOverlay').classList.remove('show'); credCtx = null;
-    showToast('認証情報を更新しました'); load();
+    showToast(t('js.102')); load();
   } else {
     const code = $('#cCode').value.trim();
-    if(!code){ $('#cErr').textContent = 'コードを入力してください'; return; }
+    if(!code){ $('#cErr').textContent = t('js.103'); return; }
     let r;
     try { r = await api('/api/accounts/'+accId+'/sync/2fa',{method:'POST',body:JSON.stringify({code})}); }
-    catch(e){ $('#cErr').textContent = e.message || '通信に失敗しました'; return; }
-    if(r && r.result){ $('#credOverlay').classList.remove('show'); credCtx = null; showToast('同期が完了しました'); load(); }
-    else $('#cErr').textContent = '続行できませんでした: ' + ((r && (r.message || r.error)) || '不明なエラー');
+    catch(e){ $('#cErr').textContent = e.message || t('js.104'); return; }
+    if(r && r.result){ $('#credOverlay').classList.remove('show'); credCtx = null; showToast(t('js.105')); load(); }
+    else $('#cErr').textContent = t('js.106') + ((r && (r.message || r.error)) || t('js.107'));
   }
 };
 ['cPw','cCode','cLoginId'].forEach(id=>$('#'+id).addEventListener('keydown', e=>{ if(e.key==='Enter'){ e.preventDefault(); $('#cSubmit').click(); } }));
@@ -933,12 +943,12 @@ async function openBrowserLogin(accId){
   const a = S.accounts.find(x=>x.id===accId); if(!a) return;
   let r;
   try { r = await api('/api/accounts/'+accId+'/browser-login/start',{method:'POST',body:'{}'}); }
-  catch(e){ alert('ブラウザログインを開始できませんでした: ' + e.message); return; }
-  if(!r || r.error){ alert('ブラウザログインを開始できませんでした: ' + ((r && (r.message || r.error)) || '不明なエラー')); return; }
+  catch(e){ alert(t('js.108') + e.message); return; }
+  if(!r || r.error){ alert(t('js.109') + ((r && (r.message || r.error)) || t('js.110'))); return; }
   blCleanup(true);
   bl = { accId, sid: r.sessionId, ws: null, pollTimer: null, clockTimer: null, blobUrl: null, done: false, expiresAt: r.expiresAt };
-  $('#blTitle').textContent = `ブラウザでログイン — ${pfName(a.platform)} / ${a.label}`;
-  blSetStatus('接続しています…');
+  $('#blTitle').textContent = `${t('js.111')}${pfName(a.platform)} / ${a.label}`;
+  blSetStatus(t('js.112'));
   $('#blWait').classList.remove('hidden'); $('#blImg').classList.add('hidden');
   $('#bloginOverlay').classList.add('show');
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -949,11 +959,11 @@ async function openBrowserLogin(accId){
     if(!bl) return;
     if(typeof ev.data === 'string'){
       let m; try{ m = JSON.parse(ev.data); }catch{ return; }
-      if(m.type === 'status') blSetStatus('ログイン画面を表示中です' + (m.url ? `（${m.url}）` : '') + '。このまま操作してください。');
+      if(m.type === 'status') blSetStatus(t('js.113') + (m.url ? `（${m.url}）` : '') + t('js.114'));
       if(m.type === 'scope') { const w = $('#blScopeWarn'); if(w){ w.textContent = T.blScopeWarn.replace('{host}', m.host || ''); w.classList.remove('hidden'); } }
       if(m.type === 'done') blOnDone();
       if(m.type === 'ended') blOnEnded(m.reason);
-      if(m.type === 'error') { blSetStatus('エラー: ' + (m.message || '不明')); }
+      if(m.type === 'error') { blSetStatus(t('js.115') + (m.message || t('js.116'))); }
       return;
     }
     // 画面フレーム (JPEG)
@@ -963,7 +973,7 @@ async function openBrowserLogin(accId){
     img.src = url;
     $('#blWait').classList.add('hidden'); img.classList.remove('hidden');
   };
-  ws.onclose = ()=>{ if(bl && !bl.done) blSetStatus('中継が切断されました。状態を確認しています…'); };
+  ws.onclose = ()=>{ if(bl && !bl.done) blSetStatus(t('js.117')); };
   bl.pollTimer = setInterval(async()=>{
     if(!bl) return;
     const st = await api('/api/accounts/'+bl.accId+'/browser-login/status').catch(()=>null);
@@ -979,7 +989,7 @@ async function openBrowserLogin(accId){
   const tick = ()=>{
     if(!bl) return;
     const left = Math.max(0, Math.round((bl.expiresAt - Date.now())/1000));
-    $('#blTimer').textContent = `残り ${Math.floor(left/60)}:${String(left%60).padStart(2,'0')}（過ぎると自動で終了します）`;
+    $('#blTimer').textContent = `${t('js.118')}${Math.floor(left/60)}:${String(left%60).padStart(2,'0')}${t('js.119')}`;
   };
   tick(); bl.clockTimer = setInterval(tick, 1000);
   document.addEventListener('keydown', blKey, true);
@@ -989,7 +999,7 @@ async function blOnDone(){
   if(!bl || bl.done) return;
   bl.done = true;
   const accId = bl.accId;
-  blSetStatus('ログインを確認しました。連携が完了しました。');
+  blSetStatus(t('js.120'));
   blCleanup(false);
   setTimeout(async()=>{
     $('#bloginOverlay').classList.remove('show');
@@ -1000,9 +1010,9 @@ async function blOnDone(){
 }
 function blOnEnded(reason){
   if(!bl || bl.done) return;
-  const msg = reason === 'timeout' ? '時間切れのため終了しました（5分）。もう一度お試しください。'
-    : reason === 'user' ? '終了しました。'
-    : 'セッションが終了しました。連携できていない場合は、もう一度お試しください。';
+  const msg = reason === 'timeout' ? t('js.121')
+    : reason === 'user' ? t('js.122')
+    : t('js.123');
   blSetStatus(msg);
   const ws = bl.ws; bl.ws = null; if(ws){ try{ ws.close(); }catch{} }
   if(bl.pollTimer) clearInterval(bl.pollTimer);
@@ -1041,12 +1051,12 @@ $('#blSendText').onclick = ()=>{ const v = $('#blText').value; if(v){ blSend({ki
 $('#blText').addEventListener('keydown', e=>{ if(e.key === 'Enter'){ e.preventDefault(); $('#blSendText').click(); } });
 $('#blFinish').onclick = async()=>{
   if(!bl) return;
-  blSetStatus('ログイン状態を確認しています…');
+  blSetStatus(t('js.124'));
   let r;
   try { r = await api('/api/accounts/'+bl.accId+'/browser-login/finish',{method:'POST',body:'{}'}); }
-  catch(e){ blSetStatus('エラー: ' + e.message); return; }
+  catch(e){ blSetStatus(t('js.125') + e.message); return; }
   if(r && r.completed) blOnDone();
-  else blSetStatus((r && r.message) || 'まだログイン完了を確認できませんでした。');
+  else blSetStatus((r && r.message) || t('js.126'));
 };
 $('#blEnd').onclick = async()=>{
   if(!bl) return;
@@ -1075,7 +1085,7 @@ $('#ctClose').onclick=()=>$('#contactOverlay').classList.remove('show');
 $('#ctSend').onclick=async()=>{
   $('#ctErr').textContent=''; $('#ctMsg').textContent='';
   const message = $('#ctMessage').value.trim();
-  if (message.length < 5){ $('#ctErr').textContent = 'お問い合わせ内容を入力してください'; return; }
+  if (message.length < 5){ $('#ctErr').textContent = t('js.127'); return; }
   const r = await api('/api/contact',{method:'POST',body:JSON.stringify({category:$('#ctCategory').value, message})}).catch(e=>({error:e.message}));
   if (r && r.ok){ $('#ctMsg').textContent = T.contactSent; $('#ctMessage').value=''; showToast(T.contactSent); }
   else $('#ctErr').textContent = (r && (r.message || r.error)) || T.contactFailed;
@@ -1090,14 +1100,14 @@ let curWork = null;
 function openDetail(id){
   curWork = S.works.find(w=>w.id===id); if(!curWork) return;
   $('#dTitle').textContent = curWork.title + (curWork.volume?` ${curWork.volume}`:'');
-  $('#dMeta').textContent = [curWork.author, curWork.series, curWork.publisher, curWork.isbn?`ISBN ${curWork.isbn}`:'', curWork.asin?`ASIN ${curWork.asin}`:''].filter(Boolean).join(' ・ ');
+  $('#dMeta').textContent = [curWork.author, curWork.series, curWork.publisher, curWork.isbn?`ISBN ${curWork.isbn}`:'', curWork.asin?`ASIN ${curWork.asin}`:''].filter(Boolean).join(t('js.128'));
   $('#dHoldings').innerHTML = curWork.holdings.length ? curWork.holdings.map(h=>{
     const url = h.openUrl || pfReader(h.platform);
-    return `<div class="holding"><div class="row"><b>${esc(pfName(h.platform))}</b><span class="badge">${esc(h.type||'購入')}</span><span style="color:var(--muted)">${esc(accLabel(h.accountId))}</span>${h.purchasedAt?`<span style="color:var(--muted)">${esc(h.purchasedAt)}購入</span>`:''}<span style="flex:1"></span>${url?`<a class="btnlike" href="${esc(url)}" target="_blank" rel="noopener">公式リーダーで開く</a>`:''}<button class="danger" data-delh="${h.id}">所持を削除</button></div><div class="progress"><i style="width:${h.progress||0}%"></i></div><div class="note">進捗 ${h.progress||0}%</div>${unitInfo(h)?`<div class="note">${esc(unitInfo(h))}</div>`:''}</div>`;
-  }).join('') : '<p class="note">所持情報がありません。</p>';
-  const VISLABEL = { visible:'通常の本棚', secret:'🔒 シークレット本棚', hidden:'非表示' };
+    return `<div class="holding"><div class="row"><b>${esc(pfName(h.platform))}</b><span class="badge">${esc(dtypeLabel(h.type))}</span><span style="color:var(--muted)">${esc(accLabel(h.accountId))}</span>${h.purchasedAt?`<span style="color:var(--muted)">${esc(h.purchasedAt)}${t('js.130')}`:''}<span style="flex:1"></span>${url?`<a class="btnlike" href="${esc(url)}${t('js.131')}`:''}<button class="danger" data-delh="${h.id}${t('js.132')}${h.progress||0}${t('js.133')}${h.progress||0}%</div>${unitInfo(h)?`<div class="note">${esc(unitInfo(h))}</div>`:''}</div>`;
+  }).join('') : t('js.134');
+  const VISLABEL = { visible:t('js.135'), secret:t('js.136'), hidden:t('js.137') };
   const cv = visOf(curWork);
-  $('#dVisState').textContent = `現在の状態： ${VISLABEL[cv]}`;
+  $('#dVisState').textContent = `${t('js.138')}${VISLABEL[cv]}`;
   document.querySelectorAll('[data-visact]').forEach(b=>{
     b.classList.toggle('hidden', b.dataset.visact===cv);
     b.onclick=async()=>{
@@ -1106,10 +1116,10 @@ function openDetail(id){
     };
   });
   renderDetailSeries();
-  const F = [['title','タイトル'],['author','著者'],['series','シリーズ'],['volume','巻数'],['publisher','出版社'],['isbn','ISBN'],['asin','ASIN'],['coverUrl','表紙画像URL']];
+  const F = [['title',t('js.139')],['author',t('js.140')],['series',t('js.141')],['volume',t('js.142')],['publisher',t('js.143')],['isbn','ISBN'],['asin','ASIN'],['coverUrl',t('js.144')]];
   $('#dForm').innerHTML = F.map(([k,l])=>`<div class="${k==='coverUrl'?'full':''}"><label>${l}</label><input data-f="${k}" value="${esc(curWork[k]||'')}"></div>`).join('');
   document.querySelectorAll('[data-delh]').forEach(b=>b.onclick=async()=>{
-    if(!confirm('この所持情報を削除しますか？（本自体は残ります）')) return;
+    if(!confirm(t('js.145'))) return;
     await api(`/api/works/${curWork.id}/holdings/${b.dataset.delh}`,{method:'DELETE'});
     $('#detailOverlay').classList.remove('show'); load();
   });
@@ -1119,13 +1129,11 @@ function renderDetailSeries(){
   const el = $('#dSeries'); if(!el || !curWork) return;
   const srcLabel = curWork.seriesSource==='platform' ? T.seriesSourcePlatform : curWork.seriesSource && curWork.seriesSource.startsWith('manual') ? T.seriesSourceManual : curWork.seriesKey ? T.seriesSourceAuto : '';
   const others = [...seriesGroupsOf(S.works).entries()].filter(([k])=>k!==curWork.seriesKey);
-  const joinSel = others.length ? `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px"><select id="dSeriesSel" style="flex:1;min-width:160px">${others.map(([k,v])=>`<option value="${esc(k)}">${esc(v[0].seriesName || v[0].title)}（${v.length}冊）</option>`).join('')}</select><button id="dSeriesJoin">${esc(T.seriesJoinBtn)}</button></div>` : '';
+  const joinSel = others.length ? `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px"><select id="dSeriesSel" style="flex:1;min-width:160px">${others.map(([k,v])=>`<option value="${esc(k)}">${esc(v[0].seriesName || v[0].title)}（${v.length}${t('js.146')}`).join('')}</select><button id="dSeriesJoin">${esc(T.seriesJoinBtn)}</button></div>` : '';
   if (curWork.seriesKey){
     el.innerHTML = `<div class="note">${esc(T.seriesCurrent)}${esc(curWork.seriesName||'')}（${esc(srcLabel)}）</div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px">
-      <input id="dSeriesName" value="${esc(curWork.seriesName||'')}" style="flex:1;min-width:160px">
-      <button id="dSeriesRename">シリーズ名を変更</button>
-      <button class="danger" id="dSeriesDetach">${esc(T.seriesDetach)}</button>
+      <input id="dSeriesName" value="${esc(curWork.seriesName||'')}${t('js.147')}${esc(T.seriesDetach)}</button>
       ${curWork.seriesSource && curWork.seriesSource.startsWith('manual') ? `<button id="dSeriesReset">${esc(T.seriesReset)}</button>` : ''}
     </div>${joinSel}`;
     $('#dSeriesRename').onclick=async()=>{ const name = $('#dSeriesName').value.trim(); if(!name) return; const members = S.works.filter(w=>w.seriesKey===curWork.seriesKey); for (const m of members) await putSeries(m.id,{seriesName:name}); showToast(T.seriesRenameDone); $('#detailOverlay').classList.remove('show'); load(); };
@@ -1141,10 +1149,10 @@ $('#dClose').onclick=()=>$('#detailOverlay').classList.remove('show');
 $('#dSave').onclick=async()=>{
   const body={}; document.querySelectorAll('#dForm [data-f]').forEach(i=>body[i.dataset.f]=i.value);
   await api('/api/works/'+curWork.id,{method:'PUT',body:JSON.stringify(body)});
-  $('#detailOverlay').classList.remove('show'); showToast('保存しました'); load();
+  $('#detailOverlay').classList.remove('show'); showToast(t('js.148')); load();
 };
 $('#dDelete').onclick=async()=>{
-  if(!confirm('この本（所持情報ごと）を削除しますか？')) return;
+  if(!confirm(t('js.149'))) return;
   await api('/api/works/'+curWork.id,{method:'DELETE'});
   $('#detailOverlay').classList.remove('show'); load();
 };
@@ -1158,14 +1166,14 @@ $('#aSave').onclick=async()=>{
   const body = { title:$('#aTitle').value.trim(), author:$('#aAuthor').value, series:$('#aSeries').value, volume:$('#aVolume').value,
     publisher:$('#aPublisher').value, isbn:$('#aIsbn').value, asin:$('#aAsin').value, coverUrl:$('#aCover').value,
     holding:{ accountId: accId||null, platform: acc?acc.platform:'', type:$('#aType').value, progress:Math.min(100,Math.max(0,Number($('#aProgress').value)||0)), purchasedAt:$('#aPurchased').value, openUrl:$('#aOpenUrl').value } };
-  if(!body.title){ $('#aErr').textContent='タイトルは必須です'; return; }
+  if(!body.title){ $('#aErr').textContent=t('js.150'); return; }
   let r;
   try { r = await api('/api/books',{method:'POST',body:JSON.stringify(body)}); }
-  catch(e){ $('#aErr').textContent = e.message || '通信に失敗しました'; return; }
+  catch(e){ $('#aErr').textContent = e.message || t('js.151'); return; }
   if(r && r.error){ $('#aErr').textContent = r.message || r.error; return; }
   $('#aErr').textContent='';
   $('#addOverlay').classList.remove('show');
-  showToast(r.matched ? '既存の本に所持として統合しました' : '追加しました');
+  showToast(r.matched ? t('js.152') : t('js.153'));
   load();
 };
 
@@ -1189,24 +1197,24 @@ function parseCSV(text){
 function toItem(o){
   return { title:o.title||'', author:o.author||'', series:o.series||'', volume:o.volume||'', isbn:o.isbn||'', asin:o.asin||'',
     publisher:o.publisher||'', coverUrl:o.coverUrl||o.cover_url||'',
-    holding:{ platform:o.platform||'', accountLabel:o.accountLabel||o.account_label||'', type:o.type||'購入',
+    holding:{ platform:o.platform||'', accountLabel:o.accountLabel||o.account_label||'', type:o.type||t('js.154'),
       progress:Number(o.progress)||0, purchasedAt:o.purchasedAt||o.purchased_at||'', openUrl:o.openUrl||o.open_url||'' } };
 }
 $('#impRun').onclick=async()=>{
   let text = $('#impText').value.trim();
   const f = $('#impFile').files[0];
   if(f) text = await f.text();
-  if(!text){ $('#impMsg').textContent='ファイルか貼り付けが必要です'; return; }
+  if(!text){ $('#impMsg').textContent=t('js.155'); return; }
   let items;
   try { items = text.trim().startsWith('[') ? JSON.parse(text).map(toItem) : parseCSV(text).map(toItem); }
-  catch(e){ $('#impMsg').textContent='形式を読み取れませんでした: '+e.message; return; }
+  catch(e){ $('#impMsg').textContent=t('js.156')+e.message; return; }
   items = items.filter(i=>i.title);
-  if(!items.length){ $('#impMsg').textContent='タイトルがある行がありません'; return; }
+  if(!items.length){ $('#impMsg').textContent=t('js.157'); return; }
   let r;
   try { r = await api('/api/import',{method:'POST',body:JSON.stringify({items})}); }
-  catch(e){ $('#impMsg').textContent = e.message || '通信に失敗しました'; return; }
+  catch(e){ $('#impMsg').textContent = e.message || t('js.158'); return; }
   if(r && r.error){ $('#impMsg').textContent = r.message || r.error; return; }
-  $('#impMsg').textContent = `取り込み完了：新規 ${r.imported}冊 / 既存に統合 ${r.matchedExisting}件（全${r.total}冊）`;
+  $('#impMsg').textContent = `${t('js.159')}${r.imported}${t('js.160')}${r.matchedExisting}${t('js.161')}${r.total}${t('js.162')}`;
   load();
 };
 /* ファイルを選んでも貼り付けテキストは消さない (取り込み時はファイル優先) */
@@ -1214,17 +1222,17 @@ $('#impRun').onclick=async()=>{
 /* accounts */
 $('#accSyncAll').onclick = syncAllAccounts;
 $('#accAdd').onclick=async()=>{
-  const label = $('#accLabel').value.trim() || 'メイン';
+  const label = $('#accLabel').value.trim() || t('js.163');
   const loginId = $('#accLoginId').value.trim();
   const password = $('#accPassword').value;
   // SSO等のアカウントはパスワードなしで作成し、「ブラウザでログイン」で連携する
   const body = {platform:$('#accPlatform').value, label, loginId};
   if(password) body.password = password;
   const dup = loginId && S.accounts.find(a=>a.platform===body.platform && a.loginId && a.loginId.toLowerCase()===loginId.toLowerCase());
-  if(dup && !confirm(`同じサービス・同じログインIDのアカウント（${dup.label}）が既にあります。もう1つ追加しますか？`)) return;
+  if(dup && !confirm(`${t('js.164')}${dup.label}${t('js.165')}`)) return;
   let r;
   try { r = await api('/api/accounts',{method:'POST',body:JSON.stringify(body)}); }
-  catch(e){ $('#accErr').textContent = e.message || '通信に失敗しました'; return; }
+  catch(e){ $('#accErr').textContent = e.message || t('js.166'); return; }
   if(r && r.error){ $('#accErr').textContent = r.message || r.error; return; }
   $('#accErr').textContent='';
   $('#accLabel').value=''; $('#accLoginId').value=''; $('#accPassword').value=''; load();
@@ -1249,7 +1257,7 @@ document.querySelectorAll('#visSeg [data-vis]').forEach(b=>b.onclick=()=>{
 async function doUnlockSecret(){
   const r = await fetch('/api/secret/unlock',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:$('#secretPw').value})});
   if (r.ok){ $('#secretPw').value=''; $('#secretErr').textContent=''; load(); }
-  else $('#secretErr').textContent = 'パスワードが違います';
+  else $('#secretErr').textContent = t('js.167');
 }
 $('#secretUnlockBtn').onclick=doUnlockSecret;
 $('#secretPw').addEventListener('keydown',e=>{ if(e.key==='Enter') doUnlockSecret(); });
@@ -1264,7 +1272,7 @@ async function doLogin(){
   const d = await r.json().catch(()=>({}));
   if(r.ok && d.mfaRequired){ mfaToken = d.mfaToken; $('#loginErr').textContent=''; $('#mfaBox').classList.remove('hidden'); $('#mfaCode').focus(); }
   else if(r.ok){ $('#loginPw').value=''; showApp(); load(); }
-  else $('#loginErr').textContent = d.message || 'ログインできませんでした';
+  else $('#loginErr').textContent = d.message || t('js.168');
 }
 $('#loginBtn').onclick=doLogin;
 $('#loginPw').addEventListener('keydown',e=>{ if(e.key==='Enter') doLogin(); });
@@ -1276,68 +1284,68 @@ $('#toLogin2').onclick=e=>{ e.preventDefault(); showOnly('loginView'); };
 $('#regBtn').onclick=async()=>{
   const r = await fetch('/auth-api/register',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:$('#regEmail').value.trim(),password:$('#regPw').value,agreeTerms:$('#regAgree').checked})});
   const d = await r.json().catch(()=>({}));
-  if(r.ok){ $('#regErr').textContent=''; $('#regMsg').textContent = d.message || '確認メールを送信しました'; }
-  else $('#regErr').textContent = d.message || '登録できませんでした';
+  if(r.ok){ $('#regErr').textContent=''; $('#regMsg').textContent = d.message || t('js.169'); }
+  else $('#regErr').textContent = d.message || t('js.170');
 };
 $('#fgBtn').onclick=async()=>{
   const r = await fetch('/auth-api/forgot',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:$('#fgEmail').value.trim()})});
   const d = await r.json().catch(()=>({}));
-  $('#fgMsg').textContent = d.message || '送信しました';
+  $('#fgMsg').textContent = d.message || t('js.171');
 };
 $('#rsBtn').onclick=async()=>{
   const token = new URLSearchParams(location.search).get('token') || '';
   const r = await fetch('/auth-api/reset',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token,password:$('#rsPw').value})});
   const d = await r.json().catch(()=>({}));
-  if(r.ok){ history.replaceState(null,'','/'); showOnly('loginView'); $('#loginMsg').textContent='パスワードを設定しました。ログインしてください'; }
-  else $('#rsErr').textContent = d.message || '再設定できませんでした';
+  if(r.ok){ history.replaceState(null,'','/'); showOnly('loginView'); $('#loginMsg').textContent=t('js.172'); }
+  else $('#rsErr').textContent = d.message || t('js.173');
 };
 $('#pwChangeBtn').onclick=async()=>{
-  const cur = prompt('現在のパスワード'); if(cur===null) return;
-  const nw = prompt('新しいパスワード（8文字以上）'); if(nw===null) return;
+  const cur = prompt(t('js.174')); if(cur===null) return;
+  const nw = prompt(t('js.175')); if(nw===null) return;
   const r = await fetch('/auth-api/change-password',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({currentPassword:cur,newPassword:nw})});
   const d = await r.json().catch(()=>({}));
-  if(r.ok){ alert('パスワードを変更しました。再度ログインしてください'); location.reload(); }
-  else alert(d.message || '変更できませんでした');
+  if(r.ok){ alert(t('js.176')); location.reload(); }
+  else alert(d.message || t('js.177'));
 };
 $('#deleteAccountBtn').onclick=async()=>{
-  if(!confirm('退会すると本棚データと連携情報がすべて削除され、元に戻せません。本当に退会しますか？')) return;
+  if(!confirm(t('js.178'))) return;
   const pw = prompt(T.passwordPrompt); if(pw===null) return;
   const r = await fetch('/auth-api/delete-account',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:pw})});
   const d = await r.json().catch(()=>({}));
-  if(r.ok){ alert('退会が完了しました'); location.reload(); }
-  else alert(d.message || '退会できませんでした');
+  if(r.ok){ alert(t('js.179')); location.reload(); }
+  else alert(d.message || t('js.180'));
 };
 /* Phase 2: passkey / TOTP / sessions / admin */
 // ユーザー向け文言 (Phase 2 追加分) はこの T に集約する。多言語化 (B26) の際は
 // このオブジェクトと、セキュリティモーダルの静的ラベルをカタログ化すればよい。
 const T = {
-  passkeyRegistered: 'パスキーを登録しました',
-  passkeyRegisterFailed: 'パスキーを登録できませんでした: ',
-  passkeyLoginFailed: 'パスキーでログインできませんでした: ',
-  passkeyDeleteConfirm: 'このパスキーを削除しますか？',
-  passkeyNone: '登録済みのパスキーはありません',
-  passkeyName: 'パスキー',
-  registeredAt: '登録: ',
-  delete: '削除',
-  totpEnabledLabel: '設定済みです',
-  totpDisable: '無効化する',
-  totpSetup: '認証アプリを設定する',
-  totpSetupHint: '認証アプリで次のキーを追加してください',
-  totpCodePlaceholder: '6桁コード',
-  totpConfirm: 'コードを確認して有効化',
-  totpConfirmFailed: '確認できませんでした',
-  totpEnabledMsg: '2段階認証を有効化しました。回復コードを安全な場所に保管してください:',
-  totpDisabledMsg: '無効化しました',
-  totpDisableFailed: '無効化できませんでした',
-  passwordPrompt: '確認のためパスワードを入力してください',
-  setupFailed: '開始できませんでした',
-  thisDevice: 'この端末',
-  unknownDevice: '不明な端末',
-  lastUsed: '最終利用: ',
-  revokeSession: 'ログアウトさせる',
-  noSessions: 'セッションがありません',
-  adminRevokeConfirm: 'このユーザーの全端末をログアウトさせますか？',
-  revokeAllConfirm: 'すべての端末（この端末を含む）をログアウトしますか？',
+  passkeyRegistered: t('js.181'),
+  passkeyRegisterFailed: t('js.182'),
+  passkeyLoginFailed: t('js.183'),
+  passkeyDeleteConfirm: t('js.184'),
+  passkeyNone: t('js.185'),
+  passkeyName: t('js.186'),
+  registeredAt: t('js.187'),
+  delete: t('js.188'),
+  totpEnabledLabel: t('js.189'),
+  totpDisable: t('js.190'),
+  totpSetup: t('js.191'),
+  totpSetupHint: t('js.192'),
+  totpCodePlaceholder: t('js.193'),
+  totpConfirm: t('js.194'),
+  totpConfirmFailed: t('js.195'),
+  totpEnabledMsg: t('js.196'),
+  totpDisabledMsg: t('js.197'),
+  totpDisableFailed: t('js.198'),
+  passwordPrompt: t('js.199'),
+  setupFailed: t('js.200'),
+  thisDevice: t('js.201'),
+  unknownDevice: t('js.202'),
+  lastUsed: t('js.203'),
+  revokeSession: t('js.204'),
+  noSessions: t('js.205'),
+  adminRevokeConfirm: t('js.206'),
+  revokeAllConfirm: t('js.207'),
   adminOnlineNone: '現在オンラインの利用者はいません',
   adminCountriesNone: '集計データはまだありません',
   adminLogNone: 'ログはまだありません',
@@ -1383,14 +1391,14 @@ async function registerPasskey(){
   try {
     const r = await fetch('/auth-api/passkey/register/options',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
     const o = await r.json();
-    if(!r.ok) throw new Error(o.message || '開始できませんでした');
+    if(!r.ok) throw new Error(o.message || t('js.227'));
     o.challenge = b64uToBuf(o.challenge); o.user.id = b64uToBuf(o.user.id);
     o.excludeCredentials = (o.excludeCredentials||[]).map(c=>({...c, id: b64uToBuf(c.id)}));
     const cred = await navigator.credentials.create({ publicKey: o });
     const body = { id: cred.id, rawId: bufToB64u(cred.rawId), name: T.passkeyName, response: { attestationObject: bufToB64u(cred.response.attestationObject), clientDataJSON: bufToB64u(cred.response.clientDataJSON) } };
     const v = await fetch('/auth-api/passkey/register/verify',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     const d = await v.json().catch(()=>({}));
-    if(!v.ok) throw new Error(d.message || '登録できませんでした');
+    if(!v.ok) throw new Error(d.message || t('js.208'));
     alert(T.passkeyRegistered);
     localStorage.setItem('passkeySuggestDone','1');
     $('#passkeySuggest').classList.add('hidden');
@@ -1409,7 +1417,7 @@ async function passkeyLogin(){
     const body = { id: cred.id, rawId: bufToB64u(cred.rawId), response: { authenticatorData: bufToB64u(cred.response.authenticatorData), clientDataJSON: bufToB64u(cred.response.clientDataJSON), signature: bufToB64u(cred.response.signature), userHandle: cred.response.userHandle ? bufToB64u(cred.response.userHandle) : null } };
     const v = await fetch('/auth-api/passkey/login/verify',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     const d = await v.json().catch(()=>({}));
-    if(!v.ok) throw new Error(d.message || 'ログインできませんでした');
+    if(!v.ok) throw new Error(d.message || t('js.209'));
     showApp(); load();
   } catch(e){ $('#loginErr').textContent = T.passkeyLoginFailed + (e.message || e); }
 }
@@ -1423,7 +1431,7 @@ async function renderSecurity(){
     : '<button id="totpSetupBtn">' + T.totpSetup + '</button><div id="totpSetupBox"></div>';
   const sb = $('#totpSetupBtn'); if(sb) sb.onclick = async()=>{
     const r = await fetch('/auth-api/totp/setup',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
-    const d = await r.json(); if(!r.ok){ alert(d.message||'開始できませんでした'); return; }
+    const d = await r.json(); if(!r.ok){ alert(d.message||t('js.210')); return; }
     $('#totpSetupBox').innerHTML = `<p class="note">${T.totpSetupHint}</p><p><code>${esc(d.secret)}</code></p><input type="text" id="totpCode" placeholder="${T.totpCodePlaceholder}" style="width:100%;margin:8px 0"><button class="primary" id="totpConfirmBtn">${T.totpConfirm}</button>`;
     $('#totpConfirmBtn').onclick = async()=>{
       const rr = await fetch('/auth-api/totp/confirm',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:$('#totpCode').value})});
@@ -1433,14 +1441,14 @@ async function renderSecurity(){
       renderSecurity();
     };
   };
-  const db = $('#totpDisableBtn'); if(db) db.onclick = async()=>{ const pw = prompt('確認のためパスワードを入力してください'); if(pw===null) return; const r = await fetch('/auth-api/totp/disable',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:pw})}); const d = await r.json().catch(()=>({})); if(r.ok){ alert(T.totpDisabledMsg); renderSecurity(); } else alert(d.message||T.totpDisableFailed); };
+  const db = $('#totpDisableBtn'); if(db) db.onclick = async()=>{ const pw = prompt(t('js.211')); if(pw===null) return; const r = await fetch('/auth-api/totp/disable',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:pw})}); const d = await r.json().catch(()=>({})); if(r.ok){ alert(T.totpDisabledMsg); renderSecurity(); } else alert(d.message||T.totpDisableFailed); };
   const ss = await (await fetch('/auth-api/sessions')).json().catch(()=>({sessions:[]}));
   $('#sessionList').innerHTML = (ss.sessions||[]).length ? ss.sessions.map(x=>`<div>${x.current?'<b>'+T.thisDevice+'</b> ':''}${esc(x.ua||T.unknownDevice)}（${T.lastUsed}${esc(fmtDate(new Date(x.seen).toISOString()))}） ${x.current?'':`<button data-sessrevoke="${esc(x.id)}">${T.revokeSession}</button>`}</div>`).join('') : '<p class="note">' + T.noSessions + '</p>';
   document.querySelectorAll('[data-sessrevoke]').forEach(b=>b.onclick=async()=>{ await fetch('/auth-api/sessions/revoke',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:b.dataset.sessrevoke})}); renderSecurity(); });
   if(S && S.me && S.me.role==='owner'){
     $('#adminArea').classList.remove('hidden');
     const au = await api('/api/admin/users').catch(()=>null);
-    if(au) $('#adminUsers').innerHTML = au.users.map(u=>`<div>${esc(u.email)}（${esc(u.role)}）連携${u.accounts.length}件・本${u.works}冊・端末${u.sessions} <button data-adminrevoke="${esc(u.id)}">全端末ログアウト</button><div class="note">${u.accounts.map(a=>esc(a.platform)+'/'+esc(a.label)+': '+esc(a.status)).join('、')}</div></div>`).join('');
+    if(au) $('#adminUsers').innerHTML = au.users.map(u=>`<div>${esc(u.email)}（${esc(u.role)}${t('js.212')}${u.accounts.length}${t('js.213')}${u.works}${t('js.214')}${u.sessions} <button data-adminrevoke="${esc(u.id)}${t('js.215')}${u.accounts.map(a=>esc(a.platform)+'/'+esc(a.label)+': '+esc(a.status)).join('、')}</div></div>`).join('');
     document.querySelectorAll('[data-adminrevoke]').forEach(b=>b.onclick=async()=>{ if(!confirm(T.adminRevokeConfirm)) return; await api('/api/admin/users/'+b.dataset.adminrevoke+'/revoke-sessions',{method:'POST',body:'{}'}); renderSecurity(); });
   }
 }
@@ -1460,7 +1468,7 @@ async function renderAdmin(){
   const lg = await api('/api/admin/access-log?limit=100').catch(()=>null);
   $('#adminAccessLog').innerHTML = lg && lg.log.length ? lg.log.map(x=>`<div class="note">${esc(fmtDate(x.ts))} ${esc(x.country)} ${esc(x.path)} ${esc(String(x.status))}${x.email ? ' ' + esc(x.email) : ''}</div>`).join('') : '<p class="note">' + T.adminLogNone + '</p>';
   const au = await api('/api/admin/users').catch(()=>null);
-  if(au) $('#adminUsers2').innerHTML = au.users.map(u=>`<div>${esc(u.email)}（${esc(u.role)}）連携${u.accounts.length}件・本${u.works}冊・端末${u.sessions} <button data-adminrevoke2="${esc(u.id)}">${T.adminRevokeSessions}</button><div class="note">${u.accounts.map(a=>esc(a.platform)+'/'+esc(a.label)+': '+esc(a.status)).join('、')}</div></div>`).join('');
+  if(au) $('#adminUsers2').innerHTML = au.users.map(u=>`<div>${esc(u.email)}（${esc(u.role)}${t('js.216')}${u.accounts.length}${t('js.217')}${u.works}${t('js.218')}${u.sessions} <button data-adminrevoke2="${esc(u.id)}">${T.adminRevokeSessions}</button><div class="note">${u.accounts.map(a=>esc(a.platform)+'/'+esc(a.label)+': '+esc(a.status)).join('、')}</div></div>`).join('');
   renderAdminNotices();
   document.querySelectorAll('[data-adminrevoke2]').forEach(b=>b.onclick=async()=>{ if(!confirm(T.adminRevokeConfirm)) return; await api('/api/admin/users/'+b.dataset.adminrevoke2+'/revoke-sessions',{method:'POST',body:'{}'}); renderAdmin(); });
 }
@@ -1470,19 +1478,19 @@ async function renderAdminNotices(){
   if(!r || !r.notices){ el.innerHTML=''; return; }
   el.innerHTML = r.notices.length ? r.notices.map(n=>`<div style="margin:6px 0"><b>${esc(n.title)}</b> <span class="badge">${n.active!==false?T.adminNoticeActive:T.adminNoticeInactive}</span> <span class="note">${esc(n.level||'info')} ${n.startsAt?esc(fmtDT(n.startsAt))+'〜':''}${n.endsAt?'〜'+esc(fmtDT(n.endsAt)):''}</span> <button data-noticetoggle="${esc(n.id)}" data-noticeactive="${n.active!==false?'1':''}">${T.adminNoticeToggle}</button> <button class="danger" data-noticedel="${esc(n.id)}">${T.delete}</button><div class="note" style="white-space:pre-wrap">${esc(n.body||'')}</div></div>`).join('') : '<p class="note">' + T.adminLogNone + '</p>';
   document.querySelectorAll('[data-noticetoggle]').forEach(b=>b.onclick=async()=>{ await api('/api/admin/notices/'+b.dataset.noticetoggle,{method:'PUT',body:JSON.stringify({active: !b.dataset.noticeactive})}); renderAdminNotices(); load(); });
-  document.querySelectorAll('[data-noticedel]').forEach(b=>b.onclick=async()=>{ if(!confirm('このお知らせを削除しますか？')) return; await api('/api/admin/notices/'+b.dataset.noticedel,{method:'DELETE'}); renderAdminNotices(); load(); });
+  document.querySelectorAll('[data-noticedel]').forEach(b=>b.onclick=async()=>{ if(!confirm(t('js.219'))) return; await api('/api/admin/notices/'+b.dataset.noticedel,{method:'DELETE'}); renderAdminNotices(); load(); });
 }
 $('#noticeAddBtn').onclick=async()=>{
-  const title = $('#nTitle').value.trim(); if(!title){ alert(T.adminLogNone ? 'タイトルを入力してください' : ''); return; }
+  const title = $('#nTitle').value.trim(); if(!title){ alert(T.adminLogNone ? t('js.220') : ''); return; }
   const toIso = v => v ? new Date(v).toISOString() : null;
   const r = await api('/api/admin/notices',{method:'POST',body:JSON.stringify({title, body:$('#nBody').value, level:$('#nLevel').value, startsAt:toIso($('#nStarts').value), endsAt:toIso($('#nEnds').value), active:true})});
-  if(r && r.ok){ $('#nTitle').value=''; $('#nBody').value=''; renderAdminNotices(); load(); } else alert((r && (r.message||r.error)) || '登録できませんでした');
+  if(r && r.ok){ $('#nTitle').value=''; $('#nBody').value=''; renderAdminNotices(); load(); } else alert((r && (r.message||r.error)) || t('js.221'));
 };
 $('#adminAutosyncBtn').onclick=async()=>{
-  const el = $('#adminAutosyncResult'); el.textContent = '実行中…';
+  const el = $('#adminAutosyncResult'); el.textContent = t('js.222');
   const r = await api('/api/admin/autosync',{method:'POST',body:'{}'}).catch(e=>({error:e.message}));
-  if(r && r.results){ const ran = r.results.filter(x=>x.ran); el.textContent = ran.length ? T.adminAutosyncDone + ran.map(x=>x.platform + ':' + (x.ok?'OK':'失敗')).join('、') : T.adminAutosyncNone; load(); }
-  else el.textContent = (r && (r.message||r.error)) || '実行できませんでした';
+  if(r && r.results){ const ran = r.results.filter(x=>x.ran); el.textContent = ran.length ? T.adminAutosyncDone + ran.map(x=>x.platform + ':' + (x.ok?'OK':t('js.223'))).join('、') : T.adminAutosyncNone; load(); }
+  else el.textContent = (r && (r.message||r.error)) || t('js.224');
 };
 $('#adminBtn').onclick=()=>{ $('#adminOverlay').classList.add('show'); renderAdmin(); adminTimer = setInterval(()=>{ if($('#adminOverlay').classList.contains('show')) renderAdmin(); else { clearInterval(adminTimer); adminTimer = null; } }, 30000); };
 $('#adminCloseBtn').onclick=()=>{ $('#adminOverlay').classList.remove('show'); if(adminTimer){ clearInterval(adminTimer); adminTimer = null; } };
@@ -1502,12 +1510,33 @@ $('#mfaBtn').onclick=async()=>{
   const r = await fetch('/auth-api/login/totp',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   const d = await r.json().catch(()=>({}));
   if(r.ok && d.ok){ mfaToken = null; $('#mfaBox').classList.add('hidden'); showApp(); load(); }
-  else $('#mfaErr').textContent = d.message || '確認できませんでした';
+  else $('#mfaErr').textContent = d.message || t('js.225');
 };
 
+
+function applyI18n(){
+  document.querySelectorAll('.langSel').forEach(sel=>{
+    sel.innerHTML='';
+    window.LANGS.forEach(l=>{ const o=document.createElement('option'); o.value=l; o.textContent=window.LANG_NAMES[l]; if(l===window.LANG) o.selected=true; sel.appendChild(o); });
+    sel.onchange=async()=>{ const lang=sel.value; try{ localStorage.setItem('books.lang', lang); }catch(e){}
+      document.cookie='books_lang='+encodeURIComponent(lang)+'; Path=/; Max-Age=31536000; SameSite=Lax; Secure';
+      try{ await fetch('/api/settings/language',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({language:lang})}); }catch(e){}
+      location.reload(); };
+  });
+  if(window.LANG==='ja') return;
+  document.querySelectorAll('[data-i18n]').forEach(el=>{
+    const v=window.CAT[el.getAttribute('data-i18n')]; if(!v) return;
+    for(let i=0;i<el.childNodes.length;i++){ const nd=el.childNodes[i]; if(nd.nodeType===3&&nd.textContent.trim()){ nd.textContent=v; break; } }
+  });
+  document.querySelectorAll('[data-i18n-attr]').forEach(el=>{
+    el.getAttribute('data-i18n-attr').split(';').forEach(pair=>{ const [a,k]=pair.split(':'); const v=window.CAT[k]; if(v) el.setAttribute(a,v); });
+  });
+}
+(function(){ for(const k in window.CAT){ if(k.startsWith('t.')){ const tk=k.slice(2); if(tk in T) T[tk]=window.CAT[k]; } } })();
+applyI18n();
 (async()=>{ const q = new URLSearchParams(location.search);
   if(q.get('mode')==='reset' && q.get('token')){ showOnly('resetView'); return; }
-  if(q.get('verified')==='1'){ showOnly('loginView'); $('#loginMsg').textContent='メールアドレスの確認が完了しました。ログインしてください'; history.replaceState(null,'','/'); return; }
+  if(q.get('verified')==='1'){ showOnly('loginView'); $('#loginMsg').textContent=t('js.226'); history.replaceState(null,'','/'); return; }
   try { const s = await (await fetch('/auth-api/session')).json(); if(s.loggedIn){ showApp(); load(); } else showLogin(); } catch(e){ showLogin(); } })();
 </script>
 </body>
