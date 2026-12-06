@@ -94,6 +94,10 @@ spec:
       containers:
       - name: git-sync
         image: registry.k8s.io/git-sync/git-sync:v4.2.4
+        # 永続化先の hostPath は kubelet が root 所有で作るため、既定ユーザ (65533) では
+        # .git を作れず clone が失敗する。git-sync だけ root で動かす (書込先はこの専用PVのみ)。
+        securityContext:
+          runAsUser: 0
         args:
         - --repo=https://github.com/parumenn/motion-manifests
         - --ref=main
