@@ -27,21 +27,24 @@ main{padding:16px 20px 40px;max-width:1400px;margin:0 auto}
 .stats{color:var(--muted);font-size:13px;margin-bottom:10px}
 /* grid shelf */
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:22px 16px}
-.book{cursor:pointer}
+.bookcell{display:flex;flex-direction:column;min-width:0}
+.book{cursor:pointer;flex:1;display:flex;flex-direction:column;min-width:0}
 .cover{aspect-ratio:5/7;border-radius:4px 8px 8px 4px;overflow:hidden;background:linear-gradient(150deg,#3a2d1e,#241b12);border:1px solid var(--line);border-left:5px solid #120d08;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;padding:10px;position:relative}
 .cover img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .cover .ct{font-weight:700;font-size:14px;line-height:1.5;z-index:1}
 .cover .ca{color:var(--muted);font-size:11px;margin-top:6px;z-index:1}
+/* cover fallback text only appears when there is no (working) cover image */
+.cover:has(> img) .ct,.cover:has(> img) .ca{display:none}
 .shelfbar{height:10px;background:linear-gradient(#6b4a2b,#463019);border-radius:2px;margin-top:6px;box-shadow:0 4px 6px rgba(0,0,0,.5)}
-.book .bt{font-size:13px;font-weight:600;margin-top:8px;line-height:1.4}
-.book .ba{font-size:11px;color:var(--muted)}
-.badges{display:flex;gap:4px;flex-wrap:wrap;margin-top:5px}
-.badge{font-size:10px;padding:2px 7px;border-radius:20px;background:var(--panel2);border:1px solid var(--line);color:var(--muted)}
+.book .bt{font-size:13px;font-weight:600;margin-top:8px;line-height:1.4;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;height:2.8em}
+.book .ba{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.5;height:1.5em}
+.badges{display:flex;gap:4px;flex-wrap:nowrap;overflow:hidden;height:20px;align-items:center;margin-top:5px;margin-bottom:6px}
+.badge{font-size:10px;padding:2px 7px;border-radius:20px;background:var(--panel2);border:1px solid var(--line);color:var(--muted);white-space:nowrap}
 .badge.pf{color:var(--accent);border-color:var(--accent)}
 .badge.ok{color:var(--accent2);border-color:var(--accent2)}
 .badge.warn{color:var(--accent);border-color:var(--accent)}
 .badge.err{color:var(--danger);border-color:var(--danger)}
-.progress{height:5px;background:#171310;border-radius:3px;overflow:hidden;margin-top:6px}
+.progress{height:5px;background:#171310;border-radius:3px;overflow:hidden;margin-top:auto}
 .progress i{display:block;height:100%;background:var(--accent2)}
 /* list */
 table{width:100%;border-collapse:collapse;background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}
@@ -320,23 +323,27 @@ function renderShelf(){
   const totalH = S.works.reduce((n,w)=>n+w.holdings.length,0);
   $('#stats').textContent = `全${S.works.length}冊（所持 ${totalH}件） / 表示 ${ws.length}冊`;
   $('#emptyNote').style.display = S.works.length ? 'none':'block';
-  const cover = w => (w.coverUrl || w.asin) ? `<img src="/api/cover/${w.id}" alt="" loading="lazy" onerror="this.remove()">` : '';
-  $('#shelfGrid').innerHTML = ws.map(w=>`
-    <div>
+  const cover = w => (w.coverUrl || w.asin) ? `<img src="/api/cover/${w.id}" alt="" loading="lazy" onerror="this.remove()" onload="if(this.naturalWidth===0)this.remove()">` : '';
+  $('#shelfGrid').innerHTML = ws.map(w=>{
+    const fullTitle = `${w.title}${w.volume?` ${w.volume}`:''}`;
+    const authorLine = `${w.author||''}${w.series?` ・ ${w.series}`:''}`;
+    return `
+    <div class="bookcell">
       <div class="book" data-open="${w.id}">
-        <div class="cover">${cover(w)}<div class="ct">${esc(w.title)}</div><div class="ca">${esc(w.author)}</div></div>
-        <div class="bt">${esc(w.title)}${w.volume?` ${esc(w.volume)}`:''}</div>
-        <div class="ba">${esc(w.author)}${w.series?` ・ ${esc(w.series)}`:''}</div>
+        <div class="cover">${cover(w)}<div class="ct" title="${esc(w.title)}">${esc(w.title)}</div><div class="ca" title="${esc(w.author)}">${esc(w.author)}</div></div>
+        <div class="bt" title="${esc(fullTitle)}">${esc(fullTitle)}</div>
+        <div class="ba" title="${esc(authorLine)}">${esc(authorLine)}</div>
         <div class="badges">${[...new Set(w.holdings.map(h=>h.platform))].map(p=>`<span class="badge pf">${esc(pfName(p))}</span>`).join('')}${w.holdings.length>1?`<span class="badge">${w.holdings.length}箇所に所持</span>`:''}</div>
-        ${w.holdings.length?`<div class="progress"><i style="width:${Math.max(...w.holdings.map(h=>h.progress||0))}%"></i></div>`:''}
+        <div class="progress"><i style="width:${w.holdings.length?Math.max(...w.holdings.map(h=>h.progress||0)):0}%"></i></div>
       </div>
       <div class="shelfbar"></div>
-    </div>`).join('');
+    </div>`;
+  }).join('');
   $('#shelfList').innerHTML = `<table><tr><th></th><th>タイトル</th><th>著者</th><th>所持</th><th>進捗</th></tr>` + ws.map(w=>`
     <tr class="row" data-open="${w.id}">
-      <td>${(w.coverUrl||w.asin)?`<img class="thumb" src="/api/cover/${w.id}" onerror="this.remove()">`:''}</td>
-      <td><b>${esc(w.title)}</b>${w.volume?` ${esc(w.volume)}`:''}<br><span style="color:var(--muted)">${esc(w.series||'')}</span></td>
-      <td>${esc(w.author)}</td>
+      <td>${(w.coverUrl||w.asin)?`<img class="thumb" src="/api/cover/${w.id}" onerror="this.remove()" onload="if(this.naturalWidth===0)this.remove()">`:''}</td>
+      <td title="${esc(`${w.title}${w.volume?` ${w.volume}`:''}`)}"><b>${esc(w.title)}</b>${w.volume?` ${esc(w.volume)}`:''}<br><span style="color:var(--muted)">${esc(w.series||'')}</span></td>
+      <td title="${esc(w.author)}">${esc(w.author)}</td>
       <td>${w.holdings.map(h=>`<span class="badge pf">${esc(pfName(h.platform))}</span> <span style="color:var(--muted)">${esc((S.accounts.find(a=>a.id===h.accountId)||{}).label||'')}</span>`).join('<br>')}</td>
       <td>${w.holdings.map(h=>`${h.progress||0}%`).join(' / ')}</td>
     </tr>`).join('') + '</table>';
