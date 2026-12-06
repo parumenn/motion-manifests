@@ -1244,10 +1244,15 @@ loginPathRe: /\/login\//,
 validate: async cookieHeader => { try { const r = await readerStoreCollect(cookieHeader); return !!(r && r.ok); } catch { return false; } },
 },
 googleplay: {
-// 開始URLはライブラリページにする。未ログインだと Google のサインイン画面へ
-// リダイレクトされ (実測)、ログイン後はそのままライブラリに戻る。
-// 完了検知は validate = 回収したセッションでライブラリが実際に引けること。
-loginUrl: 'https://play.google.com/library/books',
+// 開始URLは Playブックスの入口 https://play.google.com/books にする。
+// /library/books は未ログイン時に通常はサインインへリダイレクトされるが、
+// 2026-12-06 の本人の実セッションで Play の404ページが表示された事例があり、
+// /library 系は未ログイン応答が不安定 ( /library 単体は恒常404 )。
+// /books は全実測 (curl・実Chrome・公開経路E2E) で常に200、未ログイン時は
+// 「ログイン」導線、ログイン後は「マイ ブック」に自分の本棚が表示される。
+// 取得・完了検知 (validate / googlePlayCollect) は従来どおりセッション付きで
+// /library/books を引く (ログイン済みライブラリの正規URLであり、パーサの対象)。
+loginUrl: 'https://play.google.com/books',
 loginHost: 'play.google.com',
 cookieDomainSuffix: 'google.com',
 loginPathRe: /signin|ServiceLogin/,
