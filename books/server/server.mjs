@@ -15,6 +15,7 @@
 import http from 'node:http';
 import dns from 'node:dns/promises';
 import net from 'node:net';
+import tls from 'node:tls';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -70,6 +71,7 @@ clearTimeout(saveTimer);
 const tmp = STATE_FILE + '.tmp';
 fs.writeFileSync(tmp, JSON.stringify(state, null, 1));
 fs.renameSync(tmp, STATE_FILE);
+scheduleDbSave();
 }
 
 // ---------- credential vault (AES-256-GCM) ----------
@@ -108,8 +110,8 @@ return new Promise((resolve, reject) => {
 crypto.scrypt(password, salt, keylen, params, (err, key) => err? reject(err): resolve(key));
 });
 }
-async function verifyPassword(password) {
-const m = /^\$scrypt\$ln=(\d+),r=(\d+),p=(\d+)\$([A-Za-z0-9+/=]+)\$([A-Za-z0-9+/=]+)$/.exec(PASSWORD_HASH || '');
+async function verifyPasswordHash(password, phc) {
+const m = /^\$scrypt\$ln=(\d+),r=(\d+),p=(\d+)\$([A-Za-z0-9+/=]+)\$([A-Za-z0-9+/=]+)$/.exec(phc || '');
 if (!m) return false;
 const params = { N: 2 ** Number(m[1]), r: Number(m[2]), p: Number(m[3]), maxmem: 128 * 1024 * 1024};
 const salt = Buffer.from(m[4], 'base64');
@@ -117,6 +119,7 @@ const expected = Buffer.from(m[5], 'base64');
 const derived = await scryptAsync(password, salt, expected.length, params);
 return crypto.timingSafeEqual(derived, expected);
 }
+async function verifyPassword(password) { return verifyPasswordHash(password, PASSWORD_HASH); }
 export async function hashPassword(password) {
 const salt = crypto.randomBytes(16);
 const key = await scryptAsync(password, salt, 64, { N: 2 ** 14, r: 8, p: 1, maxmem: 128 * 1024 * 1024});
@@ -125,10 +128,10 @@ return `$scrypt$ln=14,r=8,p=1$${salt.toString('base64')}$${key.toString('base64'
 
 // ---------- sessions ----------
 const tokenHash = t => crypto.createHash('sha256').update(String(t)).digest('hex');
-function createSession() {
+function createSession(userId) {
 const token = crypto.randomBytes(32).toString('base64url');
 const now = Date.now();
-state.sessions[tokenHash(token)] = { created: now, seen: now, expires: now + SESSION_ABS_MS};
+state.sessions[tokenHash(token)] = { created: now, seen: now, expires: now + SESSION_ABS_MS, userId: userId || null };
 saveNow();
 return { token, expires: now + SESSION_ABS_MS};
 }
@@ -163,28 +166,35 @@ return !!(s && s.session && s.session.secretUnlocked);
 // ---------- matching ----------
 const norm = s => String(s || '').normalize('NFKC').toLowerCase().replace(/[\s　・:：/／\-―ー~〜!！?？「」『』（）()]/g, '');
 const digits = s => String(s || '').replace(/[^0-9xX]/g, '').toLowerCase();
-function findWork(item) {
+function findWork(item, ownerId) {
+const candidates = ownerId ? state.works.filter(w => ownsWork(w, ownerId)) : state.works;
 const isbn = digits(item.isbn);
 if (isbn) {
-const hit = state.works.find(w => digits(w.isbn) === isbn);
+const hit = candidates.find(w => digits(w.isbn) === isbn);
 if (hit) return hit;
 }
 const asin = String(item.asin || '').trim().toUpperCase();
 if (asin) {
-const hit = state.works.find(w => String(w.asin || '').trim().toUpperCase() === asin);
+const hit = candidates.find(w => String(w.asin || '').trim().toUpperCase() === asin);
 if (hit) return hit;
 }
 const t = norm(item.title), a = norm(item.author);
 if (t) {
-const hit = state.works.find(w => norm(w.title) === t && norm(w.author) === a);
+const hit = candidates.find(w => norm(w.title) === t && norm(w.author) === a);
 if (hit) return hit;
 }
 return null;
 }
 const newId = p => p + '_' + crypto.randomBytes(8).toString('hex');
+function resolveOwner(item) {
+const aid = item && item.holding && item.holding.accountId;
+if (aid) { const a = state.accounts.find(x => x.id === aid); if (a) return a.ownerId || null; }
+return activeOwnerId;
+}
 function upsertBook(item) {
-let work = findWork(item);
-const matched =!!work;
+const ownerId = resolveOwner(item);
+let work = findWork(item, ownerId);
+const matched = !!work;
 if (!work) {
 work = {
 id: newId('w'),
@@ -197,11 +207,12 @@ asin: String(item.asin || '').slice(0, 30),
 publisher: String(item.publisher || '').slice(0, 200),
 coverUrl: sanitizeCoverUrl(item.coverUrl),
 visibility: 'visible',
+ownerId: ownerId || null,
+visMap: {},
 holdings: [],
 };
 state.works.push(work);
 } else {
-// 既存 Work に不足フィールドだけ補完する
 for (const k of ['series', 'volume', 'isbn', 'asin', 'publisher']) {
 if (!work[k] && item[k]) work[k] = String(item[k]).slice(0, 2000);
 }
@@ -210,9 +221,9 @@ if (!work.coverUrl && item.coverUrl) { const cv = sanitizeCoverUrl(item.coverUrl
 const h = item.holding || {};
 let accountId = h.accountId || null;
 if (!accountId && h.platform && h.accountLabel) {
-let acc = state.accounts.find(a => a.platform === h.platform && a.label === h.accountLabel);
+let acc = state.accounts.find(a => a.platform === h.platform && a.label === h.accountLabel && (!ownerId || a.ownerId === ownerId));
 if (!acc) {
-acc = { id: newId('a'), platform: h.platform, label: String(h.accountLabel).slice(0, 100), loginId: '', loginIdHint: '', credentialEnc: null, connection_status: 'not_linked', last_sync_at: null, last_sync_result: null, status: 'active', createdAt: new Date().toISOString()};
+acc = { id: newId('a'), platform: h.platform, label: String(h.accountLabel).slice(0, 100), loginId: '', loginIdHint: '', credentialEnc: null, connection_status: 'not_linked', last_sync_at: null, last_sync_result: null, status: 'active', createdAt: new Date().toISOString(), ownerId: ownerId || null };
 state.accounts.push(acc);
 }
 accountId = acc.id;
@@ -226,14 +237,14 @@ work.holdings.push({
 id: newId('h'),
 accountId,
 platform,
-type: ['購入', '読み放題', '無料', 'レンタル', 'その他'].includes(h.type)? h.type: '購入',
+type: ['購入', '読み放題', '無料', 'レンタル', 'その他'].includes(h.type) ? h.type : '購入',
 progress: Math.max(0, Math.min(100, Number(h.progress) || 0)),
 purchasedAt: String(h.purchasedAt || '').slice(0, 20),
 openUrl: String(h.openUrl || '').slice(0, 2000),
 });
 }
 }
-return { work, matched};
+return { work, matched };
 }
 
 // ---------- platform sync (Kindle / Amazon) ----------
@@ -1621,8 +1632,9 @@ return false;
 }
 async function serveCover(req, res, workId) {
 const work = state.works.find(w => w.id === workId);
+if (!work || !ownsWork(work, curUserId(req))) return sendJson(res, 404, { error: 'not_found' });
 // シークレットの本の表紙は、解錠済みセッション以外には存在自体を返さない
-if (work && visOf(work) === 'secret' && !secretUnlocked(req)) return sendJson(res, 404, { error: 'not_found' });
+if (work && visFor(work, curUserId(req)) === 'secret' && !secretUnlocked(req)) return sendJson(res, 404, { error: 'not_found' });
 const source = work ? coverSourceFor(work) : '';
 if (!source) return sendJson(res, 404, { error: 'no_cover' });
 const key = crypto.createHash('sha256').update(source).digest('hex').slice(0, 24);
@@ -1721,6 +1733,352 @@ function originOk(req) {
   try { return new URL(origin).host === String(req.headers.host || ''); } catch { return false; }
 }
 
+// ================= Phase 1 (B1/B2/B3/B6/B12/B19): 会員制・マルチテナント・DB化 =================
+// - ユーザー/認証トークン/監査は PostgreSQL の正規テーブル、本棚データ (アカウント/作品/所持) は
+// 所有者ID付きで books_app_state (jsonb) に保存し DB を正とする。PG 未設定/障害時は
+// state.json + users.json へフォールバックする (ロールバック経路)。
+// - PG クライアントは依存ゼロ方針のため PostgreSQL ワイヤプロトコルを net/crypto で最小実装。
+// - メールは SMTP (暗黙TLS 465 / STARTTLS) を net/tls で最小実装。認証情報は env (k8s Secret) のみ。
+const PG_CFG = { host: process.env.BOOKS_PG_HOST || '', port: Number(process.env.BOOKS_PG_PORT || 5432), user: process.env.BOOKS_PG_USER || 'books', db: process.env.BOOKS_PG_DB || 'books_db', password: process.env.BOOKS_PG_PASSWORD || ''};
+const PUBLIC_URL = process.env.BOOKS_PUBLIC_URL || 'https://books.parumenn.com';
+const OWNER_EMAIL = String(process.env.BOOKS_OWNER_EMAIL || 'thonglo02cocoa@gmail.com').toLowerCase();
+const TERMS_VERSION = 'v1-2026-12-06';
+let pgReady = false;
+let OWNER_ID = null;
+let activeOwnerId = null;
+
+// ---------- PostgreSQL minimal client (simple query protocol, SCRAM-SHA-256 / md5 / cleartext) ----------
+const pg = {
+sock: null, waiters: [], msgQueue: [],
+send(type, body) { const len = Buffer.alloc(4); len.writeInt32BE(body.length + 4); this.sock.write(Buffer.concat([Buffer.from(type), len, body]));},
+sendRaw(buf) { this.sock.write(buf);},
+deliver(msg) { const w = this.waiters.shift(); if (w) w.resolve(msg); else this.msgQueue.push(msg);},
+next() { if (this.msgQueue.length) return Promise.resolve(this.msgQueue.shift()); return new Promise((resolve, reject) => this.waiters.push({ resolve, reject}));},
+failAll(e) { const w = this.waiters.splice(0); for (const x of w) x.reject(e);},
+};
+function pgMsgBody(parts) { return Buffer.concat(parts);}
+function pgCString(s) { return Buffer.concat([Buffer.from(String(s), 'utf8'), Buffer.from([0])]);}
+function pgParseError(body) {
+let msg = 'pg_error'; let off = 0;
+while (off < body.length && body[off]!== 0) { const code = String.fromCharCode(body[off]); const end = body.indexOf(0, off + 1); const val = body.subarray(off + 1, end < 0? body.length: end).toString('utf8'); if (code === 'M') msg = val; off = (end < 0? body.length: end + 1);}
+return new Error(msg);
+}
+async function pgConnect() {
+if (pg.sock && pgReady) return;
+if (pg.sock) { try { pg.sock.destroy();} catch {} pg.sock = null;}
+await new Promise((resolve, reject) => {
+const sock = net.connect(PG_CFG.port, PG_CFG.host);
+pg.sock = sock;
+let buf = Buffer.alloc(0);
+const to = setTimeout(() => { try { sock.destroy();} catch {} reject(new Error('pg_connect_timeout'));}, 10000);
+sock.on('data', d => {
+buf = Buffer.concat([buf, d]);
+while (buf.length >= 5) {
+const len = buf.readInt32BE(1);
+if (len < 4 || buf.length < 1 + len) break;
+const type = String.fromCharCode(buf[0]);
+const body = Buffer.from(buf.subarray(5, 1 + len));
+buf = buf.subarray(1 + len);
+pg.deliver({ type, body });
+}
+});
+sock.on('error', e => { pgReady = false; pg.failAll(e); clearTimeout(to); reject(e);});
+sock.on('close', () => { pgReady = false; pg.failAll(new Error('pg_closed'));});
+sock.on('connect', async () => {
+try {
+const params = pgMsgBody([pgCString('user'), pgCString(PG_CFG.user), pgCString('database'), pgCString(PG_CFG.db), Buffer.from([0])]);
+const head = Buffer.alloc(8); head.writeInt32BE(params.length + 8, 0); head.writeInt32BE(196608, 4);
+pg.sendRaw(Buffer.concat([head, params]));
+let scram = null;
+for (;;) {
+const m = await pg.next();
+if (m.type === 'E') throw pgParseError(m.body);
+if (m.type === 'Z') break;
+if (m.type === 'R') {
+const code = m.body.readInt32BE(0);
+if (code === 0) continue;
+if (code === 3) { pg.send('p', pgCString(PG_CFG.password)); continue;}
+if (code === 5) {
+const salt = m.body.subarray(4, 8);
+const stage1 = crypto.createHash('md5').update(PG_CFG.password + PG_CFG.user).digest('hex');
+const stage2 = crypto.createHash('md5').update(Buffer.concat([Buffer.from(stage1), salt])).digest('hex');
+pg.send('p', pgCString('md5' + stage2)); continue;
+}
+if (code === 10) {
+const nonce = crypto.randomBytes(18).toString('base64');
+const uname = PG_CFG.user.replace(/=/g, '=3D').replace(/,/g, '=2C');
+              scram = { nonce, bare: 'n=' + uname + ',r=' + nonce };
+const mech = pgCString('SCRAM-SHA-256');
+const first = Buffer.from('n,,' + scram.bare, 'utf8');
+const lenb = Buffer.alloc(4); lenb.writeInt32BE(first.length);
+pg.send('p', pgMsgBody([mech, lenb, first])); continue;
+}
+if (code === 11 && scram) {
+const sf = m.body.subarray(4).toString('utf8');
+const parts = {}; for (const kv of sf.split(',')) { const i = kv.indexOf('='); parts[kv.slice(0, i)] = kv.slice(i + 1);}
+const salt = Buffer.from(parts.s, 'base64'); const iter = Number(parts.i);
+const salted = crypto.pbkdf2Sync(PG_CFG.password, salt, iter, 32, 'sha256');
+const clientKey = crypto.createHmac('sha256', salted).update('Client Key').digest();
+const storedKey = crypto.createHash('sha256').update(clientKey).digest();
+const finalNoProof = 'c=biws,r=' + parts.r;
+const authMsg = scram.bare + ',' + sf + ',' + finalNoProof;
+const sig = crypto.createHmac('sha256', storedKey).update(authMsg).digest();
+const proof = Buffer.alloc(32); for (let i = 0; i < 32; i++) proof[i] = clientKey[i] ^ sig[i];
+scram.serverSig = crypto.createHmac('sha256', salted).update('Server Key').digest();
+scram.expected = crypto.createHmac('sha256', scram.serverSig).update(authMsg).digest('base64');
+pg.send('p', Buffer.from(finalNoProof + ',p=' + proof.toString('base64'), 'utf8')); continue;
+}
+if (code === 12 && scram) {
+const v = /(?:^|,)v=([^,]+)/.exec(m.body.subarray(4).toString('utf8'));
+if (!v || v[1]!== scram.expected) throw new Error('scram_server_signature_mismatch');
+continue;
+}
+throw new Error('pg_auth_unsupported_' + code);
+}
+}
+pgReady = true; clearTimeout(to); resolve();
+} catch (e) { clearTimeout(to); reject(e);}
+});
+});
+}
+let pgQueue = Promise.resolve();
+function dbQuery(sql) {
+const run = async () => {
+await pgConnect();
+pg.send('Q', pgCString(sql));
+let cols = null; const rows = []; let err = null;
+for (;;) {
+const m = await pg.next();
+if (m.type === 'Z') break;
+if (m.type === 'E') { err = pgParseError(m.body); continue;}
+if (m.type === 'T') {
+cols = []; let off = 0; const n = m.body.readInt16BE(off); off += 2;
+for (let i = 0; i < n; i++) { const end = m.body.indexOf(0, off); cols.push(m.body.subarray(off, end).toString('utf8')); off = end + 1 + 18;}
+continue;
+}
+if (m.type === 'D' && cols) {
+let off = 0; const n = m.body.readInt16BE(off); off += 2; const row = {};
+for (let i = 0; i < n; i++) { const len = m.body.readInt32BE(off); off += 4; row[cols[i]] = len < 0? null: m.body.subarray(off, off + len).toString('utf8'); if (len > 0) off += len;}
+rows.push(row); continue;
+}
+}
+if (err) throw err;
+return rows;
+};
+const p = pgQueue.then(run, run);
+pgQueue = p.catch(() => {});
+return p;
+}
+const lit = v => v === null || v === undefined? 'NULL': typeof v === 'number'? String(v): typeof v === 'boolean'? (v? 'TRUE': 'FALSE'): "'" + String(v).replace(/'/g, "''") + "'";
+const litJ = v => lit(JSON.stringify(v)) + '::jsonb';
+
+// ---------- user / token / audit store (PG優先、ファイルフォールバック) ----------
+const USERS_FILE = path.join(DATA_DIR, 'users.json');
+function fileStoreLoad() { try { const s = JSON.parse(fs.readFileSync(USERS_FILE, 'utf8')); return { users: s.users || [], tokens: s.tokens || []};} catch { return { users: [], tokens: []};}}
+function fileStoreSave(s) { const tmp = USERS_FILE + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(s)); fs.renameSync(tmp, USERS_FILE);}
+async function userByEmail(email) {
+email = String(email || '').toLowerCase();
+if (pgReady) { const r = await dbQuery(`SELECT * FROM books_users WHERE email=${lit(email)}`); return r[0] || null;}
+return fileStoreLoad().users.find(u => u.email === email) || null;
+}
+async function userById(id) {
+if (pgReady) { const r = await dbQuery(`SELECT * FROM books_users WHERE id=${lit(id)}`); return r[0] || null;}
+return fileStoreLoad().users.find(u => u.id === id) || null;
+}
+async function userCreate(u) {
+if (pgReady) { await dbQuery(`INSERT INTO books_users(id,email,password_hash,role,email_verified_at,terms_version,terms_agreed_at) VALUES(${lit(u.id)},${lit(u.email)},${lit(u.password_hash)},${lit(u.role)},${u.email_verified_at? lit(u.email_verified_at): 'NULL'},${lit(u.terms_version)},${u.terms_agreed_at? lit(u.terms_agreed_at): 'NULL'})`); return;}
+const s = fileStoreLoad(); s.users.push(u); fileStoreSave(s);
+}
+async function userUpdate(id, fields) {
+const sets = Object.entries(fields).map(([k, v]) => `${k}=${v === null? 'NULL': lit(v)}`).join(',');
+if (!sets) return;
+if (pgReady) { await dbQuery(`UPDATE books_users SET ${sets} WHERE id=${lit(id)}`); return;}
+const s = fileStoreLoad(); const u = s.users.find(x => x.id === id); if (u) { Object.assign(u, fields); fileStoreSave(s);}
+}
+async function userDelete(id) {
+if (pgReady) { await dbQuery(`DELETE FROM books_users WHERE id=${lit(id)}`); return;}
+const s = fileStoreLoad(); s.users = s.users.filter(x => x.id!== id); s.tokens = s.tokens.filter(t => t.user_id!== id); fileStoreSave(s);
+}
+async function tokenCreate(userId, kind, tokenHashHex, expiresMs) {
+if (pgReady) { await dbQuery(`INSERT INTO books_auth_tokens(token_hash,user_id,kind,expires_at) VALUES(${lit(tokenHashHex)},${lit(userId)},${lit(kind)},to_timestamp(${Math.floor(expiresMs / 1000)}))`); return;}
+const s = fileStoreLoad(); s.tokens.push({ token_hash: tokenHashHex, user_id: userId, kind, expires_at: new Date(expiresMs).toISOString(), used_at: null}); fileStoreSave(s);
+}
+async function tokenConsume(tokenHashHex, kind) {
+if (pgReady) {
+const r = await dbQuery(`SELECT * FROM books_auth_tokens WHERE token_hash=${lit(tokenHashHex)} AND kind=${lit(kind)}`);
+const t = r[0]; if (!t || t.used_at || new Date(t.expires_at).getTime() < Date.now()) return null;
+await dbQuery(`UPDATE books_auth_tokens SET used_at=now() WHERE token_hash=${lit(tokenHashHex)}`);
+return t;
+}
+const s = fileStoreLoad(); const t = s.tokens.find(x => x.token_hash === tokenHashHex && x.kind === kind);
+if (!t || t.used_at || new Date(t.expires_at).getTime() < Date.now()) return null;
+t.used_at = new Date().toISOString(); fileStoreSave(s); return t;
+}
+async function tokenDeleteForUser(userId, kind) {
+if (pgReady) { await dbQuery(`DELETE FROM books_auth_tokens WHERE user_id=${lit(userId)}${kind? ` AND kind=${lit(kind)}`: ''}`); return;}
+const s = fileStoreLoad(); s.tokens = s.tokens.filter(t =>!(t.user_id === userId && (!kind || t.kind === kind))); fileStoreSave(s);
+}
+async function audit(userId, event, detail) {
+try {
+if (pgReady) { await dbQuery(`INSERT INTO books_audit(user_id,event,detail) VALUES(${userId? lit(userId): 'NULL'},${lit(event)},${detail? litJ(detail): 'NULL'})`); return;}
+fs.appendFileSync(path.join(DATA_DIR, 'audit.log'), JSON.stringify({ ts: new Date().toISOString(), userId, event, detail: detail || null}) + '\n');
+} catch (e) { console.error('[audit] failed', e.message);}
+}
+
+// ---------- state persistence to DB ----------
+let dbSaveTimer = null;
+function scheduleDbSave() {
+if (!pgReady) return;
+clearTimeout(dbSaveTimer);
+dbSaveTimer = setTimeout(() => {
+const payload = JSON.stringify({ accounts: state.accounts, works: state.works, platforms: state.platforms, sessions: state.sessions});
+dbQuery(`INSERT INTO books_app_state(id,payload,updated_at) VALUES(1,${lit(payload)}::jsonb,now()) ON CONFLICT(id) DO UPDATE SET payload=EXCLUDED.payload, updated_at=now()`)
+.catch(e => console.error('[db] state save failed:', e.message));
+}, 300);
+}
+
+// ---------- SMTP mailer (依存ゼロ: net/tls) ----------
+function smtpSession(sock) {
+  const st = { buf: '', waiters: [] };
+  const pump = () => {
+    const lines = st.buf.split('\r\n');
+    for (let i = 0; i < lines.length - 1; i++) {
+      if (/^\d{3} /.test(lines[i])) {
+        const resp = lines.slice(0, i + 1).join('\n');
+        st.buf = lines.slice(i + 1).join('\r\n');
+        const w = st.waiters.shift();
+        if (w) { w(resp); return; }
+      }
+    }
+  };
+  sock.on('data', d => { st.buf += d.toString('utf8'); pump(); });
+  st.read = () => new Promise(res => { st.waiters.push(res); pump(); });
+  return st;
+}
+async function sendMail(to, subject, text) {
+  const host = process.env.BOOKS_SMTP_HOST || ''; const port = Number(process.env.BOOKS_SMTP_PORT || 0);
+  const user = process.env.BOOKS_SMTP_USER || ''; const pass = process.env.BOOKS_SMTP_PASS || '';
+  const from = process.env.BOOKS_MAIL_FROM || user;
+  if (!host || !port || !from) return { ok: false, error: 'mail_not_configured' };
+  let sock;
+  try {
+    sock = port === 465
+      ? tls.connect({ host, port, servername: host })
+      : net.connect({ host, port });
+    let st = smtpSession(sock);
+    await new Promise((res, rej) => { sock.once(port === 465 ? 'secureConnect' : 'connect', res); sock.once('error', rej); sock.setTimeout(20000, () => rej(new Error('smtp_timeout'))); });
+    const expect = async want => { const line = await st.read(); if (!line.startsWith(want)) throw new Error('smtp_unexpected: ' + line.slice(0, 80)); return line; };
+    const cmd = async (c, want) => { sock.write(c + '\r\n'); return expect(want); };
+    await expect('220');
+    let ehlo = await cmd('EHLO books.parumenn.com', '250');
+    if (port !== 465 && /STARTTLS/.test(ehlo)) {
+      await cmd('STARTTLS', '220');
+      sock = tls.connect({ socket: sock, servername: host });
+      st = smtpSession(sock);
+      await new Promise((res, rej) => { sock.once('secureConnect', res); sock.once('error', rej); });
+      ehlo = await cmd('EHLO books.parumenn.com', '250');
+    }
+    if (user && pass) await cmd('AUTH PLAIN ' + Buffer.from('\0' + user + '\0' + pass).toString('base64'), '235');
+    await cmd('MAIL FROM:<' + from + '>', '250');
+    await cmd('RCPT TO:<' + to + '>', '250');
+    await cmd('DATA', '354');
+    const headers = ['From: ' + from, 'To: ' + to, 'Subject: =?UTF-8?B?' + Buffer.from(subject, 'utf8').toString('base64') + '?=', 'MIME-Version: 1.0', 'Content-Type: text/plain; charset=utf-8', '', ''];
+    const body = String(text).replace(/\r?\n/g, '\r\n').replace(/^\./gm, '..');
+    sock.write(headers.join('\r\n') + body + '\r\n.\r\n');
+    await expect('250');
+    try { sock.write('QUIT\r\n'); } catch {}
+    sock.end();
+    return { ok: true };
+  } catch (e) {
+    try { if (sock) sock.destroy(); } catch {}
+    console.error('[mail] send failed:', e.message);
+    return { ok: false, error: 'mail_send_failed' };
+  }
+}
+async function sendAuthMail(user, kind) {
+const token = crypto.randomBytes(32).toString('base64url');
+const ttl = kind === 'verify'? 24 * 3600 * 1000: 3600 * 1000;
+await tokenDeleteForUser(user.id, kind);
+await tokenCreate(user.id, kind, tokenHash(token), Date.now() + ttl);
+const pathQ = kind === 'verify'? '/auth-api/verify?token=' + token: '/?mode=reset&token=' + token;
+const subj = kind === 'verify'? 'メールアドレスの確認': 'パスワード再設定のご案内';
+const bodyText = kind === 'verify'
+? '共通本棚へのご登録ありがとうございます。\n次のリンクを開いてメールアドレスの確認を完了してください（24時間有効）。\n\n' + PUBLIC_URL + pathQ + '\n\n心当たりがない場合はこのメールを破棄してください。\n運営: ここにゃす'
+: '共通本棚のパスワード再設定を受け付けました。\n次のリンクから1時間以内に新しいパスワードを設定してください。\n\n' + PUBLIC_URL + pathQ + '\n\n心当たりがない場合はこのメールを破棄してください。\n運営: ここにゃす';
+return sendMail(user.email, subj, bodyText);
+}
+
+// ---------- tenancy helpers ----------
+function ownsWork(w, uid) {
+if (!uid ||!w) return false;
+if (w.ownerId === uid) return true;
+return (w.holdings || []).some(h => { const a = state.accounts.find(x => x.id === h.accountId); return a && a.ownerId === uid;});
+}
+function visFor(w, uid) {
+if (w.visMap && w.visMap[uid]) return w.visMap[uid];
+if (uid && w.ownerId === uid) return visOf(w);
+return 'visible';
+}
+function curUserId(req) { const s = getSession(req); return s && s.session? (s.session.userId || null): null;}
+async function curUser(req) { const id = curUserId(req); return id? userById(id): null;}
+function ownAccount(req, id) {
+const uid = curUserId(req);
+const acc = state.accounts.find(a => a.id === id);
+return acc && uid && acc.ownerId === uid? acc: null;
+}
+function revokeUserSessions(userId, exceptHash) {
+for (const [h, s] of Object.entries(state.sessions)) if (s.userId === userId && h!== exceptHash) delete state.sessions[h];
+saveNow();
+}
+
+// ---------- Phase 1 init: schema, migration, owner bootstrap ----------
+async function initPhase1() {
+if (PG_CFG.host && PG_CFG.password && process.env.BOOKS_DB_DISABLED!== '1') {
+try {
+await dbQuery('CREATE TABLE IF NOT EXISTS books_users(id text PRIMARY KEY, email text UNIQUE NOT NULL, password_hash text NOT NULL, role text NOT NULL DEFAULT \'member\', email_verified_at timestamptz, terms_version text, terms_agreed_at timestamptz, created_at timestamptz NOT NULL DEFAULT now())');
+await dbQuery('CREATE TABLE IF NOT EXISTS books_auth_tokens(token_hash text PRIMARY KEY, user_id text NOT NULL, kind text NOT NULL, expires_at timestamptz NOT NULL, used_at timestamptz, created_at timestamptz NOT NULL DEFAULT now())');
+await dbQuery('CREATE TABLE IF NOT EXISTS books_audit(id bigserial PRIMARY KEY, user_id text, event text NOT NULL, detail jsonb, created_at timestamptz NOT NULL DEFAULT now())');
+await dbQuery('CREATE TABLE IF NOT EXISTS books_app_state(id int PRIMARY KEY, payload jsonb NOT NULL, updated_at timestamptz NOT NULL DEFAULT now())');
+const rows = await dbQuery('SELECT payload FROM books_app_state WHERE id=1');
+if (rows.length && rows[0].payload) {
+const p = typeof rows[0].payload === 'string'? JSON.parse(rows[0].payload): rows[0].payload;
+if (Array.isArray(p.accounts) && Array.isArray(p.works)) {
+state.accounts = p.accounts; state.works = p.works; state.platforms = p.platforms || {}; state.sessions = p.sessions || {};
+console.log('[db] state loaded from PostgreSQL:', state.works.length, 'works,', state.accounts.length, 'accounts');
+}
+} else {
+console.log('[db] migrating state.json into PostgreSQL:', state.works.length, 'works,', state.accounts.length, 'accounts');
+}
+} catch (e) {
+pgReady = false;
+console.error('[db] PostgreSQL unavailable, falling back to file storage:', e.message);
+}
+} else {
+console.log('[db] PostgreSQL not configured, file storage mode');
+}
+// owner bootstrap (既存の管理パスワードハッシュを引き継ぐ)
+let owner = await userByEmail(OWNER_EMAIL).catch(() => null);
+if (!owner && PASSWORD_HASH) {
+owner = { id: newId('u'), email: OWNER_EMAIL, password_hash: PASSWORD_HASH, role: 'owner', email_verified_at: new Date().toISOString(), terms_version: TERMS_VERSION, terms_agreed_at: new Date().toISOString()};
+await userCreate(owner);
+await audit(owner.id, 'owner_bootstrapped', null);
+console.log('[db] owner account created');
+}
+if (owner) {
+OWNER_ID = owner.id;
+for (const a of state.accounts) if (!a.ownerId) a.ownerId = OWNER_ID;
+for (const w of state.works) {
+if (!w.ownerId) w.ownerId = OWNER_ID;
+if (!w.visMap) w.visMap = {};
+const v = visOf(w);
+if (v!== 'visible' &&!w.visMap[OWNER_ID]) w.visMap[OWNER_ID] = v;
+}
+for (const s of Object.values(state.sessions)) if (!s.userId) s.userId = OWNER_ID;
+saveNow();
+}
+if (pgReady) scheduleDbSave();
+}
+
 // ---------- http ----------
 function sendJson(res, code, obj) {
 const body = JSON.stringify(obj);
@@ -1754,27 +2112,116 @@ try {
 if (['POST', 'PUT', 'DELETE', 'PATCH'].includes(req.method) && (p.startsWith('/api/') || p.startsWith('/auth-api/')) && !originOk(req)) {
 return sendJson(res, 403, { error: 'bad_origin' });
 }
-// --- auth api ---
+// --- auth api (Phase 1: 会員制) ---
+if (p === '/auth-api/register' && req.method === 'POST') {
+const guard = authCheck(req, 'register');
+if (guard.blocked) { res.setHeader('Retry-After', String(guard.retryAfterSec)); return sendJson(res, 429, { error: 'too_many_attempts', retryAfterSec: guard.retryAfterSec }); }
+const b = await readBody(req).catch(() => ({}));
+const email = String(b.email || '').trim().toLowerCase();
+if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 200) return sendJson(res, 400, { error: 'invalid_email', message: 'メールアドレスの形式が正しくありません' });
+if (!b.password || String(b.password).length < 8) return sendJson(res, 400, { error: 'weak_password', message: 'パスワードは8文字以上で設定してください' });
+if (b.agreeTerms !== true) return sendJson(res, 400, { error: 'terms_required', message: '利用規約への同意が必要です' });
+const existing = await userByEmail(email);
+if (existing) { await authDelay(authRegisterFailure(req, 'register')); return sendJson(res, 200, { ok: true, message: '確認メールを送信しました。メール内のリンクから登録を完了してください' }); }
+const user = { id: newId('u'), email, password_hash: await hashPassword(String(b.password)), role: 'member', email_verified_at: null, terms_version: TERMS_VERSION, terms_agreed_at: new Date().toISOString() };
+await userCreate(user);
+const mail = await sendAuthMail(user, 'verify');
+await audit(user.id, 'registered', { mailSent: mail.ok });
+if (!mail.ok) return sendJson(res, 502, { error: 'mail_send_failed', message: '確認メールを送信できませんでした。時間をおいて再度お試しください' });
+return sendJson(res, 200, { ok: true, message: '確認メールを送信しました。メール内のリンクから登録を完了してください' });
+}
+if (p === '/auth-api/verify' && req.method === 'GET') {
+const t = await tokenConsume(tokenHash(String(u.searchParams.get('token') || '')), 'verify');
+if (!t) { res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' }); return res.end('リンクが無効か期限切れです。再度お試しください。'); }
+await userUpdate(t.user_id, { email_verified_at: new Date().toISOString() });
+await audit(t.user_id, 'email_verified', null);
+res.writeHead(302, { Location: '/?verified=1' }); return res.end();
+}
+if (p === '/auth-api/resend-verify' && req.method === 'POST') {
+const b = await readBody(req).catch(() => ({}));
+const user = await userByEmail(String(b.email || '').trim().toLowerCase());
+if (user && !user.email_verified_at) await sendAuthMail(user, 'verify');
+return sendJson(res, 200, { ok: true });
+}
 if (p === '/auth-api/login' && req.method === 'POST') {
 const guard = authCheck(req, 'login');
 if (guard.blocked) { res.setHeader('Retry-After', String(guard.retryAfterSec)); return sendJson(res, 429, { error: 'too_many_attempts', retryAfterSec: guard.retryAfterSec }); }
 const b = await readBody(req).catch(() => ({}));
-if (!PASSWORD_HASH) return sendJson(res, 503, { error: 'password_not_set'});
-if (!b.password ||!(await verifyPassword(String(b.password)))) { await authDelay(authRegisterFailure(req, 'login')); return sendJson(res, 401, { error: 'invalid_password'}); }
+const email = String(b.email || '').trim().toLowerCase();
+const user = email ? await userByEmail(email) : null;
+if (!user || !b.password || !(await verifyPasswordHash(String(b.password), user.password_hash))) { await authDelay(authRegisterFailure(req, 'login')); return sendJson(res, 401, { error: 'invalid_credentials', message: 'メールアドレスまたはパスワードが違います' }); }
+if (!user.email_verified_at) return sendJson(res, 403, { error: 'email_not_verified', message: 'メールアドレスの確認が完了していません。確認メール内のリンクを開いてください' });
 authRegisterSuccess(req, 'login');
-const { token, expires} = createSession();
+const { token, expires } = createSession(user.id);
 setSessionCookie(res, token, expires);
-return sendJson(res, 200, { ok: true});
+await audit(user.id, 'login', null);
+return sendJson(res, 200, { ok: true });
+}
+if (p === '/auth-api/forgot' && req.method === 'POST') {
+const guard = authCheck(req, 'forgot');
+if (guard.blocked) { res.setHeader('Retry-After', String(guard.retryAfterSec)); return sendJson(res, 429, { error: 'too_many_attempts', retryAfterSec: guard.retryAfterSec }); }
+const b = await readBody(req).catch(() => ({}));
+const user = await userByEmail(String(b.email || '').trim().toLowerCase());
+if (user && user.email_verified_at) { const mail = await sendAuthMail(user, 'reset'); await audit(user.id, 'password_reset_requested', { mailSent: mail.ok }); }
+return sendJson(res, 200, { ok: true, message: '登録されているメールアドレス宛に再設定の案内を送信しました' });
+}
+if (p === '/auth-api/reset' && req.method === 'POST') {
+const b = await readBody(req).catch(() => ({}));
+if (!b.password || String(b.password).length < 8) return sendJson(res, 400, { error: 'weak_password', message: 'パスワードは8文字以上で設定してください' });
+const t = await tokenConsume(tokenHash(String(b.token || '')), 'reset');
+if (!t) return sendJson(res, 400, { error: 'invalid_token', message: 'リンクが無効か期限切れです。再度お試しください' });
+await userUpdate(t.user_id, { password_hash: await hashPassword(String(b.password)) });
+revokeUserSessions(t.user_id, null);
+await audit(t.user_id, 'password_reset', null);
+return sendJson(res, 200, { ok: true });
+}
+if (p === '/auth-api/change-password' && req.method === 'POST') {
+const user = await curUser(req);
+if (!user) return sendJson(res, 401, { error: 'unauthorized' });
+const b = await readBody(req).catch(() => ({}));
+if (!b.currentPassword || !(await verifyPasswordHash(String(b.currentPassword), user.password_hash))) return sendJson(res, 403, { error: 'invalid_password', message: '現在のパスワードが違います' });
+if (!b.newPassword || String(b.newPassword).length < 8) return sendJson(res, 400, { error: 'weak_password', message: 'パスワードは8文字以上で設定してください' });
+await userUpdate(user.id, { password_hash: await hashPassword(String(b.newPassword)) });
+revokeUserSessions(user.id, null);
+clearSessionCookie(res);
+await audit(user.id, 'password_changed', null);
+return sendJson(res, 200, { ok: true });
+}
+if (p === '/auth-api/delete-account' && req.method === 'POST') {
+const user = await curUser(req);
+if (!user) return sendJson(res, 401, { error: 'unauthorized' });
+const b = await readBody(req).catch(() => ({}));
+if (!b.password || !(await verifyPasswordHash(String(b.password), user.password_hash))) return sendJson(res, 403, { error: 'invalid_password', message: 'パスワードが違います' });
+if (user.role === 'owner') return sendJson(res, 400, { error: 'owner_cannot_delete', message: '運営者アカウントはこの画面からは退会できません' });
+const uid = user.id;
+const myAccIds = new Set(state.accounts.filter(a => a.ownerId === uid).map(a => a.id));
+state.accounts = state.accounts.filter(a => a.ownerId !== uid);
+for (const accId of myAccIds) pendingMfa.delete(accId);
+for (const w of state.works) {
+w.holdings = w.holdings.filter(h => !myAccIds.has(h.accountId));
+if (w.visMap) delete w.visMap[uid];
+}
+state.works = state.works.filter(w => !(w.ownerId === uid && w.holdings.length === 0));
+revokeUserSessions(uid, null);
+await tokenDeleteForUser(uid, null);
+const emailHash = crypto.createHash('sha256').update(user.email).digest('hex').slice(0, 16);
+await userDelete(uid);
+await audit(null, 'account_deleted', { emailHash });
+clearSessionCookie(res);
+saveNow();
+return sendJson(res, 200, { ok: true });
 }
 if (p === '/auth-api/session' && req.method === 'GET') {
-return sendJson(res, 200, { loggedIn:!!getSession(req), passwordSet:!!PASSWORD_HASH});
+const user = await curUser(req);
+return sendJson(res, 200, { loggedIn: !!user, email: user ? user.email : null, role: user ? user.role : null });
 }
 if (p === '/auth-api/logout' && req.method === 'POST') {
 const s = getSession(req);
-if (s) { delete state.sessions[s.hash]; saveNow();}
+if (s) { delete state.sessions[s.hash]; saveNow(); }
 clearSessionCookie(res);
-return sendJson(res, 200, { ok: true});
+return sendJson(res, 200, { ok: true });
 }
+
 // --- app api (要ログイン) ---
 if (p.startsWith('/api/')) {
 if (!getSession(req)) return sendJson(res, 401, { error: 'unauthorized'});
@@ -1784,9 +2231,10 @@ if (p === '/api/secret/unlock' && req.method === 'POST') {
 const guard = authCheck(req, 'secret_unlock');
 if (guard.blocked) { res.setHeader('Retry-After', String(guard.retryAfterSec)); return sendJson(res, 429, { error: 'too_many_attempts', retryAfterSec: guard.retryAfterSec }); }
 const b = await readBody(req).catch(() => ({}));
-if (!PASSWORD_HASH) return sendJson(res, 503, { error: 'password_not_set' });
+const unlockUser = await curUser(req);
+if (!unlockUser) return sendJson(res, 401, { error: 'unauthorized' });
 // 間違いは 401 ではなく 403 (フロントの api() がログイン切れと誤認しないため)
-if (!b.password || !(await verifyPassword(String(b.password)))) { await authDelay(authRegisterFailure(req, 'secret_unlock')); return sendJson(res, 403, { error: 'invalid_password' }); }
+if (!b.password || !(await verifyPasswordHash(String(b.password), unlockUser.password_hash))) { await authDelay(authRegisterFailure(req, 'secret_unlock')); return sendJson(res, 403, { error: 'invalid_password' }); }
 authRegisterSuccess(req, 'secret_unlock');
 const s = getSession(req);
 s.session.secretUnlocked = true;
@@ -1799,21 +2247,33 @@ if (s && s.session) { s.session.secretUnlocked = false; saveNow(); }
 return sendJson(res, 200, { ok: true, secretUnlocked: false });
 }
 if (p === '/api/state' && req.method === 'GET') {
+const uid = curUserId(req);
 const unlocked = secretUnlocked(req);
-// 集計は全状態込みの実数 (所持冊数など)。本の実データは secret を解錠時のみ含める
+const myAccounts = state.accounts.filter(a => a.ownerId === uid);
+const myAccIds = new Set(myAccounts.map(a => a.id));
 const counts = { visible: 0, secret: 0, hidden: 0 };
 const pfCounts = {}, accCounts = {};
 let totalHoldings = 0;
+const myWorks = [];
 for (const w of state.works) {
-counts[visOf(w)]++;
-totalHoldings += w.holdings.length;
-for (const pf of new Set(w.holdings.map(h => h.platform).filter(Boolean))) pfCounts[pf] = (pfCounts[pf] || 0) + 1;
-for (const aid of new Set(w.holdings.map(h => h.accountId).filter(Boolean))) accCounts[aid] = (accCounts[aid] || 0) + 1;
+if (!ownsWork(w, uid)) continue;
+const vis = visFor(w, uid);
+const holdings = w.holdings.filter(h => h.accountId && myAccIds.has(h.accountId) || (w.ownerId === uid && !h.accountId));
+counts[vis]++;
+totalHoldings += holdings.length;
+for (const pf of new Set(holdings.map(h => h.platform).filter(Boolean))) pfCounts[pf] = (pfCounts[pf] || 0) + 1;
+for (const aid of new Set(holdings.map(h => h.accountId).filter(Boolean))) accCounts[aid] = (accCounts[aid] || 0) + 1;
+myWorks.push({ w, vis, holdings });
 }
-const works = unlocked ? state.works : state.works.filter(w => visOf(w) !== 'secret');
-return sendJson(res, 200, { accounts: state.accounts.map(publicAccount), works, platforms: state.platforms, vaultReady: vaultReady(),
+const works = myWorks.filter(x => unlocked || x.vis !== 'secret').map(x => {
+const { visMap, ownerId, ...rest } = x.w;
+return { ...rest, visibility: x.vis, holdings: x.holdings };
+});
+const me = await curUser(req);
+return sendJson(res, 200, { accounts: myAccounts.map(a => { const pa = publicAccount(a); delete pa.ownerId; return pa; }), works, platforms: state.platforms, vaultReady: vaultReady(),
 browserLoginPlatforms: Object.keys(BROWSER_LOGIN_CONFIGS),
-secretUnlocked: unlocked, counts, totals: { works: state.works.length, holdings: totalHoldings }, pfCounts, accCounts });
+secretUnlocked: unlocked, counts, totals: { works: myWorks.length, holdings: totalHoldings }, pfCounts, accCounts,
+me: me ? { email: me.email, role: me.role } : null });
 }
 if (p === '/api/accounts' && req.method === 'POST') {
 const b = await readBody(req);
@@ -1826,13 +2286,13 @@ if (!credentialEnc) return sendJson(res, 503, { error: 'vault_not_configured', m
 const acc = { id: newId('a'), platform: String(b.platform).slice(0, 50), label: String(b.label || 'メイン').slice(0, 100),
 loginId: String(b.loginId || '').slice(0, 200), loginIdHint: String(b.loginIdHint || '').slice(0, 200),
 credentialEnc, connection_status: credentialEnc ? 'linked' : 'not_linked', last_sync_at: null, last_sync_result: null,
-status: 'active', createdAt: new Date().toISOString()};
+status: 'active', createdAt: new Date().toISOString(), ownerId: curUserId(req)};
 state.accounts.push(acc); saveNow();
 return sendJson(res, 200, { account: publicAccount(acc) });
 }
 const accCred = /^\/api\/accounts\/([A-Za-z0-9_]+)\/credential$/.exec(p);
 if (accCred && req.method === 'PUT') {
-const acc = state.accounts.find(a => a.id === accCred[1]);
+const acc = ownAccount(req, accCred[1]);
 if (!acc) return sendJson(res, 404, { error: 'not_found'});
 const b = await readBody(req);
 if (typeof b.loginId === 'string') acc.loginId = b.loginId.slice(0, 200);
@@ -1847,7 +2307,7 @@ saveNow();
 return sendJson(res, 200, { account: publicAccount(acc) });
 }
 if (accCred && req.method === 'DELETE') {
-const acc = state.accounts.find(a => a.id === accCred[1]);
+const acc = ownAccount(req, accCred[1]);
 if (!acc) return sendJson(res, 404, { error: 'not_found'});
 acc.credentialEnc = null;
 acc.sessionEnc = null;
@@ -1859,7 +2319,7 @@ return sendJson(res, 200, { account: publicAccount(acc) });
 }
 const accSync = /^\/api\/accounts\/([A-Za-z0-9_]+)\/sync$/.exec(p);
 if (accSync && req.method === 'POST') {
-const acc = state.accounts.find(a => a.id === accSync[1]);
+const acc = ownAccount(req, accSync[1]);
 if (!acc) return sendJson(res, 404, { error: 'not_found'});
 if (!acc.credentialEnc && !acc.sessionEnc) return sendJson(res, 400, { error: 'no_credential', message: '先に認証情報を登録するか、「ブラウザでログイン」で連携してください'});
 if (ilogin) return sendJson(res, 409, { error: 'browser_login_active', message: 'ブラウザログインのセッション中です。終了してから同期してください'});
@@ -1877,7 +2337,7 @@ finally { syncBusy = false; }
 }
 const accSync2fa = /^\/api\/accounts\/([A-Za-z0-9_]+)\/sync\/2fa$/.exec(p);
 if (accSync2fa && req.method === 'POST') {
-const acc = state.accounts.find(a => a.id === accSync2fa[1]);
+const acc = ownAccount(req, accSync2fa[1]);
 if (!acc) return sendJson(res, 404, { error: 'not_found'});
 const pend = pendingMfa.get(acc.id);
 if (!pend || Date.now() > pend.expires) { pendingMfa.delete(acc.id); return sendJson(res, 410, { error: 'twofa_expired', message: '2FA待ちセッションが期限切れです。同期をやり直してください'}); }
@@ -1968,7 +2428,7 @@ return sendJson(res, 200, setSyncFailure(acc, 'sync_error', 'twofa_network_error
 }
 const accBlogin = /^\/api\/accounts\/([A-Za-z0-9_]+)\/browser-login\/(start|status|finish|end)$/.exec(p);
 if (accBlogin && (req.method === 'POST' || req.method === 'GET')) {
-const acc = state.accounts.find(a => a.id === accBlogin[1]);
+const acc = ownAccount(req, accBlogin[1]);
 if (!acc) return sendJson(res, 404, { error: 'not_found'});
 const action = accBlogin[2];
 if (action === 'start' && req.method === 'POST') {
@@ -1992,6 +2452,7 @@ return sendJson(res, 405, { error: 'method_not_allowed' });
 }
 const accDel = /^\/api\/accounts\/([A-Za-z0-9_]+)$/.exec(p);
 if (accDel && req.method === 'DELETE') {
+if (!ownAccount(req, accDel[1])) return sendJson(res, 404, { error: 'not_found'});
 state.accounts = state.accounts.filter(a => a.id!== accDel[1]);
 pendingMfa.delete(accDel[1]);
 for (const w of state.works) for (const h of w.holdings) if (h.accountId === accDel[1]) h.accountId = null;
@@ -2001,6 +2462,7 @@ return sendJson(res, 200, { ok: true});
 if (p === '/api/books' && req.method === 'POST') {
 const b = await readBody(req);
 if (!b.title) return sendJson(res, 400, { error: 'title_required'});
+activeOwnerId = curUserId(req);
 const r = upsertBook(b); saveNow();
 return sendJson(res, 200, { work: r.work, matched: r.matched});
 }
@@ -2009,6 +2471,7 @@ const b = await readBody(req);
 const items = Array.isArray(b.items)? b.items: [];
 if (!items.length) return sendJson(res, 400, { error: 'no_items'});
 let imported = 0, matchedExisting = 0;
+activeOwnerId = curUserId(req);
 for (const it of items.slice(0, 5000)) {
 if (!it ||!it.title) continue;
 const r = upsertBook(it);
@@ -2020,18 +2483,21 @@ return sendJson(res, 200, { imported, matchedExisting, total: state.works.length
 const workVis = /^\/api\/works\/([A-Za-z0-9_]+)\/visibility$/.exec(p);
 if (workVis && req.method === 'PUT') {
 const w = state.works.find(x => x.id === workVis[1]);
+const wuid = curUserId(req);
 // 未解錠の secret な本は存在自体を返さない (戻す操作も解錠後ビューから行う)
-if (!w || (visOf(w) === 'secret' && !secretUnlocked(req))) return sendJson(res, 404, { error: 'not_found'});
+if (!w || !ownsWork(w, wuid) || (visFor(w, wuid) === 'secret' && !secretUnlocked(req))) return sendJson(res, 404, { error: 'not_found'});
 const b = await readBody(req);
 if (!VISIBILITIES.includes(b.visibility)) return sendJson(res, 400, { error: 'invalid_visibility'});
-w.visibility = b.visibility;
+if (!w.visMap) w.visMap = {};
+w.visMap[wuid] = b.visibility;
+if (w.ownerId === wuid) w.visibility = b.visibility;
 saveNow();
 return sendJson(res, 200, { work: w });
 }
 const workId = /^\/api\/works\/([A-Za-z0-9_]+)$/.exec(p);
 if (workId && req.method === 'PUT') {
 const w = state.works.find(x => x.id === workId[1]);
-if (!w || (visOf(w) === 'secret' && !secretUnlocked(req))) return sendJson(res, 404, { error: 'not_found'});
+if (!w || !ownsWork(w, curUserId(req)) || (visFor(w, curUserId(req)) === 'secret' && !secretUnlocked(req))) return sendJson(res, 404, { error: 'not_found'});
 const b = await readBody(req);
 if (typeof b.coverUrl === 'string' && b.coverUrl.trim() !== '' && !validateCoverUrlSyntax(b.coverUrl)) return sendJson(res, 400, { error: 'invalid_cover_url', message: '表紙URLは対応サービスの画像CDNのものだけ登録できます' });
 for (const k of ['title', 'author', 'series', 'volume', 'isbn', 'asin', 'publisher', 'coverUrl']) {
@@ -2042,16 +2508,19 @@ return sendJson(res, 200, { work: w});
 }
 if (workId && req.method === 'DELETE') {
 const w = state.works.find(x => x.id === workId[1]);
-if (w && visOf(w) === 'secret' && !secretUnlocked(req)) return sendJson(res, 404, { error: 'not_found'});
-state.works = state.works.filter(x => x.id!== workId[1]);
+if (!w || !ownsWork(w, curUserId(req))) return sendJson(res, 404, { error: 'not_found'});
+if (w && visFor(w, curUserId(req)) === 'secret' && !secretUnlocked(req)) return sendJson(res, 404, { error: 'not_found'});
+if (w.ownerId === curUserId(req)) { state.works = state.works.filter(x => x.id!== workId[1]); }
+else { const myIds = new Set(state.accounts.filter(a => a.ownerId === curUserId(req)).map(a => a.id)); w.holdings = w.holdings.filter(h => !myIds.has(h.accountId)); }
 saveNow();
 return sendJson(res, 200, { ok: true});
 }
 const holdDel = /^\/api\/works\/([A-Za-z0-9_]+)\/holdings\/([A-Za-z0-9_]+)$/.exec(p);
 if (holdDel && req.method === 'DELETE') {
 const w = state.works.find(x => x.id === holdDel[1]);
-if (w && visOf(w) === 'secret' && !secretUnlocked(req)) return sendJson(res, 404, { error: 'not_found'});
-if (w) w.holdings = w.holdings.filter(h => h.id!== holdDel[2]);
+if (!w || !ownsWork(w, curUserId(req))) return sendJson(res, 404, { error: 'not_found'});
+if (w && visFor(w, curUserId(req)) === 'secret' && !secretUnlocked(req)) return sendJson(res, 404, { error: 'not_found'});
+if (w) { const myIds = new Set(state.accounts.filter(a => a.ownerId === curUserId(req)).map(a => a.id)); w.holdings = w.holdings.filter(h => !(h.id === holdDel[2] && myIds.has(h.accountId))); }
 saveNow();
 return sendJson(res, 200, { ok: true});
 }
@@ -2078,7 +2547,7 @@ const u = new URL(req.url, 'http://internal');
 if (u.pathname !== '/api/browser-login/ws') { socket.destroy(); return; }
 if (!getSession(req)) { socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n'); socket.destroy(); return; }
 const s = ilogin;
-if (!s || u.searchParams.get('sid') !== s.id) { socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n'); socket.destroy(); return; }
+if (!s || u.searchParams.get('sid') !== s.id || !ownAccount(req, s.accountId)) { socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n'); socket.destroy(); return; }
 const key = req.headers['sec-websocket-key'];
 if (!key) { socket.destroy(); return; }
 const accept = crypto.createHash('sha1').update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
@@ -2106,6 +2575,7 @@ conn.sendText(JSON.stringify({ type: 'status', status: s.status, url: iloginPubU
 if (head && head.length) conn.feed(head);
 } catch { try { socket.destroy(); } catch {} }
 });
+try { await initPhase1(); } catch (e) { console.error('[db] init failed:', e.message); }
 server.listen(PORT, () => console.log(`books server listening on ${PORT}`));
 // 切り分け・テスト用に内部関数を公開する (APIとしては露出しない)
 export { parseForms, classifyAmazon, extractVisibleError, codeFieldOf, CookieJar, hasAuthCookie, probeKindleLibrary, asinCoverUrl, coverSourceFor, RelayConn, BROWSER_LOGIN_CONFIGS, validateCoverUrlSyntax, sanitizeCoverUrl, coverHostAllowed, ipIsBlocked };
