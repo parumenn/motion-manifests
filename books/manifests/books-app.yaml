@@ -6,6 +6,10 @@
 # BOOKS_VAULT_KEY は各PFアカウントのパスワード暗号化 (AES-256-GCM) 用マスターキー。
 # 同期はサーバ側で直列実行のみ・アプリのメモリ上限 256Mi は v1 から据え置き。
 # 状態 (本棚データ/セッション) は hostPath PV 上の state.json に永続化する。
+# デプロイ時の 502 窓対策 (2026-12-06): strategy は RollingUpdate (maxSurge=1/
+# maxUnavailable=0) + app の readinessProbe で「新Podが応答可能になるまで旧Podを残す」。
+# あわせて git-sync のコンテンツも hostPath PV (books-git) に永続化し、Pod再作成時の
+# フル clone (実測89秒〜7分) を無くす (既存 clone があれば fetch で済む)。
 apiVersion: v1
 kind: PersistentVolume
 metadata:
@@ -33,6 +37,33 @@ spec:
       storage: 1Gi
   volumeName: books-data-pv
 ---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: books-git-pv
+spec:
+  capacity:
+    storage: 2Gi
+  accessModes:
+    - ReadWriteOnce
+  persistentVolumeReclaimPolicy: Retain
+  hostPath:
+    path: /home/parumenn-admin/books-git
+    type: DirectoryOrCreate
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: books-git
+  namespace: default
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 2Gi
+  volumeName: books-git-pv
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -43,7 +74,10 @@ metadata:
 spec:
   replicas: 1
   strategy:
-    type: Recreate
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
   selector:
     matchLabels:
       app: books-app
@@ -81,6 +115,13 @@ spec:
         - while [ ! -f /git/bookscurrent/books/server/server.mjs ]; do sleep 2; done; exec node /git/bookscurrent/books/server/server.mjs
         ports:
         - containerPort: 8080
+        readinessProbe:
+          httpGet:
+            path: /
+            port: 8080
+          initialDelaySeconds: 5
+          periodSeconds: 5
+          failureThreshold: 12
         env:
         - name: PORT
           value: "8080"
@@ -118,7 +159,8 @@ spec:
           limits: { memory: "1Gi", cpu: "1000m" }
       volumes:
       - name: content
-        emptyDir: {}
+        persistentVolumeClaim:
+          claimName: books-git
       - name: data
         persistentVolumeClaim:
           claimName: books-data
