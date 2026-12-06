@@ -200,7 +200,7 @@ a{color:var(--accent)}
   <h2>会員登録</h2>
   <input type="email" id="regEmail" placeholder="メールアドレス" autocomplete="email" style="width:100%;margin:8px 0">
   <input type="password" id="regPw" placeholder="パスワード（8文字以上）" autocomplete="new-password" style="width:100%;margin:8px 0">
-  <label class="note" style="display:block;text-align:left;margin:8px 0"><input type="checkbox" id="regAgree"> 利用規約とプライバシーポリシーに同意します</label>
+  <label class="note" style="display:block;text-align:left;margin:8px 0"><input type="checkbox" id="regAgree"> <a href="/terms.html" target="_blank" rel="noopener">利用規約</a>と<a href="/privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>に同意します</label>
   <div class="err" id="regErr"></div>
   <div class="note" id="regMsg" style="color:var(--ok,#2a7)"></div>
   <button class="primary" id="regBtn" style="width:100%">確認メールを送信</button>
@@ -231,6 +231,7 @@ a{color:var(--accent)}
   <button id="addBookBtn" class="primary">＋ 本を追加</button>
   <button id="importBtn">インポート</button>
   <button id="adminBtn" class="hidden">運営者</button>
+  <button id="contactBtn">お問い合わせ</button>
   <button id="securityBtn">セキュリティ</button>
   <button id="pwChangeBtn">パスワード変更</button>
   <button id="deleteAccountBtn">退会</button>
@@ -242,6 +243,7 @@ a{color:var(--accent)}
   <button data-tab="accounts">アカウント</button>
 </nav>
 <main>
+<div id="noticeBanner"></div>
 <div id="passkeySuggest" class="hidden" style="background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px;margin:12px 0">
   <b>パスキーの登録がおすすめです</b>
   <p class="note">パスキーを登録すると、次回から指紋・顔認証などで安全にログインできます。パスワードも引き続き使えます。</p>
@@ -304,6 +306,9 @@ a{color:var(--accent)}
     <div class="err" id="accErr"></div>
     <div class="cards" id="accList"></div>
   </section>
+  <footer style="margin:28px 0 8px;padding-top:14px;border-top:1px solid var(--line);font-size:12px;color:var(--muted)">
+    <a href="/terms.html" target="_blank" rel="noopener">利用規約</a> ／ <a href="/privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a> ／ 運営：ここにゃす（お問い合わせは「お問い合わせ」から）
+  </footer>
 </main>
 </div>
 
@@ -321,6 +326,8 @@ a{color:var(--accent)}
     <button data-visact="hidden">非表示にする</button>
     <button data-visact="visible">通常の本棚に戻す</button>
   </div>
+  <h3 style="margin:16px 0 8px;font-size:14px">シリーズ</h3>
+  <div id="dSeries"></div>
   <h3 style="margin:16px 0 8px;font-size:14px">書誌情報の編集</h3>
   <div class="form" id="dForm"></div>
   <div style="display:flex;gap:8px;margin-top:16px;flex-wrap:wrap">
@@ -344,6 +351,18 @@ a{color:var(--accent)}
   <div id="adminAccessLog" style="max-height:300px;overflow:auto"></div>
   <h3 style="margin-top:20px">利用者一覧</h3>
   <div id="adminUsers2"></div>
+  <h3 style="margin-top:20px">お知らせ（全体案内）</h3>
+  <div id="adminNotices"></div>
+  <div class="form" style="grid-template-columns:1fr;margin-top:10px">
+    <div><label>タイトル *</label><input id="nTitle"></div>
+    <div><label>本文</label><textarea id="nBody" rows="3" style="width:100%"></textarea></div>
+    <div><label>種別</label><select id="nLevel"><option value="info">お知らせ</option><option value="warn">重要（障害・メンテナンス等）</option></select></div>
+    <div><label>表示開始（空欄はすぐ）</label><input id="nStarts" type="datetime-local"></div>
+    <div><label>表示終了（空欄は無期限）</label><input id="nEnds" type="datetime-local"></div>
+  </div>
+  <p style="margin-top:8px"><button id="noticeAddBtn" class="primary">お知らせを登録</button></p>
+  <h3 style="margin-top:20px">自動同期</h3>
+  <p><button id="adminAutosyncBtn">自動同期を今すぐ実行（期限到来分）</button> <span id="adminAutosyncResult" class="note"></span></p>
   <p style="margin-top:16px"><button id="adminRefreshBtn">更新</button> <button id="adminCloseBtn">閉じる</button></p>
 </div></div>
 <div class="overlay" id="securityOverlay"><div class="modal" style="max-width:640px">
@@ -369,6 +388,7 @@ a{color:var(--accent)}
   <h2 id="blTitle">ブラウザでログイン</h2>
   <p class="note">表示されるのは各サービスの公式ログインページです。ID・パスワードの入力、Google などの SSO、2段階認証、CAPTCHA は、この画面の中で<b>ご自身で操作</b>してください。入力した認証情報がサーバに保存されることはありません（ログイン完了後のセッションだけを暗号化して保存します）。画面はPC向けの表示のため、スマートフォンでは文字が小さく操作しづらいことがあります。PCでの操作をおすすめします。</p>
   <div id="blStatus" class="note">接続しています…</div>
+  <div id="blScopeWarn" class="hidden" style="background:#fdf3e0;border:1px solid #d9a441;border-radius:8px;padding:10px;margin:6px 0;font-size:13px"></div>
   <div id="blScreenWrap">
     <div id="blWait">ブラウザを起動しています…</div>
     <img id="blImg" alt="ログイン画面" draggable="false" class="hidden">
@@ -401,6 +421,39 @@ a{color:var(--accent)}
   </div>
 </div></div>
 
+<!-- contact (B18) -->
+<div class="overlay" id="contactOverlay"><div class="modal" style="max-width:520px">
+  <h2>お問い合わせ</h2>
+  <p class="note">運営者（ここにゃす）へのお問い合わせです。返信は登録メールアドレス宛に送ります。</p>
+  <div class="form" style="grid-template-columns:1fr">
+    <div><label>カテゴリ</label><select id="ctCategory"><option>連携・同期について</option><option>本の表示について</option><option>アカウントについて</option><option>不具合の報告</option><option>その他</option></select></div>
+    <div><label>内容</label><textarea id="ctMessage" rows="7" style="width:100%" placeholder="お問い合わせ内容を入力してください"></textarea></div>
+  </div>
+  <div class="err" id="ctErr"></div>
+  <div class="note" id="ctMsg" style="color:var(--ok,#2a7)"></div>
+  <div style="display:flex;gap:8px;margin-top:10px">
+    <button class="primary" id="ctSend">送信する</button>
+    <button id="ctClose">閉じる</button>
+  </div>
+</div></div>
+
+<!-- series (B23) -->
+<div class="overlay" id="seriesOverlay"><div class="modal" style="max-width:640px">
+  <h2 id="seriesTitle"></h2>
+  <div id="seriesMeta" class="note"></div>
+  <div id="seriesList" style="margin-top:12px"></div>
+  <h3 style="margin:18px 0 8px;font-size:14px">シリーズの管理</h3>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+    <input id="seriesNameInput" placeholder="シリーズ名" style="flex:1;min-width:180px">
+    <button id="seriesRenameBtn">シリーズ名を変更</button>
+  </div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px">
+    <select id="seriesMergeSel" style="flex:1;min-width:180px"></select>
+    <button id="seriesMergeBtn">選んだシリーズと統合</button>
+  </div>
+  <p style="margin-top:16px"><button id="seriesClose">閉じる</button></p>
+</div></div>
+
 <!-- add book -->
 <div class="overlay" id="addOverlay"><div class="modal">
   <h2>本を追加</h2>
@@ -431,7 +484,7 @@ a{color:var(--accent)}
 <div class="overlay" id="importOverlay"><div class="modal">
   <h2>インポート（CSV / JSON）</h2>
   <p class="note">CSVの列：title,author,series,volume,isbn,asin,publisher,coverUrl,platform,accountLabel,type,progress,purchasedAt,openUrl<br>
-  JSONは同じキーを持つオブジェクトの配列。platform は kindle / unext / kobo / bookwalker / readerstore / dmm / ebookjapan / honto / googleplay / applebooks。accountLabel が既存に無ければアカウントを自動作成します。ファイルと貼り付けの両方がある場合は、ファイルの内容を優先します。</p>
+  JSONは同じキーを持つオブジェクトの配列。platform は kindle / unext / kobo / bookwalker / readerstore / dmm / ebookjapan / honto / googleplay / applebooks / piccoma。accountLabel が既存に無ければアカウントを自動作成します。ファイルと貼り付けの両方がある場合は、ファイルの内容を優先します。</p>
   <input type="file" id="impFile" accept=".csv,.json,.txt">
   <textarea id="impText" rows="9" style="width:100%;margin-top:10px" placeholder="ここにCSVまたはJSONを貼り付けてもOK"></textarea>
   <div class="err" id="impMsg"></div>
@@ -453,6 +506,7 @@ const PLATFORMS = [
  {id:'honto', name:'honto', tier:2, reader:'https://honto.jp/', note:'同期：購入済みの本を自動で取得します。'},
  {id:'googleplay', name:'Google Playブックス', tier:2, reader:'https://play.google.com/books', note:'同期：「ブラウザでログイン」で連携すると、購入済みの本を自動で取得します（公式のログイン画面で、ご自身のGoogleアカウントにログインする方式です）。Googleのセキュリティ仕様により、ログインIDとパスワードでの自動ログインはできません。連携がうまくいかない場合は、購入履歴をエクスポートし、インポート機能でも取り込めます。'},
  {id:'applebooks', name:'Apple Books', tier:2, reader:'https://books.apple.com/jp/', note:'同期：Apple Booksには、Web上で購入済みの本の一覧を取得する方法が用意されていないため、自動で取り込むことはできません。インポート機能で手動で追加してください。'},
+ {id:'piccoma', name:'ピッコマ', tier:2, reader:'https://piccoma.com/web/', note:'同期：本棚の「購入作品」を自動で取得します。連携は「ブラウザでログイン」がおすすめです（SMS認証が表示される場合があります）。話読みと巻読みは分けて表示します。'},
 ];
 const pfName = id => (PLATFORMS.find(p=>p.id===id)||{}).name || id || '不明';
 const pfReader = id => (PLATFORMS.find(p=>p.id===id)||{}).reader || '';
@@ -568,6 +622,69 @@ function openBook(id){
     if (label) showToast(`${label} で開きます`);
   } else openDetail(id);
 }
+/* シリーズまとめ表示 (B23): seriesKey を持つ本が2冊以上ある場合だけ1カードにまとめる。
+   単巻もの・シリーズ該当なしは従来表示のまま。手動修正はサーバ側 seriesMap に保持され
+   再同期で上書きされない (Phase 1 のデータ設計)。 */
+function seriesGroupsOf(ws){ const m = new Map(); for (const w of ws){ if (w.seriesKey){ if(!m.has(w.seriesKey)) m.set(w.seriesKey, []); m.get(w.seriesKey).push(w); } } return m; }
+function volCmp(a,b){ const va = a.seriesVolume==null?9999:a.seriesVolume, vb = b.seriesVolume==null?9999:b.seriesVolume; if (va!==vb) return va-vb; return a.title.localeCompare(b.title,'ja'); }
+function buildShelfItems(ws){ const groups = seriesGroupsOf(ws); const seen = new Set(); const items = [];
+  for (const w of ws){ if (w.seriesKey && groups.get(w.seriesKey).length >= 2){ if (seen.has(w.seriesKey)) continue; seen.add(w.seriesKey); items.push({ type:'series', key:w.seriesKey, name: w.seriesName || '', works:[...groups.get(w.seriesKey)].sort(volCmp) }); } else items.push({ type:'single', work:w }); }
+  return items; }
+function volLabel(w){ if (w.seriesVolume!=null) return `第${w.seriesVolume}巻`; if (w.volume) return String(w.volume); return ''; }
+function unitInfo(h){ if(!h || !h.unitType) return ''; const n = h.unitCount||0;
+  if (h.unitType==='episode') return h.totalUnits ? `全${h.totalUnits}話中 ${n}話購入` : `${n}話購入`;
+  return h.totalUnits ? `全${h.totalUnits}巻中 ${n}巻購入` : `${n}巻購入`; }
+async function putSeries(workId, body){ return api('/api/works/'+workId+'/series',{method:'PUT',body:JSON.stringify(body)}); }
+let curSeriesKey = null;
+function seriesCardHtml(it, cover){
+  const rep2 = it.works.find(w=>w.coverUrl||w.asin) || it.works[0];
+  const pfs = [...new Set(it.works.flatMap(w=>w.holdings.map(h=>h.platform)))];
+  const author = rep2.author || '';
+  return `
+    <div class="bookcell">
+      <div class="book" data-series="${esc(it.key)}" tabindex="0" role="button" aria-label="${esc(it.name)} ${T.seriesOpen}">
+        <div class="cover">${cover(rep2)}<div class="ct" title="${esc(it.name)}">${esc(it.name)}</div><div class="ca" title="${esc(author)}">${esc(author)}</div></div>
+        <div class="bt" title="${esc(it.name)}">${esc(it.name)}</div>
+        <div class="ba" title="${esc(author)}">${esc(author)}</div>
+        <div class="badges"><span class="badge">${esc(T.seriesBadge.replace('{n}', String(it.works.length)))}</span>${pfs.map(p=>`<span class="badge pf">${esc(pfName(p))}</span>`).join('')}</div>
+        <div class="prow"><div class="progress"><i style="width:0%"></i></div><span class="pnum"></span></div>
+      </div>
+      <div class="shelfbar"></div>
+    </div>`;
+}
+function seriesRowHtml(it){
+  const rep2 = it.works.find(w=>w.coverUrl||w.asin) || it.works[0];
+  const pfs = [...new Set(it.works.flatMap(w=>w.holdings.map(h=>h.platform)))];
+  return `
+    <tr class="row" data-series="${esc(it.key)}" tabindex="0">
+      <td>${(rep2.coverUrl||rep2.asin)?`<img class="thumb" src="/api/cover/${rep2.id}" alt="${esc(it.name)}" onerror="this.remove()" onload="if(this.naturalWidth===0)this.remove()">`:''}</td>
+      <td title="${esc(it.name)}"><b>${esc(it.name)}</b><br><span style="color:var(--muted)">${esc(T.seriesBadge.replace('{n}', String(it.works.length)))}</span></td>
+      <td title="${esc(rep2.author||'')}">${esc(rep2.author||'')}</td>
+      <td>${pfs.map(p=>`<span class="badge pf">${esc(pfName(p))}</span>`).join(' ')}</td>
+      <td></td>
+      <td></td>
+    </tr>`;
+}
+function openSeries(key){
+  curSeriesKey = key;
+  const members = S.works.filter(w=>w.seriesKey===key && visOf(w)===shelfView).sort(volCmp);
+  if (!members.length){ $('#seriesOverlay').classList.remove('show'); return; }
+  const name = members[0].seriesName || members[0].title;
+  $('#seriesTitle').textContent = name;
+  const pfs = [...new Set(members.flatMap(w=>w.holdings.map(h=>h.platform)))];
+  $('#seriesMeta').textContent = `${T.seriesBadge.replace('{n}', String(members.length))} ・ ${pfs.map(pfName).join(' / ')}`;
+  $('#seriesList').innerHTML = members.map(w=>{
+    const units = w.holdings.map(unitInfo).filter(Boolean);
+    return `<div class="holding"><div class="row">${(w.coverUrl||w.asin)?`<img class="thumb" src="/api/cover/${w.id}" alt="${esc(w.title)}" onerror="this.remove()" onload="if(this.naturalWidth===0)this.remove()">`:''}<b>${esc(w.title)}</b><span class="badge">${esc(volLabel(w) || T.seriesVolumesUnit)}</span>${units.length?`<span style="color:var(--muted)">${esc(units.join(' / '))}</span>`:''}<span style="flex:1"></span><button data-sopen="${w.id}">開く</button><button data-sedit="${w.id}">編集</button><button class="danger" data-sdetach="${w.id}">${esc(T.seriesDetach)}</button></div></div>`;
+  }).join('');
+  $('#seriesNameInput').value = name;
+  const others = [...seriesGroupsOf(S.works).entries()].filter(([k,v])=>k!==key && v.length>=1);
+  $('#seriesMergeSel').innerHTML = others.length ? others.map(([k,v])=>`<option value="${esc(k)}">${esc(v[0].seriesName || v[0].title)}（${v.length}冊）</option>`).join('') : '<option value="">（他のシリーズがありません）</option>';
+  document.querySelectorAll('[data-sopen]').forEach(b=>b.onclick=()=>openBook(b.dataset.sopen));
+  document.querySelectorAll('[data-sedit]').forEach(b=>b.onclick=()=>{ $('#seriesOverlay').classList.remove('show'); openDetail(b.dataset.sedit); });
+  document.querySelectorAll('[data-sdetach]').forEach(b=>b.onclick=async()=>{ await putSeries(b.dataset.sdetach,{detached:true}); showToast(T.seriesDetachDone); await load(); openSeries(curSeriesKey); });
+  $('#seriesOverlay').classList.add('show');
+}
 function renderShelf(){
   // シークレットビューは解錠済みの時だけ中身を出す (未解錠はロック画面のみ)
   const locked = shelfView==='secret' && !S.secretUnlocked;
@@ -594,7 +711,8 @@ function renderShelf(){
     : 'まだ本がありません。「＋ 本を追加」か「インポート」（CSV/JSON）で取り込んでください。';
   $('#emptyNote').style.display = ws.length ? 'none':'block';
   const cover = w => (w.coverUrl || w.asin) ? `<img src="/api/cover/${w.id}" alt="${esc(w.title)}" loading="lazy" onerror="this.remove()" onload="if(this.naturalWidth===0)this.remove()">` : '';
-  $('#shelfGrid').innerHTML = ws.map(w=>{
+  const shelfItems = buildShelfItems(ws);
+  const bookCard = w=>{
     const fullTitle = `${w.title}${w.volume?` ${w.volume}`:''}`;
     const authorLine = `${w.author||''}${w.series?` ・ ${w.series}`:''}`;
     return `
@@ -609,8 +727,9 @@ function renderShelf(){
       </div>
       <div class="shelfbar"></div>
     </div>`;
-  }).join('');
-  $('#shelfList').innerHTML = `<table><tr><th></th><th>タイトル</th><th>著者</th><th>所持</th><th>進捗</th><th></th></tr>` + ws.map(w=>`
+  };
+  $('#shelfGrid').innerHTML = shelfItems.map(it=> it.type==='series' ? seriesCardHtml(it, cover) : bookCard(it.work)).join('');
+  const bookRow = w=>`
     <tr class="row" data-open="${w.id}" tabindex="0">
       <td>${(w.coverUrl||w.asin)?`<img class="thumb" src="/api/cover/${w.id}" alt="${esc(w.title)}" onerror="this.remove()" onload="if(this.naturalWidth===0)this.remove()">`:''}</td>
       <td title="${esc(`${w.title}${w.volume?` ${w.volume}`:''}`)}"><b>${esc(w.title)}</b>${w.volume?` ${esc(w.volume)}`:''}<br><span style="color:var(--muted)">${esc(w.series||'')}</span></td>
@@ -618,7 +737,8 @@ function renderShelf(){
       <td>${w.holdings.map(h=>`<span class="badge pf">${esc(pfName(h.platform))}</span> <span style="color:var(--muted)">${esc((S.accounts.find(a=>a.id===h.accountId)||{}).label||'')}</span>`).join('<br>')}</td>
       <td>${w.holdings.map(h=>`${h.progress||0}%`).join(' / ')}</td>
       <td><button class="editbtn" data-edit="${w.id}" title="編集（詳細・表示状態）">✎ 編集</button></td>
-    </tr>`).join('') + '</table>';
+    </tr>`;
+  $('#shelfList').innerHTML = `<table><tr><th></th><th>タイトル</th><th>著者</th><th>所持</th><th>進捗</th><th></th></tr>` + shelfItems.map(it=> it.type==='series' ? seriesRowHtml(it) : bookRow(it.work)).join('') + '</table>';
   $('#shelfGrid').classList.toggle('hidden', view!=='grid');
   $('#shelfList').classList.toggle('hidden', view!=='list');
   // 本体クリック = 公式リーダーを開く (URLが無い本だけ詳細モーダル)。編集ボタンはモーダルへ
@@ -627,6 +747,10 @@ function renderShelf(){
     el.onkeydown=e=>{ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); openBook(el.dataset.open); } };
   });
   document.querySelectorAll('[data-edit]').forEach(el=>el.onclick=e=>{ e.stopPropagation(); openDetail(el.dataset.edit); });
+  document.querySelectorAll('[data-series]').forEach(el=>{
+    el.onclick=()=>openSeries(el.dataset.series);
+    el.onkeydown=e=>{ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); openSeries(el.dataset.series); } };
+  });
 }
 function renderPlatforms(){
   const mk = p => {
@@ -659,7 +783,7 @@ function maskLoginId(a){
 function renderSyncSummary(){
   const el = $('#syncSummary'); if(!el) return;
   /* 本棚上部には「要対応」のアカウントだけを出す (正常な連携の列挙はアカウントタブに任せる) */
-  const bad = S.accounts.filter(a=>['auth_error','sync_error','twofa_pending'].includes(a.connection_status));
+  const bad = S.accounts.filter(a=>a.attention || ['auth_error','sync_error','twofa_pending'].includes(a.connection_status));
   if(!bad.length){ el.innerHTML=''; el.style.color=''; return; }
   el.style.color = 'var(--accent)';
   el.innerHTML = '⚠ 要対応: ' + bad.map(a=>`${esc(pfName(a.platform))}/${esc(a.label)} ${CONN[a.connection_status]?CONN[a.connection_status][0]:''}`).join(' ・ ') + '（アカウントタブで確認してください）';
@@ -669,7 +793,9 @@ function renderAccounts(){
     <div class="card"><h3>${esc(pfName(a.platform))} / ${esc(a.label)} ${connBadge(a)}</h3>
     <p>${maskLoginId(a)?`ログインID: ${maskLoginId(a)}<br>`:''}登録日: ${esc(fmtD(a.createdAt))} ・ 所持 ${(S.accCounts && S.accCounts[a.id]) ?? S.works.filter(w=>w.holdings.some(h=>h.accountId===a.id)).length}冊<br>
     ${a.last_sync_at?`最終同期: ${esc(fmtDT(a.last_sync_at))}<br>`:''}
-    ${a.last_sync_result?`同期結果: ${esc(a.last_sync_result.message||a.last_sync_result.error||'')}`:''}</p>
+    ${a.last_sync_result?`同期結果: ${esc(a.last_sync_result.message||a.last_sync_result.error||'')}<br>`:''}
+    ${a.attention?`<span style="color:var(--accent)">${esc(T.attentionLabel)}: ${esc(a.attention.message||'')}</span><br>`:''}
+    ${(a.autoSync&&a.autoSync.nextAt)?`${esc(T.autoSyncNext)}: ${esc(fmtDT(a.autoSync.nextAt))}`:''}</p>
     <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
       ${(S.browserLoginPlatforms||[]).includes(a.platform)?`<button class="primary" data-blogin="${a.id}">ブラウザでログイン</button>`:''}
       ${canSync(a)?`<button data-sync="${a.id}">今すぐ同期</button>`:''}
@@ -824,6 +950,7 @@ async function openBrowserLogin(accId){
     if(typeof ev.data === 'string'){
       let m; try{ m = JSON.parse(ev.data); }catch{ return; }
       if(m.type === 'status') blSetStatus('ログイン画面を表示中です' + (m.url ? `（${m.url}）` : '') + '。このまま操作してください。');
+      if(m.type === 'scope') { const w = $('#blScopeWarn'); if(w){ w.textContent = T.blScopeWarn.replace('{host}', m.host || ''); w.classList.remove('hidden'); } }
       if(m.type === 'done') blOnDone();
       if(m.type === 'ended') blOnEnded(m.reason);
       if(m.type === 'error') { blSetStatus('エラー: ' + (m.message || '不明')); }
@@ -930,7 +1057,33 @@ $('#blEnd').onclick = async()=>{
   load();
 };
 
-function renderAll(){ renderFilters(); renderShelf(); renderSyncSummary(); renderPlatforms(); renderAccounts(); }
+function renderAll(){ renderFilters(); renderShelf(); renderSyncSummary(); renderPlatforms(); renderAccounts(); renderNotices(); }
+function renderNotices(){
+  const el = $('#noticeBanner'); if(!el) return;
+  let dismissed = {}; try { dismissed = JSON.parse(localStorage.getItem('books.dismissedNotices') || '{}'); } catch {}
+  const list = (S.notices || []).filter(n => dismissed[n.id] !== (n.updatedAt || ''));
+  if (!list.length){ el.innerHTML=''; return; }
+  el.innerHTML = list.map(n=>`<div style="background:${n.level==='warn'?'#fdf3e0':'var(--panel)'};border:1px solid ${n.level==='warn'?'#d9a441':'var(--line)'};border-radius:12px;padding:12px 14px;margin:12px 0">
+    <b>${esc(n.title)}</b> <button data-noticedismiss="${esc(n.id)}" data-noticeupd="${esc(n.updatedAt||'')}" style="float:right">${esc(T.noticeDismiss)}</button>
+    ${n.body?`<div class="note" style="white-space:pre-wrap">${esc(n.body)}</div>`:''}
+  </div>`).join('');
+  document.querySelectorAll('[data-noticedismiss]').forEach(b=>b.onclick=()=>{ let d={}; try{ d=JSON.parse(localStorage.getItem('books.dismissedNotices')||'{}'); }catch{} d[b.dataset.noticedismiss]=b.dataset.noticeupd; localStorage.setItem('books.dismissedNotices', JSON.stringify(d)); renderNotices(); });
+}
+/* contact (B18) */
+$('#contactBtn').onclick=()=>{ $('#ctErr').textContent=''; $('#ctMsg').textContent=''; $('#contactOverlay').classList.add('show'); };
+$('#ctClose').onclick=()=>$('#contactOverlay').classList.remove('show');
+$('#ctSend').onclick=async()=>{
+  $('#ctErr').textContent=''; $('#ctMsg').textContent='';
+  const message = $('#ctMessage').value.trim();
+  if (message.length < 5){ $('#ctErr').textContent = 'お問い合わせ内容を入力してください'; return; }
+  const r = await api('/api/contact',{method:'POST',body:JSON.stringify({category:$('#ctCategory').value, message})}).catch(e=>({error:e.message}));
+  if (r && r.ok){ $('#ctMsg').textContent = T.contactSent; $('#ctMessage').value=''; showToast(T.contactSent); }
+  else $('#ctErr').textContent = (r && (r.message || r.error)) || T.contactFailed;
+};
+/* series modal actions (B23) */
+$('#seriesClose').onclick=()=>$('#seriesOverlay').classList.remove('show');
+$('#seriesRenameBtn').onclick=async()=>{ if(!curSeriesKey) return; const name = $('#seriesNameInput').value.trim(); if(!name) return; const members = S.works.filter(w=>w.seriesKey===curSeriesKey); for (const m of members) await putSeries(m.id,{seriesName:name}); showToast(T.seriesRenameDone); await load(); openSeries(curSeriesKey); };
+$('#seriesMergeBtn').onclick=async()=>{ if(!curSeriesKey) return; const targetKey = $('#seriesMergeSel').value; if(!targetKey || targetKey===curSeriesKey) return; const target = S.works.find(w=>w.seriesKey===targetKey); const members = S.works.filter(w=>w.seriesKey===curSeriesKey); for (const m of members) await putSeries(m.id,{seriesKey:targetKey, seriesName: target ? (target.seriesName||'') : ''}); showToast(T.seriesRenameDone); await load(); openSeries(targetKey); };
 
 /* detail */
 let curWork = null;
@@ -940,7 +1093,7 @@ function openDetail(id){
   $('#dMeta').textContent = [curWork.author, curWork.series, curWork.publisher, curWork.isbn?`ISBN ${curWork.isbn}`:'', curWork.asin?`ASIN ${curWork.asin}`:''].filter(Boolean).join(' ・ ');
   $('#dHoldings').innerHTML = curWork.holdings.length ? curWork.holdings.map(h=>{
     const url = h.openUrl || pfReader(h.platform);
-    return `<div class="holding"><div class="row"><b>${esc(pfName(h.platform))}</b><span class="badge">${esc(h.type||'購入')}</span><span style="color:var(--muted)">${esc(accLabel(h.accountId))}</span>${h.purchasedAt?`<span style="color:var(--muted)">${esc(h.purchasedAt)}購入</span>`:''}<span style="flex:1"></span>${url?`<a class="btnlike" href="${esc(url)}" target="_blank" rel="noopener">公式リーダーで開く</a>`:''}<button class="danger" data-delh="${h.id}">所持を削除</button></div><div class="progress"><i style="width:${h.progress||0}%"></i></div><div class="note">進捗 ${h.progress||0}%</div></div>`;
+    return `<div class="holding"><div class="row"><b>${esc(pfName(h.platform))}</b><span class="badge">${esc(h.type||'購入')}</span><span style="color:var(--muted)">${esc(accLabel(h.accountId))}</span>${h.purchasedAt?`<span style="color:var(--muted)">${esc(h.purchasedAt)}購入</span>`:''}<span style="flex:1"></span>${url?`<a class="btnlike" href="${esc(url)}" target="_blank" rel="noopener">公式リーダーで開く</a>`:''}<button class="danger" data-delh="${h.id}">所持を削除</button></div><div class="progress"><i style="width:${h.progress||0}%"></i></div><div class="note">進捗 ${h.progress||0}%</div>${unitInfo(h)?`<div class="note">${esc(unitInfo(h))}</div>`:''}</div>`;
   }).join('') : '<p class="note">所持情報がありません。</p>';
   const VISLABEL = { visible:'通常の本棚', secret:'🔒 シークレット本棚', hidden:'非表示' };
   const cv = visOf(curWork);
@@ -952,6 +1105,7 @@ function openDetail(id){
       $('#detailOverlay').classList.remove('show'); load();
     };
   });
+  renderDetailSeries();
   const F = [['title','タイトル'],['author','著者'],['series','シリーズ'],['volume','巻数'],['publisher','出版社'],['isbn','ISBN'],['asin','ASIN'],['coverUrl','表紙画像URL']];
   $('#dForm').innerHTML = F.map(([k,l])=>`<div class="${k==='coverUrl'?'full':''}"><label>${l}</label><input data-f="${k}" value="${esc(curWork[k]||'')}"></div>`).join('');
   document.querySelectorAll('[data-delh]').forEach(b=>b.onclick=async()=>{
@@ -960,6 +1114,28 @@ function openDetail(id){
     $('#detailOverlay').classList.remove('show'); load();
   });
   $('#detailOverlay').classList.add('show');
+}
+function renderDetailSeries(){
+  const el = $('#dSeries'); if(!el || !curWork) return;
+  const srcLabel = curWork.seriesSource==='platform' ? T.seriesSourcePlatform : curWork.seriesSource && curWork.seriesSource.startsWith('manual') ? T.seriesSourceManual : curWork.seriesKey ? T.seriesSourceAuto : '';
+  const others = [...seriesGroupsOf(S.works).entries()].filter(([k])=>k!==curWork.seriesKey);
+  const joinSel = others.length ? `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px"><select id="dSeriesSel" style="flex:1;min-width:160px">${others.map(([k,v])=>`<option value="${esc(k)}">${esc(v[0].seriesName || v[0].title)}（${v.length}冊）</option>`).join('')}</select><button id="dSeriesJoin">${esc(T.seriesJoinBtn)}</button></div>` : '';
+  if (curWork.seriesKey){
+    el.innerHTML = `<div class="note">${esc(T.seriesCurrent)}${esc(curWork.seriesName||'')}（${esc(srcLabel)}）</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px">
+      <input id="dSeriesName" value="${esc(curWork.seriesName||'')}" style="flex:1;min-width:160px">
+      <button id="dSeriesRename">シリーズ名を変更</button>
+      <button class="danger" id="dSeriesDetach">${esc(T.seriesDetach)}</button>
+      ${curWork.seriesSource && curWork.seriesSource.startsWith('manual') ? `<button id="dSeriesReset">${esc(T.seriesReset)}</button>` : ''}
+    </div>${joinSel}`;
+    $('#dSeriesRename').onclick=async()=>{ const name = $('#dSeriesName').value.trim(); if(!name) return; const members = S.works.filter(w=>w.seriesKey===curWork.seriesKey); for (const m of members) await putSeries(m.id,{seriesName:name}); showToast(T.seriesRenameDone); $('#detailOverlay').classList.remove('show'); load(); };
+    $('#dSeriesDetach').onclick=async()=>{ await putSeries(curWork.id,{detached:true}); showToast(T.seriesDetachDone); $('#detailOverlay').classList.remove('show'); load(); };
+    const rs = $('#dSeriesReset'); if (rs) rs.onclick=async()=>{ await putSeries(curWork.id,{clear:true}); showToast(T.seriesResetDone); $('#detailOverlay').classList.remove('show'); load(); };
+  } else {
+    el.innerHTML = `<div class="note">${esc(T.seriesNone)}</div>${joinSel}`;
+  }
+  const j = $('#dSeriesJoin');
+  if (j) j.onclick=async()=>{ const sel = $('#dSeriesSel'); if(!sel || !sel.value) return; const target = S.works.find(w=>w.seriesKey===sel.value); await putSeries(curWork.id,{seriesKey:sel.value, seriesName: target ? (target.seriesName||'') : ''}); showToast(T.seriesJoinDone); $('#detailOverlay').classList.remove('show'); load(); };
 }
 $('#dClose').onclick=()=>$('#detailOverlay').classList.remove('show');
 $('#dSave').onclick=async()=>{
@@ -1171,6 +1347,34 @@ const T = {
   adminPeople: '名',
   adminAccesses: '件',
   adminRevokeSessions: '全端末ログアウト',
+  // Phase 3 (B9/B10/B14/B18/B23/A8) 追加分
+  attentionLabel: '要対応',
+  autoSyncNext: '次回自動同期の目安',
+  seriesBadge: '全{n}巻',
+  seriesOpen: 'シリーズを開く',
+  seriesNone: 'シリーズにまとめられていません',
+  seriesCurrent: 'シリーズ: ',
+  seriesSourceAuto: '自動判定',
+  seriesSourcePlatform: 'サービス情報',
+  seriesSourceManual: '手動設定',
+  seriesRenameDone: 'シリーズ名を変更しました',
+  seriesDetachDone: 'シリーズから分離しました',
+  seriesJoinDone: 'シリーズに追加しました',
+  seriesResetDone: '自動判定に戻しました',
+  seriesDetach: 'この本を分離',
+  seriesReset: '自動判定に戻す',
+  seriesJoinBtn: '追加する',
+  seriesJoinSel: '追加先のシリーズ',
+  seriesVolumesUnit: '巻',
+  contactSent: 'お問い合わせを送信しました',
+  contactFailed: '送信できませんでした',
+  noticeDismiss: '閉じる',
+  blScopeWarn: '連携先サービス以外のページ（{host}）に移動しています。連携と関係のない操作（設定変更や購入など）は行わないでください。',
+  adminNoticeActive: '表示中',
+  adminNoticeInactive: '停止中',
+  adminNoticeToggle: '切替',
+  adminAutosyncDone: '実行しました: ',
+  adminAutosyncNone: '期限到来分はありませんでした',
 };
 const b64uToBuf = s => { const b = atob(String(s).replace(/-/g,'+').replace(/_/g,'/')); const u = new Uint8Array(b.length); for(let i=0;i<b.length;i++) u[i]=b.charCodeAt(i); return u.buffer; };
 const bufToB64u = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
@@ -1257,8 +1461,29 @@ async function renderAdmin(){
   $('#adminAccessLog').innerHTML = lg && lg.log.length ? lg.log.map(x=>`<div class="note">${esc(fmtDate(x.ts))} ${esc(x.country)} ${esc(x.path)} ${esc(String(x.status))}${x.email ? ' ' + esc(x.email) : ''}</div>`).join('') : '<p class="note">' + T.adminLogNone + '</p>';
   const au = await api('/api/admin/users').catch(()=>null);
   if(au) $('#adminUsers2').innerHTML = au.users.map(u=>`<div>${esc(u.email)}（${esc(u.role)}）連携${u.accounts.length}件・本${u.works}冊・端末${u.sessions} <button data-adminrevoke2="${esc(u.id)}">${T.adminRevokeSessions}</button><div class="note">${u.accounts.map(a=>esc(a.platform)+'/'+esc(a.label)+': '+esc(a.status)).join('、')}</div></div>`).join('');
+  renderAdminNotices();
   document.querySelectorAll('[data-adminrevoke2]').forEach(b=>b.onclick=async()=>{ if(!confirm(T.adminRevokeConfirm)) return; await api('/api/admin/users/'+b.dataset.adminrevoke2+'/revoke-sessions',{method:'POST',body:'{}'}); renderAdmin(); });
 }
+async function renderAdminNotices(){
+  const el = $('#adminNotices'); if(!el) return;
+  const r = await api('/api/admin/notices').catch(()=>null);
+  if(!r || !r.notices){ el.innerHTML=''; return; }
+  el.innerHTML = r.notices.length ? r.notices.map(n=>`<div style="margin:6px 0"><b>${esc(n.title)}</b> <span class="badge">${n.active!==false?T.adminNoticeActive:T.adminNoticeInactive}</span> <span class="note">${esc(n.level||'info')} ${n.startsAt?esc(fmtDT(n.startsAt))+'〜':''}${n.endsAt?'〜'+esc(fmtDT(n.endsAt)):''}</span> <button data-noticetoggle="${esc(n.id)}" data-noticeactive="${n.active!==false?'1':''}">${T.adminNoticeToggle}</button> <button class="danger" data-noticedel="${esc(n.id)}">${T.delete}</button><div class="note" style="white-space:pre-wrap">${esc(n.body||'')}</div></div>`).join('') : '<p class="note">' + T.adminLogNone + '</p>';
+  document.querySelectorAll('[data-noticetoggle]').forEach(b=>b.onclick=async()=>{ await api('/api/admin/notices/'+b.dataset.noticetoggle,{method:'PUT',body:JSON.stringify({active: !b.dataset.noticeactive})}); renderAdminNotices(); load(); });
+  document.querySelectorAll('[data-noticedel]').forEach(b=>b.onclick=async()=>{ if(!confirm('このお知らせを削除しますか？')) return; await api('/api/admin/notices/'+b.dataset.noticedel,{method:'DELETE'}); renderAdminNotices(); load(); });
+}
+$('#noticeAddBtn').onclick=async()=>{
+  const title = $('#nTitle').value.trim(); if(!title){ alert(T.adminLogNone ? 'タイトルを入力してください' : ''); return; }
+  const toIso = v => v ? new Date(v).toISOString() : null;
+  const r = await api('/api/admin/notices',{method:'POST',body:JSON.stringify({title, body:$('#nBody').value, level:$('#nLevel').value, startsAt:toIso($('#nStarts').value), endsAt:toIso($('#nEnds').value), active:true})});
+  if(r && r.ok){ $('#nTitle').value=''; $('#nBody').value=''; renderAdminNotices(); load(); } else alert((r && (r.message||r.error)) || '登録できませんでした');
+};
+$('#adminAutosyncBtn').onclick=async()=>{
+  const el = $('#adminAutosyncResult'); el.textContent = '実行中…';
+  const r = await api('/api/admin/autosync',{method:'POST',body:'{}'}).catch(e=>({error:e.message}));
+  if(r && r.results){ const ran = r.results.filter(x=>x.ran); el.textContent = ran.length ? T.adminAutosyncDone + ran.map(x=>x.platform + ':' + (x.ok?'OK':'失敗')).join('、') : T.adminAutosyncNone; load(); }
+  else el.textContent = (r && (r.message||r.error)) || '実行できませんでした';
+};
 $('#adminBtn').onclick=()=>{ $('#adminOverlay').classList.add('show'); renderAdmin(); adminTimer = setInterval(()=>{ if($('#adminOverlay').classList.contains('show')) renderAdmin(); else { clearInterval(adminTimer); adminTimer = null; } }, 30000); };
 $('#adminCloseBtn').onclick=()=>{ $('#adminOverlay').classList.remove('show'); if(adminTimer){ clearInterval(adminTimer); adminTimer = null; } };
 $('#adminRefreshBtn').onclick=renderAdmin;
