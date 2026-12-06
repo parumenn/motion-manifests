@@ -43,9 +43,10 @@ if (!s.sessions) s.sessions = {};
 if (!s.passkeys) s.passkeys = [];
 if (!s.totp) s.totp = {};
 if (!s.vault) s.vault = { users: {} };
+if (!s.notices) s.notices = [];
 return s;
 } catch {
-return { accounts: [], works: [], platforms: {}, sessions: {}, passkeys: [], totp: {}, vault: { users: {} }};
+return { accounts: [], works: [], platforms: {}, sessions: {}, passkeys: [], totp: {}, vault: { users: {} }, notices: [] };
 }
 }
 const state = loadState();
@@ -55,6 +56,8 @@ if (!a.connection_status) a.connection_status = a.credentialEnc ? 'linked' : 'no
 if (!('last_sync_at' in a)) a.last_sync_at = null;
 if (!('last_sync_result' in a)) a.last_sync_result = null;
 if (!('loginId' in a)) a.loginId = '';
+if (!('attention' in a)) a.attention = null;
+if (!('auto' in a)) a.auto = null;
 }
 // v2.7 表示状態 (visibility) 移行: 既存の本はすべて visible として扱う
 const VISIBILITIES = ['visible', 'secret', 'hidden'];
@@ -309,7 +312,15 @@ accountId = acc.id;
 const acc = state.accounts.find(a => a.id === accountId);
 const platform = h.platform || (acc && acc.platform) || '';
 if (platform || accountId) {
-const dup = work.holdings.find(x => x.accountId === accountId && x.platform === platform);
+const unitFields = {};
+if (h.unitType === 'episode' || h.unitType === 'volume') {
+unitFields.unitType = h.unitType;
+if (typeof h.ownedUnits === 'string') unitFields.ownedUnits = h.ownedUnits.slice(0, 2000);
+if (Number.isFinite(Number(h.unitCount))) unitFields.unitCount = Math.max(0, Math.floor(Number(h.unitCount)));
+if (Number.isFinite(Number(h.totalUnits)) && Number(h.totalUnits) > 0) unitFields.totalUnits = Math.floor(Number(h.totalUnits));
+if (h.expiresAt) unitFields.expiresAt = String(h.expiresAt).slice(0, 40);
+}
+const dup = work.holdings.find(x => x.accountId === accountId && x.platform === platform && (x.unitType || null) === (unitFields.unitType || null));
 if (!dup) {
 work.holdings.push({
 id: newId('h'),
@@ -319,7 +330,12 @@ type: ['購入', '読み放題', '無料', 'レンタル', 'その他'].includes
 progress: Math.max(0, Math.min(100, Number(h.progress) || 0)),
 purchasedAt: String(h.purchasedAt || '').slice(0, 20),
 openUrl: String(h.openUrl || '').slice(0, 2000),
+...unitFields,
 });
+} else if (unitFields.unitType) {
+// 話/巻単位の所持 (ピッコマ等) は再同期で内訳を最新化する (件数・期限・開くURL)
+Object.assign(dup, unitFields);
+if (h.openUrl) dup.openUrl = String(h.openUrl).slice(0, 2000);
 }
 }
 return { work, matched };
@@ -641,6 +657,7 @@ const r = upsertBook(book);
 if (r.matched) matched++; else imported++;
 }
 acc.connection_status = 'linked';
+clearAttention(acc);
 acc.last_sync_result = { fetched: lib.items.length, imported, matched, error: null, message: `取得 ${lib.items.length} 件（新規 ${imported} / 統合 ${matched}）` };
 saveNow();
 return { ok: true, status: acc.connection_status, result: acc.last_sync_result };
@@ -649,6 +666,7 @@ function setSyncFailure(acc, status, error, message, diag) {
 acc.connection_status = status;
 acc.last_sync_at = new Date().toISOString();
 acc.last_sync_result = { fetched: 0, imported: 0, matched: 0, error, message, ...(diag ? { diag } : {}) };
+noteAttention(acc, status, error, message);
 saveNow();
 logSync('failure', { account: acc.id, status, error, path: diag && diag.path, title: diag && diag.title, visibleError: diag && diag.visibleError || undefined });
 return { ok: false, status, result: acc.last_sync_result };
@@ -709,6 +727,7 @@ const r = upsertBook(b);
 if (r.matched) matched++; else imported++;
 }
 acc.connection_status = 'linked';
+clearAttention(acc);
 acc.last_sync_result = { fetched: books.length, imported, matched, error: null, message: `取得 ${books.length} 件（新規 ${imported} / 統合 ${matched}）` };
 saveNow();
 return { ok: true, status: acc.connection_status, result: acc.last_sync_result };
@@ -1108,8 +1127,163 @@ return setSyncFailure(acc, 'not_linked', 'browser_login_required', 'Google Play�
 async function runAppleBooksSync(acc) {
 return setSyncFailure(acc, 'sync_error', 'apple_library_not_available', 'Apple Booksには、Web上で購入済みの本の一覧を取得する方法が用意されていないため、このサービスでは自動で取り込めません。お手数ですが、インポート機能で本を追加してください');
 }
+
+// ---------- platform sync (ピッコマ / piccoma) ----------
+// 実現性調査 (PICCOMA_FEASIBILITY.md) の結論に従う:
+// - 正規ルートは対話型ログイン (BROWSER_LOGIN_CONFIGS.piccoma) で取得した保存セッション。
+// - ID/PASS は試行経路 (補助): メールログインフォームは csrfmiddlewaretoken + email +
+//   password のフォームPOST (2026-12-06 に本番Podから実フォームを確認済み)。
+//   SMS認証が挟まる場合は sms_required として対話型ログインへ誘導する。
+// - 同期ソースは本棚「購入作品」 https://piccoma.com/web/bookshelf/purchase のみ
+//   (待てば¥0の閲覧分は購入作品に載らないため対象外)。
+// - 所持モデル: 話読み (etype=episode) と巻読み (etype=volume) はピッコマ側で
+//   購入状態が別管理のため別 Edition 相当として分け、Holding は
+//   (アカウント x Work x etype) で1件に集約し unitType/ownedUnits/unitCount/
+//   totalUnits/expiresAt に内訳を持つ。
+// - ログイン後の本棚ページの現行マークアップは実アカウント未検証のため、
+//   埋め込みJSON -> 商品リンクの2層で寛容にパースし、ページ側の申告件数が
+//   正なのに抽出0件なら parseFailed として同期エラーにする (空応答の正常誤認防止)。
+const PICCOMA_BASE = 'https://piccoma.com';
+function piccomaParsePurchase(html) {
+  const byKey = new Map();
+  const add = it => {
+    if (!it || !it.productId || !it.title) return;
+    const key = it.productId + '|' + it.etype;
+    if (!byKey.has(key)) byKey.set(key, it);
+  };
+  // 第1層: 埋め込みJSON (本棚データ) から商品オブジェクトを拾う
+  const objs = [];
+  for (const m of String(html || '').matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)) {
+    const t = m[1].trim();
+    if (!t.startsWith('{') && !t.startsWith('[')) continue;
+    try { genericCollectBooks(JSON.parse(t), objs, 0); } catch {}
+  }
+  for (const o of objs) {
+    const pid = String(o.productId || o.product_id || o.id || '');
+    if (!/^\d+$/.test(pid)) continue;
+    const etype = /volume|巻/.test(String(o.etype || o.type || '')) ? 'volume' : 'episode';
+    const it = { productId: pid, etype, title: String(o.title || o.bookTitle || o.name || '').slice(0, 300), author: String(o.author || o.authorName || '').slice(0, 200), coverUrl: String(o.coverUrl || o.imageUrl || o.thumbnailUrl || o.thumbnail || '').slice(0, 2000) };
+    const units = o.purchasedEpisodes || o.purchased_episodes || o.ownedUnits || o.episodes;
+    if (Array.isArray(units)) {
+      const nums = units.map(x => Number(typeof x === 'object' ? (x.episodeNo ?? x.no ?? x.number) : x)).filter(n => Number.isFinite(n) && n > 0).sort((a, b) => a - b);
+      if (nums.length) { it.ownedUnits = compressUnitRanges(nums); it.unitCount = nums.length; }
+    }
+    if (Number(o.totalUnits || o.total_units || o.episodeCount) > 0) it.totalUnits = Math.floor(Number(o.totalUnits || o.total_units || o.episodeCount));
+    add(it);
+  }
+  // 第2層: 商品ページへのリンク (タイトルは img alt / title 属性 / リンクテキストから)
+  for (const m of String(html || '').matchAll(/<a[^>]+href="(\/web\/product\/(\d+)(?:\?[^"]*?etype=([EVev]))?[^"]*)"[^>]*>([\s\S]{0,600}?)<\/a>/g)) {
+    const inner = m[4] || '';
+    const alt = /alt="([^"]{2,300})"/.exec(inner) || /title="([^"]{2,300})"/.exec(m[0]);
+    const text = stripTags(inner).trim().slice(0, 300);
+    const img = /<img[^>]+src="([^"]+)"/.exec(inner);
+    add({ productId: m[2], etype: (m[3] && m[3].toLowerCase() === 'v') ? 'volume' : 'episode', title: decodeEntities((alt && alt[1]) || text || ''), author: '', coverUrl: img ? decodeEntities(img[1]) : '' });
+  }
+  return [...byKey.values()];
+}
+function compressUnitRanges(nums) {
+  const out = []; let start = null, prev = null;
+  for (const n of nums) {
+    if (start === null) { start = prev = n; continue; }
+    if (n === prev + 1) { prev = n; continue; }
+    out.push(start === prev ? String(start) : start + '-' + prev); start = prev = n;
+  }
+  if (start !== null) out.push(start === prev ? String(start) : start + '-' + prev);
+  return out.join(',');
+}
+function piccomaDeclaredCount(html) {
+  const m = /購入作品[^0-9]{0,12}(\d+)\s*件/.exec(String(html || '')) || /(\d+)\s*件/.exec(String(html || '').slice(0, 20000));
+  return m ? Number(m[1]) : 0;
+}
+async function piccomaCollect(cookieHeader) {
+  let res;
+  try {
+    res = await fetch(PICCOMA_BASE + '/web/bookshelf/purchase', { headers: { 'User-Agent': SYNC_UA, 'Accept-Language': 'ja', Cookie: cookieHeader }, signal: AbortSignal.timeout(25000), redirect: 'follow' });
+  } catch { return { ok: false, error: 'network_error' }; }
+  if (/\/acc\//.test(res.url || '')) return { ok: false, authFailed: true };
+  if (!res.ok) return { ok: false, error: 'library_http_' + res.status };
+  const html = await res.text();
+  const items = piccomaParsePurchase(html);
+  const declared = piccomaDeclaredCount(html);
+  return { ok: true, items, parseFailed: items.length === 0 && declared > 0 };
+}
+function piccomaItemToBook(it, accountId) {
+  const etype = it.etype === 'volume' ? 'volume' : 'episode';
+  return {
+    title: it.title,
+    author: it.author || '',
+    series: it.title,
+    publisher: '',
+    coverUrl: it.coverUrl || '',
+    holding: {
+      accountId, platform: 'piccoma', type: '購入', progress: 0, purchasedAt: '',
+      openUrl: PICCOMA_BASE + '/web/product/' + it.productId + '?etype=' + etype,
+      unitType: etype,
+      ...(it.ownedUnits ? { ownedUnits: it.ownedUnits } : {}),
+      ...(it.unitCount ? { unitCount: it.unitCount } : {}),
+      ...(it.totalUnits ? { totalUnits: it.totalUnits } : {}),
+      expiresAt: null,
+    },
+  };
+}
+function finishPiccomaSync(acc, items) {
+  return finishLibrarySync(acc, 'piccoma', items.map(it => piccomaItemToBook(it, acc.id)));
+}
+// ID/PASS 試行経路: メールログインフォーム (csrfmiddlewaretoken + email + password) を POST する。
+// 成功判定は「本棚が実際に引けること」で行う (着地ページの見た目では判定しない)。
+async function piccomaHttpLogin(loginId, password) {
+  const jar = new CookieJar();
+  let page;
+  try { page = await httpFetch(jar, PICCOMA_BASE + '/web/acc/email/signin'); }
+  catch { return { kind: 'network_error' }; }
+  const form = parseForms(page.text).find(f => f.fields && ('csrfmiddlewaretoken' in f.fields)) || parseForms(page.text)[0];
+  if (!form) return { kind: 'login_unknown', diag: diagFor(page.text, page.url, page.res && page.res.status, jar) };
+  const fields = { ...form.fields, email: loginId, password, next_url: '/web/bookshelf/purchase' };
+  let post;
+  try { post = await httpFetch(jar, PICCOMA_BASE + '/web/acc/email/signin', { method: 'POST', body: new URLSearchParams(fields), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } }); }
+  catch { return { kind: 'network_error' }; }
+  const diag = diagFor(post.text, post.url, post.res && post.res.status, jar);
+  // SMS認証 (電話番号/認証コードの入力が求められる画面) は純HTTPでは完走できない
+  const hasPwForm = parseForms(post.text).some(f => f.fields && 'password' in f.fields);
+  if (/\/acc\//.test(pathOf(post.url)) && /(SMS|電話番号|認証コード|本人確認)/.test(post.text) && !hasPwForm) return { kind: 'sms_required', diag };
+  const col = await piccomaCollect(jar.header());
+  if (col.ok && !col.parseFailed) return { kind: 'ok', jar, items: col.items };
+  if (col.ok && col.parseFailed) return { kind: 'parse_failed', diag };
+  if (/\/acc\//.test(pathOf(post.url))) {
+    const et = extractVisibleError(post.text);
+    return { kind: 'auth_error', diag, errorText: et || '' };
+  }
+  return { kind: 'login_unknown', diag };
+}
+async function runPiccomaSync(acc) {
+  const cookieHeader = acc.sessionEnc ? decryptFor(acc, acc.sessionEnc) : null;
+  if (cookieHeader) {
+    const r = await piccomaCollect(cookieHeader);
+    if (r.ok && !r.parseFailed) return finishPiccomaSync(acc, r.items);
+    if (r.ok && r.parseFailed) return setSyncFailure(acc, 'sync_error', 'library_parse_failed', 'ピッコマの本棚を取得できませんでした（形式が変わった可能性があります）。時間をおいて再試行してください');
+    if (!r.authFailed) return setSyncFailure(acc, 'sync_error', 'library_error', 'ピッコマの本棚取得に失敗しました。時間をおいて再試行してください');
+    acc.sessionEnc = null; saveNow(); // セッション失効 -> ID/PASS試行 / 対話型ログイン案内へ
+  }
+  const plain = credentialOf(acc);
+  if (plain) {
+    const loginId = acc.loginId || acc.loginIdHint || '';
+    const r = await piccomaHttpLogin(loginId, plain);
+    if (r.kind === 'ok') {
+      const jarHeader = r.jar.header();
+      if (jarHeader) { const enc = encryptFor(acc, jarHeader); if (enc) acc.sessionEnc = enc; }
+      return finishPiccomaSync(acc, r.items);
+    }
+    if (r.kind === 'sms_required') return setSyncFailure(acc, 'auth_error', 'sms_required', 'ピッコマWEBのログインにSMS認証が必要です。「ブラウザでログイン」から、ご自身でSMS認証まで完了して連携してください', r.diag);
+    if (r.kind === 'auth_error') return setSyncFailure(acc, 'auth_error', 'invalid_credentials', 'ログインIDまたはパスワードが正しくないか、ピッコマ側で拒否されました' + (r.errorText ? '（ピッコマの表示: ' + r.errorText + '）' : ''), r.diag);
+    if (r.kind === 'parse_failed') return setSyncFailure(acc, 'sync_error', 'library_parse_failed', 'ピッコマの本棚を取得できませんでした（形式が変わった可能性があります）。時間をおいて再試行してください', r.diag);
+    if (r.kind === 'network_error') return setSyncFailure(acc, 'sync_error', 'network_error', 'ピッコマへの接続でエラーが発生しました');
+    return setSyncFailure(acc, 'sync_error', 'login_unknown', 'ピッコマのログイン結果を確認できませんでした。「ブラウザでログイン」での連携もお試しください', r.diag);
+  }
+  return setSyncFailure(acc, 'not_linked', 'browser_login_required', 'ピッコマの取り込みには「ブラウザでログイン」での連携がおすすめです。カードの「ブラウザでログイン」から、ご自身のアカウントでログインして連携してください（SMS認証が表示される場合があります）');
+}
 const SYNC_HANDLERS = {
 kindle: runKindleSync,
+piccoma: runPiccomaSync,
 unext: runUnextSync,
 readerstore: runReaderStoreSync,
 kobo: runKoboSync,
@@ -1250,8 +1424,11 @@ static async connectContext(domainSuffix) {
 const browser = await Cdp.connectTo(await cdpBrowserWsUrl());
 try {
 const ctx = await browser.call('Target.createBrowserContext', {});
+// S1/S3 対策: ダウンロード禁止 + ナビゲーションガードを、実ページへ遷移する前に付ける
+await browser.call('Browser.setDownloadBehavior', { behavior: 'deny', browserContextId: ctx.browserContextId }).catch(() => {});
 const tgt = await browser.call('Target.createTarget', { url: 'about:blank', browserContextId: ctx.browserContextId });
 const page = await Cdp.connectTo(await waitPageWsUrl(tgt.targetId));
+await attachNavGuard(page, new Map(), 'auto').catch(() => {});
 page.contextCookies = async () => {
 const r = await browser.call('Storage.getCookies', { browserContextId: ctx.browserContextId });
 return (r.cookies || []).filter(c => String(c.domain || '').endsWith(domainSuffix));
@@ -1360,6 +1537,95 @@ return finishUnextSync(acc, r2.books, false);
 }
 
 
+// ---------- ブラウザ経路のナビゲーションガード (セキュリティ総点検 S1 対策) ----------
+// sync-chrome は Pod のネットワーク名前空間で動くため、遷移先を制限しない中継ブラウザは
+// 内部宛先 (127.0.0.1 / クラスタ内 Service / 自宅LAN) への「踏み台」になる。
+// CDP Fetch ドメインでページセッションの全リクエストをインターセプトし、次を遮断する:
+//  (a) http/https 以外のスキーム (Document 遷移は about:blank のみ許可。blob:/data: は
+//      ページ内生成サブリソースに限り許可)
+//  (b) IP リテラルがプライベート/ループバック/リンクローカル/予約済み帯の宛先
+//      (2130706433 / 0x7f000001 / 127.1 のような inet_aton 難読化表記も正規化して判定)
+//  (c) 内部向けホスト名サフィックス (.local / .internal / .cluster.local / .svc 等)
+//  (d) DNS 解決結果に (b) の帯域を含むホスト (解決結果は30秒キャッシュ)
+// 残余リスク: DNS リバインディング (検査時と実接続時で解決結果が変わる) はこの層単独では
+// 防ぎ切れないため、NetworkPolicy (books-netpol.yaml) と多層化する。クロスオリジン
+// iframe (reCAPTCHA 等) は別セッションのため本ガードの対象外 (Chrome の Private
+// Network Access 制限が別層で効く)。
+const NAV_BLOCKED_SUFFIXES = ['.localhost', '.local', '.internal', '.cluster.local', '.svc', '.home.arpa', '.lan'];
+function parseInetAton(host) {
+  if (!/^[0-9a-fx.]+$/i.test(host)) return null;
+  const parts = host.split('.');
+  if (parts.length > 4) return null;
+  const nums = [];
+  for (const p of parts) {
+    if (p === '') return null;
+    let n;
+    if (/^0x[0-9a-f]+$/i.test(p)) n = parseInt(p, 16);
+    else if (/^0[0-7]+$/.test(p)) n = parseInt(p, 8);
+    else if (/^[0-9]+$/.test(p)) n = parseInt(p, 10);
+    else return null;
+    if (!Number.isFinite(n) || n < 0) return null;
+    nums.push(n);
+  }
+  const lastMax = [0xff, 0xffff, 0xffffff, 0xffffffff][4 - nums.length];
+  for (let i = 0; i < nums.length - 1; i++) if (nums[i] > 0xff) return null;
+  if (nums[nums.length - 1] > lastMax) return null;
+  const bytes = nums.slice(0, -1);
+  const last = nums[nums.length - 1];
+  const rem = 4 - bytes.length;
+  for (let i = rem - 1; i >= 0; i--) bytes.push((last >>> (8 * i)) & 0xff);
+  return bytes.join('.');
+}
+async function navUrlBlocked(rawUrl, resourceType, dnsCache) {
+  let u;
+  try { u = new URL(rawUrl); } catch { return true; }
+  const scheme = u.protocol;
+  if (scheme !== 'http:' && scheme !== 'https:') {
+    if (resourceType === 'Document') return !(scheme === 'about:' && (u.pathname === 'blank' || u.pathname === ''));
+    return !(scheme === 'blob:' || scheme === 'data:');
+  }
+  let host = u.hostname.toLowerCase().replace(/\.$/, '');
+  if (!host) return true;
+  if (host.startsWith('[') && host.endsWith(']')) return ipIsBlocked(host.slice(1, -1)); // IPv6 リテラル
+  if (host === 'localhost') return true;
+  if (NAV_BLOCKED_SUFFIXES.some(sfx => host.endsWith(sfx))) return true;
+  const literal = net.isIP(host) ? host : parseInetAton(host);
+  if (literal) return ipIsBlocked(literal);
+  const now = Date.now();
+  const hit = dnsCache.get(host);
+  if (hit && now - hit.at < 30000) return hit.blocked;
+  let blocked = false;
+  try {
+    const addrs = await dns.lookup(host, { all: true, verbatim: true });
+    blocked = addrs.some(a => ipIsBlocked(a.address));
+  } catch { blocked = false; } // 解決できない宛先は Chrome 側でも接続に失敗する
+  dnsCache.set(host, { at: now, blocked });
+  return blocked;
+}
+async function attachNavGuard(pageCdp, dnsCache, tag) {
+  if (pageCdp._navGuard) return;
+  pageCdp._navGuard = true;
+  pageCdp.on('Fetch.requestPaused', params => {
+    (async () => {
+      const { requestId, request, resourceType } = params;
+      let blocked = false;
+      try { blocked = await navUrlBlocked(request.url, resourceType, dnsCache); } catch { blocked = false; }
+      try {
+        if (blocked) {
+          logSync('navguard', { stage: 'blocked', tag, type: resourceType, host: (() => { try { return new URL(request.url).hostname; } catch { return ''; } })() });
+          await pageCdp.call('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' });
+        } else {
+          await pageCdp.call('Fetch.continueRequest', { requestId });
+        }
+      } catch {}
+    })().catch(() => {});
+  });
+  pageCdp.on('Fetch.authRequired', params => {
+    pageCdp.call('Fetch.continueWithAuth', { requestId: params.requestId, authChallengeResponse: { response: 'Default' } }).catch(() => {});
+  });
+  await pageCdp.call('Fetch.enable', { patterns: [{ urlPattern: '*', requestStage: 'Request' }] });
+}
+
 // ---------- interactive browser login (対話型ログイン / マネーフォワード式) ----------
 // ID/PASS 預かり方式が原理的に通用しないPF (Google SSO・Yahoo!ログイン・対話型CAPTCHA等) のため、
 // sync-chrome サイドカーの実ブラウザ画面をユーザー本人に中継し、ログイン操作そのものを
@@ -1401,6 +1667,18 @@ loginHost: 'play.google.com',
 cookieDomainSuffix: 'google.com',
 loginPathRe: /signin|ServiceLogin/,
 validate: async cookieHeader => { try { const r = await googlePlayCollect(cookieHeader); return !!(r && r.ok); } catch { return false; } },
+},
+piccoma: {
+// 開始URLは「ログイン方法の選択画面」にする (メール/LINE/Google/Apple/Facebook/X)。
+// メール専用フォームを開始URLにするとソーシャル利用者が入口で詰まる (Reader の教訓)。
+// SMS認証が必要な場合は本人が中継画面でそのまま処理できる。
+loginUrl: 'https://piccoma.com/web/acc/signin',
+loginHost: 'piccoma.com',
+cookieDomainSuffix: 'piccoma.com',
+loginPathRe: /\/acc\//,
+// 本棚「購入作品」が実際に引けることを完了条件とする (着地ページの見た目では判定しない)。
+// 購入0件でも parseFailed にはならないため、空の本棚でも連携は成立する。
+validate: async cookieHeader => { try { const r = await piccomaCollect(cookieHeader); return !!(r && r.ok && !r.parseFailed); } catch { return false; } },
 },
 // 将来PF (kobo 等) はここに { loginUrl, loginHost, cookieDomainSuffix, loginPathRe, validate } を足すだけで載る
 };
@@ -1462,6 +1740,7 @@ return;
 }
 acc.sessionEnc = enc;
 acc.connection_status = 'linked';
+clearAttention(acc);
 acc.last_sync_at = new Date().toISOString();
 acc.last_sync_result = { fetched: 0, imported: 0, matched: 0, error: null, message: 'ブラウザログインで連携しました。「今すぐ同期」で本棚を取得できます' };
 saveNow();
@@ -1492,7 +1771,7 @@ async function iloginPoll(s) {
 if (ilogins.get(s.id) !== s || s.status !== 'active') return;
 try {
 const url = await s.pageCdp.evl('location.href').catch(() => '');
-if (url && url !== s.lastUrl) { s.lastUrl = url; const inScope = iloginHostInScope(url, s.cfg); if (!inScope && !s.scopeWarnedFor) { s.scopeWarnedFor = url; logSync('ilogin', { stage: 'out_of_scope_host', host: (() => { try { return new URL(url).hostname; } catch { return ''; } })() }); } if (inScope) s.scopeWarnedFor = null; }
+if (url && url !== s.lastUrl) { s.lastUrl = url; const inScope = iloginHostInScope(url, s.cfg); if (!inScope && !s.scopeWarnedFor) { s.scopeWarnedFor = url; const host = (() => { try { return new URL(url).hostname; } catch { return ''; } })(); logSync('ilogin', { stage: 'out_of_scope_host', host }); iloginBroadcast(s, { type: 'scope', host }); const accO = state.accounts.find(a => a.id === s.accountId); if (accO) audit(accO.ownerId, 'ilogin_out_of_scope', { account: accO.id, host }).catch(() => {}); } if (inScope) s.scopeWarnedFor = null; }
 iloginBroadcast(s, { type: 'status', status: s.status, url: iloginPubUrl(s.lastUrl), expiresAt: s.expiresAt });
 const now = Date.now();
 if (now - (s.lastValidateAt || 0) > 8000) { s.lastValidateAt = now; await iloginTryComplete(s, false); }
@@ -1507,6 +1786,7 @@ if (s.graceTimer) clearTimeout(s.graceTimer);
 if (reason !== 'done') iloginBroadcast(s, { type: 'ended', reason });
 for (const c of s.clients) { try { c.close(); } catch {} }
 s.clients.clear();
+if (s.extraPages) { for (const pc of s.extraPages.values()) { try { pc.close(); } catch {} } s.extraPages.clear(); }
 try { await s.pageCdp.call('Page.stopScreencast'); } catch {}
 try { s.pageCdp.close(); } catch {}
 // コンテキストごと破棄する: このアカウントのブラウザ状態 (Cookie/ストレージ) は Chrome 内に残らない
@@ -1544,15 +1824,23 @@ return iloginStartNow(acc);
 }
 async function iloginStartNow(acc) {
 const cfg = BROWSER_LOGIN_CONFIGS[acc.platform];
-let browserCdp = null, pageCdp = null, browserContextId = null;
+let browserCdp = null, pageCdp = null, browserContextId = null, mainTargetId = null;
+const dnsCache = new Map();
 try {
 browserCdp = await Cdp.connectTo(await cdpBrowserWsUrl());
 const ctx = await browserCdp.call('Target.createBrowserContext', {});
 browserContextId = ctx.browserContextId;
-const tgt = await browserCdp.call('Target.createTarget', { url: cfg.loginUrl, browserContextId });
+// S1/S3 対策: ダウンロードはコンテキスト単位で禁止する
+await browserCdp.call('Browser.setDownloadBehavior', { behavior: 'deny', browserContextId }).catch(() => {});
+// 開始URLへ直接作らず about:blank で作り、ナビゲーションガードを付けてから遷移する
+// (ガード未装着の初回ロードでリダイレクト連鎖が内部宛先へ抜ける窓を塞ぐ)
+const tgt = await browserCdp.call('Target.createTarget', { url: 'about:blank', browserContextId });
+mainTargetId = tgt.targetId;
 const pageWs = await waitPageWsUrl(tgt.targetId);
 pageCdp = await Cdp.connectTo(pageWs);
 await pageCdp.call('Page.enable'); await pageCdp.call('Runtime.enable'); await pageCdp.call('Network.enable');
+await attachNavGuard(pageCdp, dnsCache, 'ilogin');
+await pageCdp.call('Page.navigate', { url: cfg.loginUrl });
 } catch (e) {
 try { if (pageCdp) pageCdp.close(); } catch {}
 try { if (browserCdp && browserContextId) await browserCdp.call('Target.disposeBrowserContext', { browserContextId }); } catch {}
@@ -1561,8 +1849,34 @@ return { code: 503, body: { error: 'browser_unavailable', message: 'ログイン
 }
 const s = { id: newId('bl'), accountId: acc.id, platform: acc.platform, cfg, browserCdp, pageCdp, browserContextId,
 startedAt: Date.now(), expiresAt: Date.now() + ILOGIN_TIMEOUT_MS, status: 'active', clients: new Set(),
-lastUrl: cfg.loginUrl, viewW: 1280, viewH: 900, validating: false, lastValidateAt: 0, cookieHeader: '', cookieNames: [], inputChain: Promise.resolve() };
+lastUrl: cfg.loginUrl, viewW: 1280, viewH: 900, validating: false, lastValidateAt: 0, cookieHeader: '', cookieNames: [], inputChain: Promise.resolve(),
+targetId: mainTargetId, dnsCache, extraPages: new Map() };
 ilogins.set(s.id, s);
+// S3 対策: SSO ポップアップ等の新規ターゲットにも同じガードを付ける。
+// 中継UIからはポップアップを操作できないが、開いたページのスクリプトが内部宛先を
+// 読みにいく経路はあり得るため、装着直後に着地URLも検査し、遮断対象なら剥がす。
+try { await browserCdp.call('Target.setDiscoverTargets', { discover: true }); } catch {}
+browserCdp.on('Target.targetCreated', params => {
+const ti = params.targetInfo || {};
+if (ti.type !== 'page' || ti.browserContextId !== s.browserContextId || ti.targetId === s.targetId) return;
+(async () => {
+try {
+const pc = await Cdp.connectTo(await waitPageWsUrl(ti.targetId));
+s.extraPages.set(ti.targetId, pc);
+await pc.call('Page.enable').catch(() => {});
+await attachNavGuard(pc, s.dnsCache, 'ilogin-popup');
+const cur = await pc.evl('location.href').catch(() => '');
+if (cur && await navUrlBlocked(cur, 'Document', s.dnsCache)) {
+logSync('navguard', { stage: 'popup_blocked', host: (() => { try { return new URL(cur).hostname; } catch { return ''; } })() });
+await pc.call('Page.navigate', { url: 'about:blank' }).catch(() => {});
+}
+} catch {}
+})();
+});
+browserCdp.on('Target.targetDestroyed', params => {
+const pc = s.extraPages.get(params.targetId);
+if (pc) { s.extraPages.delete(params.targetId); try { pc.close(); } catch {} }
+});
 try { const w = await pageCdp.evl('window.innerWidth'); const h = await pageCdp.evl('window.innerHeight'); if (w) s.viewW = w; if (h) s.viewH = h; } catch {}
 pageCdp.on('Page.screencastFrame', params => {
 const buf = Buffer.from(params.data, 'base64');
@@ -1588,10 +1902,13 @@ if (ilogins.get(s.id) !== s || s.status !== 'active') return;
 const cdp = s.pageCdp;
 if (!ev || typeof ev !== 'object') return;
 if (ev.kind === 'mouse') {
+// S1 対策: 右/中ボタンはコンテキストメニュー (要素を検証・リンクを新規タブ等) の
+// 抜け道になるため破棄する。正規フロントは左ボタンしか送らない。
+if (ev.button && ev.button !== 'left') return;
 const x = Math.max(0, Math.min(s.viewW - 1, Math.round((Number(ev.nx) || 0) * s.viewW)));
 const y = Math.max(0, Math.min(s.viewH - 1, Math.round((Number(ev.ny) || 0) * s.viewH)));
-const params = { type: String(ev.type || 'mousePressed'), x, y, button: ['left', 'middle', 'right'].includes(ev.button) ? ev.button : 'left', clickCount: Math.max(1, Math.min(3, Number(ev.clickCount) || 1)) };
-if (params.type === 'mouseMoved' && ev.buttons) params.buttons = Number(ev.buttons) || 0;
+const params = { type: String(ev.type || 'mousePressed'), x, y, button: 'left', clickCount: Math.max(1, Math.min(3, Number(ev.clickCount) || 1)) };
+if (params.type === 'mouseMoved' && ev.buttons) params.buttons = (Number(ev.buttons) || 0) & 1; // 左ボタンのビットだけ通す
 await cdp.call('Input.dispatchMouseEvent', params);
 } else if (ev.kind === 'wheel') {
 const x = Math.max(0, Math.min(s.viewW - 1, Math.round((Number(ev.nx) || 0) * s.viewW)));
@@ -1599,6 +1916,19 @@ const y = Math.max(0, Math.min(s.viewH - 1, Math.round((Number(ev.ny) || 0) * s.
 const clamp = v => Math.max(-1200, Math.min(1200, Number(v) || 0));
 await cdp.call('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: clamp(ev.deltaX), deltaY: clamp(ev.deltaY) });
 } else if (ev.kind === 'key') {
+// S1 対策: ブラウザUIショートカット (アドレスバー/新規タブ/開発者ツール/履歴・
+// ダウンロード画面等) は中継の抜け道になるため keyDown をサーバ側で破棄する。
+// 通常の文字入力・編集キー (Ctrl+A/C/V/X 等) は通す。
+const modIn = Number(ev.modifiers) || 0;
+const keyLower = String(ev.key || '').toLowerCase();
+if (ev.type !== 'keyUp') {
+const ctrlMeta = (modIn & 6) !== 0; // Ctrl=2 / Meta=4
+const shift = (modIn & 8) !== 0;
+if (keyLower === 'f12' || keyLower === 'f6') return; // DevTools / アドレスバーへフォーカス
+if (ctrlMeta && shift && ['i', 'j', 'c', 'n', 't', 'w', 'delete'].includes(keyLower)) return; // DevTools群・シークレット・タブ操作
+if (ctrlMeta && ['l', 't', 'n', 'w', 'u', 'k', 'e', 's', 'p', 'o', 'h', 'j', 'd'].includes(keyLower)) return; // アドレスバー・タブ・ソース表示・保存・印刷・履歴・ダウンロード・ブックマーク
+if ((modIn & 1) && ['d', 'home'].includes(keyLower)) return; // Alt+D (アドレスバー) / Alt+Home
+}
 const params = { type: ev.type === 'keyUp' ? 'keyUp' : 'keyDown', key: String(ev.key || '').slice(0, 40), code: String(ev.code || '').slice(0, 40), windowsVirtualKeyCode: Number(ev.keyCode) || 0, nativeVirtualKeyCode: Number(ev.keyCode) || 0, modifiers: Number(ev.modifiers) || 0 };
 if (ev.text && params.type === 'keyDown') params.text = String(ev.text).slice(0, 4);
 await cdp.call('Input.dispatchKeyEvent', params);
@@ -1679,6 +2009,7 @@ const COVER_HOST_SUFFIXES = [
   'yimg.jp', 'yahoo.co.jp', // eBookJapan
   'googleusercontent.com', 'books.google.com', 'gstatic.com', // Google Playブックス
   'mzstatic.com', // Apple Books
+  'kakaocdn.net', 'piccoma.com', // ピッコマ (piccoma.kakaocdn.net)
 ];
 function coverHostAllowed(hostname) {
   const h = String(hostname || '').toLowerCase().replace(/\.$/, '');
@@ -2129,7 +2460,7 @@ function scheduleDbSave() {
 if (!pgReady) return;
 clearTimeout(dbSaveTimer);
 dbSaveTimer = setTimeout(() => {
-const payload = JSON.stringify({ accounts: state.accounts, works: state.works, platforms: state.platforms, sessions: state.sessions, passkeys: state.passkeys, totp: state.totp, vault: state.vault});
+const payload = JSON.stringify({ accounts: state.accounts, works: state.works, platforms: state.platforms, sessions: state.sessions, passkeys: state.passkeys, totp: state.totp, vault: state.vault, notices: state.notices || [] });
 dbQuery(`INSERT INTO books_app_state(id,payload,updated_at) VALUES(1,${lit(payload)}::jsonb,now()) ON CONFLICT(id) DO UPDATE SET payload=EXCLUDED.payload, updated_at=now()`)
 .catch(e => console.error('[db] state save failed:', e.message));
 }, 300);
@@ -2153,7 +2484,7 @@ function smtpSession(sock) {
   st.read = () => new Promise(res => { st.waiters.push(res); pump(); });
   return st;
 }
-async function sendMail(to, subject, text) {
+async function sendMail(to, subject, text, extraHeaders) {
   const host = process.env.BOOKS_SMTP_HOST || ''; const port = Number(process.env.BOOKS_SMTP_PORT || 0);
   const user = process.env.BOOKS_SMTP_USER || ''; const pass = process.env.BOOKS_SMTP_PASS || '';
   const from = process.env.BOOKS_MAIL_FROM || user;
@@ -2180,7 +2511,9 @@ async function sendMail(to, subject, text) {
     await cmd('MAIL FROM:<' + from + '>', '250');
     await cmd('RCPT TO:<' + to + '>', '250');
     await cmd('DATA', '354');
-    const headers = ['From: ' + from, 'To: ' + to, 'Subject: =?UTF-8?B?' + Buffer.from(subject, 'utf8').toString('base64') + '?=', 'MIME-Version: 1.0', 'Content-Type: text/plain; charset=utf-8', '', ''];
+    const headers = ['From: ' + from, 'To: ' + to, 'Subject: =?UTF-8?B?' + Buffer.from(subject, 'utf8').toString('base64') + '?=', 'MIME-Version: 1.0', 'Content-Type: text/plain; charset=utf-8'];
+    if (extraHeaders) for (const [k, v] of Object.entries(extraHeaders)) headers.push(k + ': ' + String(v).replace(/[\r\n]/g, ' '));
+    headers.push('', '');
     const body = String(text).replace(/\r?\n/g, '\r\n').replace(/^\./gm, '..');
     sock.write(headers.join('\r\n') + body + '\r\n.\r\n');
     await expect('250');
@@ -2279,7 +2612,7 @@ const rows = await dbQuery('SELECT payload FROM books_app_state WHERE id=1');
 if (rows.length && rows[0].payload) {
 const p = typeof rows[0].payload === 'string'? JSON.parse(rows[0].payload): rows[0].payload;
 if (Array.isArray(p.accounts) && Array.isArray(p.works)) {
-state.accounts = p.accounts; state.works = p.works; state.platforms = p.platforms || {}; state.sessions = p.sessions || {}; state.passkeys = p.passkeys || []; state.totp = p.totp || {}; state.vault = p.vault || { users: {} };
+state.accounts = p.accounts; state.works = p.works; state.platforms = p.platforms || {}; state.sessions = p.sessions || {}; state.passkeys = p.passkeys || []; state.totp = p.totp || {}; state.vault = p.vault || { users: {} }; state.notices = p.notices || [];
 console.log('[db] state loaded from PostgreSQL:', state.works.length, 'works,', state.accounts.length, 'accounts');
 }
 } else {
@@ -2342,6 +2675,14 @@ const MSG = {
   browserLoginQueueTimeout: '順番待ちが長くなっています。時間をおいてお試しください',
   browserLoginQueueFull: '混み合っています。時間をおいてお試しください',
   mfaRequiredMsg: '認証アプリのコードを入力してください',
+  // Phase 3 (B9/B10/B14/B18) 追加分
+  contactTooMany: '問い合わせの送信が続いています。時間をおいてお試しください',
+  contactTooShort: 'お問い合わせ内容を入力してください',
+  contactSendFailed: '送信できませんでした。時間をおいて再度お試しください',
+  contactSent: 'お問い合わせを送信しました',
+  contactMailSubject: '[共通本棚] お問い合わせ',
+  attentionMailSubject: '[共通本棚] 連携アカウントの確認が必要です',
+  noticeTitleRequired: 'タイトルを入力してください',
 };
 const RP_ID = (() => { try { return new URL(PUBLIC_URL).hostname; } catch { return 'books.parumenn.com'; } })();
 const b64u = buf => Buffer.from(buf).toString('base64url');
@@ -2446,13 +2787,149 @@ function syncBlockCheck(uid) {
 }
 // 中継で到達できる範囲 (A8): PF 本体 + 主要 SSO のホストのみを「想定範囲」とし、
 // 範囲外ホストへの遷移は監査ログに残す (連携フロー自体は壊さない)。
-const ILOGIN_KNOWN_HOSTS = ['sony.jp', 'google.com', 'google.co.jp', 'yahoo.co.jp', 'yahoo.com', 'apple.com', 'line.me', 'x.com', 'twitter.com', 'microsoft.com', 'live.com', 'rakuten.co.jp', 'amazon.co.jp', 'unext.jp', 'bookwalker.jp', 'dmm.com', 'honto.jp'];
+const ILOGIN_KNOWN_HOSTS = ['sony.jp', 'google.com', 'google.co.jp', 'yahoo.co.jp', 'yahoo.com', 'apple.com', 'line.me', 'x.com', 'twitter.com', 'microsoft.com', 'live.com', 'rakuten.co.jp', 'amazon.co.jp', 'unext.jp', 'bookwalker.jp', 'dmm.com', 'honto.jp', 'piccoma.com', 'kakao.com', 'facebook.com'];
 function iloginHostInScope(url, cfg) {
   try {
     const h = new URL(url).hostname;
     if (h === cfg.cookieDomainSuffix || h.endsWith('.' + cfg.cookieDomainSuffix)) return true;
     return ILOGIN_KNOWN_HOSTS.some(d => h === d || h.endsWith('.' + d));
   } catch { return false; }
+}
+
+
+// ================= Phase 3 (B9/B10/B18/A8): 定期自動同期・要対応の保持と通知・お知らせ =================
+// --- 要対応 (attention) の保持 (B10) ---
+// 認証切れ・2FA要求・CAPTCHA・SMS認証・対話型ログイン必須など「利用者の対応なしには
+// 直らない」同期失敗は、アカウントに attention として理由ごと保持する。自動同期は
+// attention が残るアカウントを対象から外すため、直らない失敗を毎日繰り返さない。
+// 同期成功 (finishLibrarySync / finishKindleSync / ブラウザログイン完了) と認証情報の
+// 更新・解除で attention は解除される。
+const ATTENTION_ERRORS = ['browser_login_required', 'sms_required', 'captcha_required', 'rakuten_challenger_required', 'apple_library_not_available', 'google_login_not_supported', 'signin_blocked_e99999'];
+function attentionWorthy(status, error) {
+  if (status === 'auth_error' || status === 'twofa_pending') return true;
+  return ATTENTION_ERRORS.includes(error);
+}
+function noteAttention(acc, status, error, message) {
+  if (!acc || !attentionWorthy(status, error)) return;
+  const prev = acc.attention;
+  if (!prev || prev.error !== error) {
+    acc.attention = { error, message: String(message || '').slice(0, 300), since: new Date().toISOString(), mailedAt: null };
+  }
+  // 通知メールは自動同期で発生した要対応だけに送る (手動同期の失敗は画面で見ているため)。
+  // 同じ理由では7日間は再送しない (連日送信の抑制)。
+  if (acc._syncSource === 'auto' && acc.attention) {
+    const att = acc.attention;
+    const mailedAt = att.mailedAt ? Date.parse(att.mailedAt) : 0;
+    if (Date.now() - mailedAt > 7 * 24 * 3600 * 1000) {
+      sendAttentionMail(acc, att).then(r => {
+        if (r && r.ok && acc.attention === att) { att.mailedAt = new Date().toISOString(); saveNow(); }
+      }).catch(() => {});
+    }
+  }
+}
+function clearAttention(acc) { if (acc && acc.attention) acc.attention = null; }
+async function sendAttentionMail(acc, att) {
+  const user = await userById(acc.ownerId).catch(() => null);
+  if (!user || !user.email) return { ok: false };
+  const body = '共通本棚の自動同期で、確認が必要な状態になりました。\n\n'
+    + 'サービス: ' + acc.platform + ' / ' + (acc.label || '') + '\n'
+    + '状態: ' + (att.message || att.error || '') + '\n\n'
+    + 'お手数ですが、共通本棚にログインし、アカウントタブでこのアカウントの状態を確認してください。\n'
+    + PUBLIC_URL + '\n\n運営: ここにゃす';
+  return sendMail(user.email, MSG.attentionMailSubject, body);
+}
+
+// --- 定期自動同期 (B9: 1日1回 + 手動併用) ---
+// スケジューラはアプリ内タイマー (60秒間隔) で回す。replicas=1 の現行構成では
+// CronJob 化するよりアプリ内が自然で、同期の排他・上限 (Phase 2) をそのまま使える。
+// 実行時刻はアカウントIDのハッシュで JST 02:00-05:00 の枠内に分散させる (ジッタ)。
+// 手動同期が直近20時間以内にあればその日の自動同期は見送る (二重実行の回避)。
+// 検証・運用向けに POST /api/admin/autosync (owner専用) で即時実行できる。
+const AUTO_TICK_MS = 60 * 1000;
+const AUTO_WINDOW_START_MIN = 2 * 60;
+const AUTO_WINDOW_END_MIN = 5 * 60;
+const CONTACT_TO = String(process.env.BOOKS_CONTACT_TO || '').trim();
+function jstParts(d) {
+  const parts = {};
+  for (const p of new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(d)) parts[p.type] = p.value;
+  return parts;
+}
+function jstDateStr(d) { const p = jstParts(d); return p.year + '-' + p.month + '-' + p.day; }
+function autoSlotMinute(accountId) {
+  let h = 0; const s = String(accountId);
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+  return AUTO_WINDOW_START_MIN + (h % (AUTO_WINDOW_END_MIN - AUTO_WINDOW_START_MIN));
+}
+function autoSlotDate(accountId, dateStr) {
+  const [y, m, dd] = dateStr.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, dd, 0, autoSlotMinute(accountId), 0) - 9 * 3600 * 1000);
+}
+function autoNextAt(acc) {
+  const now = new Date();
+  const today = jstDateStr(now);
+  const attempted = !!(acc.auto && acc.auto.lastAttemptDate === today);
+  let cand = autoSlotDate(acc.id, today);
+  if (attempted || cand.getTime() <= now.getTime()) cand = autoSlotDate(acc.id, jstDateStr(new Date(now.getTime() + 24 * 3600 * 1000)));
+  return cand.toISOString();
+}
+function autoEligible(acc) {
+  return !!acc && !!(acc.credentialEnc || acc.sessionEnc) && acc.connection_status !== 'not_linked' && !acc.attention && !!SYNC_HANDLERS[acc.platform];
+}
+function autoDue(acc, now) {
+  if (!autoEligible(acc)) return false;
+  if (acc.auto && acc.auto.lastAttemptDate === jstDateStr(now)) return false;
+  if (autoSlotDate(acc.id, jstDateStr(now)).getTime() > now.getTime()) return false;
+  if (acc.last_sync_at && now.getTime() - Date.parse(acc.last_sync_at) < 20 * 3600 * 1000) return false;
+  return true;
+}
+async function runAutoSyncFor(acc, force) {
+  if (!acc) return { ran: false, reason: 'no_account' };
+  if (!force && !autoDue(acc, new Date())) return { ran: false, reason: 'not_due' };
+  if (!acc.credentialEnc && !acc.sessionEnc) return { ran: false, reason: 'no_credential' };
+  const handler = SYNC_HANDLERS[acc.platform];
+  if (!handler) return { ran: false, reason: 'no_handler' };
+  if (iloginForAccount(acc.id)) return { ran: false, reason: 'browser_login_active' };
+  const acq = await syncAcquire(acc.id, force ? 30000 : 3000);
+  if (acq !== 'ok') return { ran: false, reason: acq };
+  acc.auto = acc.auto || {};
+  acc.auto.lastAttemptAt = new Date().toISOString();
+  acc.auto.lastAttemptDate = jstDateStr(new Date());
+  acc._syncSource = 'auto';
+  saveNow();
+  await audit(acc.ownerId, 'sync_auto_started', { account: acc.id, platform: acc.platform });
+  try {
+    const r = await handler(acc);
+    await audit(acc.ownerId, 'sync_auto_finished', { account: acc.id, platform: acc.platform, ok: !!(r && r.ok) });
+    return { ran: true, ok: !!(r && r.ok), status: acc.connection_status, result: acc.last_sync_result };
+  } catch (e) {
+    console.error('[autosync] handler failed:', acc.platform, e.message);
+    return { ran: true, ok: false, error: 'exception' };
+  } finally {
+    delete acc._syncSource;
+    syncRelease(acc.id);
+  }
+}
+let autoTickBusy = false;
+async function autoSyncTick() {
+  if (autoTickBusy) return;
+  autoTickBusy = true;
+  try {
+    const now = new Date();
+    const due = state.accounts.filter(a => autoDue(a, now));
+    if (due.length) {
+      const r = await runAutoSyncFor(due[0], false);
+      if (r.ran) console.log('[autosync]', due[0].platform, due[0].id, r.ok ? 'ok' : 'failed');
+    }
+  } catch (e) { console.error('[autosync] tick failed:', e.message); }
+  finally { autoTickBusy = false; }
+}
+
+// --- お知らせ (B18: 運営者からの全体案内) ---
+function activeNotices() {
+  const now = Date.now();
+  return (state.notices || [])
+    .filter(n => n && n.active !== false && (!n.startsAt || Date.parse(n.startsAt) <= now) && (!n.endsAt || Date.parse(n.endsAt) >= now))
+    .map(n => ({ id: n.id, title: n.title, body: n.body, level: n.level || 'info', updatedAt: n.updatedAt || n.createdAt || null }));
 }
 
 // ---------- http ----------
@@ -2835,7 +3312,8 @@ const sr = seriesFor(x.w, uid);
 return { ...rest, visibility: x.vis, holdings: x.holdings, seriesKey: sr.key, seriesName: sr.name, seriesVolume: sr.volume, seriesSource: sr.source };
 });
 const me = await curUser(req);
-return sendJson(res, 200, { accounts: myAccounts.map(a => { const pa = publicAccount(a); delete pa.ownerId; return pa; }), works, platforms: state.platforms, vaultReady: vaultReady(),
+return sendJson(res, 200, { accounts: myAccounts.map(a => { const pa = publicAccount(a); delete pa.ownerId; pa.autoSync = { nextAt: (a.credentialEnc || a.sessionEnc) ? autoNextAt(a) : null, lastAttemptAt: (a.auto && a.auto.lastAttemptAt) || null }; return pa; }), works, platforms: state.platforms, vaultReady: vaultReady(),
+notices: activeNotices(),
 browserLoginPlatforms: Object.keys(BROWSER_LOGIN_CONFIGS),
 secretUnlocked: unlocked, counts, totals: { works: myWorks.length, holdings: totalHoldings }, pfCounts, accCounts,
 me: me ? { email: me.email, role: me.role } : null, security: { passkeys: state.passkeys.filter(k => k.userId === uid).length, totpEnabled: totpEnabled(uid) } });
@@ -2869,6 +3347,7 @@ acc.credentialEnc = enc;
 }
 acc.connection_status = acc.credentialEnc ? 'linked' : 'not_linked';
 acc.last_sync_result = null;
+clearAttention(acc);
 saveNow();
 await audit(acc.ownerId, 'credential_updated', { account: acc.id, platform: acc.platform });
 return sendJson(res, 200, { account: publicAccount(acc) });
@@ -2880,6 +3359,7 @@ acc.credentialEnc = null;
 acc.sessionEnc = null;
 acc.connection_status = 'not_linked';
 acc.last_sync_result = null;
+clearAttention(acc);
 pendingMfa.delete(acc.id);
 saveNow();
 await audit(acc.ownerId, 'credential_deleted', { account: acc.id, platform: acc.platform });
@@ -3125,6 +3605,23 @@ if (b.platforms && typeof b.platforms === 'object') state.platforms = b.platform
 saveNow();
 return sendJson(res, 200, { ok: true});
 }
+if (p === '/api/contact' && req.method === 'POST') {
+const cUser = await curUser(req);
+if (!cUser) return sendJson(res, 401, { error: 'unauthorized' });
+if (rateHit('contact|' + cUser.id, 5, 3600 * 1000)) { res.setHeader('Retry-After', '3600'); return sendJson(res, 429, { error: 'too_many_attempts', message: MSG.contactTooMany }); }
+const cb = await readBody(req).catch(() => ({}));
+const category = String(cb.category || 'その他').slice(0, 50);
+const message = String(cb.message || '').trim().slice(0, 4000);
+if (message.length < 5) return sendJson(res, 400, { error: 'message_too_short', message: MSG.contactTooShort });
+const mailBody = '共通本棚へのお問い合わせがありました。\n\n'
+  + 'カテゴリ: ' + category + '\n'
+  + '送信者: ' + cUser.email + '\n\n'
+  + message + '\n';
+const mail = await sendMail(CONTACT_TO || OWNER_EMAIL, MSG.contactMailSubject, mailBody, { 'Reply-To': cUser.email });
+await audit(cUser.id, 'contact_sent', { category, delivered: mail.ok });
+if (!mail.ok) return sendJson(res, 502, { error: 'mail_send_failed', message: MSG.contactSendFailed });
+return sendJson(res, 200, { ok: true, message: MSG.contactSent });
+}
 if (p.startsWith('/api/admin/')) {
 const meA = await curUser(req);
 if (!meA || meA.role !== 'owner') return sendJson(res, 404, { error: 'not_found' });
@@ -3166,6 +3663,56 @@ if (p === '/api/admin/audit' && req.method === 'GET') {
 const rows = await auditRecent(u.searchParams.get('limit'));
 await audit(meA.id, 'admin_audit_viewed', null);
 return sendJson(res, 200, { audit: rows });
+}
+if (p === '/api/admin/notices' && req.method === 'GET') {
+return sendJson(res, 200, { notices: state.notices || [] });
+}
+if (p === '/api/admin/notices' && req.method === 'POST') {
+const nb = await readBody(req).catch(() => ({}));
+const title = String(nb.title || '').trim().slice(0, 200);
+if (!title) return sendJson(res, 400, { error: 'title_required', message: MSG.noticeTitleRequired });
+const notice = { id: newId('n'), title, body: String(nb.body || '').slice(0, 4000), level: nb.level === 'warn' ? 'warn' : 'info', startsAt: nb.startsAt ? String(nb.startsAt).slice(0, 40) : null, endsAt: nb.endsAt ? String(nb.endsAt).slice(0, 40) : null, active: nb.active !== false, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), createdBy: meA.id };
+if (!state.notices) state.notices = [];
+state.notices.push(notice); saveNow();
+await audit(meA.id, 'admin_notice_created', { notice: notice.id });
+return sendJson(res, 200, { ok: true, notice });
+}
+const admNotice = /^\/api\/admin\/notices\/([A-Za-z0-9_]+)$/.exec(p);
+if (admNotice && req.method === 'PUT') {
+const nt = (state.notices || []).find(x => x.id === admNotice[1]);
+if (!nt) return sendJson(res, 404, { error: 'not_found' });
+const nb2 = await readBody(req).catch(() => ({}));
+if (typeof nb2.title === 'string') nt.title = nb2.title.slice(0, 200);
+if (typeof nb2.body === 'string') nt.body = nb2.body.slice(0, 4000);
+if (nb2.level === 'warn' || nb2.level === 'info') nt.level = nb2.level;
+if ('startsAt' in nb2) nt.startsAt = nb2.startsAt ? String(nb2.startsAt).slice(0, 40) : null;
+if ('endsAt' in nb2) nt.endsAt = nb2.endsAt ? String(nb2.endsAt).slice(0, 40) : null;
+if (typeof nb2.active === 'boolean') nt.active = nb2.active;
+nt.updatedAt = new Date().toISOString();
+saveNow();
+await audit(meA.id, 'admin_notice_updated', { notice: nt.id });
+return sendJson(res, 200, { ok: true, notice: nt });
+}
+if (admNotice && req.method === 'DELETE') {
+state.notices = (state.notices || []).filter(x => x.id !== admNotice[1]);
+saveNow();
+await audit(meA.id, 'admin_notice_deleted', { notice: admNotice[1] });
+return sendJson(res, 200, { ok: true });
+}
+if (p === '/api/admin/autosync' && req.method === 'POST') {
+const ab = await readBody(req).catch(() => ({}));
+await audit(meA.id, 'admin_autosync_triggered', { account: ab.accountId || 'due' });
+if (ab.accountId) {
+const acc = state.accounts.find(a => a.id === String(ab.accountId));
+if (!acc) return sendJson(res, 404, { error: 'not_found' });
+const r = await runAutoSyncFor(acc, true);
+return sendJson(res, 200, { ok: true, results: [{ account: acc.id, platform: acc.platform, ...r, result: undefined, lastSyncResult: acc.last_sync_result }] });
+}
+const now = new Date();
+const due = state.accounts.filter(a => autoDue(a, now)).slice(0, 5);
+const results = [];
+for (const acc of due) { const r = await runAutoSyncFor(acc, false); results.push({ account: acc.id, platform: acc.platform, ...r, result: undefined, lastSyncResult: acc.last_sync_result }); }
+return sendJson(res, 200, { ok: true, results });
 }
 return sendJson(res, 404, { error: 'not_found' });
 }
@@ -3216,5 +3763,8 @@ if (head && head.length) conn.feed(head);
 });
 try { await initPhase1(); } catch (e) { console.error('[db] init failed:', e.message); }
 server.listen(PORT, () => console.log(`books server listening on ${PORT}`));
+// 定期自動同期スケジューラ (B9): 起動30秒後に初回チェック、以後60秒間隔
+setTimeout(() => { autoSyncTick().catch(() => {}); }, 30 * 1000);
+setInterval(() => { autoSyncTick().catch(() => {}); }, AUTO_TICK_MS);
 // 切り分け・テスト用に内部関数を公開する (APIとしては露出しない)
-export { parseForms, classifyAmazon, extractVisibleError, codeFieldOf, CookieJar, hasAuthCookie, probeKindleLibrary, asinCoverUrl, coverSourceFor, RelayConn, BROWSER_LOGIN_CONFIGS, validateCoverUrlSyntax, sanitizeCoverUrl, coverHostAllowed, ipIsBlocked };
+export { parseForms, classifyAmazon, extractVisibleError, codeFieldOf, CookieJar, hasAuthCookie, probeKindleLibrary, asinCoverUrl, coverSourceFor, RelayConn, BROWSER_LOGIN_CONFIGS, validateCoverUrlSyntax, sanitizeCoverUrl, coverHostAllowed, ipIsBlocked, navUrlBlocked, parseInetAton };

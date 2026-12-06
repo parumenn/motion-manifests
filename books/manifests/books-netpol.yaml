@@ -1,0 +1,66 @@
+# 共通本棚 (books.parumenn.com) — books-app Pod のネットワーク分離
+# (セキュリティ総点検 S2 対策。browser 名前空間の browser-isolation と同型)
+# 位置づけ: 本クラスタの CNI は flannel で NetworkPolicy を強制しない
+# (2026-12-06 実測: DNS のみ許可の egress ポリシーをテスト Pod に適用しても
+# 内部・外部への到達が継続した)。そのためこれは「将来 CNI をポリシー対応に
+# 替えた時に効く多層防御の一層」であり、主防御はアプリ側のナビゲーション
+# ガード (server.mjs の attachNavGuard)。
+# それでも宣言しておく価値: 意図した通信先の明文化 + CNI 移行時の即時有効化。
+# 設計:
+# - Ingress は app の 8080 のみ (公開経路は cloudflared → books-svc:8080)。
+#   sync-chrome の CDP 9333 は 127.0.0.1 バインドで元々 Pod 外に出ない。
+# - Egress は DNS (kube-system) / PostgreSQL (app=postgres, 5432) /
+#   公開インターネット (80/443 = PF・表紙CDN・git-sync の GitHub、465/587 = SES SMTP)
+#   のみ許可し、プライベート/リンクローカル/テールネット (100.64/10) 帯は except で遮断する。
+# - Pod 内通信 (app <-> sync-chrome の localhost) は NetworkPolicy の対象外。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: books-app-isolation
+  namespace: default
+spec:
+  podSelector:
+    matchLabels:
+      app: books-app
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - ports:
+        - port: 8080
+          protocol: TCP
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    - to:
+        - podSelector:
+            matchLabels:
+              app: postgres
+      ports:
+        - port: 5432
+          protocol: TCP
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 169.254.0.0/16
+              - 100.64.0.0/10
+      ports:
+        - port: 80
+          protocol: TCP
+        - port: 443
+          protocol: TCP
+        - port: 465
+          protocol: TCP
+        - port: 587
+          protocol: TCP

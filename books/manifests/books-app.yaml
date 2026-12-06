@@ -87,7 +87,7 @@ spec:
         app: books-app
       annotations:
         # server.mjs を差し替えたらこの値を更新して Pod をロールさせる（値は books/server/server.mjs の sha256 先頭16桁）
-        books/src-sha256: "9d052bb0afde0df8"
+        books/src-sha256: "8bd3349311aeee60"
     spec:
       imagePullSecrets:
       - name: ghcr-pull
@@ -171,7 +171,7 @@ spec:
         command:
         - sh
         - -c
-        - Xvfb :99 -screen 0 1280x900x24 & sleep 2; exec env DISPLAY=:99 /opt/chrome-for-testing/chrome-linux64/chrome --no-sandbox --disable-dev-shm-usage --disable-gpu --disable-extensions --remote-debugging-port=9333 --remote-debugging-address=127.0.0.1 --remote-allow-origins=* --user-data-dir=/tmp/chrome-profile --lang=ja-JP --window-size=1280,900 about:blank
+        - Xvfb :99 -screen 0 1280x900x24 -nolisten tcp & sleep 2; exec env DISPLAY=:99 /opt/chrome-for-testing/chrome-linux64/chrome --no-sandbox --disable-dev-shm-usage --disable-gpu --disable-extensions --remote-debugging-port=9333 --remote-debugging-address=127.0.0.1 --user-data-dir=/tmp/chrome-profile --lang=ja-JP --window-size=1280,900 about:blank
         resources:
           requests: { memory: "256Mi", cpu: "100m" }
           limits: { memory: "1Gi", cpu: "1000m" }
