@@ -1789,7 +1789,10 @@ const conn = new RelayConn(socket, text => {
 try { const ev = JSON.parse(text); if (ev && ev.kind) iloginQueueInput(s, ev); } catch {}
 });
 s.clients.add(conn);
-socket.on('close', () => { s.clients.delete(conn); });
+// アイドル切断対策: 静止したログイン画面ではフレームが流れず、経路 (Cloudflare/Ingress) の
+// アイドルタイムアウトで WS が切られるため、25秒ごとに小さなハートビートを送る (フロントは未知typeを無視する)
+const hb = setInterval(() => { if (!conn.sendText(JSON.stringify({ type: 'hb' }))) { clearInterval(hb); } }, 25000);
+socket.on('close', () => { clearInterval(hb); s.clients.delete(conn); });
 conn.sendText(JSON.stringify({ type: 'hello', width: s.viewW, height: s.viewH, expiresAt: s.expiresAt }));
 conn.sendText(JSON.stringify({ type: 'status', status: s.status, url: iloginPubUrl(s.lastUrl), expiresAt: s.expiresAt }));
 if (head && head.length) conn.feed(head);

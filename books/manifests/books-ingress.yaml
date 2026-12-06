@@ -7,6 +7,14 @@ kind: Ingress
 metadata:
   name: books-ingress
   namespace: default
+  annotations:
+    # 対話型ログインの画面中継 WebSocket (/api/browser-login/ws) を通すために必須。
+    # これが無いと F5 NGINX が Upgrade ヘッダを落とし、リクエストが通常GETとして
+    # アプリに届いて WS が確立できない (2026-12-06 実測で切り分け済み)。
+    nginx.org/websocket-services: "books-svc"
+    # 中継は最長5分のセッション中つなぎ続けるため、プロキシ側の読み取り/送信タイムアウトを延ばす
+    nginx.org/proxy-read-timeout: "3600"
+    nginx.org/proxy-send-timeout: "3600"
 spec:
   ingressClassName: nginx-f5
   rules:
