@@ -225,10 +225,7 @@ a{color:var(--accent)}
   <!-- PLATFORMS -->
   <section id="tab-platforms" class="hidden">
     <p class="note">対象プラットフォームの選別です。OFFにしたPFは絞り込み候補から外れます（登録済みの本は消えません）。取得方法は現時点の設計メモで、内部API等は実アカウント未検証の仮説を含みます。</p>
-    <h3>Tier 1（初期対象）</h3>
-    <div class="cards" id="pfTier1"></div>
-    <h3>Tier 2（後続）</h3>
-    <div class="cards" id="pfTier2"></div>
+    <div class="cards" id="pfList"></div>
   </section>
   <!-- ACCOUNTS -->
   <section id="tab-accounts" class="hidden">
@@ -471,9 +468,8 @@ function renderShelf(){
   document.querySelectorAll('[data-edit]').forEach(el=>el.onclick=e=>{ e.stopPropagation(); openDetail(el.dataset.edit); });
 }
 function renderPlatforms(){
-  const mk = p => `<div class="card"><h3>${esc(p.name)} <span class="badge">Tier ${p.tier}</span></h3><p>${esc(p.note)}</p><p>公式リーダー: <a href="${esc(p.reader)}" target="_blank" rel="noopener">${esc(p.reader)}</a></p><div class="switch"><button data-pf="${p.id}" class="${S.platforms[p.id]!==false?'on':''}">${S.platforms[p.id]!==false?'対象にする：ON':'対象にする：OFF'}</button><span style="color:var(--muted);font-size:12px">登録済み ${(S.pfCounts && S.pfCounts[p.id]) ?? S.works.filter(w=>w.holdings.some(h=>h.platform===p.id)).length}冊 / アカウント ${S.accounts.filter(a=>a.platform===p.id).length}件${S.accounts.filter(a=>a.platform===p.id).length?`（${S.accounts.filter(a=>a.platform===p.id).map(a=>`${esc(a.label)}: ${CONN[a.connection_status]?CONN[a.connection_status][0]:''}`).join('、')}）`:''}</span></div></div>`;
-  $('#pfTier1').innerHTML = PLATFORMS.filter(p=>p.tier===1).map(mk).join('');
-  $('#pfTier2').innerHTML = PLATFORMS.filter(p=>p.tier===2).map(mk).join('');
+  const mk = p => `<div class="card"><h3>${esc(p.name)}</h3><p>${esc(p.note)}</p><p>公式リーダー: <a href="${esc(p.reader)}" target="_blank" rel="noopener">${esc(p.reader)}</a></p><div class="switch"><button data-pf="${p.id}" class="${S.platforms[p.id]!==false?'on':''}">${S.platforms[p.id]!==false?'対象にする：ON':'対象にする：OFF'}</button><span style="color:var(--muted);font-size:12px">登録済み ${(S.pfCounts && S.pfCounts[p.id]) ?? S.works.filter(w=>w.holdings.some(h=>h.platform===p.id)).length}冊 / アカウント ${S.accounts.filter(a=>a.platform===p.id).length}件${S.accounts.filter(a=>a.platform===p.id).length?`（${S.accounts.filter(a=>a.platform===p.id).map(a=>`${esc(a.label)}: ${CONN[a.connection_status]?CONN[a.connection_status][0]:''}`).join('、')}）`:''}</span></div></div>`;
+  $('#pfList').innerHTML = PLATFORMS.map(mk).join('');
   document.querySelectorAll('[data-pf]').forEach(b=>b.onclick=async()=>{
     const id=b.dataset.pf; S.platforms[id] = !(S.platforms[id]!==false);
     await api('/api/platforms',{method:'PUT',body:JSON.stringify({platforms:S.platforms})});
