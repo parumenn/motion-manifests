@@ -39,7 +39,17 @@ main{padding:16px 20px 40px;max-width:1400px;margin:0 auto}
 .book .bt{font-size:13px;font-weight:600;margin-top:8px;line-height:1.4;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;height:2.8em}
 .book .ba{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.5;height:1.5em}
 .badges{display:flex;gap:4px;flex-wrap:nowrap;overflow:hidden;height:20px;align-items:center;margin-top:5px;margin-bottom:6px}
-.badge{font-size:10px;padding:2px 7px;border-radius:20px;background:var(--panel2);border:1px solid var(--line);color:var(--muted);white-space:nowrap}
+.badge{font-size:11px;padding:2px 7px;border-radius:20px;background:var(--panel2);border:1px solid var(--line);color:var(--muted);white-space:nowrap}
+.prow{display:flex;align-items:center;gap:8px;margin-top:auto}
+.prow .progress{flex:1;margin-top:0}
+.pnum{font-size:11px;color:var(--muted);min-width:32px;text-align:right}
+.qwrap{position:relative;display:flex;min-width:180px}
+.qwrap input{flex:1;width:100%;padding-right:34px}
+#qClear{position:absolute;right:5px;top:50%;transform:translateY(-50%);border:none;background:transparent;color:var(--muted);padding:4px 8px;min-height:0;font-size:13px;line-height:1}
+#qClear:hover{color:var(--text);border:none}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+a.btnlike{display:inline-block;border:1px solid var(--line);background:var(--panel);color:var(--text);border-radius:8px;padding:7px 13px;font-size:13px;text-decoration:none;cursor:pointer}
+a.btnlike:hover{border-color:var(--accent)}
 .badge.pf{color:var(--accent);border-color:var(--accent)}
 .badge.ok{color:var(--accent2);border-color:var(--accent2)}
 .badge.warn{color:var(--accent);border-color:var(--accent)}
@@ -120,6 +130,8 @@ a{color:var(--accent)}
   #tab-shelf .toolbar button{flex:1 1 calc(50% - 3px)}
   #tab-shelf .toolbar .seg{flex:1 1 100%}
   #tab-shelf .toolbar .seg button{flex:1 1 0}
+  #tab-shelf .toolbar #viewSeg{flex:1 1 calc(50% - 3px)}
+  .seg button{white-space:nowrap;font-size:12px;padding-left:4px;padding-right:4px}
   .editbtn{min-width:44px;min-height:44px}
   /* accounts toolbar: stack every field full width */
   #tab-accounts .toolbar>*{flex:1 1 100%;min-width:0}
@@ -191,7 +203,7 @@ a{color:var(--accent)}
   <!-- SHELF -->
   <section id="tab-shelf">
     <div class="toolbar">
-      <input id="q" class="grow" type="search" placeholder="タイトル・著者・シリーズで検索">
+      <span class="qwrap grow"><input id="q" type="search" placeholder="タイトル・著者・シリーズで検索"><button id="qClear" class="hidden" title="検索をクリア" aria-label="検索をクリア">✕</button></span>
       <select id="fPlatform"><option value="">すべてのPF</option></select>
       <select id="fAccount"><option value="">すべてのアカウント</option></select>
       <select id="fSort">
@@ -200,8 +212,10 @@ a{color:var(--accent)}
         <option value="recent">購入が新しい順</option>
         <option value="progress">進捗順</option>
       </select>
-      <button id="viewGrid" class="on">グリッド</button>
-      <button id="viewList">リスト</button>
+      <div class="seg" id="viewSeg">
+        <button id="viewGrid" class="on">グリッド</button>
+        <button id="viewList">リスト</button>
+      </div>
       <div class="seg" id="visSeg">
         <button data-vis="visible" class="on">通常の本棚</button>
         <button data-vis="secret">🔒 シークレット</button>
@@ -224,20 +238,20 @@ a{color:var(--accent)}
   </section>
   <!-- PLATFORMS -->
   <section id="tab-platforms" class="hidden">
-    <p class="note">対象プラットフォームの選別です。OFFにしたPFは絞り込み候補から外れます（登録済みの本は消えません）。取得方法は現時点の設計メモで、内部API等は実アカウント未検証の仮説を含みます。</p>
+    <p class="note">連携できるサービスの一覧です。使っているサービスはアカウントを連携すると本棚へ自動で取り込まれます。各サービスの「アカウントを追加」から、そのまま連携を始められます。</p>
     <div class="cards" id="pfList"></div>
   </section>
   <!-- ACCOUNTS -->
   <section id="tab-accounts" class="hidden">
-    <p class="note">マネーフォワード式の連携です。各プラットフォームのログインIDとパスワードを登録すると、アカウント単位で同期できます。1つのプラットフォームに複数のアカウントを登録できます（例：Kindleのメイン＋サブ）。<br>
-    パスワードはサーバ側で暗号化（AES-256-GCM）して保存し、画面に表示することはありません。平文で保存・送信先に残すことはしません。2FAが必要な場合は同期の途中でコード入力を求めます（コードは保存しません）。<br>
-    <b>Google SSO等でログインしているサービス</b>は、ID/パスワード方式では連携できません。パスワードを空欄のままアカウントを作成し、アカウントカードの「ブラウザでログイン」から公式ログイン画面をご自身で操作して連携してください（対応PFのみ）。</p>
+    <p class="note">各サービスのログインIDとパスワードを登録すると、アカウント単位で本棚を自動同期できます（1サービスに複数アカウント可）。パスワードは暗号化（AES-256-GCM）して保存し、画面に表示しません。2FAが必要な場合は、同期の途中でコード入力を求めます（コードは保存しません）。<br>
+    <b>Google SSO等でログインしているサービス</b>は、パスワードを空欄のままアカウントを作成し、カードの「ブラウザでログイン」から公式ログイン画面をご自身で操作して連携してください（対応サービスのみ）。</p>
     <div class="toolbar">
       <select id="accPlatform"></select>
       <input id="accLabel" placeholder="ラベル（例：メイン / サブ）">
       <input id="accLoginId" placeholder="ログインID（メールアドレス等）" autocomplete="username">
       <input id="accPassword" type="password" placeholder="パスワード" autocomplete="new-password">
       <button id="accAdd" class="primary">アカウントを連携</button>
+      <button id="accSyncAll">すべて同期</button>
     </div>
     <div class="err" id="accErr"></div>
     <div class="cards" id="accList"></div>
@@ -271,7 +285,7 @@ a{color:var(--accent)}
 <!-- browser login (interactive) -->
 <div class="overlay" id="bloginOverlay"><div class="modal" style="max-width:920px">
   <h2 id="blTitle">ブラウザでログイン</h2>
-  <p class="note">表示されるのは各サービスの公式ログインページです。ID・パスワードの入力、Google などの SSO、2段階認証、CAPTCHA は、この画面の中で<b>ご自身で操作</b>してください。入力した認証情報がサーバに保存されることはありません（ログイン完了後のセッションだけを暗号化して保存します）。</p>
+  <p class="note">表示されるのは各サービスの公式ログインページです。ID・パスワードの入力、Google などの SSO、2段階認証、CAPTCHA は、この画面の中で<b>ご自身で操作</b>してください。入力した認証情報がサーバに保存されることはありません（ログイン完了後のセッションだけを暗号化して保存します）。画面はPC向けの表示のため、スマートフォンでは文字が小さく操作しづらいことがあります。PCでの操作をおすすめします。</p>
   <div id="blStatus" class="note">接続しています…</div>
   <div id="blScreenWrap">
     <div id="blWait">ブラウザを起動しています…</div>
@@ -286,6 +300,22 @@ a{color:var(--accent)}
     <button class="primary" id="blFinish">ログインできたら押す（完了チェック）</button>
     <button class="danger" id="blEnd">終了する</button>
     <span class="note" id="blTimer"></span>
+  </div>
+</div></div>
+
+<!-- credential / 2FA (replaces prompt()) -->
+<div class="overlay" id="credOverlay"><div class="modal" style="max-width:440px">
+  <h2 id="cTitle">認証情報</h2>
+  <div class="form" style="grid-template-columns:1fr">
+    <div id="cLoginRow"><label>ログインID</label><input id="cLoginId" autocomplete="username"></div>
+    <div id="cPwRow"><label>パスワード</label><input id="cPw" type="password" autocomplete="new-password" placeholder="変更する場合のみ入力"></div>
+    <div id="cCodeRow" class="hidden"><label>2FAコード</label><input id="cCode" inputmode="numeric" autocomplete="one-time-code" placeholder="6桁のコード"></div>
+  </div>
+  <p class="note" id="cNote" style="margin-top:10px"></p>
+  <div class="err" id="cErr"></div>
+  <div style="display:flex;gap:8px;margin-top:10px">
+    <button class="primary" id="cSubmit">保存</button>
+    <button id="cCancel">キャンセル</button>
   </div>
 </div></div>
 
@@ -319,7 +349,7 @@ a{color:var(--accent)}
 <div class="overlay" id="importOverlay"><div class="modal">
   <h2>インポート（CSV / JSON）</h2>
   <p class="note">CSVの列：title,author,series,volume,isbn,asin,publisher,coverUrl,platform,accountLabel,type,progress,purchasedAt,openUrl<br>
-  JSONは同じキーを持つオブジェクトの配列。platform は kindle / unext / kobo / bookwalker / readerstore / dmm / ebookjapan / honto / googleplay / applebooks。accountLabel が既存に無ければアカウントを自動作成します。</p>
+  JSONは同じキーを持つオブジェクトの配列。platform は kindle / unext / kobo / bookwalker / readerstore / dmm / ebookjapan / honto / googleplay / applebooks。accountLabel が既存に無ければアカウントを自動作成します。ファイルと貼り付けの両方がある場合は、ファイルの内容を優先します。</p>
   <input type="file" id="impFile" accept=".csv,.json,.txt">
   <textarea id="impText" rows="9" style="width:100%;margin-top:10px" placeholder="ここにCSVまたはJSONを貼り付けてもOK"></textarea>
   <div class="err" id="impMsg"></div>
@@ -331,7 +361,7 @@ a{color:var(--accent)}
 
 <script>
 const PLATFORMS = [
- {id:'kindle', name:'Kindle', tier:1, reader:'https://read.amazon.co.jp/', note:'ライブラリ画面の内部JSONから ASIN・表紙・既読率が取れる事例あり（実アカウント未検証）。Webリーダーでそのまま開ける。'},
+ {id:'kindle', name:'Kindle', tier:1, reader:'https://read.amazon.co.jp/', note:'同期：ライブラリの内部JSONから ASIN・表紙・既読率を取得（実アカウントで検証済み）。2FAはコード入力で続行できます。Webリーダーでそのまま開けます。'},
  {id:'unext', name:'U-NEXT', tier:1, reader:'https://video.unext.jp/', note:'同期：購入済みブック一覧を自動取得（初回のみPod内ブラウザでログインし、以降は保存セッションでHTTP取得）。購入／読み放題（SVODバッジ）を区別。'},
  {id:'kobo', name:'楽天Kobo', tier:1, reader:'https://books.rakuten.co.jp/e-book/', note:'同期：楽天ログインの不正検知チャレンジ（JS必須）のためサーバ自動ログインは不可（実測済み）。ISBNが取れるため、ブラウザ側エクスポート→インポートが代替経路。'},
  {id:'bookwalker', name:'BOOK☆WALKER', tier:1, reader:'https://bookwalker.jp/', note:'同期：フォームログイン＋所持本API（hold-book-list）を実装。ただし反復試行はBW側の不正検知（E99999）で照合前に拒否される場合あり（実測済み）。実アカウントでの取得形式は未検証。'},
@@ -350,6 +380,11 @@ let shelfView = 'visible'; // visible | secret | hidden
 const visOf = w => ['secret','hidden'].includes(w.visibility) ? w.visibility : 'visible';
 const $ = s => document.querySelector(s);
 const esc = s => String(s??'').replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+/* 時刻はサーバ保存の ISO (UTC) をそのまま出さず、JST に整形して表示する */
+const fmtDT = iso => { if(!iso) return ''; const d = new Date(iso); if(isNaN(d)) return String(iso).slice(0,16).replace('T',' ');
+  return new Intl.DateTimeFormat('ja-JP',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(d).replace(/\//g,'-'); };
+const fmtD = iso => { if(!iso) return ''; const d = new Date(iso); if(isNaN(d)) return String(iso).slice(0,10);
+  return new Intl.DateTimeFormat('ja-JP',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(d).replace(/\//g,'-'); };
 async function api(path, opt={}) {
   const r = await fetch(path, {headers:{'Content-Type':'application/json'}, ...opt});
   if (r.status === 401) { showLogin(); throw new Error('unauthorized'); }
@@ -357,13 +392,30 @@ async function api(path, opt={}) {
 }
 function showLogin(){ $('#appView').classList.add('hidden'); $('#loginView').classList.remove('hidden'); }
 function showApp(){ $('#loginView').classList.add('hidden'); $('#appView').classList.remove('hidden'); }
-async function load(){ S = await api('/api/state'); renderAll(); }
-function enabledPlatforms(){ return PLATFORMS.filter(p=>S.platforms[p.id] !== false); }
+let prefsDone = false;
+async function load(){ S = await api('/api/state'); renderFilters(); if(!prefsDone){ applyPrefs(); prefsDone = true; } renderAll(); }
+/* 表示設定 (グリッド/リスト・並び替え・絞り込み) はこの端末に覚える */
+const PREF_KEY = 'books.prefs.v1';
+function savePrefs(){ try{ localStorage.setItem(PREF_KEY, JSON.stringify({ view, sort: $('#fSort').value, pf: $('#fPlatform').value, ac: $('#fAccount').value })); }catch{} }
+function applyPrefs(){ try{ const p = JSON.parse(localStorage.getItem(PREF_KEY) || 'null'); if(!p) return;
+  if(p.view === 'list'){ view = 'list'; $('#viewList').classList.add('on'); $('#viewGrid').classList.remove('on'); }
+  if(p.sort) $('#fSort').value = p.sort;
+  if(p.pf) $('#fPlatform').value = p.pf;
+  if(p.ac) $('#fAccount').value = p.ac;
+}catch{} }
+/* 絞り込み候補は「アカウントが登録されている」か「所持本がある」PFだけ。
+   旧「対象にする ON/OFF」の概念は廃止 (state.platforms は互換のため残すが UI/絞り込みは参照しない) */
+function shelfPlatforms(){
+  const ids = new Set();
+  for (const a of S.accounts) if (a.platform) ids.add(a.platform);
+  for (const w of S.works) for (const h of w.holdings) if (h.platform) ids.add(h.platform);
+  return PLATFORMS.filter(p=>ids.has(p.id));
+}
 function accLabel(id){ const a=S.accounts.find(x=>x.id===id); return a? `${pfName(a.platform)} / ${a.label}` : 'アカウント未設定'; }
 
 function renderFilters(){
   const fp = $('#fPlatform'); const cur = fp.value;
-  fp.innerHTML = '<option value="">すべてのPF</option>' + enabledPlatforms().map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('');
+  fp.innerHTML = '<option value="">すべてのPF</option>' + shelfPlatforms().map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('');
   fp.value = cur;
   const fa = $('#fAccount'); const curA = fa.value;
   fa.innerHTML = '<option value="">すべてのアカウント</option>' + S.accounts.map(a=>`<option value="${a.id}">${esc(pfName(a.platform))} / ${esc(a.label)}</option>`).join('');
@@ -430,31 +482,36 @@ function renderShelf(){
   const ws = filteredWorks();
   const totalW = S.totals ? S.totals.works : S.works.length;
   const totalH = S.totals ? S.totals.holdings : S.works.reduce((n,w)=>n+w.holdings.length,0);
-  $('#stats').textContent = `全${totalW}冊（所持 ${totalH}件） / 表示 ${ws.length}冊`;
-  $('#emptyNote').textContent = shelfView==='secret' ? 'シークレット本棚は空です。本の編集画面から「シークレット本棚へ移動」で移せます。'
+  const cnt = S.counts || { visible: totalW, secret: 0, hidden: 0 };
+  $('#stats').textContent = shelfView==='secret' ? `シークレット本棚 ${cnt.secret}冊 / 表示 ${ws.length}冊`
+    : shelfView==='hidden' ? `非表示 ${cnt.hidden}冊 / 表示 ${ws.length}冊`
+    : `通常の本棚 ${cnt.visible}冊 / 表示 ${ws.length}冊（全体 ${totalW}冊・所持 ${totalH}件）`;
+  const anyFilter = !!($('#q').value.trim() || $('#fPlatform').value || $('#fAccount').value);
+  $('#emptyNote').textContent = (ws.length===0 && anyFilter) ? '条件に合う本がありません。検索や絞り込みを変えてみてください。'
+    : shelfView==='secret' ? 'シークレット本棚は空です。本の編集画面から「シークレット本棚へ移動」で移せます。'
     : shelfView==='hidden' ? '非表示の本はありません。本の編集画面から「非表示にする」で移せます。'
     : 'まだ本がありません。「＋ 本を追加」か「インポート」（CSV/JSON）で取り込んでください。';
   $('#emptyNote').style.display = ws.length ? 'none':'block';
-  const cover = w => (w.coverUrl || w.asin) ? `<img src="/api/cover/${w.id}" alt="" loading="lazy" onerror="this.remove()" onload="if(this.naturalWidth===0)this.remove()">` : '';
+  const cover = w => (w.coverUrl || w.asin) ? `<img src="/api/cover/${w.id}" alt="${esc(w.title)}" loading="lazy" onerror="this.remove()" onload="if(this.naturalWidth===0)this.remove()">` : '';
   $('#shelfGrid').innerHTML = ws.map(w=>{
     const fullTitle = `${w.title}${w.volume?` ${w.volume}`:''}`;
     const authorLine = `${w.author||''}${w.series?` ・ ${w.series}`:''}`;
     return `
     <div class="bookcell">
-      <div class="book" data-open="${w.id}">
+      <div class="book" data-open="${w.id}" tabindex="0" role="button" aria-label="${esc(fullTitle)} を開く">
         <button class="editbtn" data-edit="${w.id}" title="編集（詳細・表示状態）">✎</button>
         <div class="cover">${cover(w)}<div class="ct" title="${esc(w.title)}">${esc(w.title)}</div><div class="ca" title="${esc(w.author)}">${esc(w.author)}</div></div>
         <div class="bt" title="${esc(fullTitle)}">${esc(fullTitle)}</div>
         <div class="ba" title="${esc(authorLine)}">${esc(authorLine)}</div>
         <div class="badges">${[...new Set(w.holdings.map(h=>h.platform))].map(p=>`<span class="badge pf">${esc(pfName(p))}</span>`).join('')}${w.holdings.length>1?`<span class="badge">${w.holdings.length}箇所に所持</span>`:''}</div>
-        <div class="progress"><i style="width:${w.holdings.length?Math.max(...w.holdings.map(h=>h.progress||0)):0}%"></i></div>
+        <div class="prow"><div class="progress"><i style="width:${w.holdings.length?Math.max(...w.holdings.map(h=>h.progress||0)):0}%"></i></div><span class="pnum">${w.holdings.length?Math.max(...w.holdings.map(h=>h.progress||0)):0}%</span></div>
       </div>
       <div class="shelfbar"></div>
     </div>`;
   }).join('');
   $('#shelfList').innerHTML = `<table><tr><th></th><th>タイトル</th><th>著者</th><th>所持</th><th>進捗</th><th></th></tr>` + ws.map(w=>`
-    <tr class="row" data-open="${w.id}">
-      <td>${(w.coverUrl||w.asin)?`<img class="thumb" src="/api/cover/${w.id}" onerror="this.remove()" onload="if(this.naturalWidth===0)this.remove()">`:''}</td>
+    <tr class="row" data-open="${w.id}" tabindex="0">
+      <td>${(w.coverUrl||w.asin)?`<img class="thumb" src="/api/cover/${w.id}" alt="${esc(w.title)}" onerror="this.remove()" onload="if(this.naturalWidth===0)this.remove()">`:''}</td>
       <td title="${esc(`${w.title}${w.volume?` ${w.volume}`:''}`)}"><b>${esc(w.title)}</b>${w.volume?` ${esc(w.volume)}`:''}<br><span style="color:var(--muted)">${esc(w.series||'')}</span></td>
       <td title="${esc(w.author)}">${esc(w.author)}</td>
       <td>${w.holdings.map(h=>`<span class="badge pf">${esc(pfName(h.platform))}</span> <span style="color:var(--muted)">${esc((S.accounts.find(a=>a.id===h.accountId)||{}).label||'')}</span>`).join('<br>')}</td>
@@ -464,19 +521,31 @@ function renderShelf(){
   $('#shelfGrid').classList.toggle('hidden', view!=='grid');
   $('#shelfList').classList.toggle('hidden', view!=='list');
   // 本体クリック = 公式リーダーを開く (URLが無い本だけ詳細モーダル)。編集ボタンはモーダルへ
-  document.querySelectorAll('[data-open]').forEach(el=>el.onclick=()=>openBook(el.dataset.open));
+  document.querySelectorAll('[data-open]').forEach(el=>{
+    el.onclick=()=>openBook(el.dataset.open);
+    el.onkeydown=e=>{ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); openBook(el.dataset.open); } };
+  });
   document.querySelectorAll('[data-edit]').forEach(el=>el.onclick=e=>{ e.stopPropagation(); openDetail(el.dataset.edit); });
 }
 function renderPlatforms(){
-  const mk = p => `<div class="card"><h3>${esc(p.name)}</h3><p>${esc(p.note)}</p><p>公式リーダー: <a href="${esc(p.reader)}" target="_blank" rel="noopener">${esc(p.reader)}</a></p><div class="switch"><button data-pf="${p.id}" class="${S.platforms[p.id]!==false?'on':''}">${S.platforms[p.id]!==false?'対象にする：ON':'対象にする：OFF'}</button><span style="color:var(--muted);font-size:12px">登録済み ${(S.pfCounts && S.pfCounts[p.id]) ?? S.works.filter(w=>w.holdings.some(h=>h.platform===p.id)).length}冊 / アカウント ${S.accounts.filter(a=>a.platform===p.id).length}件${S.accounts.filter(a=>a.platform===p.id).length?`（${S.accounts.filter(a=>a.platform===p.id).map(a=>`${esc(a.label)}: ${CONN[a.connection_status]?CONN[a.connection_status][0]:''}`).join('、')}）`:''}</span></div></div>`;
+  const mk = p => {
+    const nBooks = (S.pfCounts && S.pfCounts[p.id]) ?? S.works.filter(w=>w.holdings.some(h=>h.platform===p.id)).length;
+    const nAcc = S.accounts.filter(a=>a.platform===p.id).length;
+    return `<div class="card"><h3>${esc(p.name)}</h3><p>${esc(p.note)}</p><p><a href="${esc(p.reader)}" target="_blank" rel="noopener">公式リーダー ↗</a></p><div class="switch"><button data-addacc="${p.id}">アカウントを追加</button><span style="color:var(--muted);font-size:12px">登録済み ${nBooks}冊 / アカウント ${nAcc}件</span></div></div>`;
+  };
   $('#pfList').innerHTML = PLATFORMS.map(mk).join('');
-  document.querySelectorAll('[data-pf]').forEach(b=>b.onclick=async()=>{
-    const id=b.dataset.pf; S.platforms[id] = !(S.platforms[id]!==false);
-    await api('/api/platforms',{method:'PUT',body:JSON.stringify({platforms:S.platforms})});
-    renderAll();
+  document.querySelectorAll('[data-addacc]').forEach(b=>b.onclick=()=>{
+    renderFilters();
+    $('#accPlatform').value = b.dataset.addacc;
+    document.querySelector('[data-tab="accounts"]').click();
+    $('#accLabel').focus();
   });
 }
 const CONN = { not_linked:['未連携',''], linked:['連携済み','ok'], auth_error:['認証エラー','err'], twofa_pending:['2FA待ち','warn'], syncing:['同期中','warn'], sync_error:['同期エラー','err'] };
+/* 再試行しても直らない同期エラー (CAPTCHA/SSO/方式自体が不可)。この場合は「今すぐ同期」を出さず理由側に寄せる */
+const HARD_SYNC_ERRORS = ['captcha_required','rakuten_challenger_required','google_login_not_supported','apple_library_not_available'];
+const hardSyncBlock = a => !!(a.last_sync_result && HARD_SYNC_ERRORS.includes(a.last_sync_result.error));
+const canSync = a => (a.hasCredential || a.hasSession) && a.connection_status !== 'twofa_pending' && !hardSyncBlock(a);
 function connBadge(a){ const [label, cls] = CONN[a.connection_status] || ['未連携','']; return `<span class="badge ${cls}">${label}</span>`; }
 function maskLoginId(a){
   const id = a.loginId || a.loginIdHint || '';
@@ -488,21 +557,26 @@ function maskLoginId(a){
 }
 function renderSyncSummary(){
   const el = $('#syncSummary'); if(!el) return;
-  el.innerHTML = S.accounts.length ? '連携: ' + S.accounts.map(a=>`${esc(pfName(a.platform))}/${esc(a.label)} ${CONN[a.connection_status]?CONN[a.connection_status][0]:''}${a.last_sync_at?`（最終同期 ${esc(a.last_sync_at.slice(0,16).replace('T',' '))}）`:''}`).join(' ・ ') : '';
+  /* 本棚上部には「要対応」のアカウントだけを出す (正常な連携の列挙はアカウントタブに任せる) */
+  const bad = S.accounts.filter(a=>['auth_error','sync_error','twofa_pending'].includes(a.connection_status));
+  if(!bad.length){ el.innerHTML=''; el.style.color=''; return; }
+  el.style.color = 'var(--accent)';
+  el.innerHTML = '⚠ 要対応: ' + bad.map(a=>`${esc(pfName(a.platform))}/${esc(a.label)} ${CONN[a.connection_status]?CONN[a.connection_status][0]:''}`).join(' ・ ') + '（アカウントタブで確認してください）';
 }
 function renderAccounts(){
   $('#accList').innerHTML = S.accounts.length ? S.accounts.map(a=>`
     <div class="card"><h3>${esc(pfName(a.platform))} / ${esc(a.label)} ${connBadge(a)}</h3>
-    <p>${maskLoginId(a)?`ログインID: ${maskLoginId(a)}<br>`:''}登録日: ${esc((a.createdAt||'').slice(0,10))} ・ 所持 ${(S.accCounts && S.accCounts[a.id]) ?? S.works.filter(w=>w.holdings.some(h=>h.accountId===a.id)).length}冊<br>
-    ${a.last_sync_at?`最終同期: ${esc(a.last_sync_at.slice(0,16).replace('T',' '))}<br>`:''}
+    <p>${maskLoginId(a)?`ログインID: ${maskLoginId(a)}<br>`:''}登録日: ${esc(fmtD(a.createdAt))} ・ 所持 ${(S.accCounts && S.accCounts[a.id]) ?? S.works.filter(w=>w.holdings.some(h=>h.accountId===a.id)).length}冊<br>
+    ${a.last_sync_at?`最終同期: ${esc(fmtDT(a.last_sync_at))}<br>`:''}
     ${a.last_sync_result?`同期結果: ${esc(a.last_sync_result.message||a.last_sync_result.error||'')}`:''}</p>
-    <div style="display:flex;gap:6px;flex-wrap:wrap">
+    <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
       ${(S.browserLoginPlatforms||[]).includes(a.platform)?`<button class="primary" data-blogin="${a.id}">ブラウザでログイン</button>`:''}
-      ${a.hasCredential||a.hasSession?`<button data-sync="${a.id}">今すぐ同期</button>`:''}
+      ${canSync(a)?`<button data-sync="${a.id}">今すぐ同期</button>`:''}
+      ${hardSyncBlock(a)?`<span class="note">自動同期はこの理由では実行できません</span>`:''}
       ${a.connection_status==='twofa_pending'?`<button class="primary" data-twofa="${a.id}">2FAコードを入力して続行</button>`:''}
       <button data-chpw="${a.id}">${a.hasCredential?'パスワード変更':'パスワード登録'}</button>
       ${a.hasCredential?`<button data-unlink="${a.id}">連携解除</button>`:''}
-      <button class="danger" data-delacc="${a.id}">アカウント削除</button>
+      <button class="danger" data-delacc="${a.id}" style="margin-left:auto">アカウント削除</button>
     </div></div>`).join('')
     : '<p class="note">まだアカウントが登録されていません。</p>';
   document.querySelectorAll('[data-delacc]').forEach(b=>b.onclick=async()=>{
@@ -513,33 +587,97 @@ function renderAccounts(){
     if(!confirm('連携を解除しますか？（保存したパスワードを削除します。アカウントと本の所持情報は残ります）')) return;
     await api('/api/accounts/'+b.dataset.unlink+'/credential',{method:'DELETE'}); load();
   });
-  document.querySelectorAll('[data-chpw]').forEach(b=>b.onclick=async()=>{
-    const pw = prompt('新しいパスワードを入力してください（暗号化して保存します。画面には表示されません）');
-    if(!pw) return;
-    const loginId = prompt('ログインID（変更しない場合は空欄のままOKではなく、現在のものを入力してください）', '');
-    const body = { password: pw }; if(loginId) body.loginId = loginId;
-    await api('/api/accounts/'+b.dataset.chpw+'/credential',{method:'PUT',body:JSON.stringify(body)});
-    alert('認証情報を更新しました'); load();
-  });
+  document.querySelectorAll('[data-chpw]').forEach(b=>b.onclick=()=>openCredModal(b.dataset.chpw));
   document.querySelectorAll('[data-sync]').forEach(b=>b.onclick=()=>syncAccount(b.dataset.sync));
   document.querySelectorAll('[data-blogin]').forEach(b=>b.onclick=()=>openBrowserLogin(b.dataset.blogin));
   document.querySelectorAll('[data-twofa]').forEach(b=>b.onclick=()=>twofaContinue(b.dataset.twofa));
 }
+let syncBusy = false;
+function setSyncBusy(on){
+  syncBusy = on;
+  document.querySelectorAll('[data-sync]').forEach(b=>{ b.disabled = on; b.textContent = on ? '同期中…' : '今すぐ同期'; });
+  const all = $('#accSyncAll'); if(all) all.disabled = on;
+}
 async function syncAccount(id){
-  const r = await api('/api/accounts/'+id+'/sync',{method:'POST',body:'{}'});
-  if(r && r.status === 'twofa_pending'){ alert('2FAコードが必要です。次の入力欄にコードを入れてください（コードは保存されません）'); return twofaContinue(id); }
-  if(r && r.result) alert('同期結果: ' + (r.result.message || r.result.error || ''));
-  else if(r && r.error) alert('同期できませんでした: ' + (r.message || r.error));
+  if(syncBusy) return;
+  setSyncBusy(true);
+  try {
+    const r = await api('/api/accounts/'+id+'/sync',{method:'POST',body:'{}'});
+    if(r && r.status === 'twofa_pending'){ setSyncBusy(false); await load(); return twofaContinue(id); }
+    if(r && r.result) showToast('同期が完了しました');
+    else if(r && r.error) alert('同期できませんでした: ' + (r.message || r.error));
+  } catch(e) { /* 401時は api() 側でログイン画面へ */ }
+  setSyncBusy(false);
   load();
 }
-async function twofaContinue(id){
-  const code = prompt('2FAコード（6桁）を入力してください');
-  if(!code) return;
-  const r = await api('/api/accounts/'+id+'/sync/2fa',{method:'POST',body:JSON.stringify({code})});
-  if(r && r.result) alert('同期結果: ' + (r.result.message || r.result.error || ''));
-  else if(r && r.error) alert('続行できませんでした: ' + (r.message || r.error));
-  load();
+async function syncAllAccounts(){
+  if(syncBusy) return;
+  const targets = S.accounts.filter(canSync);
+  if(!targets.length){ showToast('同期できるアカウントがありません'); return; }
+  setSyncBusy(true);
+  let need2fa = 0, failed = 0;
+  for (const a of targets){
+    try {
+      const r = await api('/api/accounts/'+a.id+'/sync',{method:'POST',body:'{}'});
+      if(r && r.status === 'twofa_pending') need2fa++;
+      else if(r && r.error) failed++;
+    } catch { failed++; }
+  }
+  setSyncBusy(false);
+  await load();
+  showToast(`すべての同期が終わりました${need2fa?`（${need2fa}件は2FAコード入力待ちです）`:''}${failed?`（${failed}件失敗）`:''}`);
 }
+async function twofaContinue(id){ openTwofaModal(id); }
+/* 認証情報の変更と2FAコード入力は prompt() ではなくマスク付きモーダルで行う */
+let credCtx = null; // { mode:'cred'|'2fa', accId }
+function openCredModal(accId){
+  const a = S.accounts.find(x=>x.id===accId); if(!a) return;
+  credCtx = { mode:'cred', accId };
+  $('#cTitle').textContent = `${pfName(a.platform)} / ${a.label} の認証情報`;
+  $('#cLoginRow').classList.remove('hidden'); $('#cPwRow').classList.remove('hidden'); $('#cCodeRow').classList.add('hidden');
+  $('#cLoginId').value = a.loginId || '';
+  $('#cPw').value = '';
+  $('#cNote').textContent = 'パスワードは暗号化して保存し、画面に表示されません。パスワード欄が空欄の場合は、パスワードを変更しません。';
+  $('#cErr').textContent = ''; $('#cSubmit').textContent = '保存';
+  $('#credOverlay').classList.add('show');
+  $('#cPw').focus();
+}
+function openTwofaModal(accId){
+  const a = S.accounts.find(x=>x.id===accId); if(!a) return;
+  credCtx = { mode:'2fa', accId };
+  $('#cTitle').textContent = `${pfName(a.platform)} / ${a.label} の2FAコード入力`;
+  $('#cLoginRow').classList.add('hidden'); $('#cPwRow').classList.add('hidden'); $('#cCodeRow').classList.remove('hidden');
+  $('#cCode').value = '';
+  $('#cNote').textContent = 'コードは保存されません。同期の続行にだけ使います。';
+  $('#cErr').textContent = ''; $('#cSubmit').textContent = '続行';
+  $('#credOverlay').classList.add('show');
+  $('#cCode').focus();
+}
+$('#cCancel').onclick=()=>{ $('#credOverlay').classList.remove('show'); credCtx = null; };
+$('#cSubmit').onclick=async()=>{
+  if(!credCtx) return;
+  const { mode, accId } = credCtx;
+  $('#cErr').textContent = '';
+  if(mode === 'cred'){
+    const a = S.accounts.find(x=>x.id===accId);
+    const body = {};
+    const lid = $('#cLoginId').value.trim();
+    if(lid && lid !== ((a && a.loginId) || '')) body.loginId = lid;
+    if($('#cPw').value) body.password = $('#cPw').value;
+    if(!Object.keys(body).length){ $('#cErr').textContent = '変更がありません'; return; }
+    const r = await api('/api/accounts/'+accId+'/credential',{method:'PUT',body:JSON.stringify(body)});
+    if(r && r.error){ $('#cErr').textContent = r.message || r.error; return; }
+    $('#credOverlay').classList.remove('show'); credCtx = null;
+    showToast('認証情報を更新しました'); load();
+  } else {
+    const code = $('#cCode').value.trim();
+    if(!code){ $('#cErr').textContent = 'コードを入力してください'; return; }
+    const r = await api('/api/accounts/'+accId+'/sync/2fa',{method:'POST',body:JSON.stringify({code})});
+    if(r && r.result){ $('#credOverlay').classList.remove('show'); credCtx = null; showToast('同期が完了しました'); load(); }
+    else $('#cErr').textContent = '続行できませんでした: ' + ((r && (r.message || r.error)) || '不明なエラー');
+  }
+};
+['cPw','cCode','cLoginId'].forEach(id=>$('#'+id).addEventListener('keydown', e=>{ if(e.key==='Enter'){ e.preventDefault(); $('#cSubmit').click(); } }));
 /* browser login (interactive): サーバ側ブラウザの画面中継をモーダルで操作する */
 let bl = null; // { accId, sid, ws, pollTimer, clockTimer, blobUrl, done }
 function blSetStatus(t){ const el = $('#blStatus'); if(el) el.textContent = t; }
@@ -693,7 +831,7 @@ function openDetail(id){
   $('#dMeta').textContent = [curWork.author, curWork.series, curWork.publisher, curWork.isbn?`ISBN ${curWork.isbn}`:'', curWork.asin?`ASIN ${curWork.asin}`:''].filter(Boolean).join(' ・ ');
   $('#dHoldings').innerHTML = curWork.holdings.length ? curWork.holdings.map(h=>{
     const url = h.openUrl || pfReader(h.platform);
-    return `<div class="holding"><div class="row"><b>${esc(pfName(h.platform))}</b><span class="badge">${esc(h.type||'購入')}</span><span style="color:var(--muted)">${esc(accLabel(h.accountId))}</span>${h.purchasedAt?`<span style="color:var(--muted)">${esc(h.purchasedAt)}購入</span>`:''}<span style="flex:1"></span>${url?`<a href="${esc(url)}" target="_blank" rel="noopener"><button>公式リーダーで開く</button></a>`:''}<button class="danger" data-delh="${h.id}">所持を削除</button></div><div class="progress"><i style="width:${h.progress||0}%"></i></div><div class="note">進捗 ${h.progress||0}%</div></div>`;
+    return `<div class="holding"><div class="row"><b>${esc(pfName(h.platform))}</b><span class="badge">${esc(h.type||'購入')}</span><span style="color:var(--muted)">${esc(accLabel(h.accountId))}</span>${h.purchasedAt?`<span style="color:var(--muted)">${esc(h.purchasedAt)}購入</span>`:''}<span style="flex:1"></span>${url?`<a class="btnlike" href="${esc(url)}" target="_blank" rel="noopener">公式リーダーで開く</a>`:''}<button class="danger" data-delh="${h.id}">所持を削除</button></div><div class="progress"><i style="width:${h.progress||0}%"></i></div><div class="note">進捗 ${h.progress||0}%</div></div>`;
   }).join('') : '<p class="note">所持情報がありません。</p>';
   const VISLABEL = { visible:'通常の本棚', secret:'🔒 シークレット本棚', hidden:'非表示' };
   const cv = visOf(curWork);
@@ -708,6 +846,7 @@ function openDetail(id){
   const F = [['title','タイトル'],['author','著者'],['series','シリーズ'],['volume','巻数'],['publisher','出版社'],['isbn','ISBN'],['asin','ASIN'],['coverUrl','表紙画像URL']];
   $('#dForm').innerHTML = F.map(([k,l])=>`<div class="${k==='coverUrl'?'full':''}"><label>${l}</label><input data-f="${k}" value="${esc(curWork[k]||'')}"></div>`).join('');
   document.querySelectorAll('[data-delh]').forEach(b=>b.onclick=async()=>{
+    if(!confirm('この所持情報を削除しますか？（本自体は残ります）')) return;
     await api(`/api/works/${curWork.id}/holdings/${b.dataset.delh}`,{method:'DELETE'});
     $('#detailOverlay').classList.remove('show'); load();
   });
@@ -717,7 +856,7 @@ $('#dClose').onclick=()=>$('#detailOverlay').classList.remove('show');
 $('#dSave').onclick=async()=>{
   const body={}; document.querySelectorAll('#dForm [data-f]').forEach(i=>body[i.dataset.f]=i.value);
   await api('/api/works/'+curWork.id,{method:'PUT',body:JSON.stringify(body)});
-  $('#detailOverlay').classList.remove('show'); load();
+  $('#detailOverlay').classList.remove('show'); showToast('保存しました'); load();
 };
 $('#dDelete').onclick=async()=>{
   if(!confirm('この本（所持情報ごと）を削除しますか？')) return;
@@ -733,12 +872,13 @@ $('#aSave').onclick=async()=>{
   const acc = S.accounts.find(a=>a.id===accId);
   const body = { title:$('#aTitle').value.trim(), author:$('#aAuthor').value, series:$('#aSeries').value, volume:$('#aVolume').value,
     publisher:$('#aPublisher').value, isbn:$('#aIsbn').value, asin:$('#aAsin').value, coverUrl:$('#aCover').value,
-    holding:{ accountId: accId||null, platform: acc?acc.platform:'', type:$('#aType').value, progress:Number($('#aProgress').value)||0, purchasedAt:$('#aPurchased').value, openUrl:$('#aOpenUrl').value } };
+    holding:{ accountId: accId||null, platform: acc?acc.platform:'', type:$('#aType').value, progress:Math.min(100,Math.max(0,Number($('#aProgress').value)||0)), purchasedAt:$('#aPurchased').value, openUrl:$('#aOpenUrl').value } };
   if(!body.title){ $('#aErr').textContent='タイトルは必須です'; return; }
   const r = await api('/api/books',{method:'POST',body:JSON.stringify(body)});
+  if(r && r.error){ $('#aErr').textContent = r.message || r.error; return; }
   $('#aErr').textContent='';
   $('#addOverlay').classList.remove('show');
-  alert(r.matched ? '既存の本に所持として統合しました' : '追加しました');
+  showToast(r.matched ? '既存の本に所持として統合しました' : '追加しました');
   load();
 };
 
@@ -779,9 +919,10 @@ $('#impRun').onclick=async()=>{
   $('#impMsg').textContent = `取り込み完了：新規 ${r.imported}冊 / 既存に統合 ${r.matchedExisting}件（全${r.total}冊）`;
   load();
 };
-$('#impFile').onchange=()=>{ $('#impText').value=''; };
+/* ファイルを選んでも貼り付けテキストは消さない (取り込み時はファイル優先) */
 
 /* accounts */
+$('#accSyncAll').onclick = syncAllAccounts;
 $('#accAdd').onclick=async()=>{
   const label = $('#accLabel').value.trim() || 'メイン';
   const loginId = $('#accLoginId').value.trim();
@@ -789,6 +930,8 @@ $('#accAdd').onclick=async()=>{
   // SSO等のアカウントはパスワードなしで作成し、「ブラウザでログイン」で連携する
   const body = {platform:$('#accPlatform').value, label, loginId};
   if(password) body.password = password;
+  const dup = loginId && S.accounts.find(a=>a.platform===body.platform && a.loginId && a.loginId.toLowerCase()===loginId.toLowerCase());
+  if(dup && !confirm(`同じサービス・同じログインIDのアカウント（${dup.label}）が既にあります。もう1つ追加しますか？`)) return;
   const r = await api('/api/accounts',{method:'POST',body:JSON.stringify(body)});
   if(r && r.error){ $('#accErr').textContent = r.message || r.error; return; }
   $('#accErr').textContent='';
@@ -800,8 +943,11 @@ document.querySelectorAll('nav.tabs button').forEach(b=>b.onclick=()=>{
   document.querySelectorAll('nav.tabs button').forEach(x=>x.classList.toggle('on', x===b));
   ['shelf','platforms','accounts'].forEach(t=>$('#tab-'+t).classList.toggle('hidden', t!==b.dataset.tab));
 });
-$('#viewGrid').onclick=()=>{ view='grid'; $('#viewGrid').classList.add('on'); $('#viewList').classList.remove('on'); renderShelf(); };
-$('#viewList').onclick=()=>{ view='list'; $('#viewList').classList.add('on'); $('#viewGrid').classList.remove('on'); renderShelf(); };
+$('#viewGrid').onclick=()=>{ view='grid'; $('#viewGrid').classList.add('on'); $('#viewList').classList.remove('on'); savePrefs(); renderShelf(); };
+$('#viewList').onclick=()=>{ view='list'; $('#viewList').classList.add('on'); $('#viewGrid').classList.remove('on'); savePrefs(); renderShelf(); };
+$('#q').addEventListener('input', ()=>{ $('#qClear').classList.toggle('hidden', !$('#q').value); });
+$('#qClear').onclick=()=>{ $('#q').value=''; $('#qClear').classList.add('hidden'); renderShelf(); $('#q').focus(); };
+['fPlatform','fAccount','fSort'].forEach(id=>$('#'+id).addEventListener('change', savePrefs));
 /* shelf view (visible / secret / hidden) */
 document.querySelectorAll('#visSeg [data-vis]').forEach(b=>b.onclick=()=>{
   shelfView = b.dataset.vis;
