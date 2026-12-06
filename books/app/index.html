@@ -1108,13 +1108,44 @@ $('#pwChangeBtn').onclick=async()=>{
 };
 $('#deleteAccountBtn').onclick=async()=>{
   if(!confirm('退会すると本棚データと連携情報がすべて削除され、元に戻せません。本当に退会しますか？')) return;
-  const pw = prompt('確認のためパスワードを入力してください'); if(pw===null) return;
+  const pw = prompt(T.passwordPrompt); if(pw===null) return;
   const r = await fetch('/auth-api/delete-account',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:pw})});
   const d = await r.json().catch(()=>({}));
   if(r.ok){ alert('退会が完了しました'); location.reload(); }
   else alert(d.message || '退会できませんでした');
 };
 /* Phase 2: passkey / TOTP / sessions / admin */
+// ユーザー向け文言 (Phase 2 追加分) はこの T に集約する。多言語化 (B26) の際は
+// このオブジェクトと、セキュリティモーダルの静的ラベルをカタログ化すればよい。
+const T = {
+  passkeyRegistered: 'パスキーを登録しました',
+  passkeyRegisterFailed: 'パスキーを登録できませんでした: ',
+  passkeyLoginFailed: 'パスキーでログインできませんでした: ',
+  passkeyDeleteConfirm: 'このパスキーを削除しますか？',
+  passkeyNone: '登録済みのパスキーはありません',
+  passkeyName: 'パスキー',
+  registeredAt: '登録: ',
+  delete: '削除',
+  totpEnabledLabel: '設定済みです',
+  totpDisable: '無効化する',
+  totpSetup: '認証アプリを設定する',
+  totpSetupHint: '認証アプリで次のキーを追加してください',
+  totpCodePlaceholder: '6桁コード',
+  totpConfirm: 'コードを確認して有効化',
+  totpConfirmFailed: '確認できませんでした',
+  totpEnabledMsg: '2段階認証を有効化しました。回復コードを安全な場所に保管してください:',
+  totpDisabledMsg: '無効化しました',
+  totpDisableFailed: '無効化できませんでした',
+  passwordPrompt: '確認のためパスワードを入力してください',
+  setupFailed: '開始できませんでした',
+  thisDevice: 'この端末',
+  unknownDevice: '不明な端末',
+  lastUsed: '最終利用: ',
+  revokeSession: 'ログアウトさせる',
+  noSessions: 'セッションがありません',
+  adminRevokeConfirm: 'このユーザーの全端末をログアウトさせますか？',
+  revokeAllConfirm: 'すべての端末（この端末を含む）をログアウトしますか？',
+};
 const b64uToBuf = s => { const b = atob(String(s).replace(/-/g,'+').replace(/_/g,'/')); const u = new Uint8Array(b.length); for(let i=0;i<b.length;i++) u[i]=b.charCodeAt(i); return u.buffer; };
 const bufToB64u = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
 let mfaToken = null;
@@ -1126,16 +1157,16 @@ async function registerPasskey(){
     o.challenge = b64uToBuf(o.challenge); o.user.id = b64uToBuf(o.user.id);
     o.excludeCredentials = (o.excludeCredentials||[]).map(c=>({...c, id: b64uToBuf(c.id)}));
     const cred = await navigator.credentials.create({ publicKey: o });
-    const body = { id: cred.id, rawId: bufToB64u(cred.rawId), name: 'パスキー', response: { attestationObject: bufToB64u(cred.response.attestationObject), clientDataJSON: bufToB64u(cred.response.clientDataJSON) } };
+    const body = { id: cred.id, rawId: bufToB64u(cred.rawId), name: T.passkeyName, response: { attestationObject: bufToB64u(cred.response.attestationObject), clientDataJSON: bufToB64u(cred.response.clientDataJSON) } };
     const v = await fetch('/auth-api/passkey/register/verify',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     const d = await v.json().catch(()=>({}));
     if(!v.ok) throw new Error(d.message || '登録できませんでした');
-    alert('パスキーを登録しました');
+    alert(T.passkeyRegistered);
     localStorage.setItem('passkeySuggestDone','1');
     $('#passkeySuggest').classList.add('hidden');
     if(S) load();
     renderSecurity();
-  } catch(e){ alert('パスキーを登録できませんでした: ' + (e.message || e)); }
+  } catch(e){ alert(T.passkeyRegisterFailed + (e.message || e)); }
 }
 async function passkeyLogin(){
   try {
@@ -1150,37 +1181,37 @@ async function passkeyLogin(){
     const d = await v.json().catch(()=>({}));
     if(!v.ok) throw new Error(d.message || 'ログインできませんでした');
     showApp(); load();
-  } catch(e){ $('#loginErr').textContent = 'パスキーでログインできませんでした: ' + (e.message || e); }
+  } catch(e){ $('#loginErr').textContent = T.passkeyLoginFailed + (e.message || e); }
 }
 async function renderSecurity(){
   const pk = await (await fetch('/auth-api/passkey/list')).json().catch(()=>({passkeys:[]}));
-  $('#passkeyList').innerHTML = (pk.passkeys||[]).length ? pk.passkeys.map(k=>`<div>${esc(k.name)}（登録: ${esc(fmtDate(k.createdAt))}） <button data-pkdel="${esc(k.id)}">削除</button></div>`).join('') : '<p class="note">登録済みのパスキーはありません</p>';
-  document.querySelectorAll('[data-pkdel]').forEach(b=>b.onclick=async()=>{ if(!confirm('このパスキーを削除しますか？')) return; await fetch('/auth-api/passkey/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:b.dataset.pkdel})}); renderSecurity(); if(S) load(); });
+  $('#passkeyList').innerHTML = (pk.passkeys||[]).length ? pk.passkeys.map(k=>`<div>${esc(k.name)}（${T.registeredAt}${esc(fmtDate(k.createdAt))}） <button data-pkdel="${esc(k.id)}">${T.delete}</button></div>`).join('') : '<p class="note">' + T.passkeyNone + '</p>';
+  document.querySelectorAll('[data-pkdel]').forEach(b=>b.onclick=async()=>{ if(!confirm(T.passkeyDeleteConfirm)) return; await fetch('/auth-api/passkey/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:b.dataset.pkdel})}); renderSecurity(); if(S) load(); });
   const ts = await (await fetch('/auth-api/totp/status')).json().catch(()=>({}));
   $('#totpArea').innerHTML = ts.enabled
-    ? '<p>設定済みです</p><button id="totpDisableBtn">無効化する</button>'
-    : '<button id="totpSetupBtn">認証アプリを設定する</button><div id="totpSetupBox"></div>';
+    ? '<p>' + T.totpEnabledLabel + '</p><button id="totpDisableBtn">' + T.totpDisable + '</button>'
+    : '<button id="totpSetupBtn">' + T.totpSetup + '</button><div id="totpSetupBox"></div>';
   const sb = $('#totpSetupBtn'); if(sb) sb.onclick = async()=>{
     const r = await fetch('/auth-api/totp/setup',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
     const d = await r.json(); if(!r.ok){ alert(d.message||'開始できませんでした'); return; }
-    $('#totpSetupBox').innerHTML = `<p class="note">認証アプリで次のキーを追加してください</p><p><code>${esc(d.secret)}</code></p><input type="text" id="totpCode" placeholder="6桁コード" style="width:100%;margin:8px 0"><button class="primary" id="totpConfirmBtn">コードを確認して有効化</button>`;
+    $('#totpSetupBox').innerHTML = `<p class="note">${T.totpSetupHint}</p><p><code>${esc(d.secret)}</code></p><input type="text" id="totpCode" placeholder="${T.totpCodePlaceholder}" style="width:100%;margin:8px 0"><button class="primary" id="totpConfirmBtn">${T.totpConfirm}</button>`;
     $('#totpConfirmBtn').onclick = async()=>{
       const rr = await fetch('/auth-api/totp/confirm',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:$('#totpCode').value})});
       const dd = await rr.json().catch(()=>({}));
-      if(!rr.ok){ alert(dd.message||'確認できませんでした'); return; }
-      alert('2段階認証を有効化しました。回復コードを安全な場所に保管してください:\n' + (dd.recoveryCodes||[]).join('\n'));
+      if(!rr.ok){ alert(dd.message||T.totpConfirmFailed); return; }
+      alert(T.totpEnabledMsg + '\n' + (dd.recoveryCodes||[]).join('\n'));
       renderSecurity();
     };
   };
-  const db = $('#totpDisableBtn'); if(db) db.onclick = async()=>{ const pw = prompt('確認のためパスワードを入力してください'); if(pw===null) return; const r = await fetch('/auth-api/totp/disable',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:pw})}); const d = await r.json().catch(()=>({})); if(r.ok){ alert('無効化しました'); renderSecurity(); } else alert(d.message||'無効化できませんでした'); };
+  const db = $('#totpDisableBtn'); if(db) db.onclick = async()=>{ const pw = prompt('確認のためパスワードを入力してください'); if(pw===null) return; const r = await fetch('/auth-api/totp/disable',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:pw})}); const d = await r.json().catch(()=>({})); if(r.ok){ alert(T.totpDisabledMsg); renderSecurity(); } else alert(d.message||T.totpDisableFailed); };
   const ss = await (await fetch('/auth-api/sessions')).json().catch(()=>({sessions:[]}));
-  $('#sessionList').innerHTML = (ss.sessions||[]).length ? ss.sessions.map(x=>`<div>${x.current?'<b>この端末</b> ':''}${esc(x.ua||'不明な端末')}（最終利用: ${esc(fmtDate(new Date(x.seen).toISOString()))}） ${x.current?'':`<button data-sessrevoke="${esc(x.id)}">ログアウトさせる</button>`}</div>`).join('') : '<p class="note">セッションがありません</p>';
+  $('#sessionList').innerHTML = (ss.sessions||[]).length ? ss.sessions.map(x=>`<div>${x.current?'<b>'+T.thisDevice+'</b> ':''}${esc(x.ua||T.unknownDevice)}（${T.lastUsed}${esc(fmtDate(new Date(x.seen).toISOString()))}） ${x.current?'':`<button data-sessrevoke="${esc(x.id)}">${T.revokeSession}</button>`}</div>`).join('') : '<p class="note">' + T.noSessions + '</p>';
   document.querySelectorAll('[data-sessrevoke]').forEach(b=>b.onclick=async()=>{ await fetch('/auth-api/sessions/revoke',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:b.dataset.sessrevoke})}); renderSecurity(); });
   if(S && S.me && S.me.role==='owner'){
     $('#adminArea').classList.remove('hidden');
     const au = await api('/api/admin/users').catch(()=>null);
     if(au) $('#adminUsers').innerHTML = au.users.map(u=>`<div>${esc(u.email)}（${esc(u.role)}）連携${u.accounts.length}件・本${u.works}冊・端末${u.sessions} <button data-adminrevoke="${esc(u.id)}">全端末ログアウト</button><div class="note">${u.accounts.map(a=>esc(a.platform)+'/'+esc(a.label)+': '+esc(a.status)).join('、')}</div></div>`).join('');
-    document.querySelectorAll('[data-adminrevoke]').forEach(b=>b.onclick=async()=>{ if(!confirm('このユーザーの全端末をログアウトさせますか？')) return; await api('/api/admin/users/'+b.dataset.adminrevoke+'/revoke-sessions',{method:'POST',body:'{}'}); renderSecurity(); });
+    document.querySelectorAll('[data-adminrevoke]').forEach(b=>b.onclick=async()=>{ if(!confirm(T.adminRevokeConfirm)) return; await api('/api/admin/users/'+b.dataset.adminrevoke+'/revoke-sessions',{method:'POST',body:'{}'}); renderSecurity(); });
   }
 }
 $('#securityBtn').onclick=()=>{ $('#securityOverlay').classList.add('show'); renderSecurity(); };
@@ -1190,7 +1221,7 @@ $('#suggestPasskeyBtn').onclick=registerPasskey;
 $('#suggestSkipBtn').onclick=()=>{ localStorage.setItem('passkeySuggestDone','1'); $('#passkeySuggest').classList.add('hidden'); };
 $('#passkeyLoginBtn').onclick=passkeyLogin;
 $('#revokeOthersBtn').onclick=async()=>{ await fetch('/auth-api/sessions/revoke',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({others:true})}); renderSecurity(); };
-$('#revokeAllBtn').onclick=async()=>{ if(!confirm('すべての端末（この端末を含む）をログアウトしますか？')) return; await fetch('/auth-api/sessions/revoke',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({all:true})}); location.reload(); };
+$('#revokeAllBtn').onclick=async()=>{ if(!confirm(T.revokeAllConfirm)) return; await fetch('/auth-api/sessions/revoke',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({all:true})}); location.reload(); };
 $('#mfaBtn').onclick=async()=>{
   const code = $('#mfaCode').value.trim();
   const body = { mfaToken };
