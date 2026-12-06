@@ -1234,6 +1234,8 @@ async function iloginCleanup(s, reason) {
 if (ilogin === s) ilogin = null;
 if (s.pollTimer) clearInterval(s.pollTimer);
 if (s.endTimer) clearTimeout(s.endTimer);
+if (s.noClientTimer) clearTimeout(s.noClientTimer);
+if (s.graceTimer) clearTimeout(s.graceTimer);
 if (reason !== 'done') iloginBroadcast(s, { type: 'ended', reason });
 for (const c of s.clients) { try { c.close(); } catch {} }
 s.clients.clear();
@@ -1248,6 +1250,7 @@ async function iloginStart(acc) {
 const cfg = BROWSER_LOGIN_CONFIGS[acc.platform];
 if (!cfg) return { code: 400, body: { error: 'browser_login_not_supported', message: 'このプラットフォームはブラウザログイン連携に未対応です' } };
 if (!vaultReady()) return { code: 503, body: { error: 'vault_not_configured', message: '暗号化ボールト（BOOKS_VAULT_KEY）が未設定のためセッションを保存できません' } };
+if (ilogin && Date.now() > ilogin.expiresAt) await iloginCleanup(ilogin, 'expired'); // 期限切れが残っていたら掃除してから進む (タイマ不発への防御)
 if (ilogin) return { code: 409, body: { error: 'browser_login_busy', message: '別のブラウザログインが進行中です。終了してからお試しください' } };
 if (syncBusy) return { code: 409, body: { error: 'sync_busy', message: '同期の実行中です。終わってからお試しください' } };
 let browserCdp = null, pageCdp = null, browserContextId = null;
@@ -1278,6 +1281,10 @@ pageCdp.call('Page.screencastFrameAck', { sessionId: params.sessionId }).catch((
 try { await pageCdp.call('Page.startScreencast', { format: 'jpeg', quality: 55, maxWidth: s.viewW, maxHeight: s.viewH, everyNthFrame: 1 }); } catch {}
 s.pollTimer = setInterval(() => { iloginPoll(s).catch(() => {}); }, 2500);
 s.endTimer = setTimeout(() => { if (ilogin === s) { iloginCleanup(s, 'timeout').catch(() => {}); } }, ILOGIN_TIMEOUT_MS);
+// WS未確立のまま放置されたセッションがロックし続けないように: 開始から60秒以内に
+// 一度もWSクライアントが接続しなければ自動終了する (絶対期限5分より前に解放する)
+s.everConnected = false;
+s.noClientTimer = setTimeout(() => { if (ilogin === s && !s.everConnected) { iloginCleanup(s, 'no_client').catch(() => {}); } }, 60 * 1000);
 logSync('ilogin', { stage: 'start', account: acc.id, platform: acc.platform });
 return { code: 200, body: { ok: true, sessionId: s.id, expiresAt: s.expiresAt, width: s.viewW, height: s.viewH } };
 }
@@ -1789,10 +1796,20 @@ const conn = new RelayConn(socket, text => {
 try { const ev = JSON.parse(text); if (ev && ev.kind) iloginQueueInput(s, ev); } catch {}
 });
 s.clients.add(conn);
+s.everConnected = true;
+if (s.noClientTimer) { clearTimeout(s.noClientTimer); s.noClientTimer = null; }
+if (s.graceTimer) { clearTimeout(s.graceTimer); s.graceTimer = null; }
 // アイドル切断対策: 静止したログイン画面ではフレームが流れず、経路 (Cloudflare/Ingress) の
 // アイドルタイムアウトで WS が切られるため、25秒ごとに小さなハートビートを送る (フロントは未知typeを無視する)
 const hb = setInterval(() => { if (!conn.sendText(JSON.stringify({ type: 'hb' }))) { clearInterval(hb); } }, 25000);
-socket.on('close', () => { clearInterval(hb); s.clients.delete(conn); });
+socket.on('close', () => {
+clearInterval(hb); s.clients.delete(conn);
+// モーダル放棄・タブを閉じる等でWSが切れたまま戻らない場合は、60秒の再接続猶予の後に
+// セッションを自動終了してロックを解放する (絶対期限を待たない)
+if (ilogin === s && s.clients.size === 0 && !s.graceTimer) {
+s.graceTimer = setTimeout(() => { if (ilogin === s && s.clients.size === 0) { iloginCleanup(s, 'client_gone').catch(() => {}); } }, 60 * 1000);
+}
+});
 conn.sendText(JSON.stringify({ type: 'hello', width: s.viewW, height: s.viewH, expiresAt: s.expiresAt }));
 conn.sendText(JSON.stringify({ type: 'status', status: s.status, url: iloginPubUrl(s.lastUrl), expiresAt: s.expiresAt }));
 if (head && head.length) conn.feed(head);

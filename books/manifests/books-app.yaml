@@ -53,7 +53,7 @@ spec:
         app: books-app
       annotations:
         # server.mjs を差し替えたらこの値を更新して Pod をロールさせる（値は books/server/server.mjs の sha256 先頭16桁）
-        books/src-sha256: "c2101a67def34764"
+        books/src-sha256: "a97ab036a59ca69e"
     spec:
       imagePullSecrets:
       - name: ghcr-pull
