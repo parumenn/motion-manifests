@@ -208,7 +208,7 @@ const tokenHash = t => crypto.createHash('sha256').update(String(t)).digest('hex
 function createSession(userId, meta) {
 const token = crypto.randomBytes(32).toString('base64url');
 const now = Date.now();
-state.sessions[tokenHash(token)] = { created: now, seen: now, expires: now + SESSION_ABS_MS, userId: userId || null, ua: String((meta && meta.ua) || '').slice(0, 200), ip: String((meta && meta.ip) || '').slice(0, 64) };
+state.sessions[tokenHash(token)] = { created: now, seen: now, expires: now + SESSION_ABS_MS, userId: userId || null, ua: String((meta && meta.ua) || '').slice(0, 200), ip: String((meta && meta.ip) || '').slice(0, 64), country: String((meta && meta.country) || '').slice(0, 8) };
 saveNow();
 return { token, expires: now + SESSION_ABS_MS};
 }
@@ -2088,6 +2088,34 @@ async function auditRecent(limit) {
 if (pgReady) return dbQuery('SELECT user_id,event,detail,created_at FROM books_audit ORDER BY id DESC LIMIT ' + Math.min(200, Math.max(1, Number(limit) || 50)));
 return [];
 }
+// アクセス記録 (B17 管理者コンソール): 生IPは保存せず、国コード (Cloudflare の
+// CF-IPCountry ヘッダ由来) とパス・ステータス・ユーザーIDだけを残す。30日で自動削除。
+const accessEventsMem = []; // PG不可用時のフォールバック (直近500件)
+async function accessRecord(userId, country, pathName, status) {
+  try {
+    if (pgReady) {
+      await dbQuery(`INSERT INTO books_access_events(user_id,country,path,status) VALUES(${userId ? lit(userId) : 'NULL'},${lit(country || 'unknown')},${lit(String(pathName).slice(0, 200))},${Number(status) || 0})`);
+      if (Math.random() < 0.01) dbQuery(`DELETE FROM books_access_events WHERE created_at < now() - interval '30 days'`).catch(() => {});
+      return;
+    }
+    accessEventsMem.push({ user_id: userId || null, country: country || 'unknown', path: String(pathName).slice(0, 200), status: Number(status) || 0, created_at: new Date().toISOString() });
+    if (accessEventsMem.length > 500) accessEventsMem.splice(0, accessEventsMem.length - 500);
+  } catch {}
+}
+async function accessRecent(limit) {
+  const n = Math.min(200, Math.max(1, Number(limit) || 50));
+  if (pgReady) return dbQuery('SELECT user_id,country,path,status,created_at FROM books_access_events ORDER BY id DESC LIMIT ' + n);
+  return accessEventsMem.slice(-n).reverse();
+}
+async function accessCountries() {
+  if (pgReady) return dbQuery(`SELECT country, count(*) AS count FROM books_access_events WHERE created_at > now() - interval '30 days' GROUP BY country ORDER BY count DESC`);
+  const m = {}; for (const e of accessEventsMem) m[e.country] = (m[e.country] || 0) + 1;
+  return Object.entries(m).map(([country, count]) => ({ country, count: String(count) })).sort((a, b) => Number(b.count) - Number(a.count));
+}
+async function registrationsSeries() {
+  if (pgReady) return dbQuery(`SELECT to_char(created_at AT TIME ZONE 'Asia/Tokyo', 'YYYY-MM-DD') AS day, count(*) AS count FROM books_users WHERE created_at > now() - interval '30 days' GROUP BY day ORDER BY day`);
+  return [];
+}
 async function audit(userId, event, detail) {
 try {
 if (pgReady) { await dbQuery(`INSERT INTO books_audit(user_id,event,detail) VALUES(${userId? lit(userId): 'NULL'},${lit(event)},${detail? litJ(detail): 'NULL'})`); return;}
@@ -2245,6 +2273,8 @@ await dbQuery('CREATE TABLE IF NOT EXISTS books_users(id text PRIMARY KEY, email
 await dbQuery('CREATE TABLE IF NOT EXISTS books_auth_tokens(token_hash text PRIMARY KEY, user_id text NOT NULL, kind text NOT NULL, expires_at timestamptz NOT NULL, used_at timestamptz, created_at timestamptz NOT NULL DEFAULT now())');
 await dbQuery('CREATE TABLE IF NOT EXISTS books_audit(id bigserial PRIMARY KEY, user_id text, event text NOT NULL, detail jsonb, created_at timestamptz NOT NULL DEFAULT now())');
 await dbQuery('CREATE TABLE IF NOT EXISTS books_app_state(id int PRIMARY KEY, payload jsonb NOT NULL, updated_at timestamptz NOT NULL DEFAULT now())');
+await dbQuery('CREATE TABLE IF NOT EXISTS books_access_events(id bigserial PRIMARY KEY, user_id text, country text, path text, status int, created_at timestamptz NOT NULL DEFAULT now())');
+await dbQuery('CREATE INDEX IF NOT EXISTS books_access_events_created_idx ON books_access_events(created_at)');
 const rows = await dbQuery('SELECT payload FROM books_app_state WHERE id=1');
 if (rows.length && rows[0].payload) {
 const p = typeof rows[0].payload === 'string'? JSON.parse(rows[0].payload): rows[0].payload;
@@ -2385,7 +2415,7 @@ const totpEnabled = uid => { const t = totpOf(uid); return !!(t && t.enabled); }
 // --- MFA pending (パスワード通過後、TOTP/回復コード待ち) ---
 const mfaPending = new Map(); // token -> { userId, expires }
 function issueSessionFor(req, res, user) {
-  const { token, expires } = createSession(user.id, { ua: req.headers['user-agent'], ip: clientIp(req) });
+  const { token, expires } = createSession(user.id, { ua: req.headers['user-agent'], ip: clientIp(req), country: String(req.headers['cf-ipcountry'] || '') });
   setSessionCookie(res, token, expires);
   return { token, expires };
 }
@@ -2454,6 +2484,11 @@ const server = http.createServer(async (req, res) => {
 const u = new URL(req.url, 'http://internal');
 const p = u.pathname;
 setSecurityHeaders(res);
+res.on('finish', () => {
+  if (p === '/api/admin/access-log' || p === '/api/admin/overview') return;
+  const uid = (() => { try { return curUserId(req); } catch { return null; } })();
+  accessRecord(uid, String(req.headers['cf-ipcountry'] || 'unknown'), p, res.statusCode);
+});
 try {
 if (['POST', 'PUT', 'DELETE', 'PATCH'].includes(req.method) && (p.startsWith('/api/') || p.startsWith('/auth-api/')) && !originOk(req)) {
 return sendJson(res, 403, { error: 'bad_origin' });
@@ -3104,6 +3139,28 @@ if (admRevoke && req.method === 'POST') {
 revokeUserSessions(admRevoke[1], null);
 await audit(meA.id, 'admin_sessions_revoked', { target: admRevoke[1] });
 return sendJson(res, 200, { ok: true });
+}
+if (p === '/api/admin/overview' && req.method === 'GET') {
+const now = Date.now();
+const usersAll = await userListAll();
+const byId = {}; for (const x of usersAll) byId[x.id] = x;
+const onlineMap = new Map();
+for (const x of Object.values(state.sessions)) {
+  if (!x.userId || now - x.seen > 15 * 60 * 1000) continue;
+  const cur2 = onlineMap.get(x.userId);
+  if (!cur2 || x.seen > cur2.lastSeen) onlineMap.set(x.userId, { userId: x.userId, email: byId[x.userId] ? byId[x.userId].email : '', lastSeen: x.seen, country: x.country || '', active5: now - x.seen <= 5 * 60 * 1000 });
+}
+const countries = await accessCountries();
+const registrations = await registrationsSeries();
+await audit(meA.id, 'admin_overview_viewed', null);
+return sendJson(res, 200, { online: [...onlineMap.values()].sort((a, b) => b.lastSeen - a.lastSeen), onlineCount: onlineMap.size, activeCount: [...onlineMap.values()].filter(x => x.active5).length, totalUsers: usersAll.length, countries, registrations });
+}
+if (p === '/api/admin/access-log' && req.method === 'GET') {
+const rows = await accessRecent(u.searchParams.get('limit'));
+const usersAll2 = await userListAll();
+const byId2 = {}; for (const x of usersAll2) byId2[x.id] = x.email;
+await audit(meA.id, 'admin_access_log_viewed', null);
+return sendJson(res, 200, { log: rows.map(x => ({ ts: x.created_at, country: x.country, path: x.path, status: Number(x.status), email: x.user_id ? (byId2[x.user_id] || '') : '' })) });
 }
 if (p === '/api/admin/audit' && req.method === 'GET') {
 const rows = await auditRecent(u.searchParams.get('limit'));

@@ -230,6 +230,7 @@ a{color:var(--accent)}
   <div class="spacer"></div>
   <button id="addBookBtn" class="primary">＋ 本を追加</button>
   <button id="importBtn">インポート</button>
+  <button id="adminBtn" class="hidden">運営者</button>
   <button id="securityBtn">セキュリティ</button>
   <button id="pwChangeBtn">パスワード変更</button>
   <button id="deleteAccountBtn">退会</button>
@@ -330,6 +331,21 @@ a{color:var(--accent)}
 </div></div>
 
 <!-- browser login (interactive) -->
+<div class="overlay" id="adminOverlay"><div class="modal" style="max-width:760px">
+  <h2>運営者コンソール</h2>
+  <p class="note" id="adminSummary"></p>
+  <h3>オンラインの利用者（15分以内）</h3>
+  <div id="adminOnline"></div>
+  <h3 style="margin-top:20px">国別アクセス（直近30日）</h3>
+  <div id="adminCountries"></div>
+  <h3 style="margin-top:20px">登録者数の推移（直近30日）</h3>
+  <div id="adminRegistrations"></div>
+  <h3 style="margin-top:20px">アクセスログ（最新100件）</h3>
+  <div id="adminAccessLog" style="max-height:300px;overflow:auto"></div>
+  <h3 style="margin-top:20px">利用者一覧</h3>
+  <div id="adminUsers2"></div>
+  <p style="margin-top:16px"><button id="adminRefreshBtn">更新</button> <button id="adminCloseBtn">閉じる</button></p>
+</div></div>
 <div class="overlay" id="securityOverlay"><div class="modal" style="max-width:640px">
   <h2>セキュリティ</h2>
   <h3>パスキー</h3>
@@ -476,7 +492,8 @@ window.addEventListener('unhandledrejection', e => {
 function showLogin(){ $('#appView').classList.add('hidden'); $('#loginView').classList.remove('hidden'); }
 function showApp(){ $('#loginView').classList.add('hidden'); $('#appView').classList.remove('hidden'); }
 let prefsDone = false;
-async function load(){ S = await api('/api/state'); renderFilters(); if(!prefsDone){ applyPrefs(); prefsDone = true; } renderAll(); maybeSuggestPasskey(); }
+async function load(){ S = await api('/api/state'); renderFilters(); if(!prefsDone){ applyPrefs(); prefsDone = true; } renderAll(); maybeSuggestPasskey(); maybeShowAdmin(); }
+function maybeShowAdmin(){ try { if(S && S.me && S.me.role==='owner') $('#adminBtn').classList.remove('hidden'); } catch(e){} }
 function maybeSuggestPasskey(){ try { if(S && S.security && S.security.passkeys===0 && !localStorage.getItem('passkeySuggestDone') && window.PublicKeyCredential) $('#passkeySuggest').classList.remove('hidden'); } catch(e){} }
 /* 表示設定 (グリッド/リスト・並び替え・絞り込み) はこの端末に覚える */
 const PREF_KEY = 'books.prefs.v1';
@@ -1145,6 +1162,15 @@ const T = {
   noSessions: 'セッションがありません',
   adminRevokeConfirm: 'このユーザーの全端末をログアウトさせますか？',
   revokeAllConfirm: 'すべての端末（この端末を含む）をログアウトしますか？',
+  adminOnlineNone: '現在オンラインの利用者はいません',
+  adminCountriesNone: '集計データはまだありません',
+  adminLogNone: 'ログはまだありません',
+  adminActive: 'アクティブ',
+  adminTotalUsers: '登録者数',
+  adminOnline: 'オンライン',
+  adminPeople: '名',
+  adminAccesses: '件',
+  adminRevokeSessions: '全端末ログアウト',
 };
 const b64uToBuf = s => { const b = atob(String(s).replace(/-/g,'+').replace(/_/g,'/')); const u = new Uint8Array(b.length); for(let i=0;i<b.length;i++) u[i]=b.charCodeAt(i); return u.buffer; };
 const bufToB64u = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
@@ -1214,6 +1240,28 @@ async function renderSecurity(){
     document.querySelectorAll('[data-adminrevoke]').forEach(b=>b.onclick=async()=>{ if(!confirm(T.adminRevokeConfirm)) return; await api('/api/admin/users/'+b.dataset.adminrevoke+'/revoke-sessions',{method:'POST',body:'{}'}); renderSecurity(); });
   }
 }
+let adminTimer = null;
+async function renderAdmin(){
+  const ov = await api('/api/admin/overview').catch(()=>null);
+  if(!ov) return;
+  $('#adminSummary').textContent = T.adminTotalUsers + ': ' + ov.totalUsers + T.adminPeople + ' / ' + T.adminOnline + ': ' + ov.onlineCount + T.adminPeople + '（' + T.adminActive + ': ' + ov.activeCount + T.adminPeople + '）';
+  $('#adminOnline').innerHTML = ov.online.length ? ov.online.map(x=>`<div>${esc(x.email)}（${T.lastUsed}${esc(fmtDate(new Date(x.lastSeen).toISOString()))}${x.country ? ' / ' + esc(x.country) : ''}）</div>`).join('') : '<p class="note">' + T.adminOnlineNone + '</p>';
+  $('#adminCountries').innerHTML = ov.countries.length ? ov.countries.map(c=>`<div>${esc(c.country)}: ${esc(String(c.count))}${T.adminAccesses}</div>`).join('') : '<p class="note">' + T.adminCountriesNone + '</p>';
+  const regs = ov.registrations || [];
+  if(regs.length){
+    const max = Math.max(...regs.map(x=>Number(x.count)), 1);
+    const bars = regs.map(x=>{ const h = Math.max(2, Math.round(Number(x.count)/max*80)); return `<rect x="${regs.indexOf(x)*18+2}" y="${90-h}" width="12" height="${h}" fill="var(--accent,#2a7)"><title>${esc(x.day)}: ${esc(String(x.count))}</title></rect>`; }).join('');
+    $('#adminRegistrations').innerHTML = `<svg width="${regs.length*18+4}" height="110" role="img">${bars}</svg>` + regs.map(x=>`<div class="note">${esc(x.day)}: ${esc(String(x.count))}${T.adminPeople}</div>`).join('');
+  } else $('#adminRegistrations').innerHTML = '<p class="note">' + T.adminCountriesNone + '</p>';
+  const lg = await api('/api/admin/access-log?limit=100').catch(()=>null);
+  $('#adminAccessLog').innerHTML = lg && lg.log.length ? lg.log.map(x=>`<div class="note">${esc(fmtDate(x.ts))} ${esc(x.country)} ${esc(x.path)} ${esc(String(x.status))}${x.email ? ' ' + esc(x.email) : ''}</div>`).join('') : '<p class="note">' + T.adminLogNone + '</p>';
+  const au = await api('/api/admin/users').catch(()=>null);
+  if(au) $('#adminUsers2').innerHTML = au.users.map(u=>`<div>${esc(u.email)}（${esc(u.role)}）連携${u.accounts.length}件・本${u.works}冊・端末${u.sessions} <button data-adminrevoke2="${esc(u.id)}">${T.adminRevokeSessions}</button><div class="note">${u.accounts.map(a=>esc(a.platform)+'/'+esc(a.label)+': '+esc(a.status)).join('、')}</div></div>`).join('');
+  document.querySelectorAll('[data-adminrevoke2]').forEach(b=>b.onclick=async()=>{ if(!confirm(T.adminRevokeConfirm)) return; await api('/api/admin/users/'+b.dataset.adminrevoke2+'/revoke-sessions',{method:'POST',body:'{}'}); renderAdmin(); });
+}
+$('#adminBtn').onclick=()=>{ $('#adminOverlay').classList.add('show'); renderAdmin(); adminTimer = setInterval(()=>{ if($('#adminOverlay').classList.contains('show')) renderAdmin(); else { clearInterval(adminTimer); adminTimer = null; } }, 30000); };
+$('#adminCloseBtn').onclick=()=>{ $('#adminOverlay').classList.remove('show'); if(adminTimer){ clearInterval(adminTimer); adminTimer = null; } };
+$('#adminRefreshBtn').onclick=renderAdmin;
 $('#securityBtn').onclick=()=>{ $('#securityOverlay').classList.add('show'); renderSecurity(); };
 $('#securityCloseBtn').onclick=()=>$('#securityOverlay').classList.remove('show');
 $('#addPasskeyBtn').onclick=registerPasskey;
