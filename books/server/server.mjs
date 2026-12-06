@@ -13,6 +13,8 @@
 // - 同期はアカウント単位・直列実行のみ（メモリ逼迫対策）。2FAコードは保存せず、
 //   継続用セッションはメモリ上のみに最大10分保持する。
 import http from 'node:http';
+import dns from 'node:dns/promises';
+import net from 'node:net';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -193,16 +195,17 @@ volume: String(item.volume || '').slice(0, 50),
 isbn: String(item.isbn || '').slice(0, 30),
 asin: String(item.asin || '').slice(0, 30),
 publisher: String(item.publisher || '').slice(0, 200),
-coverUrl: String(item.coverUrl || '').slice(0, 2000),
+coverUrl: sanitizeCoverUrl(item.coverUrl),
 visibility: 'visible',
 holdings: [],
 };
 state.works.push(work);
 } else {
 // 既存 Work に不足フィールドだけ補完する
-for (const k of ['series', 'volume', 'isbn', 'asin', 'publisher', 'coverUrl']) {
+for (const k of ['series', 'volume', 'isbn', 'asin', 'publisher']) {
 if (!work[k] && item[k]) work[k] = String(item[k]).slice(0, 2000);
 }
+if (!work.coverUrl && item.coverUrl) { const cv = sanitizeCoverUrl(item.coverUrl); if (cv) work.coverUrl = cv; }
 }
 const h = item.holding || {};
 let accountId = h.accountId || null;
@@ -1488,6 +1491,75 @@ const COVER_DIR = path.join(DATA_DIR, 'covers');
 const COVER_CACHE_MAX_BYTES = 150 * 1024 * 1024;
 const COVER_MIN_BYTES = 3000; // これ未満の応答は「画像なし」プレースホルダとみなし表紙なし扱いにする
 const COVER_MISS_TTL_MS = 24 * 60 * 60 * 1000;
+
+// ---------- 表紙URLの検証 (A3: SSRF対策) ----------
+// 取得先は各PFのCDNホスト許可リスト方式。プライベート/ループバック/リンクローカル/
+// 予約済みIP帯はリテラル・DNS解決結果の両面で拒否し、リダイレクトは各ホップで再検証する。
+const COVER_HOST_SUFFIXES = [
+  'media-amazon.com', 'ssl-images-amazon.com', 'images-amazon.com', // Amazon画像CDN
+  'nxtv.jp', // U-NEXT (metac.nxtv.jp)
+  'sony.jp', // Reader Store (ebookstore.sony.jp)
+  'bookwalker.jp', // BOOK☆WALKER
+  'kobo.com', 'rakuten.co.jp', 'akamaihd.net', // 楽天Kobo (kbimages*-a.akamaihd.net 等)
+  'dmm.com', 'dmm.co.jp', // DMMブックス (pics.dmm.com 等)
+  'honto.jp', // honto
+  'yimg.jp', 'yahoo.co.jp', // eBookJapan
+  'googleusercontent.com', 'books.google.com', 'gstatic.com', // Google Playブックス
+  'mzstatic.com', // Apple Books
+];
+function coverHostAllowed(hostname) {
+  const h = String(hostname || '').toLowerCase().replace(/\.$/, '');
+  return COVER_HOST_SUFFIXES.some(sfx => h === sfx || h.endsWith('.' + sfx));
+}
+function ipIsBlocked(ip) {
+  const v = net.isIP(String(ip || ''));
+  if (!v) return true;
+  if (v === 4) {
+    const [a, b] = String(ip).split('.').map(Number);
+    if (a === 0 || a === 10 || a === 127) return true; // this-network / private / loopback
+    if (a === 169 && b === 254) return true; // link-local (クラウドメタデータ含む)
+    if (a === 172 && b >= 16 && b <= 31) return true; // private
+    if (a === 192 && b === 168) return true; // private
+    if (a === 192 && b === 0) return true; // 192.0.0.0/24・192.0.2.0/24 (TEST-NET-1)
+    if (a === 198 && (b === 18 || b === 19)) return true; // benchmarking
+    if (a === 198 && b === 51) return true; // TEST-NET-2
+    if (a === 203 && b === 0) return true; // TEST-NET-3 (203.0.113.0/24)
+    if (a >= 224) return true; // multicast / reserved
+    return false;
+  }
+  const h = String(ip).toLowerCase();
+  if (h === '::1' || h === '::') return true;
+  if (h.startsWith('fe8') || h.startsWith('fe9') || h.startsWith('fea') || h.startsWith('feb')) return true; // fe80::/10 link-local
+  if (h.startsWith('fc') || h.startsWith('fd')) return true; // fc00::/7 unique-local
+  if (h.startsWith('::ffff:')) return ipIsBlocked(h.slice(7)); // IPv4-mapped
+  return false;
+}
+// 登録経路用の同期検証 (DNS解決はしない)。許可リスト外・内部IPリテラル・認証情報付きURLは null。
+function validateCoverUrlSyntax(raw) {
+  try {
+    const u = new URL(String(raw || '').trim());
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+    if (u.username || u.password) return null;
+    const host = u.hostname.toLowerCase();
+    if (!host) return null;
+    if (net.isIP(host)) return null; // IPリテラルは許可リスト (ドメイン名) に一致しないため一律拒否
+    if (!coverHostAllowed(host)) return null;
+    return u.toString();
+  } catch { return null; }
+}
+function sanitizeCoverUrl(raw) {
+  const v = validateCoverUrlSyntax(raw);
+  return v ? v.slice(0, 2000) : '';
+}
+// fetch直前の非同期検証: ホスト名の解決結果が内部IP帯なら拒否する (可能な範囲でリバインディングも抑止)
+async function assertCoverUrlFetchable(raw) {
+  const v = validateCoverUrlSyntax(raw);
+  if (!v) throw new Error('cover_host_not_allowed');
+  const host = new URL(v).hostname;
+  const addrs = await dns.lookup(host, { all: true });
+  if (!addrs.length || addrs.some(a => ipIsBlocked(a.address))) throw new Error('cover_host_resolves_private');
+  return v;
+}
 function asinCoverUrl(asin) {
 const a = String(asin || '').trim().toUpperCase();
 return /^[A-Z0-9]{10}$/.test(a) ? `https://m.media-amazon.com/images/P/${a}.01.LZZZZZZZ.jpg` : '';
@@ -1514,7 +1586,22 @@ total -= f.size;
 async function fetchCoverToCache(key, source) {
 const imgPath = path.join(COVER_DIR, key + '.img');
 try {
-const r = await fetch(source, { headers: { 'User-Agent': SYNC_UA, 'Accept': 'image/*' }, signal: AbortSignal.timeout(15000) });
+// リダイレクトは自動追従せず、各ホップで宛先 (許可リスト＋解決IP) を再検証する
+let current = source, r = null;
+for (let hop = 0; hop < 6; hop++) {
+current = await assertCoverUrlFetchable(current);
+r = await fetch(current, { headers: { 'User-Agent': SYNC_UA, 'Accept': 'image/*' }, redirect: 'manual', signal: AbortSignal.timeout(15000) });
+if ([301, 302, 303, 307, 308].includes(r.status)) {
+const loc = r.headers.get('location');
+try { await r.arrayBuffer(); } catch {}
+if (!loc) throw new Error('http_' + r.status);
+current = new URL(loc, current).toString();
+r = null;
+continue;
+}
+break;
+}
+if (!r) throw new Error('too_many_redirects');
 if (!r.ok) throw new Error('http_' + r.status);
 const ct = String(r.headers.get('content-type') || '');
 if (!ct.startsWith('image/')) throw new Error('not_image');
@@ -1556,6 +1643,84 @@ if (ok && fs.existsSync(imgPath)) return sendFile();
 return sendJson(res, 404, { error: 'cover_unavailable' });
 }
 
+
+// ---------- 認証試行の制限 (A4: 総当たり対策) ----------
+// IP単位 (endpoint別) の連続失敗で指数バックオフ遅延→一時ロック。全体でも短時間の
+// 大量失敗を検知して一時的に全試行を止める。正常ログインは閾値未満では妨げない。
+// 失敗はパスワード等の秘密を含まない構造化ログとして stdout に残す。
+const AUTH_MAX_FAILS_BEFORE_LOCK = 5;
+const AUTH_LOCK_BASE_MS = 30 * 1000;
+const AUTH_LOCK_MAX_MS = 15 * 60 * 1000;
+const AUTH_GLOBAL_WINDOW_MS = 10 * 60 * 1000;
+const AUTH_GLOBAL_FAIL_THRESHOLD = 40;
+const AUTH_GLOBAL_LOCK_MS = 60 * 1000;
+const authAttempts = new Map(); // `${endpoint}|${ip}` -> { fails, lockedUntil, lastFail }
+let authGlobalFails = []; // timestamps
+let authGlobalLockedUntil = 0;
+function clientIp(req) {
+  const cf = String(req.headers['cf-connecting-ip'] || '').trim();
+  if (cf) return cf;
+  const xff = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+  if (xff) return xff;
+  return String(req.socket && req.socket.remoteAddress || 'unknown');
+}
+function authLog(event, info) {
+  try { console.log('[auth]', JSON.stringify({ event, ...info })); } catch {}
+}
+function authCheck(req, endpoint) {
+  const now = Date.now();
+  if (now < authGlobalLockedUntil) return { blocked: true, retryAfterSec: Math.ceil((authGlobalLockedUntil - now) / 1000) };
+  const rec = authAttempts.get(endpoint + '|' + clientIp(req));
+  if (rec && now < rec.lockedUntil) return { blocked: true, retryAfterSec: Math.ceil((rec.lockedUntil - now) / 1000) };
+  return { blocked: false };
+}
+// 失敗を記録し、応答前に入れるべき遅延msを返す
+function authRegisterFailure(req, endpoint) {
+  const now = Date.now();
+  const ip = clientIp(req);
+  const key = endpoint + '|' + ip;
+  const rec = authAttempts.get(key) || { fails: 0, lockedUntil: 0, lastFail: 0 };
+  rec.fails++; rec.lastFail = now;
+  if (rec.fails >= AUTH_MAX_FAILS_BEFORE_LOCK) {
+    rec.lockedUntil = now + Math.min(AUTH_LOCK_MAX_MS, AUTH_LOCK_BASE_MS * 2 ** (rec.fails - AUTH_MAX_FAILS_BEFORE_LOCK));
+  }
+  if (authAttempts.size > 10000) { const k = authAttempts.keys().next().value; authAttempts.delete(k); }
+  authAttempts.set(key, rec);
+  authGlobalFails = authGlobalFails.filter(t => now - t < AUTH_GLOBAL_WINDOW_MS);
+  authGlobalFails.push(now);
+  let globalLocked = false;
+  if (authGlobalFails.length >= AUTH_GLOBAL_FAIL_THRESHOLD && now >= authGlobalLockedUntil) {
+    authGlobalLockedUntil = now + AUTH_GLOBAL_LOCK_MS; globalLocked = true;
+  }
+  authLog('auth_failure', { endpoint, ip, fails: rec.fails, lockedUntil: rec.lockedUntil ? new Date(rec.lockedUntil).toISOString() : null, globalLocked });
+  return Math.min(2000, 100 * 2 ** Math.min(rec.fails, 5));
+}
+function authRegisterSuccess(req, endpoint) {
+  authAttempts.delete(endpoint + '|' + clientIp(req));
+  authLog('auth_success', { endpoint, ip: clientIp(req) });
+}
+const authDelay = ms => ms > 0 ? new Promise(r => setTimeout(r, ms)) : Promise.resolve();
+
+// ---------- セキュリティヘッダ / Origin検証 (A13) ----------
+const CSP_VALUE = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+function setSecurityHeaders(res) {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'same-origin');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Content-Security-Policy', CSP_VALUE);
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+}
+// 状態変更リクエストの Origin / Sec-Fetch-Site 検証 (自オリジン以外を拒否)。
+// Origin が無い非ブラウザ経路は SameSite Cookie と併せて許容する。
+function originOk(req) {
+  const sfs = String(req.headers['sec-fetch-site'] || '');
+  if (sfs && sfs !== 'same-origin' && sfs !== 'same-site' && sfs !== 'none') return false;
+  const origin = req.headers.origin;
+  if (!origin) return true;
+  try { return new URL(origin).host === String(req.headers.host || ''); } catch { return false; }
+}
+
 // ---------- http ----------
 function sendJson(res, code, obj) {
 const body = JSON.stringify(obj);
@@ -1584,12 +1749,19 @@ fs.createReadStream(full).pipe(res);
 const server = http.createServer(async (req, res) => {
 const u = new URL(req.url, 'http://internal');
 const p = u.pathname;
+setSecurityHeaders(res);
 try {
+if (['POST', 'PUT', 'DELETE', 'PATCH'].includes(req.method) && (p.startsWith('/api/') || p.startsWith('/auth-api/')) && !originOk(req)) {
+return sendJson(res, 403, { error: 'bad_origin' });
+}
 // --- auth api ---
 if (p === '/auth-api/login' && req.method === 'POST') {
+const guard = authCheck(req, 'login');
+if (guard.blocked) { res.setHeader('Retry-After', String(guard.retryAfterSec)); return sendJson(res, 429, { error: 'too_many_attempts', retryAfterSec: guard.retryAfterSec }); }
 const b = await readBody(req).catch(() => ({}));
 if (!PASSWORD_HASH) return sendJson(res, 503, { error: 'password_not_set'});
-if (!b.password ||!(await verifyPassword(String(b.password)))) return sendJson(res, 401, { error: 'invalid_password'});
+if (!b.password ||!(await verifyPassword(String(b.password)))) { await authDelay(authRegisterFailure(req, 'login')); return sendJson(res, 401, { error: 'invalid_password'}); }
+authRegisterSuccess(req, 'login');
 const { token, expires} = createSession();
 setSessionCookie(res, token, expires);
 return sendJson(res, 200, { ok: true});
@@ -1609,10 +1781,13 @@ if (!getSession(req)) return sendJson(res, 401, { error: 'unauthorized'});
 const coverMatch = /^\/api\/cover\/([A-Za-z0-9_-]+)$/.exec(p);
 if (coverMatch && req.method === 'GET') return serveCover(req, res, coverMatch[1]);
 if (p === '/api/secret/unlock' && req.method === 'POST') {
+const guard = authCheck(req, 'secret_unlock');
+if (guard.blocked) { res.setHeader('Retry-After', String(guard.retryAfterSec)); return sendJson(res, 429, { error: 'too_many_attempts', retryAfterSec: guard.retryAfterSec }); }
 const b = await readBody(req).catch(() => ({}));
 if (!PASSWORD_HASH) return sendJson(res, 503, { error: 'password_not_set' });
 // 間違いは 401 ではなく 403 (フロントの api() がログイン切れと誤認しないため)
-if (!b.password || !(await verifyPassword(String(b.password)))) return sendJson(res, 403, { error: 'invalid_password' });
+if (!b.password || !(await verifyPassword(String(b.password)))) { await authDelay(authRegisterFailure(req, 'secret_unlock')); return sendJson(res, 403, { error: 'invalid_password' }); }
+authRegisterSuccess(req, 'secret_unlock');
 const s = getSession(req);
 s.session.secretUnlocked = true;
 saveNow();
@@ -1858,6 +2033,7 @@ if (workId && req.method === 'PUT') {
 const w = state.works.find(x => x.id === workId[1]);
 if (!w || (visOf(w) === 'secret' && !secretUnlocked(req))) return sendJson(res, 404, { error: 'not_found'});
 const b = await readBody(req);
+if (typeof b.coverUrl === 'string' && b.coverUrl.trim() !== '' && !validateCoverUrlSyntax(b.coverUrl)) return sendJson(res, 400, { error: 'invalid_cover_url', message: '表紙URLは対応サービスの画像CDNのものだけ登録できます' });
 for (const k of ['title', 'author', 'series', 'volume', 'isbn', 'asin', 'publisher', 'coverUrl']) {
 if (typeof b[k] === 'string') w[k] = b[k].slice(0, 2000);
 }
@@ -1932,4 +2108,4 @@ if (head && head.length) conn.feed(head);
 });
 server.listen(PORT, () => console.log(`books server listening on ${PORT}`));
 // 切り分け・テスト用に内部関数を公開する (APIとしては露出しない)
-export { parseForms, classifyAmazon, extractVisibleError, codeFieldOf, CookieJar, hasAuthCookie, probeKindleLibrary, asinCoverUrl, coverSourceFor, RelayConn, BROWSER_LOGIN_CONFIGS };
+export { parseForms, classifyAmazon, extractVisibleError, codeFieldOf, CookieJar, hasAuthCookie, probeKindleLibrary, asinCoverUrl, coverSourceFor, RelayConn, BROWSER_LOGIN_CONFIGS, validateCoverUrlSyntax, sanitizeCoverUrl, coverHostAllowed, ipIsBlocked };
