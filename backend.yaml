@@ -38,6 +38,14 @@ spec:
                 secretKeyRef:
                   name: motion-secrets
                   key: jwt-secret
+            # シークレット保管庫（2026-12-06）: ユーザ鍵をラップするマスターキー。
+            # 値は motion-secrets にのみ置く（Git に書かない）。未設定だと
+            # バックエンドは起動時エラーで落ちる（平文保存への黙示フォールバック防止）
+            - name: MOTION_SECRET_MASTER_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: motion-secrets
+                  key: secret-master-key
             # 認証基盤（2026-11-16）: メール送信はマイボードと同一の Resend SMTP を
             # motion-secrets 経由で共有する。値は Secret にのみ置く（Git に書かない）
             - name: PUBLIC_BASE_URL
