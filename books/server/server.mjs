@@ -209,6 +209,7 @@ coverUrl: sanitizeCoverUrl(item.coverUrl),
 visibility: 'visible',
 ownerId: ownerId || null,
 visMap: {},
+seriesMap: {},
 holdings: [],
 };
 state.works.push(work);
@@ -2008,6 +2009,42 @@ const bodyText = kind === 'verify'
 return sendMail(user.email, subj, bodyText);
 }
 
+// ---------- series grouping (B23: スキーマとマージ規則を Phase 1 で確定) ----------
+// 自動判定: 巻数表記を除いた正規化タイトル+著者をキーにする。確信度が低いもの (裸の末尾数字のみ等)
+// はまとめない方針 (誤グループは漏れより悪い)。PF側シリーズ名 (work.series) がある場合はそれを優先。
+// 手動修正は work.seriesMap[userId] = { key, name, detached } に保持し、同期・インポートの
+// upsertBook は seriesMap / visMap を一切上書きしない (マージ規則で手動上書きを保護する)。
+function seriesAuto(work) {
+  const rawTitle = String(work.title || '');
+  let base = rawTitle, volume = null, confidence = 0;
+  const pats = [
+    { re: /第\s*(\d+)\s*[巻話]/, conf: 3 },
+    { re: /[(（]\s*(\d+)\s*[)）]/, conf: 3 },
+    { re: /\s(\d+)\s*巻/, conf: 3 },
+    { re: /[\s　]+(\d+)\s*$/, conf: 1 },
+  ];
+  for (const p of pats) {
+    const m = p.re.exec(rawTitle);
+    if (m) { volume = Number(m[1]); confidence = p.conf; base = rawTitle.replace(p.re, ''); break; }
+  }
+  if (volume === null) {
+    const m = /[上中下]\s*巻?\s*$/.exec(rawTitle);
+    if (m) { volume = m[0].includes('上') ? 1 : m[0].includes('中') ? 2 : 3; confidence = 2; base = rawTitle.replace(m[0], ''); }
+  }
+  const baseNorm = norm(base), authorNorm = norm(work.author || '');
+  const pfSeries = String(work.series || '').trim();
+  if (pfSeries) return { key: 'pf:' + norm(pfSeries) + '|' + authorNorm, name: pfSeries, volume, confidence: 3, source: 'platform' };
+  if (volume === null || !baseNorm || !authorNorm || confidence < 2) return { key: null, name: null, volume, confidence, source: 'none' };
+  return { key: 'auto:' + baseNorm + '|' + authorNorm, name: base.trim(), volume, confidence, source: 'auto' };
+}
+function seriesFor(work, uid) {
+  const manual = work.seriesMap && uid ? work.seriesMap[uid] : null;
+  if (manual && manual.detached) return { key: null, name: null, volume: null, source: 'manual_detached' };
+  const auto = seriesAuto(work);
+  if (manual && (manual.key || manual.name)) return { key: manual.key || auto.key, name: manual.name || auto.name, volume: auto.volume, source: 'manual' };
+  return auto;
+}
+
 // ---------- tenancy helpers ----------
 function ownsWork(w, uid) {
 if (!uid ||!w) return false;
@@ -2266,8 +2303,9 @@ for (const aid of new Set(holdings.map(h => h.accountId).filter(Boolean))) accCo
 myWorks.push({ w, vis, holdings });
 }
 const works = myWorks.filter(x => unlocked || x.vis !== 'secret').map(x => {
-const { visMap, ownerId, ...rest } = x.w;
-return { ...rest, visibility: x.vis, holdings: x.holdings };
+const { visMap, seriesMap, ownerId, ...rest } = x.w;
+const sr = seriesFor(x.w, uid);
+return { ...rest, visibility: x.vis, holdings: x.holdings, seriesKey: sr.key, seriesName: sr.name, seriesVolume: sr.volume, seriesSource: sr.source };
 });
 const me = await curUser(req);
 return sendJson(res, 200, { accounts: myAccounts.map(a => { const pa = publicAccount(a); delete pa.ownerId; return pa; }), works, platforms: state.platforms, vaultReady: vaultReady(),
@@ -2479,6 +2517,22 @@ if (r.matched) matchedExisting++; else imported++;
 }
 saveNow();
 return sendJson(res, 200, { imported, matchedExisting, total: state.works.length});
+}
+const workSeries = /^\/api\/works\/([A-Za-z0-9_]+)\/series$/.exec(p);
+if (workSeries && req.method === 'PUT') {
+const w = state.works.find(x => x.id === workSeries[1]);
+const wuid = curUserId(req);
+if (!w || !ownsWork(w, wuid) || (visFor(w, wuid) === 'secret' && !secretUnlocked(req))) return sendJson(res, 404, { error: 'not_found'});
+const b = await readBody(req);
+if (!w.seriesMap) w.seriesMap = {};
+const cur = w.seriesMap[wuid] || {};
+if (typeof b.detached === 'boolean') cur.detached = b.detached;
+if (typeof b.seriesKey === 'string') cur.key = b.seriesKey.slice(0, 300) || null;
+if (typeof b.seriesName === 'string') cur.name = b.seriesName.slice(0, 300) || null;
+if (b.clear === true) delete w.seriesMap[wuid]; else w.seriesMap[wuid] = cur;
+saveNow();
+const sr = seriesFor(w, wuid);
+return sendJson(res, 200, { ok: true, seriesKey: sr.key, seriesName: sr.name, seriesSource: sr.source });
 }
 const workVis = /^\/api\/works\/([A-Za-z0-9_]+)\/visibility$/.exec(p);
 if (workVis && req.method === 'PUT') {
