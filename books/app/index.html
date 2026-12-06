@@ -89,6 +89,9 @@ a{color:var(--accent)}
 #blImg{width:100%;display:block;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-user-drag:none}
 #blWait{padding:30px 16px;text-align:center;color:var(--muted);font-size:13px}
 #blStatus{margin:6px 0 10px}
+/* toast (どのアカウントで開くかのアナウンス) */
+#toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,16px);background:var(--panel2);color:var(--text);border:1px solid var(--accent);border-radius:10px;padding:10px 18px;font-size:13.5px;box-shadow:0 8px 24px rgba(0,0,0,.55);opacity:0;pointer-events:none;transition:opacity .25s ease,transform .25s ease;z-index:90;max-width:calc(100vw - 32px);text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#toast.show{opacity:1;transform:translate(-50%,0)}
 .hidden{display:none!important}
 #loginView{max-width:380px;margin:12vh auto;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:28px;text-align:center}
 #loginView input{width:100%;margin:12px 0}
@@ -146,6 +149,8 @@ a{color:var(--accent)}
   .modal{margin:3vh auto;padding:16px;border-radius:12px}
   .form{grid-template-columns:1fr}
   .holding{padding:10px}
+  /* toast: bottom center, keep clear of thumbs */
+  #toast{bottom:16px;font-size:13px;padding:10px 14px}
   /* login */
   #loginView{margin:8vh 12px;padding:22px 18px}
   #loginView input{min-height:48px}
@@ -242,6 +247,8 @@ a{color:var(--accent)}
   </section>
 </main>
 </div>
+
+<div id="toast" role="status" aria-live="polite"></div>
 
 <!-- book detail -->
 <div class="overlay" id="detailOverlay"><div class="modal">
@@ -385,15 +392,31 @@ function filteredWorks(){
   if (sort==='recent') ws.sort((a,b)=>latest(b).localeCompare(latest(a)));
   return ws;
 }
-function readerUrl(w){
-  for (const h of w.holdings) if (h.openUrl) return h.openUrl;
-  for (const h of w.holdings) { const r = pfReader(h.platform); if (r) return r; }
-  return '';
+function openTarget(w){
+  for (const h of w.holdings) if (h.openUrl) return { url: h.openUrl, holding: h };
+  for (const h of w.holdings) { const r = pfReader(h.platform); if (r) return { url: r, holding: h }; }
+  return { url: '', holding: null };
+}
+function readerUrl(w){ return openTarget(w).url; }
+let toastTimer = null;
+function showToast(msg){
+  const t = $('#toast'); if(!t) return;
+  t.textContent = msg;
+  t.classList.add('show');
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(()=>t.classList.remove('show'), 2600);
 }
 function openBook(id){
   const w = S.works.find(x=>x.id===id); if(!w) return;
-  const u = readerUrl(w);
-  if (u) window.open(u, '_blank', 'noopener'); else openDetail(id);
+  const t = openTarget(w);
+  if (t.url) {
+    window.open(t.url, '_blank', 'noopener');
+    // 遷移先がどのアカウントの所持かをアナウンスする (遷移自体は妨げない)
+    const h = t.holding;
+    const acc = h && h.accountId ? S.accounts.find(a=>a.id===h.accountId) : null;
+    const label = acc ? `${pfName(acc.platform)} / ${acc.label}` : (h ? pfName(h.platform) : '');
+    if (label) showToast(`${label} で開きます`);
+  } else openDetail(id);
 }
 function renderShelf(){
   // シークレットビューは解錠済みの時だけ中身を出す (未解錠はロック画面のみ)
