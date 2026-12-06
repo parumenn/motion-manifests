@@ -636,10 +636,15 @@ return plain;
 // - headless Chrome では Sony 側検証で弾かれるため、サイドカーは Xvfb + headed (通常UA)。
 //   詳細は上の横展開メモ参照。通過後は /mypage/top を開いてセッションを安定させ、
 //   .sony.jp 系 Cookie を暗号化保存する。以後は HTTP 取得のみ (失効時のみ再ログイン)。
-// - 本棚は /mypage/top から「購入済み/ライブラリ/本棚」リンクを辿り、商品リンク
-//   (/title/{id}/id/{itemId}/、img alt=タイトル、img src=表紙) を抽出する。
-//   ※ログイン成功後の実ページでの抽出精度の答え合わせは、登録認証情報が Sony に
-//     受け付けられた後に行う (現時点では照合到達まで実証済み・抽出は寛容パース)。
+// - 本棚は /mybook/list (ページネーションは ?page=N)。2026-12-06 に実ページで
+//   答え合わせ済み: 各アイテムは商品リンクではなく、アンカーの name 属性
+//   (/mybook/list?...&aid={AID}&titleName={タイトル}&authorNm={著者}&publisherNm={出版社})
+//   にメタデータを持ち、内側の img.bookshelfList__itemListImage が表紙 (alt は空)。
+//   旧想定 (/title/{id}/id/{itemId}/ リンク + img alt) では永久に 0 件になるため
+//   readerStoreParseShelf で name 属性から抽出する。タイトルページURLは同一ページ内の
+//   レビューリンク /review/title/{titleId}/id/{AID}/post/ から復元する。
+//   ページ申告の所持件数 (本棚（N件）) が正なのに抽出 0 件なら「空の本棚」と誤認せず
+//   parseFailed として同期エラーにする (空応答の正常誤認防止)。
 function readerStoreSeedJar(cookieHeader) {
 const jar = new CookieJar();
 for (const pair of String(cookieHeader || '').split(';')) {
@@ -668,23 +673,69 @@ out.push({ title: title.slice(0, 300), coverUrl: String(attrs.src || '').slice(0
 }
 return out;
 }
+// 本棚 (/mybook/list) の実マークアップからアイテムを抽出する。
+// アンカー name 属性のクエリ (aid/titleName/authorNm/publisherNm) が正で、
+// 表紙はアンカー内側の img、タイトルページURLはレビューリンクから復元する。
+function readerStoreParseShelf(html, baseUrl) {
+const out = []; const seen = new Set();
+const titleIdByAid = {};
+for (const m of html.matchAll(/\/review\/title\/(\d+)\/id\/([A-Za-z0-9]+)\//g)) titleIdByAid[m[2]] = m[1];
+for (const m of html.matchAll(/<a[^>]+>/gi)) {
+const attrs = parseAttrs(m[0]);
+const name = attrs.name || '';
+if (!name.startsWith('/mybook/list?')) continue;
+const q = {};
+for (const pair of name.slice(name.indexOf('?') + 1).split('&')) {
+const i = pair.indexOf('=');
+if (i > 0) { let v = pair.slice(i + 1); try { v = decodeURIComponent(v); } catch {} q[pair.slice(0, i)] = v; }
+}
+const aid = q.aid || '';
+const title = String(q.titleName || '').trim();
+if (!aid || !title || seen.has(aid)) continue;
+seen.add(aid);
+const rest = html.slice(m.index, m.index + 3000);
+const close = rest.indexOf('</a>');
+const inner = close >= 0 ? rest.slice(0, close) : rest;
+const img = /<img[^>]+>/i.exec(inner);
+let coverUrl = '';
+if (img) { const ia = parseAttrs(img[0]); coverUrl = ia.src || ia['data-src'] || ''; }
+let coverAbs = '';
+try { if (coverUrl) coverAbs = new URL(coverUrl, baseUrl).toString(); } catch {}
+const tid = titleIdByAid[aid];
+const openUrl = tid ? `https://ebookstore.sony.jp/title/${tid}/id/${aid}/` : `https://ebookstore.sony.jp/mybook/read?aid=${aid}`;
+out.push({ title: title.slice(0, 300), author: String(q.authorNm || '').slice(0, 200), publisher: String(q.publisherNm || '').slice(0, 200), coverUrl: coverAbs, openUrl });
+}
+return out;
+}
+function readerStoreDeclaredCount(html) {
+const m = /本棚\s*（\s*(\d+)\s*件\s*）/.exec(stripTags(html));
+return m ? Number(m[1]) : null;
+}
+function readerStoreMaxPage(html) {
+let max = 1;
+for (const m of html.matchAll(/\/mybook\/list\?page=(\d+)/g)) max = Math.max(max, Number(m[1]));
+return Math.min(max, 50);
+}
 async function readerStoreCollect(cookieHeader) {
 const jar = readerStoreSeedJar(cookieHeader);
 const top = await httpFetch(jar, 'https://ebookstore.sony.jp/mypage/top');
 if (/\/login\//.test(top.url)) return { authFailed: true };
-const libUrls = [];
-for (const m of top.text.matchAll(/<a[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi)) {
-if (!/購入済み|購入した商品|購入履歴|ライブラリ|本棚/.test(stripTags(m[2]))) continue;
-try { const u = new URL(decodeEntities(m[1]), top.url); if (u.hostname === 'ebookstore.sony.jp' && !libUrls.includes(u.toString())) libUrls.push(u.toString()); } catch {}
-}
 const books = []; const seen = new Set();
-const addFrom = (html, url) => { for (const b of readerStoreParseBooks(html, url)) if (!seen.has(b.openUrl)) { seen.add(b.openUrl); books.push(b); } };
-for (const u of libUrls.slice(0, 3)) {
-try { const p = await httpFetch(jar, u); if (!/\/login\//.test(p.url)) addFrom(p.text, p.url); } catch {}
+const addParsed = list => { for (const b of list) if (!seen.has(b.openUrl)) { seen.add(b.openUrl); books.push(b); } };
+const first = await httpFetch(jar, 'https://ebookstore.sony.jp/mybook/list');
+if (/\/login\//.test(first.url)) return { authFailed: true };
+addParsed(readerStoreParseShelf(first.text, first.url));
+addParsed(readerStoreParseBooks(first.text, first.url)); // 旧形式リンクの保険
+const declared = readerStoreDeclaredCount(first.text);
+const maxPage = readerStoreMaxPage(first.text);
+for (let p = 2; p <= maxPage; p++) {
+try { const pg = await httpFetch(jar, 'https://ebookstore.sony.jp/mybook/list?page=' + p); if (!/\/login\//.test(pg.url)) { addParsed(readerStoreParseShelf(pg.text, pg.url)); addParsed(readerStoreParseBooks(pg.text, pg.url)); } } catch {}
 }
-// ライブラリ系リンクで取れなかった場合のみマイページ自体を対象にする (おすすめ枠の混入を避ける)
-if (!books.length) addFrom(top.text, top.url);
-return { ok: true, books };
+// ページが「本棚（N件）」と申告しているのに 0 件しか読めなかったら、
+// 空の本棚として正常扱いせず parseFailed を立てて呼び出し側でエラーにする。
+const parseFailed = declared != null && declared > 0 && books.length === 0;
+if (parseFailed) logSync('readerstore-parse', { declared, got: books.length });
+return { ok: true, books, declared, parseFailed };
 }
 async function readerStoreBrowserLogin(loginId, password) {
 let cdp;
@@ -733,7 +784,7 @@ return { kind: 'error' };
 cdp.close();
 }
 }
-const rsToBook = (b, accountId) => ({ title: b.title, coverUrl: b.coverUrl, holding: { accountId, platform: 'readerstore', type: '購入', openUrl: b.openUrl } });
+const rsToBook = (b, accountId) => ({ title: b.title, author: b.author || '', publisher: b.publisher || '', coverUrl: b.coverUrl, holding: { accountId, platform: 'readerstore', type: '購入', openUrl: b.openUrl } });
 async function runReaderStoreSync(acc) {
 acc.connection_status = 'syncing'; saveNow();
 // 保存セッション (対話型ブラウザログイン等で取得) があれば ID/PASS より優先して使う。
@@ -742,6 +793,7 @@ let cookieHeader = acc.sessionEnc ? decryptCredential(acc.sessionEnc) : null;
 if (cookieHeader) {
 try {
 const r = await readerStoreCollect(cookieHeader);
+if (r.parseFailed) return setSyncFailure(acc, 'sync_error', 'library_parse_error', 'Reader Storeの本棚ページから本を読み取れませんでした（ページの形式が変更された可能性があります）。時間をおいて再試行してください');
 if (r.ok) return finishLibrarySync(acc, 'readerstore', r.books.map(b => rsToBook(b, acc.id)));
 if (!r.authFailed) return setSyncFailure(acc, 'sync_error', 'library_error', 'Reader Storeの本棚取得に失敗しました。時間をおいて再試行してください');
 } catch (e) { return setSyncFailure(acc, 'sync_error', 'network_error', 'Reader Storeへの接続でエラーが発生しました'); }
@@ -760,6 +812,7 @@ saveNow();
 try {
 const r = await readerStoreCollect(login.cookieHeader);
 if (!r.ok) { acc.sessionEnc = null; return setSyncFailure(acc, 'sync_error', 'library_error', 'ログイン後の本棚取得に失敗しました'); }
+if (r.parseFailed) return setSyncFailure(acc, 'sync_error', 'library_parse_error', 'Reader Storeの本棚ページから本を読み取れませんでした（ページの形式が変更された可能性があります）。時間をおいて再試行してください');
 return finishLibrarySync(acc, 'readerstore', r.books.map(b => rsToBook(b, acc.id)));
 } catch (e) {
 acc.sessionEnc = null;
