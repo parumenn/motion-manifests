@@ -1,0 +1,114 @@
+# 共通本棚 books_db バックアップ (B13, Phase 2)
+# 日次 pg_dump → gzip → openssl AES-256 暗号化して専用 PVC (hostPath) に保存。
+# 世代管理: daily 14日、毎月1日に monthly へコピーして 190日保持。
+# 接続は books-secret の BOOKS_PG_PASSWORD を使い、暗号化パスフレーズは
+# 同 Secret の BACKUP_PASS (GitOps対象外・別途投入) を使う。値は Git に入れない。
+# 制約: 保管先は現状ホスト内 hostPath のみ (単一ホスト構成のためホスト障害と
+# 同時に失われる可能性が残る)。ホスト増設時に別宅ホストへの複製を行う。
+# リストア手順:
+#   1. openssl enc -d -aes-256-cbc -pbkdf2 -pass env:BACKUP_PASS -in <file> | gzip -d > restore.sql
+#   2. 検証用DB (books_db_restore_test 等) を作り psql で流し込む
+#   3. books_users / books_app_state の件数を本番と照合する
+#   4. 本番へ戻す場合は books-app を止めてから books_db へ流し込み、再起動する
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: books-backup-pv
+  labels:
+    app: books-app
+spec:
+  capacity:
+    storage: 5Gi
+  accessModes:
+    - ReadWriteOnce
+  persistentVolumeReclaimPolicy: Retain
+  hostPath:
+    path: /home/parumenn-admin/books-backups
+    type: DirectoryOrCreate
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: books-backup
+  namespace: default
+  labels:
+    app: books-app
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 5Gi
+  volumeName: books-backup-pv
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: books-db-backup
+  namespace: default
+  labels:
+    app: books-app
+spec:
+  schedule: "23 4 * * *"
+  timeZone: Asia/Tokyo
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            app: books-app
+            job: books-db-backup
+        spec:
+          restartPolicy: Never
+          containers:
+          - name: backup
+            image: postgres:16-alpine
+            env:
+            - name: PGHOST
+              value: "postgres-svc"
+            - name: PGUSER
+              value: "books"
+            - name: PGDATABASE
+              value: "books_db"
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: books-secret
+                  key: BOOKS_PG_PASSWORD
+            - name: BACKUP_PASS
+              valueFrom:
+                secretKeyRef:
+                  name: books-secret
+                  key: BACKUP_PASS
+            command:
+            - /bin/sh
+            - -c
+            args:
+            - |
+              set -eu
+              apk add --no-cache openssl >/dev/null
+              mkdir -p /backup/daily /backup/monthly
+              f="/backup/daily/books-$(date +%F).sql.gz.enc"
+              pg_dump | gzip | openssl enc -aes-256-cbc -salt -pbkdf2 -pass env:BACKUP_PASS -out "$f"
+              openssl enc -d -aes-256-cbc -pbkdf2 -pass env:BACKUP_PASS -in "$f" | gzip -t
+              if [ "$(date +%d)" = "01" ]; then cp "$f" "/backup/monthly/books-$(date +%Y-%m).sql.gz.enc"; fi
+              find /backup/daily -name '*.enc' -mtime +14 -delete
+              find /backup/monthly -name '*.enc' -mtime +190 -delete
+              echo "backup ok: $f"
+            resources:
+              requests:
+                memory: "64Mi"
+                cpu: "50m"
+              limits:
+                memory: "256Mi"
+            volumeMounts:
+            - name: backup
+              mountPath: /backup
+          volumes:
+          - name: backup
+            persistentVolumeClaim:
+              claimName: books-backup

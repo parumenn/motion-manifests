@@ -87,7 +87,7 @@ spec:
         app: books-app
       annotations:
         # server.mjs を差し替えたらこの値を更新して Pod をロールさせる（値は books/server/server.mjs の sha256 先頭16桁）
-        books/src-sha256: "ddd088847049bc2d"
+        books/src-sha256: "9fd5064cda9320c2"
     spec:
       imagePullSecrets:
       - name: ghcr-pull
@@ -145,6 +145,10 @@ spec:
           value: "books_db"
         - name: BOOKS_PUBLIC_URL
           value: "https://books.parumenn.com"
+        - name: BOOKS_SYNC_MAX
+          value: "2"
+        - name: BOOKS_ILOGIN_MAX
+          value: "2"
         envFrom:
         - secretRef:
             name: books-secret

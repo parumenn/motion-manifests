@@ -40,9 +40,12 @@ if (!s.accounts) s.accounts = [];
 if (!s.works) s.works = [];
 if (!s.platforms) s.platforms = {};
 if (!s.sessions) s.sessions = {};
+if (!s.passkeys) s.passkeys = [];
+if (!s.totp) s.totp = {};
+if (!s.vault) s.vault = { users: {} };
 return s;
 } catch {
-return { accounts: [], works: [], platforms: {}, sessions: {}};
+return { accounts: [], works: [], platforms: {}, sessions: {}, passkeys: [], totp: {}, vault: { users: {} }};
 }
 }
 const state = loadState();
@@ -74,36 +77,110 @@ fs.renameSync(tmp, STATE_FILE);
 scheduleDbSave();
 }
 
-// ---------- credential vault (AES-256-GCM) ----------
-function vaultKey() {
-if (!VAULT_KEY_B64) return null;
-const k = Buffer.from(VAULT_KEY_B64, 'base64');
-return k.length === 32 ? k : null;
-}
+// ---------- credential vault: envelope encryption (B8, Phase 2) ----------
+// KEK = BOOKS_VAULT_KEY (env/Secret)。ユーザーごとにランダムな DEK を生成し、
+// KEK で包んで (wrap) state.vault.users[uid] に保持する。認証情報・セッションは
+// DEK で暗号化する (形式 v:2)。旧形式 v:1 は KEK 直接暗号化で、移行時に v:2 へ
+// 再暗号化する。KEK ローテーションは BOOKS_VAULT_KEY_PREV に旧 KEK を入れて
+// 起動すると、起動時移行が全 DEK を新 KEK で包み直す (データ本体は触らない)。
+// 漏洩時の影響範囲: state だけ漏れても KEK なしでは復号不可。KEK が漏れても
+// 対象ユーザーの DEK だけを失効 (再生成+再暗号化) すれば当該ユーザーに限定できる。
+const KEK_PREV_B64 = process.env.BOOKS_VAULT_KEY_PREV || '';
+function kekFrom(b64) { if (!b64) return null; const k = Buffer.from(b64, 'base64'); return k.length === 32 ? k : null; }
+function vaultKey() { return kekFrom(VAULT_KEY_B64); }
+function prevKek() { return kekFrom(KEK_PREV_B64); }
 const vaultReady = () => !!vaultKey();
-function encryptCredential(plain) {
-const key = vaultKey();
-if (!key) return null;
-const iv = crypto.randomBytes(12);
-const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
-const data = Buffer.concat([cipher.update(String(plain), 'utf8'), cipher.final()]);
-return { v: 1, alg: 'aes-256-gcm', iv: iv.toString('base64'), tag: cipher.getAuthTag().toString('base64'), data: data.toString('base64') };
+function gcmEncrypt(key, plainBuf) {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const data = Buffer.concat([cipher.update(plainBuf), cipher.final()]);
+  return { alg: 'aes-256-gcm', iv: iv.toString('base64'), tag: cipher.getAuthTag().toString('base64'), data: data.toString('base64') };
 }
-function decryptCredential(enc) {
-const key = vaultKey();
-if (!key || !enc || enc.alg !== 'aes-256-gcm') return null;
-try {
-const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(enc.iv, 'base64'));
-decipher.setAuthTag(Buffer.from(enc.tag, 'base64'));
-return Buffer.concat([decipher.update(Buffer.from(enc.data, 'base64')), decipher.final()]).toString('utf8');
-} catch { return null; }
+function gcmDecrypt(key, enc) {
+  if (!key || !enc || enc.alg !== 'aes-256-gcm') return null;
+  try {
+    const d = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(enc.iv, 'base64'));
+    d.setAuthTag(Buffer.from(enc.tag, 'base64'));
+    return Buffer.concat([d.update(Buffer.from(enc.data, 'base64')), d.final()]);
+  } catch { return null; }
+}
+function dekFor(ownerId, create) {
+  if (!ownerId || !vaultKey()) return null;
+  if (!state.vault) state.vault = { users: {} };
+  if (!state.vault.users) state.vault.users = {};
+  let rec = state.vault.users[ownerId];
+  if (rec) {
+    let dek = gcmDecrypt(vaultKey(), rec.wrapped);
+    if (!dek && prevKek()) {
+      dek = gcmDecrypt(prevKek(), rec.wrapped);
+      if (dek) { rec.wrapped = { v: 2, ...gcmEncrypt(vaultKey(), dek) }; rec.kekVer = 2; }
+    }
+    if (dek) return dek;
+    if (!create) return null;
+  }
+  if (!create) return null;
+  const dek = crypto.randomBytes(32);
+  state.vault.users[ownerId] = { wrapped: { v: 2, ...gcmEncrypt(vaultKey(), dek) }, createdAt: new Date().toISOString(), kekVer: 2 };
+  return dek;
+}
+function encryptCredential(plain, ownerId) {
+  const dek = ownerId ? dekFor(ownerId, true) : null;
+  if (dek) return { v: 2, ...gcmEncrypt(dek, Buffer.from(String(plain), 'utf8')) };
+  const key = vaultKey();
+  if (!key) return null;
+  return { v: 1, ...gcmEncrypt(key, Buffer.from(String(plain), 'utf8')) };
+}
+function decryptCredential(enc, ownerId) {
+  if (!enc) return null;
+  if (enc.v === 2) {
+    const dek = ownerId ? dekFor(ownerId, false) : null;
+    const buf = dek ? gcmDecrypt(dek, enc) : null;
+    return buf ? buf.toString('utf8') : null;
+  }
+  let buf = gcmDecrypt(vaultKey(), enc);
+  if (!buf && prevKek()) buf = gcmDecrypt(prevKek(), enc);
+  return buf ? buf.toString('utf8') : null;
 }
 // API応答用: 暗号文を落とし、状態だけを返す
 function publicAccount(a) {
 const { credentialEnc, sessionEnc, ...rest } = a;
 return { ...rest, hasCredential: !!credentialEnc, hasSession: !!sessionEnc };
 }
-
+function encryptFor(acc, plain) { return encryptCredential(plain, acc && acc.ownerId); }
+function decryptFor(acc, enc) { return decryptCredential(enc, acc && acc.ownerId); }
+// 起動時移行: v1 (KEK直接) の暗号文をすべて v2 (DEK) へ再暗号化し、
+// 旧 KEK で包まれた DEK を新 KEK で包み直す。失敗した項目は旧形式のまま残し
+// (復号不能にしない)、件数だけをログに出す (値は出さない)。
+function migrateVault() {
+  if (!vaultKey()) return { migrated: 0, rewrapped: 0, failed: 0 };
+  let migrated = 0, rewrapped = 0, failed = 0;
+  for (const uid of Object.keys((state.vault && state.vault.users) || {})) {
+    const before = JSON.stringify(state.vault.users[uid].wrapped);
+    dekFor(uid, false);
+    if (JSON.stringify(state.vault.users[uid].wrapped) !== before) rewrapped++;
+  }
+  for (const acc of state.accounts) {
+    for (const field of ['credentialEnc', 'sessionEnc']) {
+      const enc = acc[field];
+      if (enc && enc.v !== 2) {
+        const plain = decryptCredential(enc, acc.ownerId);
+        if (plain == null) { failed++; continue; }
+        const ne = encryptFor(acc, plain);
+        if (ne && ne.v === 2) { acc[field] = ne; migrated++; } else failed++;
+      }
+    }
+  }
+  for (const uid of Object.keys(state.totp || {})) {
+    const t = state.totp[uid];
+    if (t && t.secretEnc && t.secretEnc.v !== 2) {
+      const plain = decryptCredential(t.secretEnc, uid);
+      if (plain != null) { const ne = encryptCredential(plain, uid); if (ne && ne.v === 2) { t.secretEnc = ne; migrated++; } }
+    }
+  }
+  if (migrated || rewrapped) saveNow();
+  console.log('[vault] migration: re-encrypted=' + migrated + ' rewrapped=' + rewrapped + ' failed=' + failed);
+  return { migrated, rewrapped, failed };
+}
 // ---------- password (scrypt, PHC 文字列形式 / link-auth と同一形式) ----------
 function scryptAsync(password, salt, keylen, params) {
 return new Promise((resolve, reject) => {
@@ -128,10 +205,10 @@ return `$scrypt$ln=14,r=8,p=1$${salt.toString('base64')}$${key.toString('base64'
 
 // ---------- sessions ----------
 const tokenHash = t => crypto.createHash('sha256').update(String(t)).digest('hex');
-function createSession(userId) {
+function createSession(userId, meta) {
 const token = crypto.randomBytes(32).toString('base64url');
 const now = Date.now();
-state.sessions[tokenHash(token)] = { created: now, seen: now, expires: now + SESSION_ABS_MS, userId: userId || null };
+state.sessions[tokenHash(token)] = { created: now, seen: now, expires: now + SESSION_ABS_MS, userId: userId || null, ua: String((meta && meta.ua) || '').slice(0, 200), ip: String((meta && meta.ip) || '').slice(0, 64) };
 saveNow();
 return { token, expires: now + SESSION_ABS_MS};
 }
@@ -253,7 +330,36 @@ return { work, matched };
 // Amazonログインはフォーム遷移式。CAPTCHA が出たら自動化は諦め、代替手段を案内する。
 // 2FA の継続セッション (Cookie jar とフォーム) はメモリ上のみ・10分で破棄し、コードは保存しない。
 const SYNC_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36';
-let syncBusy = false;
+// 同期の並行制御 (Phase 2, A6): アカウント単位の排他 + 全体上限 + 順番待ちキュー。
+// 上限の根拠: ホスト 7.1GB / available 約1.3GB。ブラウザを使う同期は sync-chrome
+// 共有でログイン時約570MB を使うため、ブラウザ系と HTTP 系を合わせて同時2件まで
+// に制限する (2件でも Chrome 実働は実質1コンテキストずつで上限内に収まる)。
+const SYNC_MAX_CONCURRENT = Math.max(1, Number(process.env.BOOKS_SYNC_MAX || 2));
+const syncRunning = new Set(); // accountId
+const syncWaiters = []; // { accountId, resolve, timer }
+function syncTryAcquire(accountId) {
+  if (syncRunning.has(accountId)) return 'account_busy';
+  if (syncRunning.size >= SYNC_MAX_CONCURRENT) return 'capacity';
+  syncRunning.add(accountId); return 'ok';
+}
+function syncAcquire(accountId, waitMs) {
+  const first = syncTryAcquire(accountId);
+  if (first !== 'capacity' || !waitMs) return Promise.resolve(first);
+  return new Promise(resolve => {
+    const w = { accountId, resolve, timer: null };
+    w.timer = setTimeout(() => { const i = syncWaiters.indexOf(w); if (i >= 0) syncWaiters.splice(i, 1); resolve('capacity'); }, waitMs);
+    syncWaiters.push(w);
+  });
+}
+function syncRelease(accountId) {
+  syncRunning.delete(accountId);
+  for (let i = 0; i < syncWaiters.length && syncRunning.size < SYNC_MAX_CONCURRENT; i++) {
+    const w = syncWaiters[i];
+    if (syncRunning.has(w.accountId)) continue;
+    syncWaiters.splice(i, 1); clearTimeout(w.timer); syncRunning.add(w.accountId); w.resolve('ok'); i--;
+  }
+}
+const syncBusy = false; // 互換参照用 (実判定は syncRunning を使う)
 const pendingMfa = new Map(); // accountId -> { jar, form, url, expires }
 
 class CookieJar {
@@ -548,7 +654,7 @@ logSync('failure', { account: acc.id, status, error, path: diag && diag.path, ti
 return { ok: false, status, result: acc.last_sync_result };
 }
 async function runKindleSync(acc) {
-const plain = decryptCredential(acc.credentialEnc);
+const plain = decryptFor(acc, acc.credentialEnc);
 if (!plain) return setSyncFailure(acc, 'not_linked', 'no_credential', '認証情報が登録されていません');
 acc.connection_status = 'syncing'; saveNow();
 const jar = new CookieJar();
@@ -640,7 +746,7 @@ openUrl: String(it.openUrl || it.url || defaultOpenUrl || '').slice(0, 2000),
 };
 }
 function credentialOf(acc) {
-const plain = decryptCredential(acc.credentialEnc);
+const plain = decryptFor(acc, acc.credentialEnc);
 return plain;
 }
 // ---------- platform sync (Reader Store / Sony) ----------
@@ -756,7 +862,7 @@ return { ok: true, books, declared, parseFailed };
 }
 async function readerStoreBrowserLogin(loginId, password) {
 let cdp;
-try { cdp = await Cdp.connect(); }
+try { cdp = await Cdp.connectContext('sony.jp'); }
 catch { return { kind: 'browser_unavailable' }; }
 try {
 await cdp.call('Page.enable'); await cdp.call('Runtime.enable'); await cdp.call('Network.enable');
@@ -789,8 +895,7 @@ if (outcome !== 'left') return { kind: outcome === 'timeout' ? 'unknown' : outco
 await cdp.nav('https://ebookstore.sony.jp/mypage/top');
 const here = await cdp.evl('location.href').catch(() => '');
 if (/\/login\//.test(here)) return { kind: 'unknown' };
-const ck = await cdp.call('Network.getAllCookies');
-const cookies = (ck.cookies || []).filter(c => c.domain.endsWith('sony.jp'));
+const cookies = await cdp.contextCookies();
 if (!cookies.length) return { kind: 'unknown' };
 const cookieHeader = cookies.map(c => `${c.name}=${c.value}`).join('; ');
 await cdp.nav('about:blank').catch(() => {}); // レンダラを落としてメモリを戻す
@@ -798,7 +903,7 @@ return { kind: 'ok', cookieHeader };
 } catch (e) {
 return { kind: 'error' };
 } finally {
-cdp.close();
+await cdp.closeCtx();
 }
 }
 const rsToBook = (b, accountId) => ({ title: b.title, author: b.author || '', publisher: b.publisher || '', coverUrl: b.coverUrl, holding: { accountId, platform: 'readerstore', type: '購入', openUrl: b.openUrl } });
@@ -806,7 +911,7 @@ async function runReaderStoreSync(acc) {
 acc.connection_status = 'syncing'; saveNow();
 // 保存セッション (対話型ブラウザログイン等で取得) があれば ID/PASS より優先して使う。
 // Google SSO 等、ID/PASS 預かり方式が原理的に通用しないアカウントはこの経路で同期する。
-let cookieHeader = acc.sessionEnc ? decryptCredential(acc.sessionEnc) : null;
+let cookieHeader = acc.sessionEnc ? decryptFor(acc, acc.sessionEnc) : null;
 if (cookieHeader) {
 try {
 const r = await readerStoreCollect(cookieHeader);
@@ -824,7 +929,7 @@ if (login.kind === 'captcha_rejected') return setSyncFailure(acc, 'auth_error', 
 if (login.kind === 'invalid_credentials') return setSyncFailure(acc, 'auth_error', 'invalid_credentials', 'Reader Storeにサインインできませんでした。登録済みのメールアドレス／パスワードが、現在お使いのものと違う可能性があります。「パスワード変更」から正しい認証情報を登録し直して、もう一度同期してください。GoogleなどのSSOでログインしている場合は、「ブラウザでログイン」をご利用ください');
 if (login.kind === 'browser_unavailable') return setSyncFailure(acc, 'sync_error', 'browser_unavailable', 'ログイン処理に必要なブラウザに接続できませんでした。時間をおいて再試行してください');
 if (login.kind !== 'ok') return setSyncFailure(acc, 'sync_error', 'login_unknown', 'Reader Storeへのログイン結果を確認できませんでした。時間をおいて再試行してください');
-acc.sessionEnc = encryptCredential(login.cookieHeader);
+acc.sessionEnc = encryptFor(acc, login.cookieHeader);
 saveNow();
 try {
 const r = await readerStoreCollect(login.cookieHeader);
@@ -990,7 +1095,7 @@ seen.add(key); books.push(o);
 return { ok: true, books, parseFailed: books.length === 0 };
 }
 async function runGooglePlaySync(acc) {
-const cookieHeader = acc.sessionEnc ? decryptCredential(acc.sessionEnc) : null;
+const cookieHeader = acc.sessionEnc ? decryptFor(acc, acc.sessionEnc) : null;
 if (cookieHeader) {
 const r = await googlePlayCollect(cookieHeader);
 if (r.ok && !r.parseFailed) return finishLibrarySync(acc, 'googleplay', r.books.map(o => genericBookToBook(o, acc.id, 'googleplay', 'https://play.google.com/books')));
@@ -1134,6 +1239,26 @@ return new Cdp(ws);
 static async connect() {
 return Cdp.connectTo(await cdpPageWsUrl());
 }
+// アカウント単位の BrowserContext でページを開く (Phase 2, A7)。
+// 既定コンテキスト (共有プロファイル) は使わず、終了時にコンテキストごと破棄する。
+static async connectContext(domainSuffix) {
+const browser = await Cdp.connectTo(await cdpBrowserWsUrl());
+try {
+const ctx = await browser.call('Target.createBrowserContext', {});
+const tgt = await browser.call('Target.createTarget', { url: 'about:blank', browserContextId: ctx.browserContextId });
+const page = await Cdp.connectTo(await waitPageWsUrl(tgt.targetId));
+page.contextCookies = async () => {
+const r = await browser.call('Storage.getCookies', { browserContextId: ctx.browserContextId });
+return (r.cookies || []).filter(c => String(c.domain || '').endsWith(domainSuffix));
+};
+page.closeCtx = async () => {
+try { page.close(); } catch {}
+try { await browser.call('Target.disposeBrowserContext', { browserContextId: ctx.browserContextId }); } catch {}
+try { browser.close(); } catch {}
+};
+return page;
+} catch (e) { try { browser.close(); } catch {} throw e; }
+}
 call(method, params = {}) {
 const id = ++this.seq;
 return new Promise((res, rej) => { this.pending.set(id, { res, rej }); this.ws.send(JSON.stringify({ id, method, params })); });
@@ -1154,7 +1279,7 @@ close() { try { this.ws.close(); } catch {} }
 }
 async function unextBrowserLogin(loginId, password) {
 let cdp;
-try { cdp = await Cdp.connect(); }
+try { cdp = await Cdp.connectContext('unext.jp'); }
 catch { return { kind: 'browser_unavailable' }; }
 try {
 await cdp.call('Page.enable'); await cdp.call('Runtime.enable'); await cdp.call('Network.enable');
@@ -1177,8 +1302,7 @@ if (outcome !== 'left') return { kind: outcome === 'timeout' ? 'unknown' : outco
 }
 // セッションCookieを安定させるためライブラリを開いてから回収する
 await cdp.nav('https://video.unext.jp/library');
-const ck = await cdp.call('Network.getAllCookies');
-const cookies = (ck.cookies || []).filter(c => c.domain.endsWith('unext.jp'));
+const cookies = await cdp.contextCookies();
 if (!cookies.length) return { kind: 'unknown' };
 const cookieHeader = cookies.map(c => `${c.name}=${c.value}`).join('; ');
 await cdp.nav('about:blank').catch(() => {}); // レンダラを落としてメモリを戻す
@@ -1186,7 +1310,7 @@ return { kind: 'ok', cookieHeader };
 } catch (e) {
 return { kind: 'error' };
 } finally {
-cdp.close();
+await cdp.closeCtx();
 }
 }
 function finishUnextSync(acc, books, viaSession) {
@@ -1204,10 +1328,10 @@ saveNow();
 return { ok: true, status: acc.connection_status, result: acc.last_sync_result };
 }
 async function runUnextSync(acc) {
-const plain = decryptCredential(acc.credentialEnc);
+const plain = decryptFor(acc, acc.credentialEnc);
 if (!plain) return setSyncFailure(acc, 'not_linked', 'no_credential', '認証情報が登録されていません');
 acc.connection_status = 'syncing'; saveNow();
-let cookieHeader = acc.sessionEnc ? decryptCredential(acc.sessionEnc) : null;
+let cookieHeader = acc.sessionEnc ? decryptFor(acc, acc.sessionEnc) : null;
 if (cookieHeader) {
 const r = await unextCollect(cookieHeader);
 if (r.ok) return finishUnextSync(acc, r.books, true);
@@ -1220,7 +1344,7 @@ if (login.kind === 'twofa') return setSyncFailure(acc, 'auth_error', 'twofa_requ
 if (login.kind === 'auth_error') return setSyncFailure(acc, 'auth_error', 'invalid_credentials', 'ログインIDまたはパスワードが正しくないか、U-NEXT側で拒否されました');
 if (login.kind === 'browser_unavailable') return setSyncFailure(acc, 'sync_error', 'browser_unavailable', 'ログイン処理に必要なブラウザに接続できませんでした。時間をおいて再試行してください');
 if (login.kind !== 'ok') return setSyncFailure(acc, 'sync_error', 'login_unknown', 'U-NEXTへのログイン結果を確認できませんでした。時間をおいて再試行してください');
-acc.sessionEnc = encryptCredential(login.cookieHeader);
+acc.sessionEnc = encryptFor(acc, login.cookieHeader);
 saveNow();
 const r2 = await unextCollect(login.cookieHeader);
 if (!r2.ok) {
@@ -1275,7 +1399,15 @@ validate: async cookieHeader => { try { const r = await googlePlayCollect(cookie
 },
 // 将来PF (kobo 等) はここに { loginUrl, loginHost, cookieDomainSuffix, loginPathRe, validate } を足すだけで載る
 };
-let ilogin = null; // 進行中の対話型ログインセッション (同時に1つだけ)
+// 対話型ログイン (Phase 2, A5/B11): セッションは Map で複数保持し、同時実行は
+// ILOGIN_MAX まで。超過分はキューに入り、空きが出たら自動で開始する。
+// 上限の根拠: 1コンテキストあたり Chrome レンダラ約150-250MB、ホスト available
+// 約1.3GB のため同時2セッションが安全圏 (sync-chrome の limit 1Gi 内にも収まる)。
+const ILOGIN_MAX = Math.max(1, Number(process.env.BOOKS_ILOGIN_MAX || 2));
+const ilogins = new Map(); // sessionId -> session
+const iloginQueue = []; // { acc, resolve }
+const iloginForAccount = accountId => [...ilogins.values()].find(x => x.accountId === accountId) || null;
+const iloginAny = () => ilogins.size > 0;
 const iloginPubUrl = u => { try { const x = new URL(u); return x.hostname + x.pathname; } catch { return ''; } };
 async function cdpBrowserWsUrl() {
 const v = await (await fetch(ILOGIN_CDP + '/json/version', { signal: AbortSignal.timeout(5000) })).json();
@@ -1314,10 +1446,10 @@ const ck = await iloginContextCookies(s);
 s.cookieHeader = ck.header; s.cookieNames = ck.names;
 }
 async function iloginComplete(s) {
-if (ilogin !== s || s.status !== 'active') return;
+if (ilogins.get(s.id) !== s || s.status !== 'active') return;
 s.status = 'completing';
 const acc = state.accounts.find(a => a.id === s.accountId);
-const enc = acc && s.cookieHeader ? encryptCredential(s.cookieHeader) : null;
+const enc = acc && s.cookieHeader ? encryptFor(acc, s.cookieHeader) : null;
 if (!acc || !enc) {
 iloginBroadcast(s, { type: 'error', message: 'セッションの保存に失敗しました。もう一度お試しください' });
 await iloginCleanup(s, 'error');
@@ -1329,6 +1461,7 @@ acc.last_sync_at = new Date().toISOString();
 acc.last_sync_result = { fetched: 0, imported: 0, matched: 0, error: null, message: 'ブラウザログインで連携しました。「今すぐ同期」で本棚を取得できます' };
 saveNow();
 logSync('ilogin', { stage: 'complete', account: acc.id, platform: acc.platform, cookies: (s.cookieNames || []).length });
+await audit(acc.ownerId, 'browser_login_completed', { account: acc.id, platform: acc.platform });
 iloginBroadcast(s, { type: 'done' });
 await iloginCleanup(s, 'done');
 }
@@ -1336,7 +1469,7 @@ await iloginCleanup(s, 'done');
 // 本棚取得 (validate) が実際に通ること。SSO の外部ドメイン滞在中は判定しない。
 // force=true (ユーザーの「ログインできたら押す」) ではパス条件を外し validate の結果だけで決める。
 async function iloginTryComplete(s, force) {
-if (!s || ilogin !== s || s.status !== 'active' || s.validating) return false;
+if (!s || ilogins.get(s.id) !== s || s.status !== 'active' || s.validating) return false;
 s.validating = true;
 try {
 await iloginRefresh(s);
@@ -1348,20 +1481,20 @@ if (!force && !(onPf && !s.cfg.loginPathRe.test(pth))) return false;
 if (await s.cfg.validate(s.cookieHeader)) { await iloginComplete(s); return true; }
 return false;
 } catch { return false; }
-finally { if (ilogin === s) s.validating = false; }
+finally { if (ilogins.get(s.id) === s) s.validating = false; }
 }
 async function iloginPoll(s) {
-if (ilogin !== s || s.status !== 'active') return;
+if (ilogins.get(s.id) !== s || s.status !== 'active') return;
 try {
 const url = await s.pageCdp.evl('location.href').catch(() => '');
-if (url && url !== s.lastUrl) s.lastUrl = url;
+if (url && url !== s.lastUrl) { s.lastUrl = url; const inScope = iloginHostInScope(url, s.cfg); if (!inScope && !s.scopeWarnedFor) { s.scopeWarnedFor = url; logSync('ilogin', { stage: 'out_of_scope_host', host: (() => { try { return new URL(url).hostname; } catch { return ''; } })() }); } if (inScope) s.scopeWarnedFor = null; }
 iloginBroadcast(s, { type: 'status', status: s.status, url: iloginPubUrl(s.lastUrl), expiresAt: s.expiresAt });
 const now = Date.now();
 if (now - (s.lastValidateAt || 0) > 8000) { s.lastValidateAt = now; await iloginTryComplete(s, false); }
 } catch {}
 }
 async function iloginCleanup(s, reason) {
-if (ilogin === s) ilogin = null;
+if (ilogins.get(s.id) === s) { ilogins.delete(s.id); iloginPromoteQueue(); }
 if (s.pollTimer) clearInterval(s.pollTimer);
 if (s.endTimer) clearTimeout(s.endTimer);
 if (s.noClientTimer) clearTimeout(s.noClientTimer);
@@ -1376,13 +1509,36 @@ try { await s.browserCdp.call('Target.disposeBrowserContext', { browserContextId
 try { s.browserCdp.close(); } catch {}
 logSync('ilogin', { stage: 'cleanup', reason, account: s.accountId, platform: s.platform });
 }
+function iloginPromoteQueue() {
+  while (ilogins.size < ILOGIN_MAX && iloginQueue.length) {
+    const q = iloginQueue.shift();
+    iloginStartNow(q.acc).then(r => q.resolve(r)).catch(() => q.resolve({ code: 503, body: { error: 'browser_unavailable' } }));
+  }
+}
 async function iloginStart(acc) {
 const cfg = BROWSER_LOGIN_CONFIGS[acc.platform];
 if (!cfg) return { code: 400, body: { error: 'browser_login_not_supported', message: 'このサービスは「ブラウザでログイン」に対応していません' } };
 if (!vaultReady()) return { code: 503, body: { error: 'vault_not_configured', message: 'セッションを保存できませんでした。時間をおいて再度お試しください' } };
-if (ilogin && Date.now() > ilogin.expiresAt) await iloginCleanup(ilogin, 'expired'); // 期限切れが残っていたら掃除してから進む (タイマ不発への防御)
-if (ilogin) return { code: 409, body: { error: 'browser_login_busy', message: '別のブラウザログインが進行中です。終了してからお試しください' } };
-if (syncBusy) return { code: 409, body: { error: 'sync_busy', message: '同期の実行中です。終わってからお試しください' } };
+for (const x of [...ilogins.values()]) if (Date.now() > x.expiresAt) await iloginCleanup(x, 'expired');
+if (iloginForAccount(acc.id)) return { code: 409, body: { error: 'browser_login_busy', message: 'このアカウントのブラウザログインが進行中です' } };
+if (syncRunning.has(acc.id)) return { code: 409, body: { error: 'sync_busy', message: 'このアカウントの同期が実行中です。終わってからお試しください' } };
+if (ilogins.size >= ILOGIN_MAX) {
+  if (iloginQueue.length >= 4) return { code: 429, body: { error: 'browser_login_queue_full', message: '混み合っています。時間をおいてお試しください' } };
+  // 順番待ち: 空きが出るまで最大90秒待つ (キュー)。待てなければ 429 で案内する。
+  const waited = await new Promise(resolve => {
+    const q = { acc, resolve };
+    q.timer = setTimeout(() => { const i = iloginQueue.indexOf(q); if (i >= 0) iloginQueue.splice(i, 1); resolve(null); }, 90 * 1000);
+    const origResolve = q.resolve;
+    q.resolve = r => { clearTimeout(q.timer); origResolve(r); };
+    iloginQueue.push(q);
+  });
+  if (waited) return waited;
+  return { code: 429, body: { error: 'browser_login_queue_timeout', message: '順番待ちが長くなっています。時間をおいてお試しください' } };
+}
+return iloginStartNow(acc);
+}
+async function iloginStartNow(acc) {
+const cfg = BROWSER_LOGIN_CONFIGS[acc.platform];
 let browserCdp = null, pageCdp = null, browserContextId = null;
 try {
 browserCdp = await Cdp.connectTo(await cdpBrowserWsUrl());
@@ -1401,7 +1557,7 @@ return { code: 503, body: { error: 'browser_unavailable', message: 'ログイン
 const s = { id: newId('bl'), accountId: acc.id, platform: acc.platform, cfg, browserCdp, pageCdp, browserContextId,
 startedAt: Date.now(), expiresAt: Date.now() + ILOGIN_TIMEOUT_MS, status: 'active', clients: new Set(),
 lastUrl: cfg.loginUrl, viewW: 1280, viewH: 900, validating: false, lastValidateAt: 0, cookieHeader: '', cookieNames: [], inputChain: Promise.resolve() };
-ilogin = s;
+ilogins.set(s.id, s);
 try { const w = await pageCdp.evl('window.innerWidth'); const h = await pageCdp.evl('window.innerHeight'); if (w) s.viewW = w; if (h) s.viewH = h; } catch {}
 pageCdp.on('Page.screencastFrame', params => {
 const buf = Buffer.from(params.data, 'base64');
@@ -1410,11 +1566,11 @@ pageCdp.call('Page.screencastFrameAck', { sessionId: params.sessionId }).catch((
 });
 try { await pageCdp.call('Page.startScreencast', { format: 'jpeg', quality: 55, maxWidth: s.viewW, maxHeight: s.viewH, everyNthFrame: 1 }); } catch {}
 s.pollTimer = setInterval(() => { iloginPoll(s).catch(() => {}); }, 2500);
-s.endTimer = setTimeout(() => { if (ilogin === s) { iloginCleanup(s, 'timeout').catch(() => {}); } }, ILOGIN_TIMEOUT_MS);
+s.endTimer = setTimeout(() => { if (ilogins.get(s.id) === s) { iloginCleanup(s, 'timeout').catch(() => {}); } }, ILOGIN_TIMEOUT_MS);
 // WS未確立のまま放置されたセッションがロックし続けないように: 開始から60秒以内に
 // 一度もWSクライアントが接続しなければ自動終了する (絶対期限5分より前に解放する)
 s.everConnected = false;
-s.noClientTimer = setTimeout(() => { if (ilogin === s && !s.everConnected) { iloginCleanup(s, 'no_client').catch(() => {}); } }, 60 * 1000);
+s.noClientTimer = setTimeout(() => { if (ilogins.get(s.id) === s && !s.everConnected) { iloginCleanup(s, 'no_client').catch(() => {}); } }, 60 * 1000);
 logSync('ilogin', { stage: 'start', account: acc.id, platform: acc.platform });
 return { code: 200, body: { ok: true, sessionId: s.id, expiresAt: s.expiresAt, width: s.viewW, height: s.viewH } };
 }
@@ -1423,7 +1579,7 @@ s.inputChain = s.inputChain.then(() => iloginDispatchInput(s, ev)).catch(() => {
 return s.inputChain;
 }
 async function iloginDispatchInput(s, ev) {
-if (ilogin !== s || s.status !== 'active') return;
+if (ilogins.get(s.id) !== s || s.status !== 'active') return;
 const cdp = s.pageCdp;
 if (!ev || typeof ev !== 'object') return;
 if (ev.kind === 'mouse') {
@@ -1919,6 +2075,14 @@ async function tokenDeleteForUser(userId, kind) {
 if (pgReady) { await dbQuery(`DELETE FROM books_auth_tokens WHERE user_id=${lit(userId)}${kind? ` AND kind=${lit(kind)}`: ''}`); return;}
 const s = fileStoreLoad(); s.tokens = s.tokens.filter(t =>!(t.user_id === userId && (!kind || t.kind === kind))); fileStoreSave(s);
 }
+async function userListAll() {
+if (pgReady) return dbQuery('SELECT * FROM books_users ORDER BY created_at');
+return fileStoreLoad().users;
+}
+async function auditRecent(limit) {
+if (pgReady) return dbQuery('SELECT user_id,event,detail,created_at FROM books_audit ORDER BY id DESC LIMIT ' + Math.min(200, Math.max(1, Number(limit) || 50)));
+return [];
+}
 async function audit(userId, event, detail) {
 try {
 if (pgReady) { await dbQuery(`INSERT INTO books_audit(user_id,event,detail) VALUES(${userId? lit(userId): 'NULL'},${lit(event)},${detail? litJ(detail): 'NULL'})`); return;}
@@ -1932,7 +2096,7 @@ function scheduleDbSave() {
 if (!pgReady) return;
 clearTimeout(dbSaveTimer);
 dbSaveTimer = setTimeout(() => {
-const payload = JSON.stringify({ accounts: state.accounts, works: state.works, platforms: state.platforms, sessions: state.sessions});
+const payload = JSON.stringify({ accounts: state.accounts, works: state.works, platforms: state.platforms, sessions: state.sessions, passkeys: state.passkeys, totp: state.totp, vault: state.vault});
 dbQuery(`INSERT INTO books_app_state(id,payload,updated_at) VALUES(1,${lit(payload)}::jsonb,now()) ON CONFLICT(id) DO UPDATE SET payload=EXCLUDED.payload, updated_at=now()`)
 .catch(e => console.error('[db] state save failed:', e.message));
 }, 300);
@@ -2080,7 +2244,7 @@ const rows = await dbQuery('SELECT payload FROM books_app_state WHERE id=1');
 if (rows.length && rows[0].payload) {
 const p = typeof rows[0].payload === 'string'? JSON.parse(rows[0].payload): rows[0].payload;
 if (Array.isArray(p.accounts) && Array.isArray(p.works)) {
-state.accounts = p.accounts; state.works = p.works; state.platforms = p.platforms || {}; state.sessions = p.sessions || {};
+state.accounts = p.accounts; state.works = p.works; state.platforms = p.platforms || {}; state.sessions = p.sessions || {}; state.passkeys = p.passkeys || []; state.totp = p.totp || {}; state.vault = p.vault || { users: {} };
 console.log('[db] state loaded from PostgreSQL:', state.works.length, 'works,', state.accounts.length, 'accounts');
 }
 } else {
@@ -2113,7 +2277,121 @@ if (v!== 'visible' &&!w.visMap[OWNER_ID]) w.visMap[OWNER_ID] = v;
 for (const s of Object.values(state.sessions)) if (!s.userId) s.userId = OWNER_ID;
 saveNow();
 }
+try { migrateVault(); } catch (e) { console.error('[vault] migration failed:', e.message); }
 if (pgReady) scheduleDbSave();
+}
+
+// ================= Phase 2 (B4/B5/B8/B16/B17/A8): MFA・セッション管理・レート制限・監査・運営者 =================
+const RP_ID = (() => { try { return new URL(PUBLIC_URL).hostname; } catch { return 'books.parumenn.com'; } })();
+const b64u = buf => Buffer.from(buf).toString('base64url');
+const b64uDec = s => Buffer.from(String(s || ''), 'base64url');
+// --- minimal CBOR decoder (WebAuthn attestation/COSE 用) ---
+function cborDecode(buf, off = 0) {
+  const ib = buf[off]; const major = ib >> 5; let ai = ib & 31; let pos = off + 1;
+  const readLen = () => { if (ai < 24) return ai; if (ai === 24) { const v = buf[pos]; pos += 1; return v; } if (ai === 25) { const v = buf.readUInt16BE(pos); pos += 2; return v; } if (ai === 26) { const v = buf.readUInt32BE(pos); pos += 4; return v; } if (ai === 27) { const v = Number(buf.readBigUInt64BE(pos)); pos += 8; return v; } throw new Error('cbor_len'); };
+  const len = (major === 7) ? 0 : readLen();
+  if (major === 0) return { v: len, next: pos };
+  if (major === 1) return { v: -1 - len, next: pos };
+  if (major === 2) { const v = buf.subarray(pos, pos + len); return { v, next: pos + len }; }
+  if (major === 3) { const v = buf.subarray(pos, pos + len).toString('utf8'); return { v, next: pos + len }; }
+  if (major === 4) { const arr = []; let p = pos; for (let i = 0; i < len; i++) { const r = cborDecode(buf, p); arr.push(r.v); p = r.next; } return { v: arr, next: p }; }
+  if (major === 5) { const m = new Map(); let p = pos; for (let i = 0; i < len; i++) { const k = cborDecode(buf, p); const val = cborDecode(buf, k.next); m.set(k.v, val.v); p = val.next; } return { v: m, next: p }; }
+  if (major === 6) { const inner = cborDecode(buf, pos); return { v: inner.v, next: inner.next }; }
+  if (ai === 20) return { v: false, next: pos }; if (ai === 21) return { v: true, next: pos }; if (ai === 22) return { v: null, next: pos };
+  if (ai === 25) { return { v: len, next: pos }; }
+  return { v: undefined, next: pos };
+}
+function coseEcKeyToSpki(cose) {
+  const x = cose.get(-2), y = cose.get(-3);
+  if (!Buffer.isBuffer(x) || !Buffer.isBuffer(y) || x.length !== 32 || y.length !== 32) return null;
+  const prefix = Buffer.from('3059301306072a8648ce3d020106082a8648ce3d030107034200', 'hex');
+  return crypto.createPublicKey({ key: Buffer.concat([prefix, Buffer.from([4]), x, y]), format: 'der', type: 'spki' });
+}
+function parseAuthData(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 37) return null;
+  const rpIdHash = buf.subarray(0, 32); const flags = buf[32]; const signCount = buf.readUInt32BE(33);
+  let off = 37; let attested = null;
+  if (flags & 0x40) {
+    const aaguid = buf.subarray(off, off + 16); off += 16;
+    const credLen = buf.readUInt16BE(off); off += 2;
+    const credId = buf.subarray(off, off + credLen); off += credLen;
+    const cose = cborDecode(buf, off); off = cose.next;
+    attested = { aaguid, credId, coseKey: cose.v };
+  }
+  return { rpIdHash, flags, signCount, attested, userPresent: !!(flags & 1), userVerified: !!(flags & 4) };
+}
+const rpHashOk = authData => crypto.timingSafeEqual(authData.rpIdHash, crypto.createHash('sha256').update(RP_ID).digest());
+const waChallenges = new Map(); // challenge -> { userId, kind, expires }
+function waChallenge(userId, kind) {
+  const c = b64u(crypto.randomBytes(32));
+  waChallenges.set(c, { userId: userId || null, kind, expires: Date.now() + 5 * 60 * 1000 });
+  return c;
+}
+function waConsumeChallenge(c, kind, userId) {
+  const rec = waChallenges.get(String(c || ''));
+  if (!rec) return false;
+  waChallenges.delete(String(c || ''));
+  return rec.kind === kind && Date.now() < rec.expires && (userId == null || rec.userId === userId);
+}
+// --- TOTP (RFC 6238, HMAC-SHA1) ---
+const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+function base32Encode(buf) { let bits = 0, val = 0, out = ''; for (const b of buf) { val = (val << 8) | b; bits += 8; while (bits >= 5) { out += B32[(val >>> (bits - 5)) & 31]; bits -= 5; } } if (bits > 0) out += B32[(val << (5 - bits)) & 31]; return out; }
+function base32Decode(str) { const clean = String(str || '').toUpperCase().replace(/[^A-Z2-7]/g, ''); let bits = 0, val = 0; const out = []; for (const ch of clean) { val = (val << 5) | B32.indexOf(ch); bits += 5; if (bits >= 8) { out.push((val >>> (bits - 8)) & 255); bits -= 8; } } return Buffer.from(out); }
+function totpAt(secretBuf, counter) {
+  const msg = Buffer.alloc(8); msg.writeBigUInt64BE(BigInt(counter));
+  const h = crypto.createHmac('sha1', secretBuf).update(msg).digest();
+  const o = h[h.length - 1] & 15;
+  return String(((h.readUInt32BE(o) & 0x7fffffff) % 1000000)).padStart(6, '0');
+}
+function totpVerify(secretB32, code) {
+  const secret = base32Decode(secretB32); const c = Math.floor(Date.now() / 30000);
+  const given = String(code || '').replace(/\s/g, '');
+  for (const d of [-1, 0, 1]) if (crypto.timingSafeEqual(Buffer.from(totpAt(secret, c + d)), Buffer.from(given.padStart(6, '0')))) return true;
+  return false;
+}
+const totpOf = uid => (state.totp && state.totp[uid]) || null;
+const totpEnabled = uid => { const t = totpOf(uid); return !!(t && t.enabled); };
+// --- MFA pending (パスワード通過後、TOTP/回復コード待ち) ---
+const mfaPending = new Map(); // token -> { userId, expires }
+function issueSessionFor(req, res, user) {
+  const { token, expires } = createSession(user.id, { ua: req.headers['user-agent'], ip: clientIp(req) });
+  setSessionCookie(res, token, expires);
+  return { token, expires };
+}
+// --- generic rate limiting (B16) ---
+const rateBuckets = new Map(); // key -> { count, resetAt }
+function rateHit(key, max, windowMs) {
+  const now = Date.now();
+  let b = rateBuckets.get(key);
+  if (!b || now > b.resetAt) { b = { count: 0, resetAt: now + windowMs }; rateBuckets.set(key, b); }
+  b.count++;
+  if (rateBuckets.size > 20000) { const k = rateBuckets.keys().next().value; rateBuckets.delete(k); }
+  return b.count > max;
+}
+// 同期 DoS ブロック (B9/B16): ユーザー単位で短時間の大量同期を検知し一時ブロック
+const syncAttempts = new Map(); // userId -> [ts]
+const syncBlockedUntil = new Map(); // userId -> ts
+function syncAttemptRecord(uid) {
+  if (!uid) return;
+  const now = Date.now();
+  const list = (syncAttempts.get(uid) || []).filter(t => now - t < 10 * 60 * 1000);
+  list.push(now); syncAttempts.set(uid, list);
+  if (list.length > 15) syncBlockedUntil.set(uid, now + 30 * 60 * 1000);
+}
+function syncBlockCheck(uid) {
+  if (!uid) return false;
+  const until = syncBlockedUntil.get(uid) || 0;
+  return Date.now() < until;
+}
+// 中継で到達できる範囲 (A8): PF 本体 + 主要 SSO のホストのみを「想定範囲」とし、
+// 範囲外ホストへの遷移は監査ログに残す (連携フロー自体は壊さない)。
+const ILOGIN_KNOWN_HOSTS = ['sony.jp', 'google.com', 'google.co.jp', 'yahoo.co.jp', 'yahoo.com', 'apple.com', 'line.me', 'x.com', 'twitter.com', 'microsoft.com', 'live.com', 'rakuten.co.jp', 'amazon.co.jp', 'unext.jp', 'bookwalker.jp', 'dmm.com', 'honto.jp'];
+function iloginHostInScope(url, cfg) {
+  try {
+    const h = new URL(url).hostname;
+    if (h === cfg.cookieDomainSuffix || h.endsWith('.' + cfg.cookieDomainSuffix)) return true;
+    return ILOGIN_KNOWN_HOSTS.some(d => h === d || h.endsWith('.' + d));
+  } catch { return false; }
 }
 
 // ---------- http ----------
@@ -2151,6 +2429,7 @@ return sendJson(res, 403, { error: 'bad_origin' });
 }
 // --- auth api (Phase 1: 会員制) ---
 if (p === '/auth-api/register' && req.method === 'POST') {
+if (rateHit('register|' + clientIp(req), 10, 3600 * 1000)) { res.setHeader('Retry-After', '3600'); return sendJson(res, 429, { error: 'too_many_attempts', message: '登録の試行が多すぎます。時間をおいてお試しください' }); }
 const guard = authCheck(req, 'register');
 if (guard.blocked) { res.setHeader('Retry-After', String(guard.retryAfterSec)); return sendJson(res, 429, { error: 'too_many_attempts', retryAfterSec: guard.retryAfterSec }); }
 const b = await readBody(req).catch(() => ({}));
@@ -2186,11 +2465,16 @@ if (guard.blocked) { res.setHeader('Retry-After', String(guard.retryAfterSec)); 
 const b = await readBody(req).catch(() => ({}));
 const email = String(b.email || '').trim().toLowerCase();
 const user = email ? await userByEmail(email) : null;
-if (!user || !b.password || !(await verifyPasswordHash(String(b.password), user.password_hash))) { await authDelay(authRegisterFailure(req, 'login')); return sendJson(res, 401, { error: 'invalid_credentials', message: 'メールアドレスまたはパスワードが違います' }); }
+if (!user || !b.password || !(await verifyPasswordHash(String(b.password), user.password_hash))) { await authDelay(authRegisterFailure(req, 'login')); await audit(user ? user.id : null, 'login_failed', { emailHash: crypto.createHash('sha256').update(email).digest('hex').slice(0, 16) }); return sendJson(res, 401, { error: 'invalid_credentials', message: 'メールアドレスまたはパスワードが違います' }); }
 if (!user.email_verified_at) return sendJson(res, 403, { error: 'email_not_verified', message: 'メールアドレスの確認が完了していません。確認メール内のリンクを開いてください' });
 authRegisterSuccess(req, 'login');
-const { token, expires } = createSession(user.id);
-setSessionCookie(res, token, expires);
+if (totpEnabled(user.id)) {
+const mfaToken = crypto.randomBytes(24).toString('base64url');
+mfaPending.set(mfaToken, { userId: user.id, expires: Date.now() + 10 * 60 * 1000 });
+await audit(user.id, 'login_mfa_pending', null);
+return sendJson(res, 200, { ok: false, mfaRequired: true, mfaToken, message: '認証アプリのコードを入力してください' });
+}
+issueSessionFor(req, res, user);
 await audit(user.id, 'login', null);
 return sendJson(res, 200, { ok: true });
 }
@@ -2240,6 +2524,10 @@ if (w.visMap) delete w.visMap[uid];
 }
 state.works = state.works.filter(w => !(w.ownerId === uid && w.holdings.length === 0));
 revokeUserSessions(uid, null);
+state.passkeys = state.passkeys.filter(k => k.userId !== uid);
+if (state.totp) delete state.totp[uid];
+if (state.vault && state.vault.users) delete state.vault.users[uid];
+if (iloginForAccount) { for (const accId of myAccIds) { const ls = iloginForAccount(accId); if (ls) await iloginCleanup(ls, 'account_deleted'); } }
 await tokenDeleteForUser(uid, null);
 const emailHash = crypto.createHash('sha256').update(user.email).digest('hex').slice(0, 16);
 await userDelete(uid);
@@ -2259,8 +2547,181 @@ clearSessionCookie(res);
 return sendJson(res, 200, { ok: true });
 }
 
+// --- Phase 2 auth routes: MFA (TOTP/パスキー)・セッション管理 ---
+if (p === '/auth-api/login/totp' && req.method === 'POST') {
+const b = await readBody(req).catch(() => ({}));
+const pend = mfaPending.get(String(b.mfaToken || ''));
+if (!pend || Date.now() > pend.expires) { mfaPending.delete(String(b.mfaToken || '')); return sendJson(res, 401, { error: 'mfa_expired', message: '確認の有効期限が切れました。ログインし直してください' }); }
+const user = await userById(pend.userId);
+if (!user) { mfaPending.delete(String(b.mfaToken || '')); return sendJson(res, 401, { error: 'mfa_expired' }); }
+const t = totpOf(user.id);
+let ok = false, viaRecovery = false;
+if (b.code && t && t.secretEnc) { const sec = decryptCredential(t.secretEnc, user.id); if (sec) ok = totpVerify(sec, String(b.code)); }
+if (!ok && b.recoveryCode && t) {
+const h = crypto.createHash('sha256').update(String(b.recoveryCode).replace(/[^a-zA-Z0-9]/g, '').toLowerCase()).digest('hex');
+const idx = (t.recovery || []).indexOf(h);
+if (idx >= 0) { t.recovery.splice(idx, 1); saveNow(); ok = true; viaRecovery = true; }
+}
+if (!ok) { await authDelay(authRegisterFailure(req, 'login_totp')); await audit(user.id, 'login_mfa_failed', null); return sendJson(res, 401, { error: 'invalid_code', message: 'コードが違います' }); }
+mfaPending.delete(String(b.mfaToken || ''));
+authRegisterSuccess(req, 'login');
+issueSessionFor(req, res, user);
+await audit(user.id, 'login', { mfa: viaRecovery ? 'recovery' : 'totp' });
+return sendJson(res, 200, { ok: true });
+}
+if (p === '/auth-api/passkey/login/options' && req.method === 'POST') {
+const b = await readBody(req).catch(() => ({}));
+let allow = [];
+if (b.email) { const u = await userByEmail(String(b.email).trim().toLowerCase()); if (u) allow = state.passkeys.filter(k => k.userId === u.id).map(k => ({ type: 'public-key', id: k.id })); }
+const challenge = waChallenge(null, 'login');
+return sendJson(res, 200, { challenge, rpId: RP_ID, allowCredentials: allow, userVerification: 'preferred', timeout: 60000 });
+}
+if (p === '/auth-api/passkey/login/verify' && req.method === 'POST') {
+const b = await readBody(req).catch(() => ({}));
+try {
+const credId = String(b.rawId || b.id || '');
+const pk = state.passkeys.find(k => k.id === credId);
+if (!pk) return sendJson(res, 401, { error: 'passkey_not_found', message: 'パスキーが見つかりません' });
+const clientData = JSON.parse(b64uDec(b.response && b.response.clientDataJSON).toString('utf8'));
+if (clientData.type !== 'webauthn.get' || clientData.origin !== PUBLIC_URL) return sendJson(res, 400, { error: 'bad_client_data' });
+if (!waConsumeChallenge(clientData.challenge, 'login', null)) return sendJson(res, 400, { error: 'bad_challenge', message: 'もう一度お試しください' });
+const authData = b64uDec(b.response.authenticatorData);
+const parsed = parseAuthData(authData);
+if (!parsed || !parsed.userPresent || !rpHashOk(parsed)) return sendJson(res, 400, { error: 'bad_auth_data' });
+const signed = Buffer.concat([authData, crypto.createHash('sha256').update(b64uDec(b.response.clientDataJSON)).digest()]);
+const key = crypto.createPublicKey({ key: Buffer.from(pk.publicKeySpki, 'base64'), format: 'der', type: 'spki' });
+if (!crypto.verify(null, signed, key, b64uDec(b.response.signature))) { await audit(pk.userId, 'passkey_login_failed', null); return sendJson(res, 401, { error: 'bad_signature', message: 'パスキーを確認できませんでした' }); }
+if (parsed.signCount && pk.signCount && parsed.signCount <= pk.signCount) { await audit(pk.userId, 'passkey_login_failed', { reason: 'counter' }); return sendJson(res, 401, { error: 'bad_counter' }); }
+pk.signCount = parsed.signCount; pk.lastUsedAt = new Date().toISOString(); saveNow();
+const user = await userById(pk.userId);
+if (!user || !user.email_verified_at) return sendJson(res, 403, { error: 'email_not_verified' });
+authRegisterSuccess(req, 'login');
+issueSessionFor(req, res, user);
+await audit(user.id, 'login', { mfa: 'passkey' });
+return sendJson(res, 200, { ok: true });
+} catch (e) { return sendJson(res, 400, { error: 'passkey_verify_failed', message: 'パスキーを確認できませんでした' }); }
+}
+if (p === '/auth-api/passkey/register/options' && req.method === 'POST') {
+const user = await curUser(req);
+if (!user) return sendJson(res, 401, { error: 'unauthorized' });
+const challenge = waChallenge(user.id, 'create');
+return sendJson(res, 200, { challenge, rp: { id: RP_ID, name: '共通本棚' }, user: { id: b64u(Buffer.from(user.id, 'utf8')), name: user.email, displayName: user.email }, pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }], authenticatorSelection: { residentKey: 'preferred', userVerification: 'preferred' }, timeout: 60000, attestation: 'none', excludeCredentials: state.passkeys.filter(k => k.userId === user.id).map(k => ({ type: 'public-key', id: k.id })) });
+}
+if (p === '/auth-api/passkey/register/verify' && req.method === 'POST') {
+const user = await curUser(req);
+if (!user) return sendJson(res, 401, { error: 'unauthorized' });
+const b = await readBody(req).catch(() => ({}));
+try {
+const clientData = JSON.parse(b64uDec(b.response && b.response.clientDataJSON).toString('utf8'));
+if (clientData.type !== 'webauthn.create' || clientData.origin !== PUBLIC_URL) return sendJson(res, 400, { error: 'bad_client_data' });
+if (!waConsumeChallenge(clientData.challenge, 'create', user.id)) return sendJson(res, 400, { error: 'bad_challenge', message: 'もう一度お試しください' });
+const att = cborDecode(b64uDec(b.response.attestationObject)).v;
+const fmt = att.get('fmt'); const authData = att.get('authData'); const attStmt = att.get('attStmt');
+const parsed = parseAuthData(authData);
+if (!parsed || !parsed.attested || !rpHashOk(parsed)) return sendJson(res, 400, { error: 'bad_auth_data' });
+const cose = parsed.attested.coseKey;
+if (!(cose instanceof Map) || cose.get(1) !== 2 || cose.get(3) !== -7) return sendJson(res, 400, { error: 'unsupported_key', message: 'このパスキーの形式には対応していません' });
+const keyObj = coseEcKeyToSpki(cose);
+if (!keyObj) return sendJson(res, 400, { error: 'unsupported_key' });
+if (fmt === 'packed') {
+const sig = attStmt && attStmt.get('sig');
+const signed = Buffer.concat([authData, crypto.createHash('sha256').update(b64uDec(b.response.clientDataJSON)).digest()]);
+if (!sig || !crypto.verify(null, signed, keyObj, sig)) return sendJson(res, 400, { error: 'bad_attestation' });
+} else if (fmt !== 'none') return sendJson(res, 400, { error: 'unsupported_fmt', message: 'このパスキーの形式には対応していません' });
+const credId = b64u(parsed.attested.credId);
+if (state.passkeys.some(k => k.id === credId)) return sendJson(res, 400, { error: 'already_registered' });
+state.passkeys.push({ id: credId, userId: user.id, publicKeySpki: keyObj.export({ format: 'der', type: 'spki' }).toString('base64'), signCount: parsed.signCount, name: String(b.name || 'パスキー').slice(0, 50), createdAt: new Date().toISOString(), lastUsedAt: null });
+saveNow();
+await audit(user.id, 'passkey_registered', null);
+return sendJson(res, 200, { ok: true });
+} catch (e) { return sendJson(res, 400, { error: 'passkey_register_failed', message: 'パスキーを登録できませんでした' }); }
+}
+if (p === '/auth-api/passkey/list' && req.method === 'GET') {
+const user = await curUser(req);
+if (!user) return sendJson(res, 401, { error: 'unauthorized' });
+return sendJson(res, 200, { passkeys: state.passkeys.filter(k => k.userId === user.id).map(k => ({ id: k.id, name: k.name, createdAt: k.createdAt, lastUsedAt: k.lastUsedAt })) });
+}
+if (p === '/auth-api/passkey/delete' && req.method === 'POST') {
+const user = await curUser(req);
+if (!user) return sendJson(res, 401, { error: 'unauthorized' });
+const b = await readBody(req).catch(() => ({}));
+const before = state.passkeys.length;
+state.passkeys = state.passkeys.filter(k => !(k.id === String(b.id || '') && k.userId === user.id));
+if (state.passkeys.length === before) return sendJson(res, 404, { error: 'not_found' });
+saveNow();
+await audit(user.id, 'passkey_deleted', null);
+return sendJson(res, 200, { ok: true });
+}
+if (p === '/auth-api/totp/status' && req.method === 'GET') {
+const user = await curUser(req);
+if (!user) return sendJson(res, 401, { error: 'unauthorized' });
+const t = totpOf(user.id);
+return sendJson(res, 200, { enabled: !!(t && t.enabled), pending: !!(t && !t.enabled) });
+}
+if (p === '/auth-api/totp/setup' && req.method === 'POST') {
+const user = await curUser(req);
+if (!user) return sendJson(res, 401, { error: 'unauthorized' });
+if (totpEnabled(user.id)) return sendJson(res, 400, { error: 'already_enabled', message: 'すでに設定されています。無効化してから再設定してください' });
+const secret = base32Encode(crypto.randomBytes(20));
+const enc = encryptCredential(secret, user.id);
+if (!enc) return sendJson(res, 503, { error: 'vault_not_configured' });
+if (!state.totp) state.totp = {};
+state.totp[user.id] = { secretEnc: enc, enabled: false, recovery: [] };
+saveNow();
+await audit(user.id, 'totp_setup_started', null);
+return sendJson(res, 200, { secret, otpauthUrl: 'otpauth://totp/' + encodeURIComponent('共通本棚:' + user.email) + '?secret=' + secret + '&issuer=' + encodeURIComponent('共通本棚') });
+}
+if (p === '/auth-api/totp/confirm' && req.method === 'POST') {
+const user = await curUser(req);
+if (!user) return sendJson(res, 401, { error: 'unauthorized' });
+const b = await readBody(req).catch(() => ({}));
+const t = totpOf(user.id);
+if (!t || t.enabled) return sendJson(res, 400, { error: 'no_pending_setup' });
+const sec = decryptCredential(t.secretEnc, user.id);
+if (!sec || !totpVerify(sec, String(b.code || ''))) return sendJson(res, 400, { error: 'invalid_code', message: 'コードが違います' });
+const codes = [];
+t.recovery = [];
+for (let i = 0; i < 8; i++) { const c = crypto.randomBytes(5).toString('hex'); codes.push(c.slice(0, 5) + '-' + c.slice(5)); t.recovery.push(crypto.createHash('sha256').update(c).digest('hex')); }
+t.enabled = true;
+saveNow();
+await audit(user.id, 'totp_enabled', null);
+return sendJson(res, 200, { ok: true, recoveryCodes: codes });
+}
+if (p === '/auth-api/totp/disable' && req.method === 'POST') {
+const user = await curUser(req);
+if (!user) return sendJson(res, 401, { error: 'unauthorized' });
+const b = await readBody(req).catch(() => ({}));
+if (!b.password || !(await verifyPasswordHash(String(b.password), user.password_hash))) return sendJson(res, 403, { error: 'invalid_password', message: 'パスワードが違います' });
+if (state.totp) delete state.totp[user.id];
+saveNow();
+await audit(user.id, 'totp_disabled', null);
+return sendJson(res, 200, { ok: true });
+}
+if (p === '/auth-api/sessions' && req.method === 'GET') {
+const user = await curUser(req);
+if (!user) return sendJson(res, 401, { error: 'unauthorized' });
+const cur = getSession(req);
+const list = Object.entries(state.sessions).filter(([, x]) => x.userId === user.id).map(([h, x]) => ({ id: h.slice(0, 12), current: cur ? h === cur.hash : false, created: x.created, seen: x.seen, expires: x.expires, ua: x.ua || '', ip: x.ip || '' })).sort((a, b2) => b2.seen - a.seen);
+return sendJson(res, 200, { sessions: list });
+}
+if (p === '/auth-api/sessions/revoke' && req.method === 'POST') {
+const user = await curUser(req);
+if (!user) return sendJson(res, 401, { error: 'unauthorized' });
+const b = await readBody(req).catch(() => ({}));
+const cur = getSession(req);
+let revokedCurrent = false;
+if (b.all === true) { for (const [h, x] of Object.entries(state.sessions)) if (x.userId === user.id) { delete state.sessions[h]; if (cur && h === cur.hash) revokedCurrent = true; } }
+else if (b.others === true) { for (const [h, x] of Object.entries(state.sessions)) if (x.userId === user.id && (!cur || h !== cur.hash)) delete state.sessions[h]; }
+else { const target = Object.keys(state.sessions).find(h => h.startsWith(String(b.id || '')) && state.sessions[h].userId === user.id); if (!target) return sendJson(res, 404, { error: 'not_found' }); delete state.sessions[target]; if (cur && target === cur.hash) revokedCurrent = true; }
+saveNow();
+await audit(user.id, 'sessions_revoked', { mode: b.all ? 'all' : b.others ? 'others' : 'single' });
+if (revokedCurrent) clearSessionCookie(res);
+return sendJson(res, 200, { ok: true, revokedCurrent });
+}
+
 // --- app api (要ログイン) ---
 if (p.startsWith('/api/')) {
+if (rateHit('api|' + clientIp(req), 600, 60 * 1000)) { res.setHeader('Retry-After', '60'); return sendJson(res, 429, { error: 'rate_limited', message: 'リクエストが多すぎます。少し待ってお試しください' }); }
 if (!getSession(req)) return sendJson(res, 401, { error: 'unauthorized'});
 const coverMatch = /^\/api\/cover\/([A-Za-z0-9_-]+)$/.exec(p);
 if (coverMatch && req.method === 'GET') return serveCover(req, res, coverMatch[1]);
@@ -2311,14 +2772,14 @@ const me = await curUser(req);
 return sendJson(res, 200, { accounts: myAccounts.map(a => { const pa = publicAccount(a); delete pa.ownerId; return pa; }), works, platforms: state.platforms, vaultReady: vaultReady(),
 browserLoginPlatforms: Object.keys(BROWSER_LOGIN_CONFIGS),
 secretUnlocked: unlocked, counts, totals: { works: myWorks.length, holdings: totalHoldings }, pfCounts, accCounts,
-me: me ? { email: me.email, role: me.role } : null });
+me: me ? { email: me.email, role: me.role } : null, security: { passkeys: state.passkeys.filter(k => k.userId === uid).length, totpEnabled: totpEnabled(uid) } });
 }
 if (p === '/api/accounts' && req.method === 'POST') {
 const b = await readBody(req);
 if (!b.platform) return sendJson(res, 400, { error: 'platform_required'});
 let credentialEnc = null;
 if (b.password) {
-credentialEnc = encryptCredential(String(b.password));
+credentialEnc = encryptCredential(String(b.password), curUserId(req));
 if (!credentialEnc) return sendJson(res, 503, { error: 'vault_not_configured', message: 'パスワードを保存できませんでした。時間をおいて再度お試しください'});
 }
 const acc = { id: newId('a'), platform: String(b.platform).slice(0, 50), label: String(b.label || 'メイン').slice(0, 100),
@@ -2326,6 +2787,7 @@ loginId: String(b.loginId || '').slice(0, 200), loginIdHint: String(b.loginIdHin
 credentialEnc, connection_status: credentialEnc ? 'linked' : 'not_linked', last_sync_at: null, last_sync_result: null,
 status: 'active', createdAt: new Date().toISOString(), ownerId: curUserId(req)};
 state.accounts.push(acc); saveNow();
+await audit(acc.ownerId, credentialEnc ? 'credential_registered' : 'account_created', { account: acc.id, platform: acc.platform });
 return sendJson(res, 200, { account: publicAccount(acc) });
 }
 const accCred = /^\/api\/accounts\/([A-Za-z0-9_]+)\/credential$/.exec(p);
@@ -2335,13 +2797,14 @@ if (!acc) return sendJson(res, 404, { error: 'not_found'});
 const b = await readBody(req);
 if (typeof b.loginId === 'string') acc.loginId = b.loginId.slice(0, 200);
 if (b.password) {
-const enc = encryptCredential(String(b.password));
+const enc = encryptFor(acc, String(b.password));
 if (!enc) return sendJson(res, 503, { error: 'vault_not_configured'});
 acc.credentialEnc = enc;
 }
 acc.connection_status = acc.credentialEnc ? 'linked' : 'not_linked';
 acc.last_sync_result = null;
 saveNow();
+await audit(acc.ownerId, 'credential_updated', { account: acc.id, platform: acc.platform });
 return sendJson(res, 200, { account: publicAccount(acc) });
 }
 if (accCred && req.method === 'DELETE') {
@@ -2353,6 +2816,7 @@ acc.connection_status = 'not_linked';
 acc.last_sync_result = null;
 pendingMfa.delete(acc.id);
 saveNow();
+await audit(acc.ownerId, 'credential_deleted', { account: acc.id, platform: acc.platform });
 return sendJson(res, 200, { account: publicAccount(acc) });
 }
 const accSync = /^\/api\/accounts\/([A-Za-z0-9_]+)\/sync$/.exec(p);
@@ -2360,8 +2824,8 @@ if (accSync && req.method === 'POST') {
 const acc = ownAccount(req, accSync[1]);
 if (!acc) return sendJson(res, 404, { error: 'not_found'});
 if (!acc.credentialEnc && !acc.sessionEnc) return sendJson(res, 400, { error: 'no_credential', message: '先に認証情報を登録するか、「ブラウザでログイン」で連携してください'});
-if (ilogin) return sendJson(res, 409, { error: 'browser_login_active', message: 'ブラウザログインのセッション中です。終了してから同期してください'});
-if (syncBusy) return sendJson(res, 409, { error: 'sync_busy', message: '別の同期が実行中です。終わってからお試しください'});
+if (iloginForAccount(acc.id)) return sendJson(res, 409, { error: 'browser_login_active', message: 'このアカウントのブラウザログイン中です。終了してから同期してください'});
+if (syncBlockCheck(acc.ownerId)) { await audit(acc.ownerId, 'sync_blocked_dos', { account: acc.id }); return sendJson(res, 429, { error: 'sync_blocked', message: '短時間に同期が集中したため、このアカウントの同期を一時的に制限しています。時間をおいてお試しください' }); }
 const handler = SYNC_HANDLERS[acc.platform];
 if (!handler) {
 acc.last_sync_at = new Date().toISOString();
@@ -2369,9 +2833,13 @@ acc.last_sync_result = { fetched: 0, imported: 0, matched: 0, error: 'scraper_no
 saveNow();
 return sendJson(res, 501, { ok: false, status: acc.connection_status, result: acc.last_sync_result });
 }
-syncBusy = true;
-try { const r = await handler(acc); return sendJson(res, 200, r); }
-finally { syncBusy = false; }
+const acq = await syncAcquire(acc.id, 30000);
+if (acq === 'account_busy') return sendJson(res, 409, { error: 'sync_busy', message: 'このアカウントの同期が実行中です' });
+if (acq !== 'ok') { res.setHeader('Retry-After', '30'); return sendJson(res, 429, { error: 'sync_capacity', message: '同期が混み合っています。少し待ってからお試しください' }); }
+syncAttemptRecord(acc.ownerId);
+await audit(acc.ownerId, 'sync_started', { account: acc.id, platform: acc.platform });
+try { const r = await handler(acc); await audit(acc.ownerId, 'sync_finished', { account: acc.id, platform: acc.platform, ok: !!(r && r.ok) }); return sendJson(res, 200, r); }
+finally { syncRelease(acc.id); }
 }
 const accSync2fa = /^\/api\/accounts\/([A-Za-z0-9_]+)\/sync\/2fa$/.exec(p);
 if (accSync2fa && req.method === 'POST') {
@@ -2379,11 +2847,11 @@ const acc = ownAccount(req, accSync2fa[1]);
 if (!acc) return sendJson(res, 404, { error: 'not_found'});
 const pend = pendingMfa.get(acc.id);
 if (!pend || Date.now() > pend.expires) { pendingMfa.delete(acc.id); return sendJson(res, 410, { error: 'twofa_expired', message: '2FA待ちセッションが期限切れです。同期をやり直してください'}); }
-if (syncBusy) return sendJson(res, 409, { error: 'sync_busy'});
+if (syncRunning.has(acc.id)) return sendJson(res, 409, { error: 'sync_busy'});
 const b = await readBody(req);
 const code = String(b.code || '').replace(/\s/g, '');
 if (!code) return sendJson(res, 400, { error: 'code_required'});
-syncBusy = true;
+{ const acq2 = syncTryAcquire(acc.id); if (acq2 !== 'ok') return sendJson(res, 409, { error: 'sync_busy' }); }
 try {
 // コードはフォームの実フィールド名 (バリアントで otpCode / code / cvf-input-code 等) に入れる。
 // 旧実装は otpCode 決め打ちで、フィールド名が違うページでは空欄のまま送信されていた。
@@ -2427,7 +2895,7 @@ continue;
 }
 if (c.kind === 'password' && passwordResubmits < 1) {
 // OTP後にパスワード再入力を求められた: 保存済み認証情報で1回だけ自動で応答する
-const plain = decryptCredential(acc.credentialEnc);
+const plain = decryptFor(acc, acc.credentialEnc);
 if (!plain) break;
 passwordResubmits++;
 const f3 = { ...c.form.fields };
@@ -2462,7 +2930,7 @@ pendingMfa.delete(acc.id);
 return sendJson(res, 200, setSyncFailure(acc, 'sync_error', 'twofa_unknown', 'コード入力後の確認ができませんでした。時間をおいて同期をやり直してください', diagFor(page.text, page.url, null, pend.jar)));
 } catch (e) {
 return sendJson(res, 200, setSyncFailure(acc, 'sync_error', 'twofa_network_error', '2FA続行でエラーが発生しました'));
-} finally { syncBusy = false; }
+} finally { syncRelease(acc.id); }
 }
 const accBlogin = /^\/api\/accounts\/([A-Za-z0-9_]+)\/browser-login\/(start|status|finish|end)$/.exec(p);
 if (accBlogin && (req.method === 'POST' || req.method === 'GET')) {
@@ -2474,16 +2942,22 @@ const r = await iloginStart(acc);
 return sendJson(res, r.code, r.body);
 }
 if (action === 'status' && req.method === 'GET') {
-if (ilogin && ilogin.accountId === acc.id) return sendJson(res, 200, { active: true, status: ilogin.status, url: iloginPubUrl(ilogin.lastUrl), startedAt: ilogin.startedAt, expiresAt: ilogin.expiresAt });
-return sendJson(res, 200, { active: false, busy: !!ilogin });
+const mine = iloginForAccount(acc.id);
+if (mine) return sendJson(res, 200, { active: true, sessionId: mine.id, status: mine.status, url: iloginPubUrl(mine.lastUrl), startedAt: mine.startedAt, expiresAt: mine.expiresAt });
+const qpos = iloginQueue.findIndex(q => q.acc.id === acc.id);
+if (qpos >= 0) return sendJson(res, 200, { active: false, queued: true, position: qpos + 1 });
+return sendJson(res, 200, { active: false, busy: ilogins.size > 0 });
 }
 if (action === 'finish' && req.method === 'POST') {
-if (!ilogin || ilogin.accountId !== acc.id) return sendJson(res, 409, { error: 'no_active_session', message: '進行中のブラウザログインがありません'});
-const done = await iloginTryComplete(ilogin, true);
+const mine2 = iloginForAccount(acc.id);
+if (!mine2) return sendJson(res, 409, { error: 'no_active_session', message: '進行中のブラウザログインがありません'});
+const done = await iloginTryComplete(mine2, true);
 return sendJson(res, 200, { completed: done, message: done ? 'ログインを確認し、連携しました' : 'まだログイン完了を確認できませんでした。マイページ等が表示された状態で再度押してください' });
 }
 if (action === 'end' && req.method === 'POST') {
-if (ilogin && ilogin.accountId === acc.id) await iloginCleanup(ilogin, 'user');
+const mine3 = iloginForAccount(acc.id);
+if (mine3) await iloginCleanup(mine3, 'user');
+for (let i = iloginQueue.length - 1; i >= 0; i--) if (iloginQueue[i].acc.id === acc.id) iloginQueue.splice(i, 1);
 return sendJson(res, 200, { ok: true });
 }
 return sendJson(res, 405, { error: 'method_not_allowed' });
@@ -2505,6 +2979,7 @@ const r = upsertBook(b); saveNow();
 return sendJson(res, 200, { work: r.work, matched: r.matched});
 }
 if (p === '/api/import' && req.method === 'POST') {
+if (rateHit('import|' + curUserId(req), 5, 60 * 1000)) return sendJson(res, 429, { error: 'rate_limited', message: 'インポートが続いています。少し待ってお試しください' });
 const b = await readBody(req);
 const items = Array.isArray(b.items)? b.items: [];
 if (!items.length) return sendJson(res, 400, { error: 'no_items'});
@@ -2584,6 +3059,28 @@ if (b.platforms && typeof b.platforms === 'object') state.platforms = b.platform
 saveNow();
 return sendJson(res, 200, { ok: true});
 }
+if (p.startsWith('/api/admin/')) {
+const meA = await curUser(req);
+if (!meA || meA.role !== 'owner') return sendJson(res, 404, { error: 'not_found' });
+if (p === '/api/admin/users' && req.method === 'GET') {
+const users = await userListAll();
+await audit(meA.id, 'admin_users_viewed', null);
+const out = users.map(x => ({ id: x.id, email: x.email, role: x.role, verified: !!x.email_verified_at, createdAt: x.created_at || null, accounts: state.accounts.filter(a => a.ownerId === x.id).map(a => ({ id: a.id, platform: a.platform, label: a.label, status: a.connection_status, lastSyncAt: a.last_sync_at })), works: state.works.filter(w => ownsWork(w, x.id)).length, sessions: Object.values(state.sessions).filter(y => y.userId === x.id).length }));
+return sendJson(res, 200, { users: out });
+}
+const admRevoke = /^\/api\/admin\/users\/([A-Za-z0-9_]+)\/revoke-sessions$/.exec(p);
+if (admRevoke && req.method === 'POST') {
+revokeUserSessions(admRevoke[1], null);
+await audit(meA.id, 'admin_sessions_revoked', { target: admRevoke[1] });
+return sendJson(res, 200, { ok: true });
+}
+if (p === '/api/admin/audit' && req.method === 'GET') {
+const rows = await auditRecent(u.searchParams.get('limit'));
+await audit(meA.id, 'admin_audit_viewed', null);
+return sendJson(res, 200, { audit: rows });
+}
+return sendJson(res, 404, { error: 'not_found' });
+}
 return sendJson(res, 404, { error: 'not_found'});
 }
 // --- static (ログイン画面とアプリ本体。データはAPI経由でのみ出す) ---
@@ -2600,7 +3097,7 @@ try {
 const u = new URL(req.url, 'http://internal');
 if (u.pathname !== '/api/browser-login/ws') { socket.destroy(); return; }
 if (!getSession(req)) { socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n'); socket.destroy(); return; }
-const s = ilogin;
+const s = ilogins.get(u.searchParams.get('sid')) || null;
 if (!s || u.searchParams.get('sid') !== s.id || !ownAccount(req, s.accountId)) { socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n'); socket.destroy(); return; }
 const key = req.headers['sec-websocket-key'];
 if (!key) { socket.destroy(); return; }
@@ -2620,8 +3117,8 @@ socket.on('close', () => {
 clearInterval(hb); s.clients.delete(conn);
 // モーダル放棄・タブを閉じる等でWSが切れたまま戻らない場合は、60秒の再接続猶予の後に
 // セッションを自動終了してロックを解放する (絶対期限を待たない)
-if (ilogin === s && s.clients.size === 0 && !s.graceTimer) {
-s.graceTimer = setTimeout(() => { if (ilogin === s && s.clients.size === 0) { iloginCleanup(s, 'client_gone').catch(() => {}); } }, 60 * 1000);
+if (ilogins.get(s.id) === s && s.clients.size === 0 && !s.graceTimer) {
+s.graceTimer = setTimeout(() => { if (ilogins.get(s.id) === s && s.clients.size === 0) { iloginCleanup(s, 'client_gone').catch(() => {}); } }, 60 * 1000);
 }
 });
 conn.sendText(JSON.stringify({ type: 'hello', width: s.viewW, height: s.viewH, expiresAt: s.expiresAt }));
