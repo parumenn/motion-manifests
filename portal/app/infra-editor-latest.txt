@@ -72,9 +72,23 @@
                 <button id="zoom-in" class="w-7 h-7 bg-panelBorder hover:bg-slate-600 rounded text-sm">＋</button>
             </div>
              <button id="btn-viewmode" class="px-3 py-1.5 text-sm hover:bg-panelBorder rounded transition-colors" title="ビューモード (閲覧のみ)"><i class="fa-solid fa-eye mr-1"></i>ビュー</button>
-             <button id="btn-theme" class="px-3 py-1.5 text-sm hover:bg-panelBorder rounded transition-colors" title="テーマ切替">
-                 <i class="fa-solid fa-moon"></i>
-             </button>
+             <label class="theme-switch" title="テーマ切替 (昼=ライト / 夜=ダーク)">
+               <input type="checkbox" class="theme-switch__checkbox" id="theme-toggle">
+               <div class="theme-switch__container">
+                 <span class="theme-switch__stars"><i></i><i></i><i></i><i></i><i></i><i></i></span>
+                 <span class="theme-switch__bg-sun"></span>
+                 <span class="theme-switch__clouds"></span>
+                 <div class="theme-switch__circle-container">
+                   <div class="theme-switch__sun-moon-container">
+                     <div class="theme-switch__moon">
+                       <span class="theme-switch__spot"></span>
+                       <span class="theme-switch__spot"></span>
+                       <span class="theme-switch__spot"></span>
+                     </div>
+                   </div>
+                 </div>
+               </div>
+             </label>
              <div class="w-px h-5 bg-panelBorder mx-1"></div>
  
              <button id="btn-save" class="px-3 py-1.5 text-sm hover:bg-panelBorder rounded transition-colors">
@@ -491,14 +505,14 @@
      <script>
          // ★修正: 明示的に window の直下に定義し、他のJSファイルから確実に参照できるようにする
          window.AppVersion = {
-             html: "1.32.0",
-             css: "1.32.0",
-             store: "1.32.0",
-             canvas: "1.32.0",
-             node: "1.32.0",
-             line: "1.32.0",
-             file: "1.32.0",
-             app: "1.32.0",
+             html: "1.33.0",
+             css: "1.33.0",
+             store: "1.33.0",
+             canvas: "1.33.0",
+             node: "1.33.0",
+             line: "1.33.0",
+             file: "1.33.0",
+             app: "1.33.0",
              getAll() {
                  return `[Version Info]\nHTML: ${this.html}\nCSS: ${this.css}\nStore: ${this.store}\nCanvas: ${this.canvas}\nNode: ${this.node}\nLine: ${this.line}\nFile: ${this.file}\nApp: ${this.app}`;
              }
@@ -1087,8 +1101,37 @@ body.view-mode #alignment-toolbar, body.view-mode #template-select, body.view-mo
 body.view-mode #settings-menu { display: none !important; }
 body.view-mode .anchor, body.view-mode .resize-handle { display: none !important; }
 body.view-mode .canvas-node { cursor: default; }
+
+/* ★v1.33.0: 昼夜トグルスイッチ (Bタイプ: ノブ右=夜で星が左、ノブ左=昼で太陽が右) */
+.theme-switch{ --toggle-size:11px; --container-width:5.625em; --container-height:2.5em; --container-radius:6.25em; --container-light-bg:#3D7EAE; --container-night-bg:#1D1F2C; --circle-diameter:3.375em; --sun-moon-diameter:2.125em; --sun-bg:#ECCA2F; --moon-bg:#C4C9D1; --spot-color:#959DB1; --stars-color:#fff; --clouds-color:#F3FDFF; --back-clouds-color:#AACADF; --transition:.5s cubic-bezier(0,-0.02,0.4,1.25); --circle-transition:.3s cubic-bezier(0,-0.02,0.35,1.17); font-size:var(--toggle-size); display:inline-flex; align-items:center; margin:0 2px; vertical-align:middle; }
+.theme-switch,.theme-switch *,.theme-switch *::before,.theme-switch *::after{ box-sizing:border-box; }
+.theme-switch__container{ width:var(--container-width); height:var(--container-height); background:var(--container-light-bg); border-radius:var(--container-radius); overflow:hidden; cursor:pointer; position:relative; box-shadow:0 -.062em .062em rgba(0,0,0,.25),0 .062em .125em rgba(255,255,255,.35); transition:var(--transition); flex:none; }
+.theme-switch__checkbox{ display:none; }
+.theme-switch__checkbox:checked + .theme-switch__container{ background:var(--container-night-bg); }
+.theme-switch__bg-sun{ position:absolute; top:50%; right:.55em; z-index:0; width:1.05em; height:1.05em; border-radius:50%; background:#FFD93B; box-shadow:0 0 0 .14em rgba(255,217,59,.35),0 0 .5em .1em rgba(255,217,59,.55); transform:translateY(-50%) scale(1) rotate(0deg); opacity:1; transition:var(--transition); }
+.theme-switch__checkbox:checked + .theme-switch__container .theme-switch__bg-sun{ transform:translateY(-50%) translateX(.9em) scale(.3) rotate(90deg); opacity:0; }
+.theme-switch__stars{ position:absolute; top:0; left:0; z-index:0; width:52%; height:100%; opacity:0; transform:translateX(-.7em); transition:var(--transition); }
+.theme-switch__stars i{ position:absolute; border-radius:50%; background:var(--stars-color); }
+.theme-switch__stars i:nth-child(1){ width:.16em; height:.16em; top:.45em; left:.55em; }
+.theme-switch__stars i:nth-child(2){ width:.11em; height:.11em; top:1.05em; left:1.15em; }
+.theme-switch__stars i:nth-child(3){ width:.13em; height:.13em; top:.65em; left:1.75em; }
+.theme-switch__stars i:nth-child(4){ width:.09em; height:.09em; top:1.55em; left:.75em; }
+.theme-switch__stars i:nth-child(5){ width:.10em; height:.10em; top:1.75em; left:1.95em; }
+.theme-switch__stars i:nth-child(6){ width:.08em; height:.08em; top:.25em; left:2.05em; }
+.theme-switch__checkbox:checked + .theme-switch__container .theme-switch__stars{ opacity:1; transform:translateX(0); }
+.theme-switch__clouds{ position:absolute; right:.35em; bottom:.28em; z-index:0; width:1.5em; height:.5em; border-radius:999px; background:var(--clouds-color); box-shadow:-.55em .12em 0 -.08em var(--back-clouds-color); transition:var(--transition); }
+.theme-switch__checkbox:checked + .theme-switch__container .theme-switch__clouds{ transform:translateY(1.2em); opacity:0; }
+.theme-switch__circle-container{ position:absolute; top:50%; left:0; z-index:2; width:var(--circle-diameter); height:var(--circle-diameter); transform:translate(calc((var(--circle-diameter) - var(--container-height)) / -2),-50%); display:flex; transition:var(--circle-transition); pointer-events:none; }
+.theme-switch__checkbox:checked + .theme-switch__container .theme-switch__circle-container{ transform:translate(calc(var(--container-width) - var(--circle-diameter) + (var(--circle-diameter) - var(--container-height)) / 2),-50%); }
+.theme-switch__sun-moon-container{ position:relative; z-index:2; margin:auto; pointer-events:auto; width:var(--sun-moon-diameter); height:var(--sun-moon-diameter); border-radius:50%; background:var(--sun-bg); overflow:hidden; box-shadow:.062em .062em .062em 0 rgba(254,255,239,.61) inset,0 -.062em .062em 0 rgba(0,0,0,.25) inset; transition:var(--transition); }
+.theme-switch__moon{ width:100%; height:100%; border-radius:inherit; background:var(--moon-bg); transform:translateX(100%); transition:var(--transition); position:relative; }
+.theme-switch__checkbox:checked + .theme-switch__container .theme-switch__moon{ transform:translateX(0); }
+.theme-switch__spot{ position:absolute; border-radius:50%; background:var(--spot-color); }
+.theme-switch__spot:nth-of-type(1){ width:.75em; height:.75em; top:.75em; left:.312em; }
+.theme-switch__spot:nth-of-type(2){ width:.375em; height:.375em; top:.937em; left:1.375em; }
+.theme-switch__spot:nth-of-type(3){ width:.25em; height:.25em; top:.312em; left:.812em; }
 =====FILE: js/store.js=====
- // version: 1.32.0
+ // version: 1.33.0
  window.Store = {
      nodes: [],
      edges: [],
@@ -1313,7 +1356,7 @@ document.addEventListener('keydown', (e) => {
     }
 });
 =====FILE: js/canvas.js=====
- // version: 1.32.0
+ // version: 1.33.0
  window.CanvasManager = {
      viewport: null,
      container: null,
@@ -1629,7 +1672,7 @@ document.addEventListener('keydown', (e) => {
     }
 };
 =====FILE: js/node.js=====
-// version: 1.32.0
+// version: 1.33.0
 window.NodeManager = {
     draggedType: null,
     nodeCounter: 0,
@@ -3115,7 +3158,7 @@ window.NodeManager = {
     cutSelection() { this.copySelection(); this.deleteSelected(); }
 };
 =====FILE: js/line.js=====
- // version: 1.32.0
+ // version: 1.33.0
  window.LineManager = {
      layer: null,
      tempPath: null,
@@ -4327,7 +4370,7 @@ window.NodeManager = {
     }
 };
 =====FILE: js/file.js=====
-// version: 1.32.0
+// version: 1.33.0
 window.FileManager = {
     init() {
         document.getElementById('btn-save').addEventListener('click', () => {
@@ -4739,7 +4782,7 @@ window.FileManager._fallbackCopy = function(text, done) {
     ta.remove(); if (done) done();
 };
 =====FILE: js/context.js=====
-// version: 1.32.0
+// version: 1.33.0
 window.ContextMenu = {
     el: null,
     init() {
@@ -4820,7 +4863,7 @@ window.ContextMenu = {
     }
 };
 =====FILE: js/panel.js=====
-// version: 1.32.0
+// version: 1.33.0
 window.StylePanel = {
     init() {
         const $ = id => document.getElementById(id);
@@ -5727,7 +5770,7 @@ window.Minimap = {
     }
 };
 =====FILE: js/layer.js=====
-// version: 1.32.0
+// version: 1.33.0
 // 内部レイヤ編集 (ドリルイン)・境界ポート・展開ビュー (表示変換のみ) を担う。
 window.LayerNav = {
     stack: [],   // [{ id, label }] ルートから現在のコンテナまでの経路
@@ -6394,7 +6437,7 @@ window.LayerNav = {
 if (document.readyState !== 'loading') LayerNav.init();
 else document.addEventListener('DOMContentLoaded', () => LayerNav.init());
 =====FILE: js/app.js=====
- // version: 1.32.0
+ // version: 1.33.0
 // ===== v1.7.0: タブ (複数ファイルの並行編集) =====
 // 各タブは自分の文書 (nodes/edges)・ビュー・分類・Undo履歴を持つ。
 // ライブ状態 (Store._doc 等) は常にアクティブタブのもので、切替時に退避・復元する。
@@ -6904,22 +6947,17 @@ window.SideBars = {
  
      // テーマ切替
      // ★v1.19.0: テーマ (ダーク/ライト) をブラウザに保持し、開くたびにリセットされないようにする
-     try { const savedTheme = localStorage.getItem('infra-theme'); if (savedTheme === 'light' || savedTheme === 'dark') { document.body.setAttribute('data-theme', savedTheme); const ti = document.querySelector('#btn-theme i'); if (ti) { ti.classList.toggle('fa-sun', savedTheme === 'light'); ti.classList.toggle('fa-moon', savedTheme === 'dark'); } } } catch (e) {}
-     const btnTheme = document.getElementById('btn-theme');
-     btnTheme.addEventListener('click', () => {
-         const body = document.body;
-         const currentTheme = body.getAttribute('data-theme');
-         const icon = btnTheme.querySelector('i');
-         if (currentTheme === 'dark') {
-             body.setAttribute('data-theme', 'light');
-             try { localStorage.setItem('infra-theme', 'light'); } catch (e) {}
-             icon.classList.replace('fa-moon', 'fa-sun');
-         } else {
-             body.setAttribute('data-theme', 'dark');
-             try { localStorage.setItem('infra-theme', 'dark'); } catch (e) {}
-             icon.classList.replace('fa-sun', 'fa-moon');
-         }
-     });
+     // ★v1.33.0: 切替UIは昼夜トグルスイッチ (Bタイプ)。ノブ右 (checked) = ダーク
+     const themeToggle = document.getElementById('theme-toggle');
+     try { const savedTheme = localStorage.getItem('infra-theme'); if (savedTheme === 'light' || savedTheme === 'dark') { document.body.setAttribute('data-theme', savedTheme); } } catch (e) {}
+     if (themeToggle) {
+         themeToggle.checked = (document.body.getAttribute('data-theme') === 'dark');
+         themeToggle.addEventListener('change', () => {
+             const t = themeToggle.checked ? 'dark' : 'light';
+             document.body.setAttribute('data-theme', t);
+             try { localStorage.setItem('infra-theme', t); } catch (e) {}
+         });
+     }
  
      // ★v1.15.0: ビューモード (閲覧のみ)
      window.ViewMode = {
