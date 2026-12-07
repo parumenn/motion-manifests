@@ -3,7 +3,7 @@
   <!-- parumenn.com ポータル -->
   <url>
     <loc>https://parumenn.com/</loc>
-    <lastmod>2026-12-06</lastmod>
+    <lastmod>2026-12-07</lastmod>
     <priority>1.0</priority>
   </url>
   <url>
@@ -140,6 +140,11 @@
   <url>
     <loc>https://parumenn.com/articles/books-guide.html</loc>
     <lastmod>2026-12-06</lastmod>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://parumenn.com/articles/winter-wfh-tips.html</loc>
+    <lastmod>2026-12-07</lastmod>
     <priority>0.8</priority>
   </url>
 </urlset>
