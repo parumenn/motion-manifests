@@ -491,14 +491,14 @@
      <script>
          // ★修正: 明示的に window の直下に定義し、他のJSファイルから確実に参照できるようにする
          window.AppVersion = {
-             html: "1.31.0",
-             css: "1.31.0",
-             store: "1.31.0",
-             canvas: "1.31.0",
-             node: "1.31.0",
-             line: "1.31.0",
-             file: "1.31.0",
-             app: "1.31.0",
+             html: "1.32.0",
+             css: "1.32.0",
+             store: "1.32.0",
+             canvas: "1.32.0",
+             node: "1.32.0",
+             line: "1.32.0",
+             file: "1.32.0",
+             app: "1.32.0",
              getAll() {
                  return `[Version Info]\nHTML: ${this.html}\nCSS: ${this.css}\nStore: ${this.store}\nCanvas: ${this.canvas}\nNode: ${this.node}\nLine: ${this.line}\nFile: ${this.file}\nApp: ${this.app}`;
              }
@@ -1088,7 +1088,7 @@ body.view-mode #settings-menu { display: none !important; }
 body.view-mode .anchor, body.view-mode .resize-handle { display: none !important; }
 body.view-mode .canvas-node { cursor: default; }
 =====FILE: js/store.js=====
- // version: 1.31.0
+ // version: 1.32.0
  window.Store = {
      nodes: [],
      edges: [],
@@ -1313,7 +1313,7 @@ document.addEventListener('keydown', (e) => {
     }
 });
 =====FILE: js/canvas.js=====
- // version: 1.31.0
+ // version: 1.32.0
  window.CanvasManager = {
      viewport: null,
      container: null,
@@ -1629,7 +1629,7 @@ document.addEventListener('keydown', (e) => {
     }
 };
 =====FILE: js/node.js=====
-// version: 1.31.0
+// version: 1.32.0
 window.NodeManager = {
     draggedType: null,
     nodeCounter: 0,
@@ -2266,7 +2266,7 @@ window.NodeManager = {
         const textEl0 = el.querySelector('.node-text');
         if (textEl0) {
             if (data.type === 'text') textEl0.setAttribute('data-ph', 'テキスト');
-            if (st.fontSize) textEl0.style.fontSize = st.fontSize + 'px';
+            if (st.fontSize) { textEl0.style.fontSize = st.fontSize + 'px'; textEl0.style.lineHeight = Math.round(st.fontSize * 1.43) + 'px'; } // ★v1.32.0: 行間もフォントサイズに比例 (text-sm の line-height:20px 固定を上書き)
             if (st.bold) textEl0.style.fontWeight = '700';
             if (st.underline) textEl0.style.textDecoration = 'underline';
             if (st.strike) textEl0.style.textDecoration = ((textEl0.style.textDecoration || '') + ' line-through').trim();
@@ -2295,7 +2295,7 @@ window.NodeManager = {
             if (!run.c && !run.s && !run.b) { textEl.appendChild(document.createTextNode(run.t)); return; }
             const sp = document.createElement('span');
             if (run.c) sp.style.color = run.c;
-            if (run.s) sp.style.fontSize = run.s + 'px';
+            if (run.s) { sp.style.fontSize = run.s + 'px'; sp.style.lineHeight = Math.round(run.s * 1.43) + 'px'; }
             if (run.b) sp.style.fontWeight = '700';
             sp.textContent = run.t;
             textEl.appendChild(sp);
@@ -3115,7 +3115,7 @@ window.NodeManager = {
     cutSelection() { this.copySelection(); this.deleteSelected(); }
 };
 =====FILE: js/line.js=====
- // version: 1.31.0
+ // version: 1.32.0
  window.LineManager = {
      layer: null,
      tempPath: null,
@@ -4327,7 +4327,7 @@ window.NodeManager = {
     }
 };
 =====FILE: js/file.js=====
-// version: 1.31.0
+// version: 1.32.0
 window.FileManager = {
     init() {
         document.getElementById('btn-save').addEventListener('click', () => {
@@ -4739,7 +4739,7 @@ window.FileManager._fallbackCopy = function(text, done) {
     ta.remove(); if (done) done();
 };
 =====FILE: js/context.js=====
-// version: 1.31.0
+// version: 1.32.0
 window.ContextMenu = {
     el: null,
     init() {
@@ -4820,7 +4820,7 @@ window.ContextMenu = {
     }
 };
 =====FILE: js/panel.js=====
-// version: 1.31.0
+// version: 1.32.0
 window.StylePanel = {
     init() {
         const $ = id => document.getElementById(id);
@@ -5727,7 +5727,7 @@ window.Minimap = {
     }
 };
 =====FILE: js/layer.js=====
-// version: 1.31.0
+// version: 1.32.0
 // 内部レイヤ編集 (ドリルイン)・境界ポート・展開ビュー (表示変換のみ) を担う。
 window.LayerNav = {
     stack: [],   // [{ id, label }] ルートから現在のコンテナまでの経路
@@ -6394,7 +6394,7 @@ window.LayerNav = {
 if (document.readyState !== 'loading') LayerNav.init();
 else document.addEventListener('DOMContentLoaded', () => LayerNav.init());
 =====FILE: js/app.js=====
- // version: 1.31.0
+ // version: 1.32.0
 // ===== v1.7.0: タブ (複数ファイルの並行編集) =====
 // 各タブは自分の文書 (nodes/edges)・ビュー・分類・Undo履歴を持つ。
 // ライブ状態 (Store._doc 等) は常にアクティブタブのもので、切替時に退避・復元する。
