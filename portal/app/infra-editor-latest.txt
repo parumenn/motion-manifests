@@ -183,8 +183,9 @@
      </header>
  
      <aside id="palette-panel" class="absolute left-4 top-20 bottom-4 w-60 rounded-lg bg-panelBg border border-panelBorder flex flex-col z-40 shadow-lg">
-        <div class="p-3 border-b border-panelBorder">
+        <div class="p-3 border-b border-panelBorder flex items-center justify-between">
             <h2 class="text-xs font-semibold text-textMuted uppercase tracking-wider">コンポーネント</h2>
+            <button id="btn-palette-collapse" class="px-1.5 py-0.5 bg-panelBorder hover:bg-slate-600 rounded text-[10px]" title="パレットを隠す">◀ 隠す</button>
         </div>
 
         <div class="p-3 flex flex-col gap-2 overflow-y-auto">
@@ -388,14 +389,14 @@
      <script>
          // ★修正: 明示的に window の直下に定義し、他のJSファイルから確実に参照できるようにする
          window.AppVersion = {
-             html: "1.17.1",
-             css: "1.17.1",
-             store: "1.17.1",
-             canvas: "1.17.1",
-             node: "1.17.1",
-             line: "1.17.1",
-             file: "1.17.1",
-             app: "1.17.1",
+             html: "1.18.0",
+             css: "1.18.0",
+             store: "1.18.0",
+             canvas: "1.18.0",
+             node: "1.18.0",
+             line: "1.18.0",
+             file: "1.18.0",
+             app: "1.18.0",
              getAll() {
                  return `[Version Info]\nHTML: ${this.html}\nCSS: ${this.css}\nStore: ${this.store}\nCanvas: ${this.canvas}\nNode: ${this.node}\nLine: ${this.line}\nFile: ${this.file}\nApp: ${this.app}`;
              }
@@ -412,8 +413,13 @@
     <script src="js/app.js"></script>
  
 
+    <button id="palette-tab" class="hidden fixed left-0 top-1/2 -translate-y-1/2 z-40 bg-panelBg border border-panelBorder border-l-0 rounded-r-lg px-1.5 py-4 text-xs shadow-lg hover:bg-panelBorder" title="パレットを開く">▶</button>
+    <button id="prop-tab" class="hidden fixed right-0 top-1/2 -translate-y-1/2 z-40 bg-panelBg border border-panelBorder border-r-0 rounded-l-lg px-1.5 py-4 text-xs shadow-lg hover:bg-panelBorder" title="プロパティを開く">◀</button>
     <aside id="prop-panel" class="hidden fixed right-0 top-14 bottom-0 w-72 overflow-y-auto bg-panelBg border-l border-panelBorder z-40 p-3 text-sm">
-        <h2 class="text-xs font-semibold text-textMuted uppercase tracking-wider mb-2">プロパティ</h2>
+        <div class="flex items-center justify-between mb-2">
+            <h2 class="text-xs font-semibold text-textMuted uppercase tracking-wider">プロパティ</h2>
+            <button id="btn-prop-collapse" class="px-1.5 py-0.5 bg-panelBorder hover:bg-slate-600 rounded text-[10px]" title="プロパティを隠す">隠す ▶</button>
+        </div>
         <div id="prop-empty" class="text-textMuted text-xs">オブジェクトを選択すると、ここで色や線を編集できます。</div>
         <div id="prop-node" class="hidden flex-col gap-2">
             <div id="pp-portlink" class="hidden flex-col gap-1 border border-sky-800 rounded p-2">
@@ -937,13 +943,13 @@ body:has(#prop-panel:not(.hidden)) #viewport { width: calc(100% - 18rem); }
 .layer-row.dragging { opacity: .4; }
 
 /* ★v1.15.0: ビューモード (閲覧のみ) */
-body.view-mode #palette-panel, body.view-mode #prop-panel, body.view-mode #tab-bar,
+body.view-mode #palette-panel, body.view-mode #prop-panel, body.view-mode #tab-bar, body.view-mode #palette-tab, body.view-mode #prop-tab,
 body.view-mode #alignment-toolbar, body.view-mode #template-select, body.view-mode #btn-save, body.view-mode #btn-load, body.view-mode #btn-settings,
 body.view-mode #settings-menu { display: none !important; }
 body.view-mode .anchor, body.view-mode .resize-handle { display: none !important; }
 body.view-mode .canvas-node { cursor: default; }
 =====FILE: js/store.js=====
- // version: 1.17.1
+ // version: 1.18.0
  window.Store = {
      nodes: [],
      edges: [],
@@ -1151,7 +1157,7 @@ document.addEventListener('keydown', (e) => {
     }
 });
 =====FILE: js/canvas.js=====
- // version: 1.17.1
+ // version: 1.18.0
  window.CanvasManager = {
      viewport: null,
      container: null,
@@ -1467,7 +1473,7 @@ document.addEventListener('keydown', (e) => {
     }
 };
 =====FILE: js/node.js=====
-// version: 1.17.1
+// version: 1.18.0
 window.NodeManager = {
     draggedType: null,
     nodeCounter: 0,
@@ -2813,7 +2819,7 @@ window.NodeManager = {
     cutSelection() { this.copySelection(); this.deleteSelected(); }
 };
 =====FILE: js/line.js=====
- // version: 1.17.1
+ // version: 1.18.0
  window.LineManager = {
      layer: null,
      tempPath: null,
@@ -3883,7 +3889,7 @@ window.NodeManager = {
     }
 };
 =====FILE: js/file.js=====
-// version: 1.17.1
+// version: 1.18.0
 window.FileManager = {
     init() {
         document.getElementById('btn-save').addEventListener('click', () => {
@@ -4306,7 +4312,7 @@ window.FileManager._fallbackCopy = function(text, done) {
     ta.remove(); if (done) done();
 };
 =====FILE: js/context.js=====
-// version: 1.17.1
+// version: 1.18.0
 window.ContextMenu = {
     el: null,
     init() {
@@ -4382,7 +4388,7 @@ window.ContextMenu = {
     }
 };
 =====FILE: js/panel.js=====
-// version: 1.17.1
+// version: 1.18.0
 window.StylePanel = {
     init() {
         const $ = id => document.getElementById(id);
@@ -4965,7 +4971,7 @@ window.StylePanel = {
         const edge = Store.edges.find(v => v.id === Store.selectedEdgeId);
         const peCount = $('pe-count');
         if (peCount) { const n = (Store.selectedEdgeIds || []).length; peCount.textContent = n > 1 ? `(${n}本選択中・一括変更)` : ''; }
-        panel.classList.toggle('hidden', !hasNode && !edge);
+        panel.classList.toggle('hidden', (!hasNode && !edge) || (window.SideBars && SideBars.propCollapsed));
         $('prop-empty').style.display = (!hasNode && !edge) ? 'block' : 'none';
         // ★v1.3.4: hidden クラスも付け外しする。style.css のフォールバック
         // (.hidden { display:none !important }) があるため、inline style だけでは
@@ -5190,7 +5196,7 @@ window.Minimap = {
     }
 };
 =====FILE: js/layer.js=====
-// version: 1.17.1
+// version: 1.18.0
 // 内部レイヤ編集 (ドリルイン)・境界ポート・展開ビュー (表示変換のみ) を担う。
 window.LayerNav = {
     stack: [],   // [{ id, label }] ルートから現在のコンテナまでの経路
@@ -5773,7 +5779,7 @@ window.LayerNav = {
 if (document.readyState !== 'loading') LayerNav.init();
 else document.addEventListener('DOMContentLoaded', () => LayerNav.init());
 =====FILE: js/app.js=====
- // version: 1.17.1
+ // version: 1.18.0
 // ===== v1.7.0: タブ (複数ファイルの並行編集) =====
 // 各タブは自分の文書 (nodes/edges)・ビュー・分類・Undo履歴を持つ。
 // ライブ状態 (Store._doc 等) は常にアクティブタブのもので、切替時に退避・復元する。
@@ -6169,6 +6175,58 @@ window.AutoLayout = {
     }
 };
 
+
+// ★v1.18.0: 左右バーの折りたたみ (端タブ ▶/◀ で開閉、状態は localStorage に保持)
+window.SideBars = {
+    paletteCollapsed: false,
+    propCollapsed: false,
+    _load() {
+        try {
+            this.paletteCollapsed = localStorage.getItem('infra-palette-collapsed') === '1';
+            this.propCollapsed = localStorage.getItem('infra-prop-collapsed') === '1';
+        } catch (e) {}
+    },
+    _save() {
+        try {
+            localStorage.setItem('infra-palette-collapsed', this.paletteCollapsed ? '1' : '0');
+            localStorage.setItem('infra-prop-collapsed', this.propCollapsed ? '1' : '0');
+        } catch (e) {}
+    },
+    apply() {
+        const pal = document.getElementById('palette-panel');
+        const ptab = document.getElementById('palette-tab');
+        if (pal) pal.classList.toggle('hidden', this.paletteCollapsed);
+        if (ptab) ptab.classList.toggle('hidden', !this.paletteCollapsed);
+        const rtab = document.getElementById('prop-tab');
+        if (rtab) rtab.classList.toggle('hidden', !this.propCollapsed);
+        if (window.StylePanel) StylePanel.refresh();
+    },
+    togglePalette(force) {
+        this.paletteCollapsed = typeof force === 'boolean' ? force : !this.paletteCollapsed;
+        this._save(); this.apply();
+    },
+    toggleProp(force) {
+        this.propCollapsed = typeof force === 'boolean' ? force : !this.propCollapsed;
+        this._save(); this.apply();
+        // 選択が無い状態で開いた場合は空パネルをそのまま表示する
+        if (!this.propCollapsed) {
+            const panel = document.getElementById('prop-panel');
+            if (panel && panel.classList.contains('hidden') && !Store.selectedNodes.length && !Store.selectedEdgeId) {
+                panel.classList.remove('hidden');
+                const emp = document.getElementById('prop-empty'); if (emp) emp.style.display = 'block';
+            }
+        }
+    },
+    init() {
+        this._load();
+        document.getElementById('btn-palette-collapse')?.addEventListener('click', () => this.togglePalette(true));
+        document.getElementById('palette-tab')?.addEventListener('click', () => this.togglePalette(false));
+        document.getElementById('btn-prop-collapse')?.addEventListener('click', () => this.toggleProp(true));
+        document.getElementById('prop-tab')?.addEventListener('click', () => this.toggleProp(false));
+        this.apply();
+    }
+};
+
  (function startApp() { if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', startApp); return; } (() => {
      // window配下のオブジェクトとして初期化
      window.CanvasManager.init();
@@ -6177,6 +6235,7 @@ window.AutoLayout = {
      window.LineManager.init();
     if (window.ContextMenu) window.ContextMenu.init();
     if (window.StylePanel) window.StylePanel.init();
+    if (window.SideBars) SideBars.init();
     if (window.Minimap) window.Minimap.init();
     // ★v1.3.0: 自動保存からの復元 (★v1.17.0: 共有URLは廃止)
     // ★v1.4.3: 自動保存はバージョン付きキー + メタ情報つきで保存する。
