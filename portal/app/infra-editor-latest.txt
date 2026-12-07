@@ -395,14 +395,14 @@
      <script>
          // ★修正: 明示的に window の直下に定義し、他のJSファイルから確実に参照できるようにする
          window.AppVersion = {
-             html: "1.27.0",
-             css: "1.27.0",
-             store: "1.27.0",
-             canvas: "1.27.0",
-             node: "1.27.0",
-             line: "1.27.0",
-             file: "1.27.0",
-             app: "1.27.0",
+             html: "1.28.0",
+             css: "1.28.0",
+             store: "1.28.0",
+             canvas: "1.28.0",
+             node: "1.28.0",
+             line: "1.28.0",
+             file: "1.28.0",
+             app: "1.28.0",
              getAll() {
                  return `[Version Info]\nHTML: ${this.html}\nCSS: ${this.css}\nStore: ${this.store}\nCanvas: ${this.canvas}\nNode: ${this.node}\nLine: ${this.line}\nFile: ${this.file}\nApp: ${this.app}`;
              }
@@ -624,6 +624,12 @@
         <button data-rich-size="14" class="px-1.5 py-1 rounded hover:bg-slate-600">標準</button>
         <button data-rich-size="18" class="px-1.5 py-1 rounded hover:bg-slate-600">大</button>
         <button data-rich-size="24" class="px-1.5 py-1 rounded hover:bg-slate-600">特大</button>
+        <span class="flex items-center gap-0.5 ml-1">
+            <button data-rich-step="-1" class="px-1.5 py-1 rounded hover:bg-slate-600">−</button>
+            <input id="rich-size-input" type="number" min="6" max="96" step="1" value="14" class="w-14 bg-slate-800 border border-panelBorder rounded px-1 py-0.5 text-center">
+            <span class="text-gray-400">px</span>
+            <button data-rich-step="1" class="px-1.5 py-1 rounded hover:bg-slate-600">＋</button>
+        </span>
         <button data-rich-bold class="px-2 py-1 rounded hover:bg-slate-600 font-bold">太字</button>
         <button data-rich-clear class="px-2 py-1 rounded hover:bg-slate-600">書式クリア</button>
     </div>
@@ -985,7 +991,7 @@ body.view-mode #settings-menu { display: none !important; }
 body.view-mode .anchor, body.view-mode .resize-handle { display: none !important; }
 body.view-mode .canvas-node { cursor: default; }
 =====FILE: js/store.js=====
- // version: 1.27.0
+ // version: 1.28.0
  window.Store = {
      nodes: [],
      edges: [],
@@ -1210,7 +1216,7 @@ document.addEventListener('keydown', (e) => {
     }
 });
 =====FILE: js/canvas.js=====
- // version: 1.27.0
+ // version: 1.28.0
  window.CanvasManager = {
      viewport: null,
      container: null,
@@ -1526,7 +1532,7 @@ document.addEventListener('keydown', (e) => {
     }
 };
 =====FILE: js/node.js=====
-// version: 1.27.0
+// version: 1.28.0
 window.NodeManager = {
     draggedType: null,
     nodeCounter: 0,
@@ -2987,7 +2993,7 @@ window.NodeManager = {
     cutSelection() { this.copySelection(); this.deleteSelected(); }
 };
 =====FILE: js/line.js=====
- // version: 1.27.0
+ // version: 1.28.0
  window.LineManager = {
      layer: null,
      tempPath: null,
@@ -4074,7 +4080,7 @@ window.NodeManager = {
     }
 };
 =====FILE: js/file.js=====
-// version: 1.27.0
+// version: 1.28.0
 window.FileManager = {
     init() {
         document.getElementById('btn-save').addEventListener('click', () => {
@@ -4486,7 +4492,7 @@ window.FileManager._fallbackCopy = function(text, done) {
     ta.remove(); if (done) done();
 };
 =====FILE: js/context.js=====
-// version: 1.27.0
+// version: 1.28.0
 window.ContextMenu = {
     el: null,
     init() {
@@ -4567,7 +4573,7 @@ window.ContextMenu = {
     }
 };
 =====FILE: js/panel.js=====
-// version: 1.27.0
+// version: 1.28.0
 window.StylePanel = {
     init() {
         const $ = id => document.getElementById(id);
@@ -5471,7 +5477,7 @@ window.Minimap = {
     }
 };
 =====FILE: js/layer.js=====
-// version: 1.27.0
+// version: 1.28.0
 // 内部レイヤ編集 (ドリルイン)・境界ポート・展開ビュー (表示変換のみ) を担う。
 window.LayerNav = {
     stack: [],   // [{ id, label }] ルートから現在のコンテナまでの経路
@@ -6138,7 +6144,7 @@ window.LayerNav = {
 if (document.readyState !== 'loading') LayerNav.init();
 else document.addEventListener('DOMContentLoaded', () => LayerNav.init());
 =====FILE: js/app.js=====
- // version: 1.27.0
+ // version: 1.28.0
 // ===== v1.7.0: タブ (複数ファイルの並行編集) =====
 // 各タブは自分の文書 (nodes/edges)・ビュー・分類・Undo履歴を持つ。
 // ライブ状態 (Store._doc 等) は常にアクティブタブのもので、切替時に退避・復元する。
@@ -6767,6 +6773,9 @@ window.RichText = {
     _savedRange: null,
     showFor(nodeEl) {
         const bar = document.getElementById('rich-toolbar'); if (!bar || !nodeEl) return;
+        const nd = Store.nodes.find(v => v.id === nodeEl.id);
+        const inp = document.getElementById('rich-size-input');
+        if (inp && nd) inp.value = (nd.style && nd.style.fontSize) || 14;
         const r = nodeEl.getBoundingClientRect();
         bar.style.left = Math.max(8, r.left) + 'px';
         bar.style.top = Math.max(8, r.top - 48) + 'px';
@@ -6797,10 +6806,21 @@ window.RichText = {
     },
     init() {
         const bar = document.getElementById('rich-toolbar'); if (!bar) return;
-        bar.addEventListener('mousedown', (e) => { e.preventDefault(); });
-        bar.querySelectorAll('[data-rich-size]').forEach(b => b.addEventListener('click', () => this.applyToSelection('size', +b.getAttribute('data-rich-size'))));
+        bar.addEventListener('mousedown', (e) => { if (e.target.closest('input')) return; e.preventDefault(); });
+        bar.querySelectorAll('[data-rich-size]').forEach(b => b.addEventListener('click', () => { const v = +b.getAttribute('data-rich-size'); const i2 = document.getElementById('rich-size-input'); if (i2) i2.value = v; this.applyToSelection('size', v); }));
         const bold = bar.querySelector('[data-rich-bold]'); if (bold) bold.addEventListener('click', () => this.applyToSelection('bold'));
         const clear = bar.querySelector('[data-rich-clear]'); if (clear) clear.addEventListener('click', () => this.applyToSelection('clear'));
+        // ★v1.28.0: サイズを 1px 単位で指定できる数値入力 + −/＋ ステッパー
+        const inp = document.getElementById('rich-size-input');
+        if (inp) {
+            const applyInput = () => { const v = Math.max(6, Math.min(96, Math.round(+inp.value || 0))); if (v) { inp.value = v; this.applyToSelection('size', v); } };
+            inp.addEventListener('change', applyInput);
+            inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); applyInput(); } e.stopPropagation(); });
+            bar.querySelectorAll('[data-rich-step]').forEach(b => b.addEventListener('click', () => {
+                const v = Math.max(6, Math.min(96, (Math.round(+inp.value || 14)) + (+b.getAttribute('data-rich-step'))));
+                inp.value = v; this.applyToSelection('size', v);
+            }));
+        }
         document.addEventListener('selectionchange', () => {
             const editor = document.querySelector('.canvas-node.editing .node-text');
             if (!editor) return;
