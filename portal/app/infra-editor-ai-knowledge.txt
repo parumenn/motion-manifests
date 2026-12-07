@@ -146,6 +146,7 @@
 - ノードの `innerLink`: 同じ文字列を持つノード同士は内部レイヤ (inner) を共有する (共通化)。共有したいノードに同じ innerLink を付け、inner の中身は同一にする。
 - ノードの `desc`: オブジェクトの説明 (正式名称・概要など)。文字列で改行可。ビューモードや閲覧用HTMLでオブジェクトをクリックすると表示される。補足説明を付けたいノードに使う。
 - `callout` 吹き出し (メモ用): 図の中に注釈やメモを書くための吹き出し形。メモ色で描かれる。
+- 追加の図形タイプ (v1.29.0): `triangle` 三角形 / `triangle-right` 直角三角形 / `trapezoid` 台形 / `pentagon` 五角形 / `octagon` 八角形 / `plus` 十字 / `donut` ドーナツ / `cube` 立方体 / `star` 星 / `heart` ハート / `lightning` 稲妻 / `sun` 太陽 / `moon` 月 / `chevron` 山形 / `arrow-right` `arrow-left` `arrow-up` `arrow-down` `arrow-lr` `arrow-ud` 太い矢印 / `brace-left` `brace-right` `brace-top` `brace-bottom` 中かっこ。
 - ノードの `style.iconOnly`: `true` にするとアイコンだけ (枠なし) で表示される。
 - 線の `labelPos`: ラベルの位置 (0=始点寄り〜1=終点寄り、既定 0.5)。
 - 線の `rounded`: `true` にすると直角線の角が丸くなる。
