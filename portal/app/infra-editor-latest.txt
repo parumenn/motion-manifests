@@ -388,14 +388,14 @@
      <script>
          // ★修正: 明示的に window の直下に定義し、他のJSファイルから確実に参照できるようにする
          window.AppVersion = {
-             html: "1.17.0",
-             css: "1.17.0",
-             store: "1.17.0",
-             canvas: "1.17.0",
-             node: "1.17.0",
-             line: "1.17.0",
-             file: "1.17.0",
-             app: "1.17.0",
+             html: "1.17.1",
+             css: "1.17.1",
+             store: "1.17.1",
+             canvas: "1.17.1",
+             node: "1.17.1",
+             line: "1.17.1",
+             file: "1.17.1",
+             app: "1.17.1",
              getAll() {
                  return `[Version Info]\nHTML: ${this.html}\nCSS: ${this.css}\nStore: ${this.store}\nCanvas: ${this.canvas}\nNode: ${this.node}\nLine: ${this.line}\nFile: ${this.file}\nApp: ${this.app}`;
              }
@@ -943,7 +943,7 @@ body.view-mode #settings-menu { display: none !important; }
 body.view-mode .anchor, body.view-mode .resize-handle { display: none !important; }
 body.view-mode .canvas-node { cursor: default; }
 =====FILE: js/store.js=====
- // version: 1.17.0
+ // version: 1.17.1
  window.Store = {
      nodes: [],
      edges: [],
@@ -1151,7 +1151,7 @@ document.addEventListener('keydown', (e) => {
     }
 });
 =====FILE: js/canvas.js=====
- // version: 1.17.0
+ // version: 1.17.1
  window.CanvasManager = {
      viewport: null,
      container: null,
@@ -1264,7 +1264,7 @@ document.addEventListener('keydown', (e) => {
                 (document.getElementById('world') || this.container).classList.add('no-transition');
                 return;
             }
-            const isUiTarget = e.target.closest && (e.target.closest('.canvas-node') || e.target.closest('.edge-path') || e.target.closest('.floating-handle') || e.target.closest('#breadcrumb') || e.target.closest('#minimap'));
+            const isUiTarget = e.target.closest && (e.target.closest('.canvas-node') || e.target.closest('.edge-path') || e.target.closest('.floating-handle') || e.target.closest('#breadcrumb') || e.target.closest('#minimap') || e.target.closest('#legend') || e.target.closest('#flow-legend') || e.target.closest('#search-panel'));
              if (!isUiTarget) {
                  if (this.isSpacePressed || e.button === 1 || (Store.viewMode && e.button === 0)) {
                      e.preventDefault();
@@ -1328,7 +1328,7 @@ document.addEventListener('keydown', (e) => {
          // 背景のダブルクリックでその場にテキストを追加 (draw.io 風)
          this.viewport.addEventListener('dblclick', (e) => {
              if (Store.viewMode) return;
-             const isUi = e.target.closest && (e.target.closest('.canvas-node') || e.target.closest('.edge-path') || e.target.closest('.edge-hit') || e.target.closest('.edge-label') || e.target.closest('.waypoint-handle') || e.target.closest('.bend-handle') || e.target.closest('#breadcrumb') || e.target.closest('#minimap'));
+             const isUi = e.target.closest && (e.target.closest('.canvas-node') || e.target.closest('.edge-path') || e.target.closest('.edge-hit') || e.target.closest('.edge-label') || e.target.closest('.waypoint-handle') || e.target.closest('.bend-handle') || e.target.closest('#breadcrumb') || e.target.closest('#minimap') || e.target.closest('#legend') || e.target.closest('#flow-legend') || e.target.closest('#search-panel'));
             // ★v1.6.3 (まさき指摘): クリックの間に線が少し動いて target が背景に
             // 化けても、重なっている要素の中に線があればテキストは作らない。
             const onEdge = document.elementsFromPoint(e.clientX, e.clientY).some(el => el.classList && (el.classList.contains('edge-path') || el.classList.contains('edge-hit') || el.classList.contains('edge-label') || el.classList.contains('waypoint-handle') || el.classList.contains('bend-handle')));
@@ -1467,7 +1467,7 @@ document.addEventListener('keydown', (e) => {
     }
 };
 =====FILE: js/node.js=====
-// version: 1.17.0
+// version: 1.17.1
 window.NodeManager = {
     draggedType: null,
     nodeCounter: 0,
@@ -2813,7 +2813,7 @@ window.NodeManager = {
     cutSelection() { this.copySelection(); this.deleteSelected(); }
 };
 =====FILE: js/line.js=====
- // version: 1.17.0
+ // version: 1.17.1
  window.LineManager = {
      layer: null,
      tempPath: null,
@@ -2844,6 +2844,7 @@ window.NodeManager = {
          container.addEventListener('mousedown', (e) => {
              if (e.button !== 0) return; // ★v1.10.0: 中ボタンはパン専用 (ドラッグ中の画面移動)
              if (Store.viewMode) return; // ★v1.15.0: ビューモードでは線を引かない
+             if (e.target.closest && (e.target.closest('#legend') || e.target.closest('#flow-legend') || e.target.closest('#search-panel'))) return; // ★v1.17.1: 凡例/検索パネル上の操作では線を引かない
              // ★v1.4.1/1.4.2: アンカーは端点ハンドルより優先する (同じ始点から2本目を引くため)。
              if (e.target.classList.contains('anchor')) {
                  e.stopPropagation();
@@ -3882,7 +3883,7 @@ window.NodeManager = {
     }
 };
 =====FILE: js/file.js=====
-// version: 1.17.0
+// version: 1.17.1
 window.FileManager = {
     init() {
         document.getElementById('btn-save').addEventListener('click', () => {
@@ -4305,7 +4306,7 @@ window.FileManager._fallbackCopy = function(text, done) {
     ta.remove(); if (done) done();
 };
 =====FILE: js/context.js=====
-// version: 1.17.0
+// version: 1.17.1
 window.ContextMenu = {
     el: null,
     init() {
@@ -4381,7 +4382,7 @@ window.ContextMenu = {
     }
 };
 =====FILE: js/panel.js=====
-// version: 1.17.0
+// version: 1.17.1
 window.StylePanel = {
     init() {
         const $ = id => document.getElementById(id);
@@ -4852,7 +4853,7 @@ window.StylePanel = {
             row.querySelector('.flow-color').addEventListener('input', (ev) => { f.color = ev.target.value; this._flowDirty = true; this.renderFlowLegend(); });
             row.querySelector('.flow-del').addEventListener('click', () => {
                 if (!confirm('フロー「' + f.name + '」を削除しますか？ (線への所属も消えます)')) return;
-                Store.flows = Store.flows.filter(v => v.id !== f.id);
+                const fix = Store.flows.indexOf(f); if (fix >= 0) Store.flows.splice(fix, 1);
                 Store.hiddenFlows.delete(f.id);
                 this.walkAllEdges(e => { if (e.flowIds) { e.flowIds = e.flowIds.filter(id => id !== f.id); if (!e.flowIds.length) delete e.flowIds; } });
                 this._flowDirty = true; this.renderFlowManager(); this.renderFlowLegend();
@@ -5189,7 +5190,7 @@ window.Minimap = {
     }
 };
 =====FILE: js/layer.js=====
-// version: 1.17.0
+// version: 1.17.1
 // 内部レイヤ編集 (ドリルイン)・境界ポート・展開ビュー (表示変換のみ) を担う。
 window.LayerNav = {
     stack: [],   // [{ id, label }] ルートから現在のコンテナまでの経路
@@ -5772,7 +5773,7 @@ window.LayerNav = {
 if (document.readyState !== 'loading') LayerNav.init();
 else document.addEventListener('DOMContentLoaded', () => LayerNav.init());
 =====FILE: js/app.js=====
- // version: 1.17.0
+ // version: 1.17.1
 // ===== v1.7.0: タブ (複数ファイルの並行編集) =====
 // 各タブは自分の文書 (nodes/edges)・ビュー・分類・Undo履歴を持つ。
 // ライブ状態 (Store._doc 等) は常にアクティブタブのもので、切替時に退避・復元する。
