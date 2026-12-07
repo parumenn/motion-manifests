@@ -70,6 +70,7 @@
 - Azure: `azure` / `azure-vm` 仮想マシン / `azure-app` App Service / `azure-sql` Azure SQL / `azure-blob` Blob / `azure-aks` AKS / `azure-func` Functions / `azure-vnet` VNet
 - GCP: `gcp` / `gcp-vm` Compute Engine / `gcp-storage` Cloud Storage / `gcp-sql` Cloud SQL / `gcp-gke` GKE / `gcp-func` Cloud Functions
 - ネットワーク・オンプレ: `switch` スイッチ / `access-point` AP / `nas` NAS / `printer` プリンター / `ip-phone` IP電話 / `camera` カメラ / `iot` IoT / `rack` ラック / `ups` UPS / `antenna` アンテナ
+- ドコモ: `docomo` ドコモ / `docomo-ahamo` ahamo / `docomo-irumo` irumo / `docomo-eximo` eximo / `docomo-dcard` dカード / `docomo-dbarai` d払い / `docomo-dpoint` dポイント / `docomo-hikari` ドコモ光 / `docomo-home5g` home 5G / `docomo-5g` 5G / `docomo-sim` SIM / `docomo-shop` ドコモショップ
 - その他: `docker` Docker / `github` GitHub / `git` Git / `jenkins` Jenkins / `linux` Linux / `windows` Windows / `redis` Redis / `kafka` Kafka / `nginx` Nginx / `postgres` PostgreSQL / `mysql` MySQL
 - `table` 表 (フィールド `table: { "rows": 行数, "cols": 列数, "cells": [[セル文字列]] }` を付ける。1行目が見出し行になる)
 
