@@ -149,6 +149,7 @@
 - 追加の図形タイプ (v1.29.0): `triangle` 三角形 / `triangle-right` 直角三角形 / `trapezoid` 台形 / `pentagon` 五角形 / `octagon` 八角形 / `plus` 十字 / `donut` ドーナツ / `cube` 立方体 / `star` 星 / `heart` ハート / `lightning` 稲妻 / `sun` 太陽 / `moon` 月 / `chevron` 山形 / `arrow-right` `arrow-left` `arrow-up` `arrow-down` `arrow-lr` `arrow-ud` 太い矢印 / `brace-left` `brace-right` `brace-top` `brace-bottom` 中かっこ。
 - ノードの `style.iconOnly`: `true` にするとアイコンだけ (枠なし) で表示される。
 - 線の `labelPos`: ラベルの位置 (0=始点寄り〜1=終点寄り、既定 0.5)。
+- 線の `labelOff`: ラベルの横ずれ (線の進行方向に直交する px、既定 0)。縦の線でラベルを左右に逃がす時に使う。線の `label` は `\n` で改行でき、複数行で表示される。
 - 線の `rounded`: `true` にすると直角線の角が丸くなる。
 
 ## 禁止事項
