@@ -387,14 +387,14 @@
      <script>
          // ★修正: 明示的に window の直下に定義し、他のJSファイルから確実に参照できるようにする
          window.AppVersion = {
-             html: "1.16.0",
-             css: "1.16.0",
-             store: "1.16.0",
-             canvas: "1.16.0",
-             node: "1.16.0",
-             line: "1.16.0",
-             file: "1.16.0",
-             app: "1.16.0",
+             html: "1.16.1",
+             css: "1.16.1",
+             store: "1.16.1",
+             canvas: "1.16.1",
+             node: "1.16.1",
+             line: "1.16.1",
+             file: "1.16.1",
+             app: "1.16.1",
              getAll() {
                  return `[Version Info]\nHTML: ${this.html}\nCSS: ${this.css}\nStore: ${this.store}\nCanvas: ${this.canvas}\nNode: ${this.node}\nLine: ${this.line}\nFile: ${this.file}\nApp: ${this.app}`;
              }
@@ -943,7 +943,7 @@ body.view-mode #settings-menu { display: none !important; }
 body.view-mode .anchor, body.view-mode .resize-handle { display: none !important; }
 body.view-mode .canvas-node { cursor: default; }
 =====FILE: js/store.js=====
- // version: 1.16.0
+ // version: 1.16.1
  window.Store = {
      nodes: [],
      edges: [],
@@ -1151,7 +1151,7 @@ document.addEventListener('keydown', (e) => {
     }
 });
 =====FILE: js/canvas.js=====
- // version: 1.16.0
+ // version: 1.16.1
  window.CanvasManager = {
      viewport: null,
      container: null,
@@ -1467,7 +1467,7 @@ document.addEventListener('keydown', (e) => {
     }
 };
 =====FILE: js/node.js=====
-// version: 1.16.0
+// version: 1.16.1
 window.NodeManager = {
     draggedType: null,
     nodeCounter: 0,
@@ -2797,7 +2797,7 @@ window.NodeManager = {
     cutSelection() { this.copySelection(); this.deleteSelected(); }
 };
 =====FILE: js/line.js=====
- // version: 1.16.0
+ // version: 1.16.1
  window.LineManager = {
      layer: null,
      tempPath: null,
@@ -3543,7 +3543,6 @@ window.NodeManager = {
                  // 曲げ位置は兄弟全員で共通にする (最短の線に合わせる)。
                  // 線ごとに違うと、早く曲がる線がまだ平らな線を追い越して交差する。
                  let minD = Infinity;
-             if (!Store.edgeVisible(e2)) return;
                  fan.forEach(e2 => { const s2 = this.getCoordinate(e2, 'source'), t2 = this.getCoordinate(e2, 'target'); minD = Math.min(minD, Math.abs(t2.x - s2.x)); });
                  const reach = Math.max(50, Math.min(180, (isFinite(minD) ? minD : Math.abs(end.x - start.x)) * 0.3));
                  const bendX = fanE.length > 1 ? end.x - Math.sign(end.x - start.x || 1) * reach : start.x + Math.sign(end.x - start.x || 1) * reach;
@@ -3851,7 +3850,7 @@ window.NodeManager = {
     }
 };
 =====FILE: js/file.js=====
-// version: 1.16.0
+// version: 1.16.1
 window.FileManager = {
     init() {
         document.getElementById('btn-save').addEventListener('click', () => {
@@ -4298,7 +4297,7 @@ window.FileManager._fallbackCopy = function(text, done) {
     ta.remove(); if (done) done();
 };
 =====FILE: js/context.js=====
-// version: 1.16.0
+// version: 1.16.1
 window.ContextMenu = {
     el: null,
     init() {
@@ -4374,7 +4373,7 @@ window.ContextMenu = {
     }
 };
 =====FILE: js/panel.js=====
-// version: 1.16.0
+// version: 1.16.1
 window.StylePanel = {
     init() {
         const $ = id => document.getElementById(id);
@@ -5173,7 +5172,7 @@ window.Minimap = {
     }
 };
 =====FILE: js/layer.js=====
-// version: 1.16.0
+// version: 1.16.1
 // 内部レイヤ編集 (ドリルイン)・境界ポート・展開ビュー (表示変換のみ) を担う。
 window.LayerNav = {
     stack: [],   // [{ id, label }] ルートから現在のコンテナまでの経路
@@ -5756,7 +5755,7 @@ window.LayerNav = {
 if (document.readyState !== 'loading') LayerNav.init();
 else document.addEventListener('DOMContentLoaded', () => LayerNav.init());
 =====FILE: js/app.js=====
- // version: 1.16.0
+ // version: 1.16.1
 // ===== v1.7.0: タブ (複数ファイルの並行編集) =====
 // 各タブは自分の文書 (nodes/edges)・ビュー・分類・Undo履歴を持つ。
 // ライブ状態 (Store._doc 等) は常にアクティブタブのもので、切替時に退避・復元する。
