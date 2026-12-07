@@ -395,14 +395,14 @@
      <script>
          // ★修正: 明示的に window の直下に定義し、他のJSファイルから確実に参照できるようにする
          window.AppVersion = {
-             html: "1.24.0",
-             css: "1.24.0",
-             store: "1.24.0",
-             canvas: "1.24.0",
-             node: "1.24.0",
-             line: "1.24.0",
-             file: "1.24.0",
-             app: "1.24.0",
+             html: "1.25.0",
+             css: "1.25.0",
+             store: "1.25.0",
+             canvas: "1.25.0",
+             node: "1.25.0",
+             line: "1.25.0",
+             file: "1.25.0",
+             app: "1.25.0",
              getAll() {
                  return `[Version Info]\nHTML: ${this.html}\nCSS: ${this.css}\nStore: ${this.store}\nCanvas: ${this.canvas}\nNode: ${this.node}\nLine: ${this.line}\nFile: ${this.file}\nApp: ${this.app}`;
              }
@@ -433,6 +433,7 @@
                     <span class="text-xs">リンク先オブジェクト (手動ポート)</span>
                     <button type="button" id="pp-linkto-btn" class="px-2 py-1 bg-panelBorder hover:bg-slate-600 rounded text-xs max-w-[9rem] truncate">未設定 ▾</button>
                 </div>
+                <input type="text" id="pp-linkto-search" class="hidden bg-appBg border border-panelBorder rounded px-2 py-1 text-xs" placeholder="検索 (名前の一部)">
                 <div id="pp-linkto-tree" class="hidden flex-col gap-0.5 max-h-60 overflow-auto bg-appBg border border-panelBorder rounded p-1"></div>
                 <div class="text-[11px] text-textMuted">配置した全オブジェクトから選べます。内部レイヤーはフォルダとして開閉できます。設定するとポートのクリックで相手の場所へ移動します</div>
             </div>
@@ -443,6 +444,7 @@
                     <button type="button" id="pp-share-btn" class="px-2 py-1 bg-panelBorder hover:bg-slate-600 rounded text-xs">他のオブジェクトと共通化 ▾</button>
                     <button type="button" id="pp-share-unlink" class="px-2 py-1 bg-panelBorder hover:bg-slate-600 rounded text-xs hidden">解除</button>
                 </div>
+                <input type="text" id="pp-share-search" class="hidden bg-appBg border border-panelBorder rounded px-2 py-1 text-xs" placeholder="検索 (名前の一部)">
                 <div id="pp-share-tree" class="hidden flex-col gap-0.5 max-h-60 overflow-auto bg-appBg border border-panelBorder rounded p-1"></div>
                 <div class="text-[11px] text-textMuted">同じ内部レイヤを複数のオブジェクトで共有します。どちらから開いても同じ中身が見え、編集も共有されます</div>
             </div>
@@ -972,7 +974,7 @@ body.view-mode #settings-menu { display: none !important; }
 body.view-mode .anchor, body.view-mode .resize-handle { display: none !important; }
 body.view-mode .canvas-node { cursor: default; }
 =====FILE: js/store.js=====
- // version: 1.24.0
+ // version: 1.25.0
  window.Store = {
      nodes: [],
      edges: [],
@@ -1190,7 +1192,7 @@ document.addEventListener('keydown', (e) => {
     }
 });
 =====FILE: js/canvas.js=====
- // version: 1.24.0
+ // version: 1.25.0
  window.CanvasManager = {
      viewport: null,
      container: null,
@@ -1506,7 +1508,7 @@ document.addEventListener('keydown', (e) => {
     }
 };
 =====FILE: js/node.js=====
-// version: 1.24.0
+// version: 1.25.0
 window.NodeManager = {
     draggedType: null,
     nodeCounter: 0,
@@ -2893,7 +2895,7 @@ window.NodeManager = {
     cutSelection() { this.copySelection(); this.deleteSelected(); }
 };
 =====FILE: js/line.js=====
- // version: 1.24.0
+ // version: 1.25.0
  window.LineManager = {
      layer: null,
      tempPath: null,
@@ -3963,7 +3965,7 @@ window.NodeManager = {
     }
 };
 =====FILE: js/file.js=====
-// version: 1.24.0
+// version: 1.25.0
 window.FileManager = {
     init() {
         document.getElementById('btn-save').addEventListener('click', () => {
@@ -4375,7 +4377,7 @@ window.FileManager._fallbackCopy = function(text, done) {
     ta.remove(); if (done) done();
 };
 =====FILE: js/context.js=====
-// version: 1.24.0
+// version: 1.25.0
 window.ContextMenu = {
     el: null,
     init() {
@@ -4451,7 +4453,7 @@ window.ContextMenu = {
     }
 };
 =====FILE: js/panel.js=====
-// version: 1.24.0
+// version: 1.25.0
 window.StylePanel = {
     init() {
         const $ = id => document.getElementById(id);
@@ -4511,9 +4513,11 @@ window.StylePanel = {
         if (ltBtn) ltBtn.addEventListener('click', () => {
             const tree = $('pp-linkto-tree');
             if (!tree) return;
-            if (tree.classList.contains('hidden')) { this.buildLinkTree(); tree.classList.remove('hidden'); tree.style.display = 'flex'; }
-            else { tree.classList.add('hidden'); tree.style.display = 'none'; }
+            const sEl = $('pp-linkto-search');
+            if (tree.classList.contains('hidden')) { this.buildLinkTree(); tree.classList.remove('hidden'); tree.style.display = 'flex'; if (sEl) sEl.classList.remove('hidden'); }
+            else { tree.classList.add('hidden'); tree.style.display = 'none'; if (sEl) sEl.classList.add('hidden'); }
         });
+        $('pp-linkto-search')?.addEventListener('input', () => this.buildLinkTree());
         const ltTree = $('pp-linkto-tree');
         if (ltTree) ltTree.addEventListener('click', (ev) => {
             const hit = ev.target.closest('[data-link-row]');
@@ -4534,9 +4538,11 @@ window.StylePanel = {
         // ★v1.24.0: 内部レイヤ共通化の結線
         $('pp-share-btn')?.addEventListener('click', () => {
             const tree = $('pp-share-tree'); if (!tree) return;
-            if (tree.classList.contains('hidden')) { this.buildShareTree(); tree.classList.remove('hidden'); tree.style.display = 'flex'; }
-            else { tree.classList.add('hidden'); tree.style.display = 'none'; }
+            const sEl = $('pp-share-search');
+            if (tree.classList.contains('hidden')) { this.buildShareTree(); tree.classList.remove('hidden'); tree.style.display = 'flex'; if (sEl) sEl.classList.remove('hidden'); }
+            else { tree.classList.add('hidden'); tree.style.display = 'none'; if (sEl) sEl.classList.add('hidden'); }
         });
+        $('pp-share-search')?.addEventListener('input', () => this.buildShareTree());
         $('pp-share-tree')?.addEventListener('click', (e) => {
             const row = e.target.closest('[data-share-row]'); if (!row) return;
             this.linkInnerShare(row.dataset.shareRow);
@@ -4996,21 +5002,23 @@ window.StylePanel = {
     buildShareTree() {
         const tree = document.getElementById('pp-share-tree'); if (!tree) return;
         const cur = Store.nodes.find(v => v.id === Store.selectedNodes[0]);
+        const qEl = document.getElementById('pp-share-search');
+        const q = qEl ? qEl.value.trim().toLowerCase() : '';
         tree.innerHTML = '';
         const addRow = (n, path) => {
             if (n.type === 'port') return;
             const label = [...path, n.text || n.type].join(' / ');
-            if (cur && n.id !== cur.id) {
+            if (cur && n.id !== cur.id && (!q || label.toLowerCase().includes(q))) {
                 const row = document.createElement('button');
                 row.type = 'button'; row.dataset.shareRow = n.id;
-                row.className = 'text-left px-2 py-1 rounded hover:bg-panelBorder text-xs truncate';
+                row.className = 'shrink-0 text-left px-2 py-1 rounded hover:bg-panelBorder text-xs text-textMain truncate';
                 row.textContent = label + (n.inner ? ' (内部レイヤあり)' : '');
                 tree.appendChild(row);
             }
             if (n.inner) (n.inner.nodes || []).forEach(m => addRow(m, [...path, n.text || n.type]));
         };
         (Store._doc ? Store._doc.nodes : Store.nodes).forEach(n => addRow(n, []));
-        if (!tree.children.length) { const d = document.createElement('div'); d.className = 'text-xs text-textMuted px-2 py-1'; d.textContent = '共通化できる相手がいません'; tree.appendChild(d); }
+        if (!tree.children.length) { const d = document.createElement('div'); d.className = 'text-xs text-textMuted px-2 py-1'; d.textContent = q ? '一致するオブジェクトがありません' : '共通化できる相手がいません'; tree.appendChild(d); }
     },
     linkInnerShare(targetId) {
         const src = Store.nodes.find(v => v.id === Store.selectedNodes[0]); if (!src) return;
@@ -5079,7 +5087,7 @@ window.StylePanel = {
         tree.innerHTML = '';
         const mkRow = (label, id, depth, hasKids, isOpen, isCur) => {
             const row = document.createElement('div');
-            row.className = 'flex items-center gap-1 px-1 py-0.5 rounded text-xs cursor-pointer hover:bg-slate-700' + (isCur ? ' bg-sky-900' : '');
+            row.className = 'flex shrink-0 items-center gap-1 px-1 py-0.5 rounded text-xs text-textMain cursor-pointer hover:bg-panelBorder' + (isCur ? ' bg-sky-900' : '');
             row.style.paddingLeft = (4 + depth * 14) + 'px';
             row.dataset.linkRow = 'pick'; row.dataset.id = id || '';
             const tog = document.createElement('span');
@@ -5092,6 +5100,14 @@ window.StylePanel = {
             row.appendChild(tog); row.appendChild(lab);
             tree.appendChild(row);
         };
+        const qEl2 = document.getElementById('pp-linkto-search');
+        const q2 = qEl2 ? qEl2.value.trim().toLowerCase() : '';
+        if (q2) {
+            const flat = (nodes, path) => { nodes.filter(nd => nd.type !== 'port').forEach(nd => { const label = [...path, nd.text || nd.type].join(' / '); if (label.toLowerCase().includes(q2)) mkRow(label, nd.id, 0, false, false, cur === nd.id); if (nd.inner) flat(nd.inner.nodes, [...path, nd.text || nd.type]); }); };
+            flat((Store._doc ? Store._doc.nodes : Store.nodes), []);
+            if (!tree.children.length) { const d = document.createElement('div'); d.className = 'text-xs text-textMuted px-2 py-1 shrink-0'; d.textContent = '一致するオブジェクトがありません'; tree.appendChild(d); }
+            return;
+        }
         mkRow('未設定 (解除)', '', 0, false, false, !cur);
         const walk = (nodes, depth) => {
             nodes.filter(nd => nd.type !== 'port').forEach(nd => {
@@ -5341,7 +5357,7 @@ window.Minimap = {
     }
 };
 =====FILE: js/layer.js=====
-// version: 1.24.0
+// version: 1.25.0
 // 内部レイヤ編集 (ドリルイン)・境界ポート・展開ビュー (表示変換のみ) を担う。
 window.LayerNav = {
     stack: [],   // [{ id, label }] ルートから現在のコンテナまでの経路
@@ -5951,7 +5967,7 @@ window.LayerNav = {
 if (document.readyState !== 'loading') LayerNav.init();
 else document.addEventListener('DOMContentLoaded', () => LayerNav.init());
 =====FILE: js/app.js=====
- // version: 1.24.0
+ // version: 1.25.0
 // ===== v1.7.0: タブ (複数ファイルの並行編集) =====
 // 各タブは自分の文書 (nodes/edges)・ビュー・分類・Undo履歴を持つ。
 // ライブ状態 (Store._doc 等) は常にアクティブタブのもので、切替時に退避・復元する。
