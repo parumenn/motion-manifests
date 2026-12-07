@@ -5,6 +5,7 @@
      <meta charset="UTF-8">
      <meta name="viewport" content="width=device-width, initial-scale=1.0">
      <title>システム構成図エディタ</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='14' fill='%230e1a2b'/><path d='M20 44 L32 20 L46 38' stroke='%2338bdf8' stroke-width='4' fill='none'/><circle cx='20' cy='44' r='6' fill='%2322c55e'/><circle cx='32' cy='20' r='6' fill='%23f59e0b'/><circle cx='46' cy='38' r='6' fill='%2338bdf8'/></svg>">
  
      <link rel="preconnect" href="https://fonts.googleapis.com">
      <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -110,13 +111,6 @@
                  </button>
 
                  <div class="my-2 border-t border-panelBorder"></div>
-                 <div class="px-4 py-1 text-xs text-textMuted uppercase">ファビコン</div>
-                 <div class="px-4 py-2 flex items-center gap-2">
-                     <img id="favicon-preview" class="w-6 h-6 rounded border border-panelBorder" alt="">
-                     <label class="px-2 py-1 bg-panelBorder hover:bg-slate-600 rounded text-xs cursor-pointer">画像を選ぶ<input type="file" id="set-favicon-file" accept="image/*" class="hidden"></label>
-                     <button id="set-favicon-reset" class="px-2 py-1 bg-panelBorder hover:bg-slate-600 rounded text-xs">リセット</button>
-                 </div>
-                 <div class="px-4 pb-1 text-[11px] text-textMuted">エディタと閲覧用HTMLに反映されます</div>
 
                  <div class="my-2 border-t border-panelBorder"></div>
                  <div class="px-4 py-1 text-xs text-textMuted uppercase">編集</div>
@@ -393,14 +387,14 @@
      <script>
          // ★修正: 明示的に window の直下に定義し、他のJSファイルから確実に参照できるようにする
          window.AppVersion = {
-             html: "1.20.0",
-             css: "1.20.0",
-             store: "1.20.0",
-             canvas: "1.20.0",
-             node: "1.20.0",
-             line: "1.20.0",
-             file: "1.20.0",
-             app: "1.20.0",
+             html: "1.21.0",
+             css: "1.21.0",
+             store: "1.21.0",
+             canvas: "1.21.0",
+             node: "1.21.0",
+             line: "1.21.0",
+             file: "1.21.0",
+             app: "1.21.0",
              getAll() {
                  return `[Version Info]\nHTML: ${this.html}\nCSS: ${this.css}\nStore: ${this.store}\nCanvas: ${this.canvas}\nNode: ${this.node}\nLine: ${this.line}\nFile: ${this.file}\nApp: ${this.app}`;
              }
@@ -956,7 +950,7 @@ body.view-mode #settings-menu { display: none !important; }
 body.view-mode .anchor, body.view-mode .resize-handle { display: none !important; }
 body.view-mode .canvas-node { cursor: default; }
 =====FILE: js/store.js=====
- // version: 1.20.0
+ // version: 1.21.0
  window.Store = {
      nodes: [],
      edges: [],
@@ -992,6 +986,8 @@ body.view-mode .canvas-node { cursor: default; }
     // フロー未設定の線は常時表示 (共通基盤扱い)。非表示の選択は保存しない (表示設定)。
     flows: [],
     favicon: null, // ★v1.20.0: ファビコンは設定ではなくファイル (.infra) に含める
+    // ★v1.21.0: ファビコンはユーザ選択ではなく組み込みに変更 (全ファイル共通で自動的に入る)
+    BUILTIN_FAVICON: "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='14' fill='%230e1a2b'/><path d='M20 44 L32 20 L46 38' stroke='%2338bdf8' stroke-width='4' fill='none'/><circle cx='20' cy='44' r='6' fill='%2322c55e'/><circle cx='32' cy='20' r='6' fill='%23f59e0b'/><circle cx='46' cy='38' r='6' fill='%2338bdf8'/></svg>",
     hiddenFlows: new Set(),
     viewMode: false, // ★v1.15.0: ビューモード (閲覧のみ)
     hideLabels: false, // ★v1.19.0: ビュー側の線ラベル一括非表示 (保存しない)
@@ -1033,7 +1029,7 @@ body.view-mode .canvas-node { cursor: default; }
          if (!(window.LayerNav && LayerNav.isDeep())) this._doc = { nodes: this.nodes, edges: this.edges };
          const doc = this._doc || { nodes: this.nodes, edges: this.edges };
          const v = (window.LayerNav && LayerNav.isDeep()) ? LayerNav.rootView() : this.view;
-         return JSON.stringify({ format: 'infra-editor', version: this.FORMAT_VERSION, nodes: doc.nodes, edges: doc.edges, view: v, edgeCategories: this.edgeCategories || [], flows: this.flows || [], favicon: this.favicon || undefined }, null, 2);
+         return JSON.stringify({ format: 'infra-editor', version: this.FORMAT_VERSION, nodes: doc.nodes, edges: doc.edges, view: v, edgeCategories: this.edgeCategories || [], flows: this.flows || [], favicon: this.BUILTIN_FAVICON }, null, 2);
      },
  
      // ★v1.7.0: 正規化だけを行い、Store を変更しない版 (タブで複数文書を持つため)。
@@ -1170,7 +1166,7 @@ document.addEventListener('keydown', (e) => {
     }
 });
 =====FILE: js/canvas.js=====
- // version: 1.20.0
+ // version: 1.21.0
  window.CanvasManager = {
      viewport: null,
      container: null,
@@ -1486,7 +1482,7 @@ document.addEventListener('keydown', (e) => {
     }
 };
 =====FILE: js/node.js=====
-// version: 1.20.0
+// version: 1.21.0
 window.NodeManager = {
     draggedType: null,
     nodeCounter: 0,
@@ -2855,7 +2851,7 @@ window.NodeManager = {
     cutSelection() { this.copySelection(); this.deleteSelected(); }
 };
 =====FILE: js/line.js=====
- // version: 1.20.0
+ // version: 1.21.0
  window.LineManager = {
      layer: null,
      tempPath: null,
@@ -3925,7 +3921,7 @@ window.NodeManager = {
     }
 };
 =====FILE: js/file.js=====
-// version: 1.20.0
+// version: 1.21.0
 window.FileManager = {
     init() {
         document.getElementById('btn-save').addEventListener('click', () => {
@@ -4005,9 +4001,6 @@ window.FileManager = {
         const btnSend = document.getElementById('btn-ai-send'); if (btnSend) btnSend.addEventListener('click', () => window.FileManager.sendToAI());
         const btnCsv = document.getElementById('btn-conn-csv'); if (btnCsv) btnCsv.addEventListener('click', () => window.FileManager.exportConnections('csv'));
         const btnMd = document.getElementById('btn-conn-md'); if (btnMd) btnMd.addEventListener('click', () => window.FileManager.exportConnections('md'));
-        const favFile = document.getElementById('set-favicon-file');
-        if (favFile) favFile.addEventListener('change', (ev) => { const f = ev.target.files[0]; if (!f) return; const r = new FileReader(); r.onload = () => window.FileManager.setFavicon(String(r.result || '')); r.readAsDataURL(f); ev.target.value = ''; });
-        const favReset = document.getElementById('set-favicon-reset'); if (favReset) favReset.addEventListener('click', () => window.FileManager.setFavicon(null));
         window.FileManager.applyFavicon();
         const aiModal = document.getElementById('ai-modal');
         const btnAi = document.getElementById('btn-ai-import');
@@ -4284,29 +4277,15 @@ window.FileManager.importAIJson = function(text) {
     return true;
 };
 
-// ★v1.12.0: ファビコン (エディタ + 閲覧用HTMLに反映)
-window.FileManager.setFavicon = function(dataUrl) {
-    // ★v1.20.0: ファビコンはブラウザ設定ではなく、このファイル (.infra) 自体に保存する
-    Store.favicon = dataUrl || null;
-    window.FileManager._faviconMem = dataUrl || null;
-    try { localStorage.removeItem('infra-favicon'); } catch (e) {}
-    window.FileManager.applyFavicon();
-    if (window.History) History.push();
-    if (window.TabManager) TabManager.saveAutosave();
-};
-window.FileManager.faviconUrl = function() {
-    // ★v1.20.0: 正はファイル側 (Store.favicon)。localStorage は v1.19 以前の旧設定の読み取り専用フォールバック
-    if (window.Store && Store.favicon) return Store.favicon;
-    try { return localStorage.getItem('infra-favicon'); } catch (e) { return null; }
-};
+// ★v1.21.0: ファビコンは組み込み (ユーザ選択なし)。保存ファイルと書き出しHTMLに自動で入る
+window.FileManager.setFavicon = function(dataUrl) { window.FileManager.applyFavicon(); };
+window.FileManager.faviconUrl = function() { return window.Store ? Store.BUILTIN_FAVICON : null; };
 window.FileManager.applyFavicon = function() {
     const url = window.FileManager.faviconUrl();
     let link = document.querySelector('link[rel="icon"]');
     if (!link) { link = document.createElement('link'); link.rel = 'icon'; document.head.appendChild(link); }
     if (url) { link.href = url; link.dataset.custom = '1'; }
     else if (link.dataset.custom) link.remove();
-    const pv = document.getElementById('favicon-preview');
-    if (pv) { if (url) { pv.src = url; pv.style.visibility = 'visible'; } else pv.style.visibility = 'hidden'; }
 };
 
 // ★v1.12.0: 接続一覧の書き出し (内部レイヤーも再帰。CSV / Markdown)
@@ -4354,7 +4333,7 @@ window.FileManager._fallbackCopy = function(text, done) {
     ta.remove(); if (done) done();
 };
 =====FILE: js/context.js=====
-// version: 1.20.0
+// version: 1.21.0
 window.ContextMenu = {
     el: null,
     init() {
@@ -4430,7 +4409,7 @@ window.ContextMenu = {
     }
 };
 =====FILE: js/panel.js=====
-// version: 1.20.0
+// version: 1.21.0
 window.StylePanel = {
     init() {
         const $ = id => document.getElementById(id);
@@ -5238,7 +5217,7 @@ window.Minimap = {
     }
 };
 =====FILE: js/layer.js=====
-// version: 1.20.0
+// version: 1.21.0
 // 内部レイヤ編集 (ドリルイン)・境界ポート・展開ビュー (表示変換のみ) を担う。
 window.LayerNav = {
     stack: [],   // [{ id, label }] ルートから現在のコンテナまでの経路
@@ -5835,7 +5814,7 @@ window.LayerNav = {
 if (document.readyState !== 'loading') LayerNav.init();
 else document.addEventListener('DOMContentLoaded', () => LayerNav.init());
 =====FILE: js/app.js=====
- // version: 1.20.0
+ // version: 1.21.0
 // ===== v1.7.0: タブ (複数ファイルの並行編集) =====
 // 各タブは自分の文書 (nodes/edges)・ビュー・分類・Undo履歴を持つ。
 // ライブ状態 (Store._doc 等) は常にアクティブタブのもので、切替時に退避・復元する。
@@ -5929,7 +5908,7 @@ window.TabManager = {
     serializeAll() {
         this.captureCurrent();
         return JSON.stringify({ savedAt: Date.now(),
-            tabs: this.tabs.map(t => ({ name: t.name, data: JSON.stringify({ format: 'infra-editor', version: Store.FORMAT_VERSION, nodes: t.doc.nodes, edges: t.doc.edges, view: t.view, edgeCategories: t.categories || [], flows: t.flows || [], favicon: t.favicon || undefined }) })),
+            tabs: this.tabs.map(t => ({ name: t.name, data: JSON.stringify({ format: 'infra-editor', version: Store.FORMAT_VERSION, nodes: t.doc.nodes, edges: t.doc.edges, view: t.view, edgeCategories: t.categories || [], flows: t.flows || [], favicon: t.favicon || Store.BUILTIN_FAVICON }) })),
             active: Math.max(0, this.tabs.findIndex(t => t.id === this.activeId)) });
     },
     restoreFromAutosave(raw) {
