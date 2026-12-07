@@ -491,14 +491,14 @@
      <script>
          // ★修正: 明示的に window の直下に定義し、他のJSファイルから確実に参照できるようにする
          window.AppVersion = {
-             html: "1.29.0",
-             css: "1.29.0",
-             store: "1.29.0",
-             canvas: "1.29.0",
-             node: "1.29.0",
-             line: "1.29.0",
-             file: "1.29.0",
-             app: "1.29.0",
+             html: "1.30.0",
+             css: "1.30.0",
+             store: "1.30.0",
+             canvas: "1.30.0",
+             node: "1.30.0",
+             line: "1.30.0",
+             file: "1.30.0",
+             app: "1.30.0",
              getAll() {
                  return `[Version Info]\nHTML: ${this.html}\nCSS: ${this.css}\nStore: ${this.store}\nCanvas: ${this.canvas}\nNode: ${this.node}\nLine: ${this.line}\nFile: ${this.file}\nApp: ${this.app}`;
              }
@@ -1087,7 +1087,7 @@ body.view-mode #settings-menu { display: none !important; }
 body.view-mode .anchor, body.view-mode .resize-handle { display: none !important; }
 body.view-mode .canvas-node { cursor: default; }
 =====FILE: js/store.js=====
- // version: 1.29.0
+ // version: 1.30.0
  window.Store = {
      nodes: [],
      edges: [],
@@ -1312,7 +1312,7 @@ document.addEventListener('keydown', (e) => {
     }
 });
 =====FILE: js/canvas.js=====
- // version: 1.29.0
+ // version: 1.30.0
  window.CanvasManager = {
      viewport: null,
      container: null,
@@ -1628,7 +1628,7 @@ document.addEventListener('keydown', (e) => {
     }
 };
 =====FILE: js/node.js=====
-// version: 1.29.0
+// version: 1.30.0
 window.NodeManager = {
     draggedType: null,
     nodeCounter: 0,
@@ -3117,7 +3117,7 @@ window.NodeManager = {
     cutSelection() { this.copySelection(); this.deleteSelected(); }
 };
 =====FILE: js/line.js=====
- // version: 1.29.0
+ // version: 1.30.0
  window.LineManager = {
      layer: null,
      tempPath: null,
@@ -3232,6 +3232,10 @@ window.NodeManager = {
              const edge = Store.edges.find(ed => ed.id === this.movingEdgeId);
              if (!edge) return;
 
+             // ★v1.30.0: 既存の線へ吸着 (Shift 中はまっすぐ伸ばす方を優先)
+             let snapG = null;
+             if (!e.shiftKey) { const sn = this.snapToLines(mouseX, mouseY, edge.id); mouseX = sn.x; mouseY = sn.y; snapG = sn; }
+
              // ★v1.27.0: Shift 中はもう一方の端点から水平/垂直に吸着して線をまっすぐ伸ばす
              if (e.shiftKey) {
                  const fixed = this.dragTarget === 'target' ? this.getCoordinate(edge, 'source') : this.getCoordinate(edge, 'target');
@@ -3250,11 +3254,13 @@ window.NodeManager = {
  
              this.highlightSnapAnchor(e.shiftKey ? null : this.findSnapAnchor(mouseX, mouseY, edge));
              this.renderAll();
+             if (snapG) this._drawSnapGuides(snapG.gv, snapG.gh); else this._clearSnapGuides();
          });
  
          window.addEventListener('mouseup', (e) => {
              if (e.button === 1) return; // ★v1.10.0: 中パン中の離しは線の操作にしない
              if (this.pendingEdge) { this.pendingEdge = null; return; }
+             this._clearSnapGuides();
              if (!this.isDrawing) return;
              this.isDrawing = false;
  
@@ -3289,6 +3295,15 @@ window.NodeManager = {
                      }
                  }
              }
+             else if (!e.shiftKey && edge) {
+                 // ★v1.30.0: ノードへ接続しなかった場合は既存の線への吸着を最終位置にも適用
+                 const sn2 = this.snapToLines(mouseX, mouseY, edge.id);
+                 if (sn2.gv || sn2.gh) {
+                     if (this.dragTarget === 'target' && !edge.targetId) edge.targetPoint = { x: sn2.x, y: sn2.y };
+                     else if (this.dragTarget === 'source' && !edge.sourceId) edge.sourcePoint = { x: sn2.x, y: sn2.y };
+                 }
+             }
+             this._clearSnapGuides();
              // ★v1.3.1: 接続できなかった新規線は破棄する (自ノードへの接続・
              // どこにも繋がらない線を残さない)。フリー線はパレットから作る。
              if (edge) {
@@ -3325,8 +3340,8 @@ window.NodeManager = {
                  const ed = Store.edges.find(v => v.id === e.target.dataset.edgeId);
                  const idx = parseInt(e.target.dataset.idx, 10);
                  if (!ed || !ed.points || !ed.points[idx]) return;
-                 const mv = (ev) => { const wp = window.CanvasManager.toWorld(ev.clientX, ev.clientY); ed.points[idx] = { x: Math.round(wp.x), y: Math.round(wp.y) }; this.renderAll(); };
-                 const up = () => { window.removeEventListener('mousemove', mv); window.removeEventListener('mouseup', up); if (window.History) History.push(); };
+                 const mv = (ev) => { const wp = window.CanvasManager.toWorld(ev.clientX, ev.clientY); const sn = this.snapToLines(wp.x, wp.y, ed.id); ed.points[idx] = { x: sn.gv ? sn.x : Math.round(sn.x), y: sn.gh ? sn.y : Math.round(sn.y) }; this.renderAll(); this._drawSnapGuides(sn.gv, sn.gh); };
+                 const up = () => { window.removeEventListener('mousemove', mv); window.removeEventListener('mouseup', up); this._clearSnapGuides(); if (window.History) History.push(); };
                  window.addEventListener('mousemove', mv);
                  window.addEventListener('mouseup', up);
                  return;
@@ -3789,6 +3804,49 @@ window.NodeManager = {
         if (edge.lineType === 'orthogonal') return this._orthoPoints(edge, start, end);
         return null;
     },
+    // ★v1.30.0: フリー端点・中継点を既存の線へ吸着 (線を重ねたい時に 1px ズレないように)。
+    // 垂直セグメントへは x を、水平セグメントへは y を、頂点へは両軸を吸着。最寄りの候補を採用。
+    snapToLines(x, y, excludeId) {
+        const th = 8 / (Store.view.scale || 1);
+        let bx = null, by = null;
+        const consider = (axis, v, d, seg) => {
+            if (d > th) return;
+            if (axis === 'x') { if (!bx || d < bx.d) bx = { v, d, seg }; }
+            else { if (!by || d < by.d) by = { v, d, seg }; }
+        };
+        Store.edges.forEach(e2 => {
+            if (e2.id === excludeId || !Store.edgeVisible(e2)) return;
+            const s = this.getCoordinate(e2, 'source'), t = this.getCoordinate(e2, 'target');
+            if (!s || !t) return;
+            const pts = this._edgePoints(e2, s, t) || [s, t];
+            pts.forEach(p => {
+                consider('x', p.x, Math.abs(x - p.x), { x1: p.x, y1: p.y - 24, x2: p.x, y2: p.y + 24 });
+                consider('y', p.y, Math.abs(y - p.y), { x1: p.x - 24, y1: p.y, x2: p.x + 24, y2: p.y });
+            });
+            for (let i = 0; i < pts.length - 1; i++) {
+                const a = pts[i], b = pts[i + 1];
+                if (Math.abs(a.x - b.x) < 0.01 && y >= Math.min(a.y, b.y) - th && y <= Math.max(a.y, b.y) + th) consider('x', a.x, Math.abs(x - a.x), { x1: a.x, y1: a.y, x2: b.x, y2: b.y });
+                if (Math.abs(a.y - b.y) < 0.01 && x >= Math.min(a.x, b.x) - th && x <= Math.max(a.x, b.x) + th) consider('y', a.y, Math.abs(y - a.y), { x1: a.x, y1: a.y, x2: b.x, y2: b.y });
+            }
+        });
+        return { x: bx ? bx.v : x, y: by ? by.v : y, gv: bx ? bx.seg : null, gh: by ? by.seg : null };
+    },
+    _drawSnapGuides(gv, gh) {
+        this._clearSnapGuides();
+        if (!gv && !gh) return;
+        const svg = document.getElementById('svg-layer'); if (!svg) return;
+        const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+        g.setAttribute('id', 'snap-guides');
+        [gv, gh].forEach(seg => {
+            if (!seg) return;
+            const ln = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+            ln.setAttribute('x1', seg.x1); ln.setAttribute('y1', seg.y1); ln.setAttribute('x2', seg.x2); ln.setAttribute('y2', seg.y2);
+            ln.setAttribute('stroke', '#ec4899'); ln.setAttribute('stroke-width', 1.5 / (Store.view.scale || 1)); ln.setAttribute('stroke-dasharray', '5 3'); ln.setAttribute('pointer-events', 'none');
+            g.appendChild(ln);
+        });
+        svg.appendChild(g);
+    },
+    _clearSnapGuides() { const g = document.getElementById('snap-guides'); if (g) g.remove(); },
     _segInt(a, b, c, d) {
         const rx = b.x - a.x, ry = b.y - a.y, sx = d.x - c.x, sy = d.y - c.y;
         const den = rx * sy - ry * sx;
@@ -4204,7 +4262,7 @@ window.NodeManager = {
     }
 };
 =====FILE: js/file.js=====
-// version: 1.29.0
+// version: 1.30.0
 window.FileManager = {
     init() {
         document.getElementById('btn-save').addEventListener('click', () => {
@@ -4616,7 +4674,7 @@ window.FileManager._fallbackCopy = function(text, done) {
     ta.remove(); if (done) done();
 };
 =====FILE: js/context.js=====
-// version: 1.29.0
+// version: 1.30.0
 window.ContextMenu = {
     el: null,
     init() {
@@ -4697,7 +4755,7 @@ window.ContextMenu = {
     }
 };
 =====FILE: js/panel.js=====
-// version: 1.29.0
+// version: 1.30.0
 window.StylePanel = {
     init() {
         const $ = id => document.getElementById(id);
@@ -5602,7 +5660,7 @@ window.Minimap = {
     }
 };
 =====FILE: js/layer.js=====
-// version: 1.29.0
+// version: 1.30.0
 // 内部レイヤ編集 (ドリルイン)・境界ポート・展開ビュー (表示変換のみ) を担う。
 window.LayerNav = {
     stack: [],   // [{ id, label }] ルートから現在のコンテナまでの経路
@@ -6269,7 +6327,7 @@ window.LayerNav = {
 if (document.readyState !== 'loading') LayerNav.init();
 else document.addEventListener('DOMContentLoaded', () => LayerNav.init());
 =====FILE: js/app.js=====
- // version: 1.29.0
+ // version: 1.30.0
 // ===== v1.7.0: タブ (複数ファイルの並行編集) =====
 // 各タブは自分の文書 (nodes/edges)・ビュー・分類・Undo履歴を持つ。
 // ライブ状態 (Store._doc 等) は常にアクティブタブのもので、切替時に退避・復元する。
