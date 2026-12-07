@@ -72,6 +72,7 @@
                 <button id="zoom-in" class="w-7 h-7 bg-panelBorder hover:bg-slate-600 rounded text-sm">＋</button>
             </div>
              <button id="btn-viewmode" class="px-3 py-1.5 text-sm hover:bg-panelBorder rounded transition-colors" title="ビューモード (閲覧のみ)"><i class="fa-solid fa-eye mr-1"></i>ビュー</button>
+             <button id="btn-flatview" class="px-3 py-1.5 text-sm hover:bg-panelBorder rounded transition-colors" title="全展開ビュー (内部レイヤーを一時的にすべて展開)"><i class="fa-solid fa-expand mr-1"></i>全展開</button>
              <label class="theme-switch" title="テーマ切替 (昼=ライト / 夜=ダーク)">
                <input type="checkbox" class="theme-switch__checkbox" id="theme-toggle">
                <div class="theme-switch__container">
@@ -505,14 +506,14 @@
      <script>
          // ★修正: 明示的に window の直下に定義し、他のJSファイルから確実に参照できるようにする
          window.AppVersion = {
-             html: "1.33.0",
-             css: "1.33.0",
-             store: "1.33.0",
-             canvas: "1.33.0",
-             node: "1.33.0",
-             line: "1.33.0",
-             file: "1.33.0",
-             app: "1.33.0",
+             html: "1.35.0",
+             css: "1.35.0",
+             store: "1.35.0",
+             canvas: "1.35.0",
+             node: "1.35.0",
+             line: "1.35.0",
+             file: "1.35.0",
+             app: "1.35.0",
              getAll() {
                  return `[Version Info]\nHTML: ${this.html}\nCSS: ${this.css}\nStore: ${this.store}\nCanvas: ${this.canvas}\nNode: ${this.node}\nLine: ${this.line}\nFile: ${this.file}\nApp: ${this.app}`;
              }
@@ -728,6 +729,7 @@
         </div>
     </div>
     <div id="context-menu" class="hidden fixed z-[100] w-52 bg-panelBg border border-panelBorder rounded shadow-xl py-1 text-sm"></div>
+    <div id="toasts"></div>
     <div id="rich-toolbar" class="hidden fixed z-[120] flex items-center gap-1 bg-panelBg border border-panelBorder rounded-lg shadow-lg px-2 py-1 text-xs text-textMain">
         <span class="text-gray-400">選択範囲:</span>
         <button data-chip="rich" class="px-2 py-1 rounded bg-slate-700 hover:bg-slate-600 text-white">色</button>
@@ -1099,6 +1101,8 @@ body:has(#prop-panel:not(.hidden)) #viewport { width: calc(100% - 18rem); }
 body.view-mode #palette-panel, body.view-mode #prop-panel, body.view-mode #tab-bar, body.view-mode #palette-tab, body.view-mode #prop-tab,
 body.view-mode #alignment-toolbar, body.view-mode #template-select, body.view-mode #btn-save, body.view-mode #btn-load, body.view-mode #btn-settings,
 body.view-mode #settings-menu { display: none !important; }
+/* ★v1.35.0: ビューモードではプロパティパネルが隠れるのでキャンバスを全幅に戻す (:has の幅ルールが残る不具合の修正) */
+body.view-mode:has(#prop-panel:not(.hidden)) #viewport { width: 100%; }
 body.view-mode .anchor, body.view-mode .resize-handle { display: none !important; }
 body.view-mode .canvas-node { cursor: default; }
 
@@ -1130,8 +1134,57 @@ body.view-mode .canvas-node { cursor: default; }
 .theme-switch__spot:nth-of-type(1){ width:.75em; height:.75em; top:.75em; left:.312em; }
 .theme-switch__spot:nth-of-type(2){ width:.375em; height:.375em; top:.937em; left:1.375em; }
 .theme-switch__spot:nth-of-type(3){ width:.25em; height:.25em; top:.312em; left:.812em; }
+
+/* ★v1.34.0: 動的リッチ化 (アニメーション集) */
+/* 1. サイドバーの開閉 */
+@keyframes barInLeft { from { transform: translateX(-18px); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes barInRight { from { transform: translateX(18px); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes barOutLeft { to { transform: translateX(-18px); opacity: 0; } }
+@keyframes barOutRight { to { transform: translateX(18px); opacity: 0; } }
+.bar-in-left { animation: barInLeft .25s ease both; }
+.bar-in-right { animation: barInRight .25s ease both; }
+.bar-out-left { animation: barOutLeft .19s ease both; }
+.bar-out-right { animation: barOutRight .19s ease both; }
+#viewport { transition: width .3s ease, background-color .4s ease; }
+/* 3. テーマ切替のクロスフェード */
+body { transition: background-color .4s ease; }
+header, #palette-panel, #prop-panel, #tab-bar, #settings-menu, #canvas-container, #minimap { transition: background-color .4s ease, border-color .4s ease; }
+/* 8. ドラッグで少し浮く */
+.canvas-node { transition: box-shadow .15s ease, scale .15s ease; }
+.canvas-node.drag-lift { box-shadow: 0 16px 30px rgba(0,0,0,.5); scale: 1.02; }
+/* 9. 線ホバーのグロー + 選択中の流れダッシュ */
+#svg-layer .edge-path { transition: filter .15s ease; }
+#svg-layer .edge-path:hover, #svg-layer .edge-hit:hover + .edge-path { filter: drop-shadow(0 0 4px rgba(56,189,248,.9)); }
+@keyframes antsMove { to { stroke-dashoffset: -24; } }
+#svg-layer .edge-path.selected:not([stroke-dasharray]) { stroke-dasharray: 7 5; animation: antsMove .8s linear infinite; }
+/* 11. バッジのポップイン */
+@keyframes badgePop { 0% { transform: scale(.5); opacity: 0; } 60% { transform: scale(1.14); opacity: 1; } 100% { transform: scale(1); opacity: 1; } }
+.node-badges.show .badge-btn { animation: badgePop .22s ease both; }
+.node-badges.show .badge-btn:nth-child(2) { animation-delay: .045s; }
+.node-badges.show .badge-btn:nth-child(3) { animation-delay: .09s; }
+/* 13. ヘッダー等のマイクロアニメーション */
+header button { transition: transform .12s ease, background-color .15s ease; }
+header button:hover { transform: translateY(-1px); }
+header button:active { transform: scale(.93); }
+.palette-item { transition: transform .12s ease, background-color .15s ease; }
+.palette-item:hover { transform: translateX(2px); }
+.tab-chip { transition: background-color .15s ease; }
+/* 2. プロパティパネルの内容フェード */
+@keyframes panelIn { from { opacity: 0; transform: translateX(8px); } to { opacity: 1; transform: none; } }
+.panel-content-in { animation: panelIn .18s ease both; }
+/* 5. レイヤー切替のフェード */
+@keyframes layerFade { from { opacity: .2; } to { opacity: 1; } }
+.layer-fade { animation: layerFade .26s ease both; }
+/* 12. トースト */
+#toasts { position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%); z-index: 300; display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; }
+.toast { background: #0f172a; color: #f1f5f9; border: 1px solid #38bdf8; padding: 9px 18px; border-radius: 999px; font-size: 13px; box-shadow: 0 10px 30px rgba(0,0,0,.45); animation: toastIn .25s ease both; }
+.toast.hide { animation: toastOut .3s ease both; }
+@keyframes toastIn { from { opacity: 0; transform: translateY(14px) scale(.95); } to { opacity: 1; transform: none; } }
+@keyframes toastOut { to { opacity: 0; transform: translateY(10px) scale(.95); } }
+/* ★v1.35.0: 全展開ボタンの有効状態 */
+#btn-flatview.flat-on { background: var(--primary); color: #fff; }
 =====FILE: js/store.js=====
- // version: 1.33.0
+ // version: 1.35.0
  window.Store = {
      nodes: [],
      edges: [],
@@ -1207,7 +1260,7 @@ body.view-mode .canvas-node { cursor: default; }
          // view もルートのものを書き出す (編集中のレイヤの view は inner.view に保持)。
          // ★v1.4.4: ルート編集中は _doc を現在の配列に張り直してから書く。
          // 削除等で配列参照がずれた場合でも、保存が過去状態に戻らないための保険。
-         if (!(window.LayerNav && LayerNav.isDeep())) this._doc = { nodes: this.nodes, edges: this.edges };
+         if (!(window.LayerNav && LayerNav.isDeep())) { const _fs = (this.flatMode && window.FlatView && FlatView._saved) ? FlatView._saved : null; this._doc = { nodes: _fs ? _fs.nodes : this.nodes, edges: _fs ? _fs.edges : this.edges }; } // ★v1.35.0: 全展開中は元の図を書く
          const doc = this._doc || { nodes: this.nodes, edges: this.edges };
          const v = (window.LayerNav && LayerNav.isDeep()) ? LayerNav.rootView() : this.view;
          return JSON.stringify({ format: 'infra-editor', version: this.FORMAT_VERSION, nodes: doc.nodes, edges: doc.edges, view: v, edgeCategories: this.edgeCategories || [], flows: this.flows || [], favicon: this.BUILTIN_FAVICON }, null, 2);
@@ -1292,6 +1345,7 @@ body.view-mode .canvas-node { cursor: default; }
          this.favicon = parsed.favicon || null;
          if (window.FileManager && FileManager.applyFavicon) FileManager.applyFavicon();
          this.hiddenFlows = new Set();
+         if (this.flatMode && window.FlatView) FlatView.exit(); // ★v1.35.0: 読込で全展開は解除
          this._doc = { nodes: this.nodes, edges: this.edges };
          this.selectedNodes = [];
          this.selectedEdgeId = null;
@@ -1331,9 +1385,11 @@ window.History = {
         window.CanvasManager.updateTransform();
     },
     undo() {
+        if (window.Store && Store.flatMode && window.FlatView) FlatView.exit(); // ★v1.35.0
         if (this.index > 0) { this.index--; this.restore(this.stack[this.index]); }
     },
     redo() {
+        if (window.Store && Store.flatMode && window.FlatView) FlatView.exit(); // ★v1.35.0
         if (this.index < this.stack.length - 1) { this.index++; this.restore(this.stack[this.index]); }
     },
     reset() {
@@ -1346,7 +1402,7 @@ window.History = {
 document.addEventListener('keydown', (e) => {
     const ae = document.activeElement;
     if (ae && (ae.isContentEditable || ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA')) return;
-    if (window.Store && Store.viewMode) return;
+    if (window.Store && (Store.viewMode || Store.flatMode)) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         if (e.shiftKey) window.History.redo(); else window.History.undo();
@@ -1356,7 +1412,7 @@ document.addEventListener('keydown', (e) => {
     }
 });
 =====FILE: js/canvas.js=====
- // version: 1.33.0
+ // version: 1.35.0
  window.CanvasManager = {
      viewport: null,
      container: null,
@@ -1422,6 +1478,7 @@ document.addEventListener('keydown', (e) => {
         // - 中心計算は「カーソル下のワールド座標がズーム前後で不変」を直接使う:
         //     world = (mouse - view) / scale  ->  view' = mouse - world * newScale
         this.viewport.addEventListener('wheel', (e) => {
+            this.cancelViewAnim();
             e.preventDefault();
             (document.getElementById('world') || this.container).classList.add('no-transition');
 
@@ -1471,7 +1528,7 @@ document.addEventListener('keydown', (e) => {
             }
             const isUiTarget = e.target.closest && (e.target.closest('.canvas-node') || e.target.closest('.edge-path') || e.target.closest('.floating-handle') || e.target.closest('#breadcrumb') || e.target.closest('#minimap') || e.target.closest('#legend') || e.target.closest('#flow-legend') || e.target.closest('#search-panel'));
              if (!isUiTarget) {
-                 if (this.isSpacePressed || e.button === 1 || (Store.viewMode && e.button === 0)) {
+                 if (this.isSpacePressed || e.button === 1 || ((Store.viewMode || Store.flatMode) && e.button === 0)) {
                      e.preventDefault();
                      this.isPanning = true;
                      this.panOffsetX = e.clientX - Store.view.x;
@@ -1532,7 +1589,7 @@ document.addEventListener('keydown', (e) => {
  
          // 背景のダブルクリックでその場にテキストを追加 (draw.io 風)
          this.viewport.addEventListener('dblclick', (e) => {
-             if (Store.viewMode) return;
+             if (Store.viewMode || Store.flatMode) return;
              const isUi = e.target.closest && (e.target.closest('.canvas-node') || e.target.closest('.edge-path') || e.target.closest('.edge-hit') || e.target.closest('.edge-label') || e.target.closest('.waypoint-handle') || e.target.closest('.bend-handle') || e.target.closest('#breadcrumb') || e.target.closest('#minimap') || e.target.closest('#legend') || e.target.closest('#flow-legend') || e.target.closest('#search-panel'));
             // ★v1.6.3 (まさき指摘): クリックの間に線が少し動いて target が背景に
             // 化けても、重なっている要素の中に線があればテキストは作らない。
@@ -1614,8 +1671,30 @@ document.addEventListener('keydown', (e) => {
         return { x: (clientX - rect.left - Store.view.x) / s, y: (clientY - rect.top - Store.view.y) / s };
     },
 
+    // ★v1.34.0: ビュー遷移アニメーション。Store.view は即座に最終値へ更新し、
+    // 見た目だけ _animCur で補間する (データ前提の処理・テストと競合しない)
+    animateViewTo(target, dur = 300) {
+        const from = this._animCur ? { ...this._animCur } : { ...Store.view };
+        Store.view = { x: target.x, y: target.y, scale: target.scale };
+        if (this._animRAF) cancelAnimationFrame(this._animRAF);
+        this._animCur = { ...from };
+        const t0 = performance.now();
+        setTimeout(() => { if (this._animCur && performance.now() - t0 >= dur) { this._animCur = null; this._animRAF = null; this.updateTransform(); } }, dur + 150); // rAF が止まる環境向けの保険
+        const step = (now) => {
+            const t = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - t, 3);
+            this._animCur = { x: from.x + (target.x - from.x) * e, y: from.y + (target.y - from.y) * e, scale: from.scale + (target.scale - from.scale) * e };
+            this.updateTransform();
+            if (t < 1) this._animRAF = requestAnimationFrame(step);
+            else { this._animCur = null; this._animRAF = null; this.updateTransform(); }
+        };
+        this._animRAF = requestAnimationFrame(step);
+    },
+    cancelViewAnim() {
+        if (this._animRAF) { cancelAnimationFrame(this._animRAF); this._animRAF = null; }
+        if (this._animCur) { this._animCur = null; this.updateTransform(); }
+    },
     updateTransform() {
-        const { x, y, scale } = Store.view;
+        const { x, y, scale } = this._animCur || Store.view;
         // ★v1.3.0: 変換は #world のみに適用 (container への left/top 混入を排除し、
         // カーソル中心ズームの不変条件を厳密に保つ)。グリッドもここで同期する。
         const world = document.getElementById('world');
@@ -1653,10 +1732,7 @@ document.addEventListener('keydown', (e) => {
         const { insetL, insetR } = this.visibleInsets();
         const vw = Math.max(200, this.viewport.clientWidth - insetL - insetR), vh = this.viewport.clientHeight;
         const scale = Math.max(0.1, Math.min(2, Math.min(vw / (maxX - minX + 120), vh / (maxY - minY + 120))));
-        Store.view.scale = scale;
-        Store.view.x = insetL + (vw - (maxX - minX) * scale) / 2 - minX * scale;
-        Store.view.y = (vh - (maxY - minY) * scale) / 2 - minY * scale;
-        this.updateTransform();
+        this.animateViewTo({ scale, x: insetL + (vw - (maxX - minX) * scale) / 2 - minX * scale, y: (vh - (maxY - minY) * scale) / 2 - minY * scale });
     },
 
     zoomStep(dir) {
@@ -1672,7 +1748,7 @@ document.addEventListener('keydown', (e) => {
     }
 };
 =====FILE: js/node.js=====
-// version: 1.33.0
+// version: 1.35.0
 window.NodeManager = {
     draggedType: null,
     nodeCounter: 0,
@@ -1700,7 +1776,7 @@ window.NodeManager = {
         
         document.addEventListener('keydown', (e) => {
             if ((e.key === 'Delete' || e.key === 'Backspace') && Store.selectedNodes.length > 0) {
-                if (Store.viewMode) return;
+                if (Store.viewMode || Store.flatMode) return;
                 // ★v1.3.4: 入力欄にフォーカスがある時は消さない (従来は node-text のみ判定で、
                 // パネルの入力欄で Backspace を押すと背後のノードが消えた)
                 const ae = document.activeElement;
@@ -1819,6 +1895,7 @@ window.NodeManager = {
         });
 
         viewport.addEventListener('drop', (e) => {
+            if (Store.flatMode) { e.preventDefault(); return; } // ★v1.35.0
             e.preventDefault();
             // ★v1.3.1: ドロップ位置も toWorld で統一 (矩形左上 = ワールド原点)
             const wp = window.CanvasManager.toWorld(e.clientX, e.clientY);
@@ -2060,14 +2137,50 @@ window.NodeManager = {
 
     // ★v1.4.0: 展開ビューの表示位置/サイズ (保存座標は変更せず、描画だけずらす)
     visPos(n) {
+        const ao = this._animOff && this._animOff.get(n.id);
+        if (ao) { const e = this._animT || 0; return { x: ao.fx + (ao.tx - ao.fx) * e, y: ao.fy + (ao.ty - ao.fy) * e }; }
         const L = window.LayerNav;
         if (L && L._disp && L._disp[n.id]) return { x: L._disp[n.id].x, y: L._disp[n.id].y };
         return { x: n.x, y: n.y };
     },
     visSize(n) {
+        const ao = this._animOff && this._animOff.get(n.id);
+        if (ao) { const e = this._animT || 0; return { w: ao.fw + (ao.tw - ao.fw) * e, h: ao.fh + (ao.th - ao.fh) * e }; }
         const L = window.LayerNav;
         if (L && L._disp && L._disp[n.id]) return { w: L._disp[n.id].w, h: L._disp[n.id].h };
         return { w: n.width, h: n.height };
+    },
+    // ★v1.34.0: 表示位置のスナップショットを取り、変更後に補間アニメーションする
+    snapshotVis() {
+        const m = new Map();
+        Store.nodes.forEach(n => { const p = this.visPos(n), s = this.visSize(n); m.set(n.id, { x: p.x, y: p.y, w: s.w, h: s.h }); });
+        return m;
+    },
+    animateFromSnapshot(before, dur = 260) {
+        if (!before) return;
+        const offs = new Map();
+        Store.nodes.forEach(n => {
+            const b = before.get(n.id); if (!b) return;
+            const p = this.visPos(n), s = this.visSize(n);
+            if (Math.abs(p.x - b.x) > 1 || Math.abs(p.y - b.y) > 1 || Math.abs(s.w - b.w) > 1 || Math.abs(s.h - b.h) > 1)
+                offs.set(n.id, { fx: b.x, fy: b.y, fw: b.w, fh: b.h, tx: p.x, ty: p.y, tw: s.w, th: s.h });
+        });
+        if (!offs.size) return;
+        if (this._animOffRAF) cancelAnimationFrame(this._animOffRAF);
+        this._animOff = offs; this._animT = 0;
+        const t0 = performance.now();
+        const step = (now) => {
+            const t = Math.min(1, (now - t0) / dur);
+            this._animT = 1 - Math.pow(1 - t, 3);
+            this.renderAll(); if (window.LineManager) LineManager.renderAll();
+            if (t < 1) this._animOffRAF = requestAnimationFrame(step);
+            else { this._animOff = null; this._animOffRAF = null; this.renderAll(); if (window.LineManager) LineManager.renderAll(); }
+        };
+        this._animOffRAF = requestAnimationFrame(step);
+    },
+    cancelPosAnim() {
+        if (this._animOffRAF) cancelAnimationFrame(this._animOffRAF);
+        if (this._animOff) { this._animOff = null; this._animOffRAF = null; this.renderAll(); if (window.LineManager) LineManager.renderAll(); }
     },
 
     // ★v1.6.3 (まさき要望): アイコンはベクター (SVG) なので、ノードの
@@ -2425,6 +2538,7 @@ window.NodeManager = {
         };
 
         const onMouseUp = () => {
+            el.classList.remove('drag-lift'); // ★v1.34.0
             if (isResizing) {
                 isResizing = false;
                 // ★v1.5.1: リサイズも Undo 対象にし、数値欄を同期する
@@ -2445,7 +2559,9 @@ window.NodeManager = {
 
         el.addEventListener('mousedown', (e) => {
             if (e.button !== 0) return; // ★v1.10.0: 中ボタンはパン専用
-            if (Store.viewMode) return; // ★v1.15.0: ビューモードでは動かさない
+            if (Store.viewMode || Store.flatMode) return; // ★v1.15.0: ビューモードでは動かさない
+            if (window.NodeManager) NodeManager.cancelPosAnim(); // ★v1.34.0
+            if (data.type !== 'port') el.classList.add('drag-lift'); // ★v1.34.0
             // ★v1.12.0: Ctrl/⌘+クリックでリンクを開く (★v1.27.0: ドラッグした場合は複製を優先し、クリック確定時に開く)
             ctrlHeld = !!(e.ctrlKey || e.metaKey); ctrlDupDone = false; ctrlLinkPending = false; shiftTogglePending = false; axisLock = null; dragMoved = false;
             if (ctrlHeld && data.url) ctrlLinkPending = true;
@@ -2723,7 +2839,7 @@ window.NodeManager = {
         const textEl = el.querySelector('.node-text');
         if (!textEl) return; // 画像ノード等、テキストを持たないノード
         el.addEventListener('dblclick', (e) => {
-            if (Store.viewMode) return;
+            if (Store.viewMode || Store.flatMode) return;
             e.stopPropagation();
             el.classList.add('editing');
             textEl.setAttribute('contenteditable', 'true');
@@ -2878,6 +2994,7 @@ window.NodeManager = {
 
     alignSelectedNodes(type) {
         if (Store.selectedNodes.length < 2) return;
+        const _beforeVis = this.snapshotVis(); // ★v1.34.0
         const nodes = Store.selectedNodes.map(id => Store.nodes.find(n => n.id === id)).filter(Boolean);
         
         let targetVal = 0;
@@ -2911,6 +3028,7 @@ window.NodeManager = {
             }
         });
         window.LineManager.renderAll();
+        this.animateFromSnapshot(_beforeVis); // ★v1.34.0: スッと吸着するように動かす
     },
 
     updateToolbar() {
@@ -3091,6 +3209,7 @@ window.NodeManager = {
     distribute(axis) {
         const sel = Store.selectedNodes.map(id => this._node(id)).filter(Boolean);
         if (sel.length < 3) return;
+        const _beforeVis = this.snapshotVis(); // ★v1.34.0
         const key = axis === 'h' ? 'x' : 'y', size = axis === 'h' ? 'width' : 'height';
         sel.sort((a, b) => a[key] - b[key]);
         const first = sel[0], last = sel[sel.length - 1];
@@ -3106,6 +3225,7 @@ window.NodeManager = {
         Store.selectedNodes = keep;
         keep.forEach(id => document.getElementById(id)?.classList.add('selected'));
         if (window.History) History.push();
+        this.animateFromSnapshot(_beforeVis); // ★v1.34.0
     },
     unifySize() {
         const sel = Store.selectedNodes.map(id => this._node(id)).filter(Boolean);
@@ -3158,7 +3278,7 @@ window.NodeManager = {
     cutSelection() { this.copySelection(); this.deleteSelected(); }
 };
 =====FILE: js/line.js=====
- // version: 1.33.0
+ // version: 1.35.0
  window.LineManager = {
      layer: null,
      tempPath: null,
@@ -3188,7 +3308,7 @@ window.NodeManager = {
         // 分岐 (選択中の線の端点アンカー判定) に到達しなかった。
          container.addEventListener('mousedown', (e) => {
              if (e.button !== 0) return; // ★v1.10.0: 中ボタンはパン専用 (ドラッグ中の画面移動)
-             if (Store.viewMode) return; // ★v1.15.0: ビューモードでは線を引かない
+             if (Store.viewMode || Store.flatMode) return; // ★v1.15.0: ビューモードでは線を引かない
              if (e.target.closest && (e.target.closest('#legend') || e.target.closest('#flow-legend') || e.target.closest('#search-panel'))) return; // ★v1.17.1: 凡例/検索パネル上の操作では線を引かない
              // ★v1.4.1/1.4.2: アンカーは端点ハンドルより優先する (同じ始点から2本目を引くため)。
              if (e.target.classList.contains('anchor')) {
@@ -3371,7 +3491,7 @@ window.NodeManager = {
  
          this.layer.addEventListener('mousedown', (e) => {
             if (e.button !== 0) return; // ★v1.10.0: 中ボタンはパン専用
-            if (Store.viewMode) return; // ★v1.15.0: ビューモードでは線を触らない
+            if (Store.viewMode || Store.flatMode) return; // ★v1.15.0: ビューモードでは線を触らない
              // ★v1.6.1: ダブルクリック検出用に mousedown を記録するだけにする。
              // 横取りはしない (選択直後のドラッグ開始と誤認するため)。判定は mouseup 側。
              this._noteDown(e);
@@ -3707,6 +3827,20 @@ window.NodeManager = {
          { let dlt = this.defaultType; if (!dlt) { try { dlt = localStorage.getItem('infra-line-default'); } catch (e) {} } if (dlt === 'orthogonal' || dlt === 'straight') edge.lineType = dlt; }
          Store.edges.push(edge);
          this.renderAll();
+         // ★v1.34.0: 引いた線がシュッと伸びる描画アニメーション
+         try {
+             const p = document.getElementById(edge.id);
+             if (p && !edge.dash) {
+                 const L = p.getTotalLength();
+                 if (L > 10 && L < 4000) {
+                     p.style.strokeDasharray = String(L); p.style.strokeDashoffset = String(L);
+                     void p.getBoundingClientRect();
+                     p.style.transition = 'stroke-dashoffset .3s ease';
+                     p.style.strokeDashoffset = '0';
+                     setTimeout(() => { p.style.strokeDasharray = ''; p.style.strokeDashoffset = ''; p.style.transition = ''; }, 360);
+                 }
+             }
+         } catch (e) {}
      },
  
      getCoordinate(edge, type) {
@@ -4370,7 +4504,7 @@ window.NodeManager = {
     }
 };
 =====FILE: js/file.js=====
-// version: 1.33.0
+// version: 1.35.0
 window.FileManager = {
     init() {
         document.getElementById('btn-save').addEventListener('click', () => {
@@ -4383,6 +4517,7 @@ window.FileManager = {
             const tabName = (window.TabManager && TabManager.activeTab && TabManager.activeTab()) ? TabManager.activeTab().name : 'architecture';
             a.download = (tabName.replace(/[\\/:*?"<>|]/g, '_') || 'architecture') + '.infra';
             a.click();
+            if (window.Toast) Toast.show('保存しました'); // ★v1.34.0
             URL.revokeObjectURL(url);
         });
 
@@ -4427,6 +4562,7 @@ window.FileManager = {
 
         // ペーストによる画像読み込み
         document.addEventListener('paste', (e) => {
+            if (window.Store && Store.flatMode) return; // ★v1.35.0
             if (document.activeElement.isContentEditable || document.activeElement.tagName === 'INPUT') return;
             const items = e.clipboardData.items;
             for (let i = 0; i < items.length; i++) {
@@ -4661,12 +4797,13 @@ window.FileManager.exportSVG = function() {
         a.href = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
         a.download = 'diagram.svg';
         a.click();
+        if (window.Toast) Toast.show('SVGを書き出しました'); // ★v1.34.0
         URL.revokeObjectURL(a.href);
     };
 
     // ★v1.3.0: 図を URL ハッシュに埋め込んで共有
 // ★v1.7.0: HTML 閲覧用書き出し (内部レイヤーのドリルイン対応、編集機能なし)
-FileManager._viewerTmpl = "<!DOCTYPE html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>\u30b7\u30b9\u30c6\u30e0\u69cb\u6210\u56f3\uff08\u95b2\u89a7\u7528\uff09<\/title>\n<link rel=\"stylesheet\" href=\"https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css\">\n<style>\n  html,body{margin:0;height:100%;overflow:hidden;background:#0b0f14;color:#f1f5f9;font-family:\"Noto Sans JP\",sans-serif}\n  #topbar{height:40px;display:flex;align-items:center;gap:8px;padding:0 10px;background:#111827;border-bottom:1px solid #334155;position:relative;z-index:10}\n  #topbar button{background:#1e293b;color:#e2e8f0;border:1px solid #475569;border-radius:6px;padding:4px 10px;cursor:pointer;font-size:13px}\n  #topbar button:hover{background:#334155}\n  #crumbs{display:flex;align-items:center;gap:4px;font-size:13px;overflow:hidden}\n  #crumbs button{background:none;border:none;color:#93c5fd;cursor:pointer;font-size:13px;padding:2px 4px}\n  #crumbs button:hover{text-decoration:underline}\n  #crumbs span{color:#64748b}\n  #hint{margin-left:auto;font-size:11px;color:#94a3b8}\n  #vp{position:relative;width:100%;height:calc(100% - 40px);overflow:hidden;touch-action:none;\n      background-image:linear-gradient(#1e293b 1px,transparent 1px),linear-gradient(90deg,#1e293b 1px,transparent 1px);background-size:20px 20px}\n  #world{position:absolute;top:0;left:0;transform-origin:0 0}\n  #edges{position:absolute;top:0;left:0;overflow:visible;pointer-events:none}\n  #edges path{fill:none}\n  #edges text{fill:#f1f5f9;font-size:11px;paint-order:stroke;stroke:#0b0f14;stroke-width:3px}\n  #nodes{position:absolute;top:0;left:0}\n  .vnode.vghost{opacity:.45;outline:2px dashed rgba(148,163,184,.8);outline-offset:1px}\n.vnode{position:absolute;box-sizing:border-box;display:flex;flex-direction:column;align-items:center;justify-content:center;overflow:hidden}\n  .vnode .vtext{width:100%;white-space:pre-wrap;word-break:break-word;text-align:center}\n  .vnode .vicon{flex:none;pointer-events:none}\n  .vnode .vshape{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}\n  .vnode .vlabel{position:absolute;top:-9px;left:-6px;z-index:5;background:#b45309;color:#fff7ed;font-size:10px;font-weight:700;line-height:1;padding:3px 8px;border-radius:999px;white-space:nowrap;max-width:160px;overflow:hidden;text-overflow:ellipsis}\n  .vnode.port{overflow:visible}\n.vnode.port .vtext{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:10px;max-width:100%}\nbody.nolbl #edges text.elbl{display:none}\nbody.nomsg #edges text.emsg{display:none}\n  .vnode.port.linked{box-shadow:0 0 0 2px #22c55e,0 0 12px rgba(34,197,94,.55)}\n  .vnode .vbadge{position:absolute;top:2px;right:2px;z-index:6;display:flex;gap:4px}\n  .vnode .vbadge button{background:#0f172a;color:#fbbf24;border:1px solid #f59e0b;border-radius:999px;font-size:10px;line-height:1;padding:3px 7px;cursor:pointer}\n  .vnode .vbadge button:hover{background:#78350f;color:#fff}\n  .ghost{position:absolute;border:2px dashed #f59e0b;border-radius:6px;pointer-events:none}\n  .ghost .glabel{position:absolute;top:-22px;left:0;font-size:11px;color:#f59e0b;white-space:nowrap}\n  .vnode img{width:100%;height:100%;object-fit:contain;pointer-events:none}\n  .vtable{display:grid;width:100%;height:100%}\n  .vtcell{border-right:1px solid #334155;border-bottom:1px solid #334155;padding:4px 6px;font-size:12.5px;display:flex;align-items:center;overflow:hidden;white-space:pre-wrap;word-break:break-all}\n  .vthead{font-weight:700;background:rgba(148,163,184,.16)}\n<\/style>\n<\/head>\n<body>\n<div id=\"topbar\">\n  <button id=\"btn-fit\">\u5168\u4f53\u8868\u793a<\/button>\n  <button id=\"btn-zin\">\uff0b<\/button>\n  <button id=\"btn-zout\">\u2212<\/button>\n  <button id=\"btn-flat\">全展開<\/button>\n  <span id=\"crumbs\"><\/span>\n  <span id=\"hint\">\u30c9\u30e9\u30c3\u30b0\u3067\u79fb\u52d5\u30fb\u30db\u30a4\u30fc\u30eb\u3067\u62e1\u5927\u7e2e\u5c0f\u30fb\u300c\u958b\u304f\u300d\u3067\u5185\u90e8\u3078\u30fbEsc\u3067\u623b\u308b\uff08\u95b2\u89a7\u5c02\u7528\uff09<\/span>\n<\/div>\n<div id=\"vp\"><div id=\"world\"><svg id=\"edges\" width=\"10\" height=\"10\"><\/svg><div id=\"nodes\"><\/div><\/div><\/div>\n<script>\nvar DOC = __DOC_JSON__;\nvar ICONS = __ICONS_JSON__;\nvar SHAPES = __SHAPES_JSON__;\nvar path = [];\nvar flatMode = false;\nvar flatCache = null;\nvar view = { x: 0, y: 0, scale: 1 };\nvar vp = document.getElementById('vp'), world = document.getElementById('world');\nvar svg = document.getElementById('edges'), nodesEl = document.getElementById('nodes');\nvar NS = 'http://www.w3.org/2000/svg';\nfunction esc(s){ return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/<\/g,'&lt;').replace(/>/g,'&gt;').replace(/\"/g,'&quot;'); }\nfunction richHtml(n){ if (!n.rich || !n.rich.length) return esc(n.text || ''); return n.rich.map(function(r){ var st = ''; if (r.c && /^#[0-9a-fA-F]{3,8}$/.test(r.c)) st += 'color:' + r.c + ';'; if (r.s && +r.s >= 6 && +r.s <= 96) st += 'font-size:' + (+r.s) + 'px;'; if (r.b) st += 'font-weight:700;'; var t = esc(r.t); return st ? '<span style=\"' + st + '\">' + t + '<\/span>' : t; }).join(''); }\nfunction portOwnersV(cont){\n  var map = {};\n  if (!cont || !cont.innerLink) return map;\n  var members = [];\n  (function collect(list){ (list || []).forEach(function(n){ if (n.innerLink === cont.innerLink) members.push(n); if (n.inner) collect(n.inner.nodes); }); })(DOC.nodes);\n  (function walkL(nodes, edges){\n    (edges || []).forEach(function(e){ members.forEach(function(m){ if (e.sourceId === m.id) map[e.id + ':source'] = m.id; if (e.targetId === m.id) map[e.id + ':target'] = m.id; }); });\n    (nodes || []).forEach(function(n){ if (n.inner) walkL(n.inner.nodes, n.inner.edges); });\n  })(DOC.nodes, DOC.edges);\n  return map;\n}\nfunction isGhostV(n, cont){\n  if (!n || n.type !== 'port' || n.manual || !cont || !cont.innerLink) return false;\n  var owners = portOwnersV(cont);\n  var keys = [n.portKey].concat(n.mergedKeys || []);\n  return !keys.some(function(k){ return owners[k] === cont.id; });\n}\nfunction flatLevel(){\n  if (flatCache) return flatCache;\n  var roots = DOC.nodes;\n  var byId = {}; roots.forEach(function(n){ byId[n.id] = n; });\n  var hasInner = function(n){ return !!(n.inner && n.inner.nodes && n.inner.nodes.length); };\n  var contains = function(a, b){ return b.x >= a.x - 1 && b.y >= a.y - 1 && b.x + b.width <= a.x + a.width + 1 && b.y + b.height <= a.y + a.height + 1; };\n  var containerOf = function(n){\n    if (n.parentId && byId[n.parentId]) return byId[n.parentId];\n    var best = null;\n    roots.forEach(function(a){ if (a !== n && contains(a, n) && (!best || a.width * a.height < best.width * best.height)) best = a; });\n    return best;\n  };\n  var tops = roots.filter(function(n){ return hasInner(n) && !containerOf(n); });\n  var topSet = {}; tops.forEach(function(n){ topSet[n.id] = true; });\n  var resolveTop = function(id){\n    var n = byId[id], guard = 0;\n    while (n && guard++ < 10){ if (topSet[n.id]) return n; n = containerOf(n); }\n    return null;\n  };\n  var sorted = tops.slice().sort(function(a, b){ return (a.y - b.y) || (a.x - b.x); });\n  var GAP = 140, MARGIN = 40, MAXW = 2700;\n  var fx = MARGIN, fy = MARGIN, rowH = 0;\n  var nodes = [], edges = [];\n  var usedIds = {}, frameIds = {};\n  sorted.forEach(function(top){\n    var fr = top.inner.frame || null;\n    var fw, fh, ox, oy;\n    if (fr){ fw = fr.w; fh = fr.h; ox = fr.x; oy = fr.y; }\n    else {\n      var mnx = Infinity, mny = Infinity, mxx = -Infinity, mxy = -Infinity;\n      top.inner.nodes.forEach(function(m){ mnx = Math.min(mnx, m.x); mny = Math.min(mny, m.y); mxx = Math.max(mxx, m.x + m.width); mxy = Math.max(mxy, m.y + m.height); });\n      if (!isFinite(mnx)){ mnx = 0; mny = 0; mxx = 400; mxy = 300; }\n      fw = (mxx - mnx) + 40; fh = (mxy - mny) + 60; ox = mnx - 20; oy = mny - 40;\n    }\n    if (fx > MARGIN && fx + fw > MARGIN + MAXW){ fx = MARGIN; fy += rowH + GAP; rowH = 0; }\n    var dx = fx - ox, dy = fy - oy;\n    var fst = top.style || {};\n    nodes.push({ id: 'flat_' + top.id, type: 'rounded', text: top.text || top.type, x: fx, y: fy, width: fw, height: fh, z: 0, style: { fill: 'rgba(56,189,248,.07)', stroke: fst.stroke || '#38bdf8', fontColor: '#f1f5f9', fontSize: 16, bold: true, textVAlign: 'top' } });\n    var idMap = {}; frameIds[top.id] = idMap;\n    top.inner.nodes.forEach(function(m){\n      var c = {}; for (var k in m) c[k] = m[k];\n      var nid = m.id;\n      if (usedIds[nid]) nid = m.id + '@' + top.id;\n      usedIds[nid] = true; idMap[m.id] = nid; c.id = nid;\n      c.x = m.x + dx; c.y = m.y + dy; c.z = (m.z || 0) + 1; c._top = top.id;\n      nodes.push(c);\n    });\n    (top.inner.edges || []).forEach(function(e2){\n      var ce = {}; for (var k2 in e2) ce[k2] = e2[k2];\n      if (idMap[ce.sourceId]) ce.sourceId = idMap[ce.sourceId];\n      if (idMap[ce.targetId]) ce.targetId = idMap[ce.targetId];\n      edges.push(ce);\n    });\n    fx += fw + GAP; rowH = Math.max(rowH, fh);\n  });\n  DOC.edges.forEach(function(e){\n    var sT = resolveTop(e.sourceId), tT = resolveTop(e.targetId);\n    if (!sT || !tT || sT === tT) return;\n    var pS = (sT.inner.nodes || []).filter(function(p){ return p.portKey === e.id + ':source'; })[0];\n    var pT = (tT.inner.nodes || []).filter(function(p){ return p.portKey === e.id + ':target'; })[0];\n    var c = {}; for (var k in e) c[k] = e[k];\n    c.id = 'flat_' + e.id; delete c.points;\n    if (pS){ c.sourceId = (frameIds[sT.id] || {})[pS.id] || pS.id; c.sourceAnchor = pS.side || 'right'; } else { c.sourceId = 'flat_' + sT.id; }\n    if (pT){ c.targetId = (frameIds[tT.id] || {})[pT.id] || pT.id; c.targetAnchor = pT.side || 'left'; } else { c.targetId = 'flat_' + tT.id; }\n    edges.push(c);\n  });\n  flatCache = { nodes: nodes, edges: edges, frame: null, cont: null };\n  return flatCache;\n}\nfunction curLevel(){\n  if (flatMode) return flatLevel();\n  var nodes = DOC.nodes, edges = DOC.edges, frame = null, cont = null;\n  path.forEach(function(id){\n    var n = nodes.filter(function(v){ return v.id === id; })[0];\n    if (!n || !n.inner) return;\n    cont = n; nodes = n.inner.nodes; edges = n.inner.edges; frame = n.inner.frame || null;\n  });\n  return { nodes: nodes, edges: edges, frame: frame, cont: cont };\n}\nfunction nodeById(nodes, id){ return nodes.filter(function(n){ return n.id === id; })[0] || null; }\nfunction anchorPt(L, edge, end){\n  var id = end === 'source' ? edge.sourceId : edge.targetId;\n  var anchor = end === 'source' ? edge.sourceAnchor : edge.targetAnchor;\n  var pt = end === 'source' ? edge.sourcePoint : edge.targetPoint;\n  if (id){\n    var node = nodeById(L.nodes, id);\n    if (!node) return { x: 0, y: 0, dir: 'none' };\n    var sibs = L.edges.filter(function(e2){\n      return (e2.sourceId === id && e2.sourceAnchor === anchor) || (e2.targetId === id && e2.targetAnchor === anchor);\n    });\n    var otherCoord = function(e2){\n      var isSrc = e2.sourceId === id && e2.sourceAnchor === anchor;\n      var oId = isSrc ? e2.targetId : e2.sourceId;\n      var oPt = isSrc ? e2.targetPoint : e2.sourcePoint;\n      if (oId){ var on = nodeById(L.nodes, oId); if (on){ return (anchor === 'left' || anchor === 'right') ? on.y + on.height / 2 : on.x + on.width / 2; } }\n      if (oPt) return (anchor === 'left' || anchor === 'right') ? oPt.y : oPt.x;\n      return (anchor === 'left' || anchor === 'right') ? node.y + node.height / 2 : node.x + node.width / 2;\n    };\n    var ordered = sibs.map(function(e2, i2){ return { e2: e2, i2: i2, c: otherCoord(e2) }; })\n      .sort(function(a, b){ return (a.c - b.c) || (a.i2 - b.i2); }).map(function(v){ return v.e2; });\n    var idx = Math.max(0, ordered.indexOf(edge));\n    var frac = sibs.length > 1 ? (idx + 1) / (sibs.length + 1) : 0.5;\n    var x = node.x, y = node.y;\n    if (anchor === 'top') x += node.width * frac;\n    else if (anchor === 'bottom'){ x += node.width * frac; y += node.height; }\n    else if (anchor === 'left') y += node.height * frac;\n    else if (anchor === 'right'){ x += node.width; y += node.height * frac; }\n    return { x: x, y: y, dir: anchor || 'none' };\n  }\n  if (pt) return { x: pt.x, y: pt.y, dir: 'none' };\n  return { x: 0, y: 0, dir: 'none' };\n}\nfunction opath(pts, edge){\n  if (!edge.rounded) return 'M ' + pts.map(function(p){ return p.x + ' ' + p.y; }).join(' L ');\n  var d = 'M ' + pts[0].x + ' ' + pts[0].y;\n  for (var i = 1; i < pts.length - 1; i++){ var a = pts[i - 1], p = pts[i], b = pts[i + 1]; var d1 = Math.hypot(p.x - a.x, p.y - a.y), d2 = Math.hypot(b.x - p.x, b.y - p.y); var cross = (p.x - a.x) * (b.y - p.y) - (p.y - a.y) * (b.x - p.x); var r = Math.min(8, d1 / 2, d2 / 2); if (!cross || d1 < 2 || d2 < 2 || r < 3){ d += ' L ' + p.x + ' ' + p.y; continue; } var u1x = (p.x - a.x) / d1, u1y = (p.y - a.y) / d1, u2x = (b.x - p.x) / d2, u2y = (b.y - p.y) / d2; d += ' L ' + (p.x - u1x * r) + ' ' + (p.y - u1y * r) + ' Q ' + p.x + ' ' + p.y + ' ' + (p.x + u2x * r) + ' ' + (p.y + u2y * r); }\n  var last = pts[pts.length - 1];\n  return d + ' L ' + last.x + ' ' + last.y;\n}\nfunction cbend(axis, val, s, t, sO, eO){ var lo = -Infinity, hi = Infinity; if (axis === 'x'){ if (s.dir === 'right') lo = Math.max(lo, sO.x); else if (s.dir === 'left') hi = Math.min(hi, sO.x); if (t.dir === 'left') hi = Math.min(hi, eO.x); else if (t.dir === 'right') lo = Math.max(lo, eO.x); } else { if (s.dir === 'bottom') lo = Math.max(lo, sO.y); else if (s.dir === 'top') hi = Math.min(hi, sO.y); if (t.dir === 'bottom') lo = Math.max(lo, eO.y); else if (t.dir === 'top') hi = Math.min(hi, eO.y); } if (lo > hi) return axis === 'x' ? sO.x : sO.y; return Math.min(hi, Math.max(lo, val)); }\nfunction pathFor(L, edge){\n  var s = anchorPt(L, edge, 'source'), t = anchorPt(L, edge, 'target');\n  if (edge.points && edge.points.length){\n    var pts = [s].concat(edge.points, [t]);\n    return 'M ' + pts.map(function(p){ return p.x + ' ' + p.y; }).join(' L ');\n  }\n  if (edge.lineType === 'straight') return 'M ' + s.x + ' ' + s.y + ' L ' + t.x + ' ' + t.y;\n  if (edge.lineType === 'orthogonal'){\n    var stub = 24;\n    var out = function(p){ return p.dir === 'right' ? { x: p.x + stub, y: p.y } : p.dir === 'left' ? { x: p.x - stub, y: p.y } : p.dir === 'top' ? { x: p.x, y: p.y - stub } : p.dir === 'bottom' ? { x: p.x, y: p.y + stub } : { x: p.x, y: p.y }; };\n    var sO = out(s), eO = out(t);\n    var sH = s.dir === 'left' || s.dir === 'right', eH = t.dir === 'left' || t.dir === 'right';\n    if (sH && eH){ var mx = cbend('x', (typeof edge.bend === 'number') ? edge.bend : (sO.x + eO.x) / 2, s, t, sO, eO); return opath([s, sO, { x: mx, y: sO.y }, { x: mx, y: eO.y }, eO, t], edge); }\n    if (sH && !eH){ var bx = cbend('x', (typeof edge.bend === 'number') ? edge.bend : sO.x, s, t, sO, eO); var by = cbend('y', (typeof edge.bend2 === 'number') ? edge.bend2 : eO.y, s, t, sO, eO); return opath([s, sO, { x: bx, y: sO.y }, { x: bx, y: by }, { x: eO.x, y: by }, eO, t], edge); }\n    if (!sH && eH){ var by2 = cbend('y', (typeof edge.bend === 'number') ? edge.bend : sO.y, s, t, sO, eO); var bx2 = cbend('x', (typeof edge.bend2 === 'number') ? edge.bend2 : eO.x, s, t, sO, eO); return opath([s, sO, { x: sO.x, y: by2 }, { x: bx2, y: by2 }, { x: bx2, y: eO.y }, eO, t], edge); }\n    var my = cbend('y', (typeof edge.bend === 'number') ? edge.bend : (sO.y + eO.y) / 2, s, t, sO, eO); return opath([s, sO, { x: sO.x, y: my }, { x: eO.x, y: my }, eO, t], edge);\n  }\n  var fan = null, fanEnd = false;\n  if ((s.dir === 'left' || s.dir === 'right') && (t.dir === 'left' || t.dir === 'right')){\n    var fE = edge.targetId ? L.edges.filter(function(e2){ return e2.targetId === edge.targetId && e2.targetAnchor === edge.targetAnchor; }) : [];\n    var fS = edge.sourceId ? L.edges.filter(function(e2){ return e2.sourceId === edge.sourceId && e2.sourceAnchor === edge.sourceAnchor; }) : [];\n    if (fE.length > 1){ fan = fE; fanEnd = true; } else if (fS.length > 1){ fan = fS; fanEnd = false; }\n    if (fan){\n      var minD = Infinity;\n      fan.forEach(function(e2){ var a2 = anchorPt(L, e2, 'source'), b2 = anchorPt(L, e2, 'target'); minD = Math.min(minD, Math.abs(b2.x - a2.x)); });\n      var reach = Math.max(50, Math.min(180, (isFinite(minD) ? minD : Math.abs(t.x - s.x)) * 0.3));\n      var bendX = fanEnd ? t.x - Math.sign(t.x - s.x || 1) * reach : s.x + Math.sign(t.x - s.x || 1) * reach;\n      return 'M ' + s.x + ' ' + s.y + ' C ' + bendX + ' ' + s.y + ', ' + bendX + ' ' + t.y + ', ' + t.x + ' ' + t.y;\n    }\n  }\n  if ((s.dir === 'top' || s.dir === 'bottom') && (t.dir === 'top' || t.dir === 'bottom')){\n    var gE = edge.targetId ? L.edges.filter(function(e2){ return e2.targetId === edge.targetId && e2.targetAnchor === edge.targetAnchor; }) : [];\n    var gS = edge.sourceId ? L.edges.filter(function(e2){ return e2.sourceId === edge.sourceId && e2.sourceAnchor === edge.sourceAnchor; }) : [];\n    if (gE.length > 1){ fan = gE; fanEnd = true; } else if (gS.length > 1){ fan = gS; fanEnd = false; }\n    if (fan){\n      var minD2 = Infinity;\n      fan.forEach(function(e2){ var a2 = anchorPt(L, e2, 'source'), b2 = anchorPt(L, e2, 'target'); minD2 = Math.min(minD2, Math.abs(b2.y - a2.y)); });\n      var reach2 = Math.max(50, Math.min(180, (isFinite(minD2) ? minD2 : Math.abs(t.y - s.y)) * 0.3));\n      var bendY = fanEnd ? t.y - Math.sign(t.y - s.y || 1) * reach2 : s.y + Math.sign(t.y - s.y || 1) * reach2;\n      return 'M ' + s.x + ' ' + s.y + ' C ' + s.x + ' ' + bendY + ', ' + t.x + ' ' + bendY + ', ' + t.x + ' ' + t.y;\n    }\n  }\n  var dist = Math.hypot(t.x - s.x, t.y - s.y);\n  var cs = Math.max(40, Math.min(320, dist * 0.45));\n  var c1x = s.x, c1y = s.y, c2x = t.x, c2y = t.y;\n  if (s.dir === 'right') c1x += cs; if (s.dir === 'left') c1x -= cs; if (s.dir === 'top') c1y -= cs; if (s.dir === 'bottom') c1y += cs;\n  if (t.dir === 'right') c2x += cs; if (t.dir === 'left') c2x -= cs; if (t.dir === 'top') c2y -= cs; if (t.dir === 'bottom') c2y += cs;\n  return 'M ' + s.x + ' ' + s.y + ' C ' + c1x + ' ' + c1y + ', ' + c2x + ' ' + c2y + ', ' + t.x + ' ' + t.y;\n}\nvar hiddenFlows = {};\nfunction flowVis(e) { if (!e.flowIds || !e.flowIds.length) return true; for (var i = 0; i < e.flowIds.length; i++) { if (!hiddenFlows[e.flowIds[i]]) return true; } return false; }\nfunction buildViewBox() { var box = document.createElement('div'); box.id = 'vviewbox'; box.style.cssText = 'position:fixed;right:10px;bottom:10px;z-index:60;background:rgba(13,17,23,.92);border:1px solid #30363d;border-radius:8px;padding:8px 10px;color:#e6edf3;font:12px sans-serif;min-width:150px'; box.innerHTML = '<div style=\"font-weight:bold;margin-bottom:4px\">表示</div>' + '<div data-vtgl=\"lbl\" style=\"display:flex;align-items:center;gap:6px;padding:2px 0;cursor:pointer\"><span style=\"flex:1\">線ラベル</span><span data-veye>👁</span></div>' + '<div data-vtgl=\"msg\" style=\"display:flex;align-items:center;gap:6px;padding:2px 0;cursor:pointer\"><span style=\"flex:1\">電文</span><span data-veye>👁</span></div>'; document.body.appendChild(box); box.querySelectorAll('[data-vtgl]').forEach(function(row) { row.addEventListener('click', function() { var k = row.getAttribute('data-vtgl'); var cls = k === 'lbl' ? 'nolbl' : 'nomsg'; document.body.classList.toggle(cls); var off = document.body.classList.contains(cls); row.querySelector('[data-veye]').textContent = off ? '🙈' : '👁'; row.style.opacity = off ? '.45' : ''; }); }); }\nfunction buildDescBox() { var box = document.createElement('div'); box.id = 'vdescbox'; box.style.cssText = 'position:fixed;left:10px;top:50px;z-index:60;background:rgba(13,17,23,.94);border:1px solid #30363d;border-radius:8px;padding:10px 12px;color:#e6edf3;font:12px sans-serif;max-width:320px;display:none'; var t = document.createElement('div'); t.id = 'vdesc-title'; t.style.cssText = 'font-weight:bold;margin-bottom:4px;padding-right:16px'; var b = document.createElement('div'); b.id = 'vdesc-body'; b.style.cssText = 'white-space:pre-wrap'; var x = document.createElement('button'); x.textContent = '✕'; x.style.cssText = 'position:absolute;top:4px;right:6px;background:none;border:none;color:#e6edf3;cursor:pointer'; x.addEventListener('click', function(){ box.style.display = 'none'; }); box.appendChild(t); box.appendChild(b); box.appendChild(x); document.body.appendChild(box); }\nfunction buildFlowBox() { var flows = DOC.flows || []; if (!flows.length) return; var box = document.createElement('div'); box.id = 'vflowbox'; box.style.cssText = 'position:fixed;left:10px;bottom:10px;z-index:60;background:rgba(13,17,23,.92);border:1px solid #30363d;border-radius:8px;padding:8px 10px;color:#e6edf3;font:12px sans-serif;min-width:170px'; var h = '<div style=\\'font-weight:bold;margin-bottom:4px\\'>フロー</div>'; flows.forEach(function(f) { var off = !!hiddenFlows[f.id]; h += '<div data-vflow=\\'' + f.id + '\\' style=\\'display:flex;align-items:center;gap:6px;padding:2px 0;cursor:pointer;' + (off ? 'opacity:.45' : '') + '\\'><span style=\\'width:10px;height:10px;border-radius:3px;display:inline-block;background:' + f.color + '\\'></span><span style=\\'flex:1\\'>' + esc(f.name) + '</span><span>' + (off ? '🙈' : '👁') + '</span></div>'; }); box.innerHTML = h; document.body.appendChild(box); box.addEventListener('click', function(ev) { var row = ev.target.closest('[data-vflow]'); if (!row) return; var id = row.getAttribute('data-vflow'); hiddenFlows[id] = !hiddenFlows[id]; var old = document.getElementById('vflowbox'); if (old) old.remove(); render(); }); }\nfunction render(){ if (!document.getElementById('vflowbox')) buildFlowBox(); if (!document.getElementById('vviewbox')) buildViewBox(); if (!document.getElementById('vdescbox')) buildDescBox();\n  var L = curLevel();\n  nodesEl.innerHTML = '';\n  svg.innerHTML = '<defs>'\n    + '<marker id=\"arr\" viewBox=\"0 0 10 10\" refX=\"9\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 0 L 10 5 L 0 10 z\" fill=\"#8b949e\"/><\/marker>'\n    + '<marker id=\"arrS\" viewBox=\"0 0 10 10\" refX=\"9\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 0 L 10 5 L 0 10 z\" fill=\"#8b949e\"/><\/marker>'\n    + '<\/defs>';\n  var parentIds = {};\n  L.nodes.forEach(function(n){ if (n.parentId) parentIds[n.parentId] = true; });\n  L.nodes.forEach(function(n){\n    var hasKid = L.nodes.some(function(m){ return m.id !== n.id && m.x >= n.x - 1 && m.y >= n.y - 1 && m.x + m.width <= n.x + n.width + 1 && m.y + m.height <= n.y + n.height + 1; });\n    if (hasKid) parentIds[n.id] = true;\n  });\n  var mz = 0;\n  L.nodes.forEach(function(n){ if (parentIds[n.id]) mz = Math.max(mz, n.z || 0); });\n  svg.style.zIndex = mz + 1;\n  if (L.frame && L.cont){\n    var g = document.createElement('div');\n    g.className = 'ghost';\n    g.style.left = L.frame.x + 'px'; g.style.top = L.frame.y + 'px';\n    g.style.width = L.frame.w + 'px'; g.style.height = L.frame.h + 'px';\n    g.innerHTML = '<span class=\"glabel\">' + esc(L.cont.text || L.cont.type) + ' \u306e\u5883\u754c<\/span>';\n    nodesEl.appendChild(g);\n  }\n  L.nodes.forEach(function(n){\n    var st = n.style || {};\n    var el = document.createElement('div');\n    el.className = 'vnode' + (n.type === 'port' ? ' port' : '');\n    if (n.type === 'port' && n.deepLinked) el.classList.add('linked');\n    if (n.type === 'port') { var contN = flatMode ? (n._top ? nodeById(DOC.nodes, n._top) : null) : L.cont; if (isGhostV(n, contN)) el.classList.add('vghost'); }\n    el.style.left = n.x + 'px'; el.style.top = n.y + 'px';\n    el.style.width = n.width + 'px'; el.style.height = n.height + 'px';\n    el.style.zIndex = n.z || 0;\n    el.setAttribute('data-nid', n.id);\n    el.style.background = st.fill || '#1e293b';\n    el.style.border = (st.strokeWidth !== undefined ? st.strokeWidth : (n.type === 'text' ? 0 : 1)) + 'px solid ' + (st.stroke || '#334155');\n    el.style.borderRadius = n.type === 'ellipse' ? '50%' : n.type === 'rounded' ? '16px' : n.type === 'port' ? '999px' : '4px';\n    if (n.type === 'text'){ el.style.background = 'transparent'; el.style.border = 'none'; }\n    if (st.iconOnly){ el.style.background = 'transparent'; el.style.border = 'none'; }\n    if (st.opacity !== undefined) el.style.opacity = st.opacity;\n    var jc = st.textVAlign === 'top' ? 'flex-start' : st.textVAlign === 'bottom' ? 'flex-end' : 'center';\n    var ai = st.textAlign === 'left' ? 'flex-start' : st.textAlign === 'right' ? 'flex-end' : 'center';\n    el.style.justifyContent = jc; el.style.alignItems = ai;\n    var inner = '';\n    if (n.type === 'image' && n.imgSrc) inner += '<img src=\"' + esc(n.imgSrc) + '\">';\n    else if (SHAPES[n.type]) inner += '<svg class=\"vshape\" viewBox=\"0 0 100 100\" preserveAspectRatio=\"none\"><g fill=\"' + esc(st.fill || '#1e293b') + '\" stroke=\"' + esc(st.stroke || '#334155') + '\" stroke-width=\"2\">' + SHAPES[n.type] + '<\/g><\/svg>';\n    else if (n.type === 'table' && n.table){ var tcells = ''; for (var rr = 0; rr < n.table.rows; rr++){ for (var cc = 0; cc < n.table.cols; cc++){ var cv = (n.table.cells[rr] && n.table.cells[rr][cc]) || ''; tcells += '<div class=\"vtcell' + (rr === 0 ? ' vthead' : '') + '\">' + esc(cv) + '</div>'; } } inner += '<div class=\"vtable\" style=\"grid-template-columns: repeat(' + n.table.cols + ', 1fr)\">' + tcells + '</div>'; }\n    else if (n.customIcon){ var csz = st.iconOnly ? Math.max(24, Math.min(220, Math.round(Math.min(n.width, n.height * 0.72) * 0.8))) : Math.max(18, Math.min(140, Math.round(Math.min(n.width, n.height) * 0.48))); inner += '<img src=\"' + n.customIcon + '\" style=\"width:' + csz + 'px;height:' + csz + 'px;object-fit:contain\">'; }\n    else if (ICONS[n.type]){\n      var isz = st.iconOnly ? Math.max(24, Math.min(220, Math.round(Math.min(n.width, n.height * 0.72) * 0.8))) : Math.max(18, Math.min(140, Math.round(Math.min(n.width, n.height) * 0.48)));\n      inner += '<svg viewBox=\"0 0 48 48\" class=\"vicon\" style=\"width:' + isz + 'px;height:' + isz + 'px\">' + ICONS[n.type] + '<\/svg>';\n    }\n    var tfs = st.fontSize || 14;\n    var tstyle = 'font-size:' + tfs + 'px;color:' + esc(st.fontColor || '#f1f5f9') + ';text-align:' + (st.textAlign || 'center')\n      + (st.bold ? ';font-weight:700' : '') + (st.underline ? ';text-decoration:underline' : '') + (st.strike ? ';text-decoration:line-through' : '')\n      + (st.textBg ? ';background:' + esc(st.textBg) : '');\n    if (n.type !== 'table') inner += '<div class=\"vtext\" style=\"' + tstyle + '\">' + richHtml(n) + '<\/div>';\n    if (n.label) inner += '<span class=\"vlabel\"' + (n.labelColor ? ' style=\"background:' + esc(n.labelColor) + '\"' : '') + '>' + esc(n.label) + '<\/span>';\n    if (n.inner){\n      var cnt = n.inner.nodes.filter(function(x){ return x.type !== 'port'; }).length;\n      inner += '<span class=\"vbadge\"><button data-enter=\"' + esc(n.id) + '\">\u2922 ' + cnt + '<\/button><button data-enter=\"' + esc(n.id) + '\">\u958b\u304f<\/button><\/span>';\n    }\n    if (n.url){ el.style.cursor = 'pointer'; el.setAttribute('data-url', n.url); el.title = n.url; }\n    el.innerHTML = inner;\n    nodesEl.appendChild(el);\n  });\n  function markerForV(color, start){\n    if (!color) return start ? 'arrS' : 'arr';\n    var id = 'varr' + (start ? 'S' : 'E') + String(color).replace(/[^a-zA-Z0-9]/g, '');\n    var defs = svg.querySelector('defs');\n    if (defs && !document.getElementById(id)){\n      var m = document.createElementNS(NS, 'marker');\n      m.setAttribute('id', id); m.setAttribute('viewBox', '0 0 10 10'); m.setAttribute('refX', '9'); m.setAttribute('refY', '5'); m.setAttribute('markerWidth', '6'); m.setAttribute('markerHeight', '6'); m.setAttribute('orient', 'auto-start-reverse');\n      var mp = document.createElementNS(NS, 'path');\n      mp.setAttribute('d', 'M 0 0 L 10 5 L 0 10 z'); mp.setAttribute('fill', color);\n      m.appendChild(mp); defs.appendChild(m);\n    }\n    return id;\n  }\n  L.edges.forEach(function(e){ if (!flowVis(e)) return;\n    var d = pathFor(L, e);\n    var p = document.createElementNS(NS, 'path');\n    p.setAttribute('d', d);\n    p.setAttribute('stroke', e.color || '#8b949e');\n    p.setAttribute('stroke-width', e.width || 2);\n    if (e.dash === 'dash') p.setAttribute('stroke-dasharray', '7 5');\n    else if (e.dash === 'dot'){ p.setAttribute('stroke-dasharray', '0.1 5'); p.setAttribute('stroke-linecap', 'round'); }\n    var arrows = e.arrows || 'end';\n    if (arrows === 'end' || arrows === 'both') p.setAttribute('marker-end', 'url(#' + markerForV(e.color, false) + ')');\n    if (arrows === 'both' || arrows === 'start') p.setAttribute('marker-start', 'url(#' + markerForV(e.color, true) + ')');\n    svg.appendChild(p);\n    if (e.label){\n      try {\n        var len = p.getTotalLength(), lpos = (typeof e.labelPos === 'number' ? e.labelPos : 0.5), mid = p.getPointAtLength(len * lpos);\n        var loff = (typeof e.labelOff === 'number' ? e.labelOff : 0), lx = mid.x, ly = mid.y;\n        if (loff){ var pa = p.getPointAtLength(Math.max(0, len * lpos - 2)), pb = p.getPointAtLength(Math.min(len, len * lpos + 2)); var gx = pb.x - pa.x, gy = pb.y - pa.y, gl = Math.hypot(gx, gy) || 1; lx = mid.x + (-gy / gl) * loff; ly = mid.y + (gx / gl) * loff; }\n        var tx = document.createElementNS(NS, 'text');\n        tx.setAttribute('class', 'elbl');\n        tx.setAttribute('text-anchor', 'middle');\n        var lns = String(e.label).split('\\n');\n        tx.setAttribute('x', lx); tx.setAttribute('y', ly - 6 - (lns.length - 1) * 6);\n        lns.forEach(function(ln2, ix){ var ts = document.createElementNS(NS, 'tspan'); ts.setAttribute('x', lx); if (ix > 0) ts.setAttribute('dy', 13); ts.textContent = ln2; tx.appendChild(ts); });\n        svg.appendChild(tx);\n      } catch (err) {}\n    }\n    if (e.msgRefs && e.msgRefs.length){\n      try {\n        var mids = [];\n        e.msgRefs.forEach(function(r){ var ow = nodeById(L.nodes, r.node); if (!ow || !ow.ifGroups) return; ow.ifGroups.forEach(function(g){ (g.items || []).forEach(function(it){ if (it.id === r.id) mids.push(it.id); }); }); });\n        if (mids.length){\n          var len2 = p.getTotalLength(), mid2 = p.getPointAtLength(len2 * (typeof e.labelPos === \"number\" ? e.labelPos : 0.5));\n          var tx2 = document.createElementNS(NS, \"text\"); tx2.setAttribute('class', 'emsg');\n          tx2.setAttribute(\"x\", mid2.x); tx2.setAttribute(\"y\", mid2.y + (e.label ? 12 : -6));\n          tx2.setAttribute(\"text-anchor\", \"middle\");\n          tx2.style.fill = \"#38bdf8\";\n          tx2.textContent = mids.join(\", \");\n          svg.appendChild(tx2);\n        }\n      } catch (err) {}\n    }\n  });\n  renderCrumbs();\n  applyView();\n}\nfunction renderCrumbs(){\n  var c = document.getElementById('crumbs');\n  c.innerHTML = '';\n  var mk = function(label, depth){\n    var b = document.createElement('button');\n    b.textContent = label;\n    b.addEventListener('click', function(){ flatMode = false; flatCache = null; var bf = document.getElementById('btn-flat'); if (bf) bf.textContent = '全展開'; path = path.slice(0, depth); render(); fit(); });\n    return b;\n  };\n  c.appendChild(mk('\u5168\u4f53', 0));\n  path.forEach(function(id, i){\n    var sep = document.createElement('span'); sep.textContent = '>';\n    c.appendChild(sep);\n    var n = null, nodes = DOC.nodes;\n    for (var k = 0; k <= i; k++){ n = nodeById(nodes, path[k]); nodes = n && n.inner ? n.inner.nodes : []; }\n    c.appendChild(mk(n ? (n.text || n.type) : id, i + 1));\n  });\n  if (flatMode){ var sp = document.createElement('span'); sp.textContent = '>'; c.appendChild(sp); var cur = document.createElement('span'); cur.textContent = '全展開'; cur.style.color = '#e6edf3'; c.appendChild(cur); }\n}\nfunction applyView(){ world.style.transform = 'translate(' + view.x + 'px,' + view.y + 'px) scale(' + view.scale + ')'; }\nfunction fit(){\n  var L = curLevel();\n  var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;\n  var add = function(x, y){ minX = Math.min(minX, x); minY = Math.min(minY, y); maxX = Math.max(maxX, x); maxY = Math.max(maxY, y); };\n  L.nodes.forEach(function(n){ add(n.x, n.y); add(n.x + n.width, n.y + n.height); });\n  L.edges.forEach(function(e){ if (!flowVis(e)) return;\n    ['source', 'target'].forEach(function(k){\n      var p = anchorPt(L, e, k); add(p.x, p.y);\n      if (e.points) e.points.forEach(function(pt){ add(pt.x, pt.y); });\n    });\n  });\n  if (L.frame){ add(L.frame.x, L.frame.y); add(L.frame.x + L.frame.w, L.frame.y + L.frame.h); }\n  if (!isFinite(minX)){ view = { x: 40, y: 40, scale: 1 }; applyView(); return; }\n  var w = vp.clientWidth, h = vp.clientHeight;\n  var sc = Math.min(1.5, Math.min((w - 80) / Math.max(1, maxX - minX), (h - 80) / Math.max(1, maxY - minY)));\n  view.scale = sc;\n  view.x = (w - (maxX - minX) * sc) / 2 - minX * sc;\n  view.y = (h - (maxY - minY) * sc) / 2 - minY * sc;\n  applyView();\n}\nfunction enter(id){ path.push(id); render(); fit(); }\nfunction up(){ if (path.length){ path.pop(); render(); fit(); } }\nnodesEl.addEventListener('click', function(e){\n  var b = e.target.closest ? e.target.closest('[data-enter]') : null;\n  if (b) { var eid = b.getAttribute('data-enter'); if (flatMode) { var fn = flatLevel().nodes.filter(function(v){ return v.id === eid; })[0]; path = (fn && fn._top) ? [fn._top, eid] : [eid]; flatMode = false; flatCache = null; var bf2 = document.getElementById('btn-flat'); if (bf2) bf2.textContent = '全展開'; render(); fit(); } else enter(eid); }\n  var ve = (!b && e.target.closest) ? e.target.closest('[data-url]') : null;\n  if (ve){ var u2 = ve.getAttribute('data-url'); if (!/^(https?:\\/\\/|mailto:)/i.test(u2)) u2 = 'https://' + u2; window.open(u2, '_blank', 'noopener'); }\n  var vn = (!b && e.target.closest) ? e.target.closest('.vnode') : null;\n  var dbox = document.getElementById('vdescbox');\n  if (vn && dbox){ var nn = nodeById(curLevel().nodes, vn.getAttribute('data-nid')); if (nn && nn.desc){ document.getElementById('vdesc-title').textContent = nn.text || nn.type; document.getElementById('vdesc-body').textContent = nn.desc; dbox.style.display = 'block'; } else dbox.style.display = 'none'; }\n});\ndocument.getElementById('btn-fit').addEventListener('click', fit);\ndocument.getElementById('btn-flat').addEventListener('click', function(){ flatMode = !flatMode; flatCache = null; path = []; this.textContent = flatMode ? '通常表示' : '全展開'; render(); fit(); });\ndocument.getElementById('btn-zin').addEventListener('click', function(){ view.scale = Math.min(5, view.scale * 1.25); applyView(); });\ndocument.getElementById('btn-zout').addEventListener('click', function(){ view.scale = Math.max(0.1, view.scale / 1.25); applyView(); });\ndocument.addEventListener('keydown', function(e){ if (e.key === 'Escape') up(); });\nvar drag = null;\nvp.addEventListener('pointerdown', function(e){ drag = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y, tgt: e.target }; vp.setPointerCapture(e.pointerId); });\nvp.addEventListener('pointermove', function(e){\n  if (!drag) return;\n  view.x = drag.vx + (e.clientX - drag.x);\n  view.y = drag.vy + (e.clientY - drag.y);\n  applyView();\n});\nvp.addEventListener('pointerup', function(e){ if (drag && drag.tgt && drag.tgt !== vp && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 5) { drag.tgt.dispatchEvent(new MouseEvent('click', { bubbles: true })); } drag = null; });\nvp.addEventListener('wheel', function(e){\n  e.preventDefault();\n  var r = vp.getBoundingClientRect();\n  var mx = e.clientX - r.left, my = e.clientY - r.top;\n  var f = Math.exp(-e.deltaY * 0.0012);\n  var ns = Math.min(5, Math.max(0.1, view.scale * f));\n  view.x = mx - (mx - view.x) * (ns / view.scale);\n  view.y = my - (my - view.y) * (ns / view.scale);\n  view.scale = ns;\n  applyView();\n}, { passive: false });\nrender();\nfit();\n<\/script>\n<\/body>\n<\/html>\n";
+FileManager._viewerTmpl = "<!DOCTYPE html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>\u30b7\u30b9\u30c6\u30e0\u69cb\u6210\u56f3\uff08\u95b2\u89a7\u7528\uff09<\/title>\n<link rel=\"stylesheet\" href=\"https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css\">\n<style>\n  html,body{margin:0;height:100%;overflow:hidden;background:#0b0f14;color:#f1f5f9;font-family:\"Noto Sans JP\",sans-serif}\n  #topbar{height:40px;display:flex;align-items:center;gap:8px;padding:0 10px;background:#111827;border-bottom:1px solid #334155;position:relative;z-index:10}\n  #topbar button{background:#1e293b;color:#e2e8f0;border:1px solid #475569;border-radius:6px;padding:4px 10px;cursor:pointer;font-size:13px}\n  #topbar button:hover{background:#334155}\n  #crumbs{display:flex;align-items:center;gap:4px;font-size:13px;overflow:hidden}\n  #crumbs button{background:none;border:none;color:#93c5fd;cursor:pointer;font-size:13px;padding:2px 4px}\n  #crumbs button:hover{text-decoration:underline}\n  #crumbs span{color:#64748b}\n  #hint{margin-left:auto;font-size:11px;color:#94a3b8}\n  #vp{position:relative;width:100%;height:calc(100% - 40px);overflow:hidden;touch-action:none;\n      background-image:linear-gradient(#1e293b 1px,transparent 1px),linear-gradient(90deg,#1e293b 1px,transparent 1px);background-size:20px 20px}\n  #world{position:absolute;top:0;left:0;transform-origin:0 0}\n  #edges{position:absolute;top:0;left:0;overflow:visible;pointer-events:none}\n  #edges path{fill:none}\n  #edges text{fill:#f1f5f9;font-size:11px;paint-order:stroke;stroke:#0b0f14;stroke-width:3px}\n  #nodes{position:absolute;top:0;left:0}\n  .vnode.vghost{opacity:.45;outline:2px dashed rgba(148,163,184,.8);outline-offset:1px}\n.vnode{position:absolute;box-sizing:border-box;display:flex;flex-direction:column;align-items:center;justify-content:center;overflow:hidden}\n  .vnode .vtext{width:100%;white-space:pre-wrap;word-break:break-word;text-align:center}\n  .vnode .vicon{flex:none;pointer-events:none}\n  .vnode .vshape{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}\n  .vnode .vlabel{position:absolute;top:-9px;left:-6px;z-index:5;background:#b45309;color:#fff7ed;font-size:10px;font-weight:700;line-height:1;padding:3px 8px;border-radius:999px;white-space:nowrap;max-width:160px;overflow:hidden;text-overflow:ellipsis}\n  .vnode.port{overflow:visible}\n.vnode.port .vtext{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:10px;max-width:100%}\nbody.nolbl #edges text.elbl{display:none}\nbody.nomsg #edges text.emsg{display:none}\n  .vnode.port.linked{box-shadow:0 0 0 2px #22c55e,0 0 12px rgba(34,197,94,.55)}\n  .vnode .vbadge{position:absolute;top:2px;right:2px;z-index:6;display:flex;gap:4px}\n  .vnode .vbadge button{background:#0f172a;color:#fbbf24;border:1px solid #f59e0b;border-radius:999px;font-size:10px;line-height:1;padding:3px 7px;cursor:pointer}\n  .vnode .vbadge button:hover{background:#78350f;color:#fff}\n  .ghost{position:absolute;border:2px dashed #f59e0b;border-radius:6px;pointer-events:none}\n  .ghost .glabel{position:absolute;top:-22px;left:0;font-size:11px;color:#f59e0b;white-space:nowrap}\n  .vnode img{width:100%;height:100%;object-fit:contain;pointer-events:none}\n  .vtable{display:grid;width:100%;height:100%}\n  .vtcell{border-right:1px solid #334155;border-bottom:1px solid #334155;padding:4px 6px;font-size:12.5px;display:flex;align-items:center;overflow:hidden;white-space:pre-wrap;word-break:break-all}\n  .vthead{font-weight:700;background:rgba(148,163,184,.16)}\n<\/style>\n<\/head>\n<body>\n<div id=\"topbar\">\n  <button id=\"btn-fit\">\u5168\u4f53\u8868\u793a<\/button>\n  <button id=\"btn-zin\">\uff0b<\/button>\n  <button id=\"btn-zout\">\u2212<\/button>\n  <button id=\"btn-flat\">全展開<\/button>\n  <span id=\"crumbs\"><\/span>\n  <span id=\"hint\">\u30c9\u30e9\u30c3\u30b0\u3067\u79fb\u52d5\u30fb\u30db\u30a4\u30fc\u30eb\u3067\u62e1\u5927\u7e2e\u5c0f\u30fb\u300c\u958b\u304f\u300d\u3067\u5185\u90e8\u3078\u30fbEsc\u3067\u623b\u308b\uff08\u95b2\u89a7\u5c02\u7528\uff09<\/span>\n<\/div>\n<div id=\"vp\"><div id=\"world\"><svg id=\"edges\" width=\"10\" height=\"10\"><\/svg><div id=\"nodes\"><\/div><\/div><\/div>\n<script>\nvar DOC = __DOC_JSON__;\nvar ICONS = __ICONS_JSON__;\nvar SHAPES = __SHAPES_JSON__;\nvar path = [];\nvar flatMode = false;\nvar flatCache = null;\nvar view = { x: 0, y: 0, scale: 1 };\nvar vp = document.getElementById('vp'), world = document.getElementById('world');\nvar svg = document.getElementById('edges'), nodesEl = document.getElementById('nodes');\nvar NS = 'http://www.w3.org/2000/svg';\nfunction esc(s){ return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/<\/g,'&lt;').replace(/>/g,'&gt;').replace(/\"/g,'&quot;'); }\nfunction richHtml(n){ if (!n.rich || !n.rich.length) return esc(n.text || ''); return n.rich.map(function(r){ var st = ''; if (r.c && /^#[0-9a-fA-F]{3,8}$/.test(r.c)) st += 'color:' + r.c + ';'; if (r.s && +r.s >= 6 && +r.s <= 96) st += 'font-size:' + (+r.s) + 'px;'; if (r.b) st += 'font-weight:700;'; var t = esc(r.t); return st ? '<span style=\"' + st + '\">' + t + '<\/span>' : t; }).join(''); }\nfunction portOwnersV(cont){\n  var map = {};\n  if (!cont || !cont.innerLink) return map;\n  var members = [];\n  (function collect(list){ (list || []).forEach(function(n){ if (n.innerLink === cont.innerLink) members.push(n); if (n.inner) collect(n.inner.nodes); }); })(DOC.nodes);\n  (function walkL(nodes, edges){\n    (edges || []).forEach(function(e){ members.forEach(function(m){ if (e.sourceId === m.id) map[e.id + ':source'] = m.id; if (e.targetId === m.id) map[e.id + ':target'] = m.id; }); });\n    (nodes || []).forEach(function(n){ if (n.inner) walkL(n.inner.nodes, n.inner.edges); });\n  })(DOC.nodes, DOC.edges);\n  return map;\n}\nfunction isGhostV(n, cont){\n  if (!n || n.type !== 'port' || n.manual || !cont || !cont.innerLink) return false;\n  var owners = portOwnersV(cont);\n  var keys = [n.portKey].concat(n.mergedKeys || []);\n  return !keys.some(function(k){ return owners[k] === cont.id; });\n}\nfunction flatLevel(){\n  if (flatCache) return flatCache;\n  var roots = DOC.nodes;\n  var byId = {}; roots.forEach(function(n){ byId[n.id] = n; });\n  var hasInner = function(n){ return !!(n.inner && n.inner.nodes && n.inner.nodes.length); };\n  var contains = function(a, b){ return b.x >= a.x - 1 && b.y >= a.y - 1 && b.x + b.width <= a.x + a.width + 1 && b.y + b.height <= a.y + a.height + 1; };\n  var containerOf = function(n){\n    if (n.parentId && byId[n.parentId]) return byId[n.parentId];\n    var best = null;\n    roots.forEach(function(a){ if (a !== n && contains(a, n) && (!best || a.width * a.height < best.width * best.height)) best = a; });\n    return best;\n  };\n  var tops = roots.filter(function(n){ return hasInner(n) && !containerOf(n); });\n  var topSet = {}; tops.forEach(function(n){ topSet[n.id] = true; });\n  var resolveTop = function(id){\n    var n = byId[id], guard = 0;\n    while (n && guard++ < 10){ if (topSet[n.id]) return n; n = containerOf(n); }\n    return null;\n  };\n  var sorted = tops.slice().sort(function(a, b){ return (a.y - b.y) || (a.x - b.x); });\n  var GAP = 140, MARGIN = 40, MAXW = 2700;\n  var fx = MARGIN, fy = MARGIN, rowH = 0;\n  var nodes = [], edges = [];\n  var usedIds = {}, frameIds = {};\n  sorted.forEach(function(top){\n    var fr = top.inner.frame || null;\n    var fw, fh, ox, oy;\n    if (fr){ fw = fr.w; fh = fr.h; ox = fr.x; oy = fr.y; }\n    else {\n      var mnx = Infinity, mny = Infinity, mxx = -Infinity, mxy = -Infinity;\n      top.inner.nodes.forEach(function(m){ mnx = Math.min(mnx, m.x); mny = Math.min(mny, m.y); mxx = Math.max(mxx, m.x + m.width); mxy = Math.max(mxy, m.y + m.height); });\n      if (!isFinite(mnx)){ mnx = 0; mny = 0; mxx = 400; mxy = 300; }\n      fw = (mxx - mnx) + 40; fh = (mxy - mny) + 60; ox = mnx - 20; oy = mny - 40;\n    }\n    if (fx > MARGIN && fx + fw > MARGIN + MAXW){ fx = MARGIN; fy += rowH + GAP; rowH = 0; }\n    var dx = fx - ox, dy = fy - oy;\n    var fst = top.style || {};\n    nodes.push({ id: 'flat_' + top.id, type: 'rounded', text: top.text || top.type, x: fx, y: fy, width: fw, height: fh, z: 0, style: { fill: 'rgba(56,189,248,.07)', stroke: fst.stroke || '#38bdf8', fontColor: '#f1f5f9', fontSize: 16, bold: true, textVAlign: 'top' } });\n    var idMap = {}; frameIds[top.id] = idMap;\n    top.inner.nodes.forEach(function(m){\n      var c = {}; for (var k in m) c[k] = m[k];\n      var nid = m.id;\n      if (usedIds[nid]) nid = m.id + '@' + top.id;\n      usedIds[nid] = true; idMap[m.id] = nid; c.id = nid;\n      c.x = m.x + dx; c.y = m.y + dy; c.z = (m.z || 0) + 1; c._top = top.id;\n      nodes.push(c);\n    });\n    (top.inner.edges || []).forEach(function(e2){\n      var ce = {}; for (var k2 in e2) ce[k2] = e2[k2];\n      if (idMap[ce.sourceId]) ce.sourceId = idMap[ce.sourceId];\n      if (idMap[ce.targetId]) ce.targetId = idMap[ce.targetId];\n      edges.push(ce);\n    });\n    fx += fw + GAP; rowH = Math.max(rowH, fh);\n  });\n  DOC.edges.forEach(function(e){\n    var sT = resolveTop(e.sourceId), tT = resolveTop(e.targetId);\n    if (!sT || !tT || sT === tT) return;\n    var pS = (sT.inner.nodes || []).filter(function(p){ return p.portKey === e.id + ':source'; })[0];\n    var pT = (tT.inner.nodes || []).filter(function(p){ return p.portKey === e.id + ':target'; })[0];\n    var c = {}; for (var k in e) c[k] = e[k];\n    c.id = 'flat_' + e.id; delete c.points;\n    if (pS){ c.sourceId = (frameIds[sT.id] || {})[pS.id] || pS.id; c.sourceAnchor = pS.side || 'right'; } else { c.sourceId = 'flat_' + sT.id; }\n    if (pT){ c.targetId = (frameIds[tT.id] || {})[pT.id] || pT.id; c.targetAnchor = pT.side || 'left'; } else { c.targetId = 'flat_' + tT.id; }\n    edges.push(c);\n  });\n  flatCache = { nodes: nodes, edges: edges, frame: null, cont: null };\n  return flatCache;\n}\nfunction curLevel(){\n  if (flatMode) return flatLevel();\n  var nodes = DOC.nodes, edges = DOC.edges, frame = null, cont = null;\n  path.forEach(function(id){\n    var n = nodes.filter(function(v){ return v.id === id; })[0];\n    if (!n || !n.inner) return;\n    cont = n; nodes = n.inner.nodes; edges = n.inner.edges; frame = n.inner.frame || null;\n  });\n  return { nodes: nodes, edges: edges, frame: frame, cont: cont };\n}\nfunction nodeById(nodes, id){ return nodes.filter(function(n){ return n.id === id; })[0] || null; }\nfunction anchorPt(L, edge, end){\n  var id = end === 'source' ? edge.sourceId : edge.targetId;\n  var anchor = end === 'source' ? edge.sourceAnchor : edge.targetAnchor;\n  var pt = end === 'source' ? edge.sourcePoint : edge.targetPoint;\n  if (id){\n    var node = nodeById(L.nodes, id);\n    if (!node) return { x: 0, y: 0, dir: 'none' };\n    var sibs = L.edges.filter(function(e2){\n      return (e2.sourceId === id && e2.sourceAnchor === anchor) || (e2.targetId === id && e2.targetAnchor === anchor);\n    });\n    var otherCoord = function(e2){\n      var isSrc = e2.sourceId === id && e2.sourceAnchor === anchor;\n      var oId = isSrc ? e2.targetId : e2.sourceId;\n      var oPt = isSrc ? e2.targetPoint : e2.sourcePoint;\n      if (oId){ var on = nodeById(L.nodes, oId); if (on){ return (anchor === 'left' || anchor === 'right') ? on.y + on.height / 2 : on.x + on.width / 2; } }\n      if (oPt) return (anchor === 'left' || anchor === 'right') ? oPt.y : oPt.x;\n      return (anchor === 'left' || anchor === 'right') ? node.y + node.height / 2 : node.x + node.width / 2;\n    };\n    var ordered = sibs.map(function(e2, i2){ return { e2: e2, i2: i2, c: otherCoord(e2) }; })\n      .sort(function(a, b){ return (a.c - b.c) || (a.i2 - b.i2); }).map(function(v){ return v.e2; });\n    var idx = Math.max(0, ordered.indexOf(edge));\n    var frac = sibs.length > 1 ? (idx + 1) / (sibs.length + 1) : 0.5;\n    var x = node.x, y = node.y;\n    if (anchor === 'top') x += node.width * frac;\n    else if (anchor === 'bottom'){ x += node.width * frac; y += node.height; }\n    else if (anchor === 'left') y += node.height * frac;\n    else if (anchor === 'right'){ x += node.width; y += node.height * frac; }\n    return { x: x, y: y, dir: anchor || 'none' };\n  }\n  if (pt) return { x: pt.x, y: pt.y, dir: 'none' };\n  return { x: 0, y: 0, dir: 'none' };\n}\nfunction opath(pts, edge){\n  if (!edge.rounded) return 'M ' + pts.map(function(p){ return p.x + ' ' + p.y; }).join(' L ');\n  var d = 'M ' + pts[0].x + ' ' + pts[0].y;\n  for (var i = 1; i < pts.length - 1; i++){ var a = pts[i - 1], p = pts[i], b = pts[i + 1]; var d1 = Math.hypot(p.x - a.x, p.y - a.y), d2 = Math.hypot(b.x - p.x, b.y - p.y); var cross = (p.x - a.x) * (b.y - p.y) - (p.y - a.y) * (b.x - p.x); var r = Math.min(8, d1 / 2, d2 / 2); if (!cross || d1 < 2 || d2 < 2 || r < 3){ d += ' L ' + p.x + ' ' + p.y; continue; } var u1x = (p.x - a.x) / d1, u1y = (p.y - a.y) / d1, u2x = (b.x - p.x) / d2, u2y = (b.y - p.y) / d2; d += ' L ' + (p.x - u1x * r) + ' ' + (p.y - u1y * r) + ' Q ' + p.x + ' ' + p.y + ' ' + (p.x + u2x * r) + ' ' + (p.y + u2y * r); }\n  var last = pts[pts.length - 1];\n  return d + ' L ' + last.x + ' ' + last.y;\n}\nfunction cbend(axis, val, s, t, sO, eO){ var lo = -Infinity, hi = Infinity; if (axis === 'x'){ if (s.dir === 'right') lo = Math.max(lo, sO.x); else if (s.dir === 'left') hi = Math.min(hi, sO.x); if (t.dir === 'left') hi = Math.min(hi, eO.x); else if (t.dir === 'right') lo = Math.max(lo, eO.x); } else { if (s.dir === 'bottom') lo = Math.max(lo, sO.y); else if (s.dir === 'top') hi = Math.min(hi, sO.y); if (t.dir === 'bottom') lo = Math.max(lo, eO.y); else if (t.dir === 'top') hi = Math.min(hi, eO.y); } if (lo > hi) return axis === 'x' ? sO.x : sO.y; return Math.min(hi, Math.max(lo, val)); }\nfunction pathFor(L, edge){\n  var s = anchorPt(L, edge, 'source'), t = anchorPt(L, edge, 'target');\n  if (edge.points && edge.points.length){\n    var pts = [s].concat(edge.points, [t]);\n    return 'M ' + pts.map(function(p){ return p.x + ' ' + p.y; }).join(' L ');\n  }\n  if (edge.lineType === 'straight') return 'M ' + s.x + ' ' + s.y + ' L ' + t.x + ' ' + t.y;\n  if (edge.lineType === 'orthogonal'){\n    var stub = 24;\n    var out = function(p){ return p.dir === 'right' ? { x: p.x + stub, y: p.y } : p.dir === 'left' ? { x: p.x - stub, y: p.y } : p.dir === 'top' ? { x: p.x, y: p.y - stub } : p.dir === 'bottom' ? { x: p.x, y: p.y + stub } : { x: p.x, y: p.y }; };\n    var sO = out(s), eO = out(t);\n    var sH = s.dir === 'left' || s.dir === 'right', eH = t.dir === 'left' || t.dir === 'right';\n    if (sH && eH){ var mx = cbend('x', (typeof edge.bend === 'number') ? edge.bend : (sO.x + eO.x) / 2, s, t, sO, eO); return opath([s, sO, { x: mx, y: sO.y }, { x: mx, y: eO.y }, eO, t], edge); }\n    if (sH && !eH){ var bx = cbend('x', (typeof edge.bend === 'number') ? edge.bend : sO.x, s, t, sO, eO); var by = cbend('y', (typeof edge.bend2 === 'number') ? edge.bend2 : eO.y, s, t, sO, eO); return opath([s, sO, { x: bx, y: sO.y }, { x: bx, y: by }, { x: eO.x, y: by }, eO, t], edge); }\n    if (!sH && eH){ var by2 = cbend('y', (typeof edge.bend === 'number') ? edge.bend : sO.y, s, t, sO, eO); var bx2 = cbend('x', (typeof edge.bend2 === 'number') ? edge.bend2 : eO.x, s, t, sO, eO); return opath([s, sO, { x: sO.x, y: by2 }, { x: bx2, y: by2 }, { x: bx2, y: eO.y }, eO, t], edge); }\n    var my = cbend('y', (typeof edge.bend === 'number') ? edge.bend : (sO.y + eO.y) / 2, s, t, sO, eO); return opath([s, sO, { x: sO.x, y: my }, { x: eO.x, y: my }, eO, t], edge);\n  }\n  var fan = null, fanEnd = false;\n  if ((s.dir === 'left' || s.dir === 'right') && (t.dir === 'left' || t.dir === 'right')){\n    var fE = edge.targetId ? L.edges.filter(function(e2){ return e2.targetId === edge.targetId && e2.targetAnchor === edge.targetAnchor; }) : [];\n    var fS = edge.sourceId ? L.edges.filter(function(e2){ return e2.sourceId === edge.sourceId && e2.sourceAnchor === edge.sourceAnchor; }) : [];\n    if (fE.length > 1){ fan = fE; fanEnd = true; } else if (fS.length > 1){ fan = fS; fanEnd = false; }\n    if (fan){\n      var minD = Infinity;\n      fan.forEach(function(e2){ var a2 = anchorPt(L, e2, 'source'), b2 = anchorPt(L, e2, 'target'); minD = Math.min(minD, Math.abs(b2.x - a2.x)); });\n      var reach = Math.max(50, Math.min(180, (isFinite(minD) ? minD : Math.abs(t.x - s.x)) * 0.3));\n      var bendX = fanEnd ? t.x - Math.sign(t.x - s.x || 1) * reach : s.x + Math.sign(t.x - s.x || 1) * reach;\n      return 'M ' + s.x + ' ' + s.y + ' C ' + bendX + ' ' + s.y + ', ' + bendX + ' ' + t.y + ', ' + t.x + ' ' + t.y;\n    }\n  }\n  if ((s.dir === 'top' || s.dir === 'bottom') && (t.dir === 'top' || t.dir === 'bottom')){\n    var gE = edge.targetId ? L.edges.filter(function(e2){ return e2.targetId === edge.targetId && e2.targetAnchor === edge.targetAnchor; }) : [];\n    var gS = edge.sourceId ? L.edges.filter(function(e2){ return e2.sourceId === edge.sourceId && e2.sourceAnchor === edge.sourceAnchor; }) : [];\n    if (gE.length > 1){ fan = gE; fanEnd = true; } else if (gS.length > 1){ fan = gS; fanEnd = false; }\n    if (fan){\n      var minD2 = Infinity;\n      fan.forEach(function(e2){ var a2 = anchorPt(L, e2, 'source'), b2 = anchorPt(L, e2, 'target'); minD2 = Math.min(minD2, Math.abs(b2.y - a2.y)); });\n      var reach2 = Math.max(50, Math.min(180, (isFinite(minD2) ? minD2 : Math.abs(t.y - s.y)) * 0.3));\n      var bendY = fanEnd ? t.y - Math.sign(t.y - s.y || 1) * reach2 : s.y + Math.sign(t.y - s.y || 1) * reach2;\n      return 'M ' + s.x + ' ' + s.y + ' C ' + s.x + ' ' + bendY + ', ' + t.x + ' ' + bendY + ', ' + t.x + ' ' + t.y;\n    }\n  }\n  var dist = Math.hypot(t.x - s.x, t.y - s.y);\n  var cs = Math.max(40, Math.min(320, dist * 0.45));\n  var c1x = s.x, c1y = s.y, c2x = t.x, c2y = t.y;\n  if (s.dir === 'right') c1x += cs; if (s.dir === 'left') c1x -= cs; if (s.dir === 'top') c1y -= cs; if (s.dir === 'bottom') c1y += cs;\n  if (t.dir === 'right') c2x += cs; if (t.dir === 'left') c2x -= cs; if (t.dir === 'top') c2y -= cs; if (t.dir === 'bottom') c2y += cs;\n  return 'M ' + s.x + ' ' + s.y + ' C ' + c1x + ' ' + c1y + ', ' + c2x + ' ' + c2y + ', ' + t.x + ' ' + t.y;\n}\nvar hiddenFlows = {};\nfunction flowVis(e) { if (!e.flowIds || !e.flowIds.length) return true; for (var i = 0; i < e.flowIds.length; i++) { if (!hiddenFlows[e.flowIds[i]]) return true; } return false; }\nfunction buildViewBox() { var box = document.createElement('div'); box.id = 'vviewbox'; box.style.cssText = 'position:fixed;right:10px;bottom:10px;z-index:60;background:rgba(13,17,23,.92);border:1px solid #30363d;border-radius:8px;padding:8px 10px;color:#e6edf3;font:12px sans-serif;min-width:150px'; box.innerHTML = '<div style=\"font-weight:bold;margin-bottom:4px\">表示</div>' + '<div data-vtgl=\"lbl\" style=\"display:flex;align-items:center;gap:6px;padding:2px 0;cursor:pointer\"><span style=\"flex:1\">線ラベル</span><span data-veye>👁</span></div>' + '<div data-vtgl=\"msg\" style=\"display:flex;align-items:center;gap:6px;padding:2px 0;cursor:pointer\"><span style=\"flex:1\">電文</span><span data-veye>👁</span></div>'; document.body.appendChild(box); box.querySelectorAll('[data-vtgl]').forEach(function(row) { row.addEventListener('click', function() { var k = row.getAttribute('data-vtgl'); var cls = k === 'lbl' ? 'nolbl' : 'nomsg'; document.body.classList.toggle(cls); var off = document.body.classList.contains(cls); row.querySelector('[data-veye]').textContent = off ? '🙈' : '👁'; row.style.opacity = off ? '.45' : ''; }); }); }\nfunction linkifyV(el, text){ el.textContent = ''; var re = /https?:\\/\\/[^\\s<>\"']+/g, last = 0, m; var src = String(text || ''); while ((m = re.exec(src))) { if (m.index > last) el.appendChild(document.createTextNode(src.slice(last, m.index))); var a = document.createElement('a'); a.href = m[0]; a.textContent = m[0]; a.target = '_blank'; a.rel = 'noopener'; a.style.color = '#38bdf8'; a.style.textDecoration = 'underline'; el.appendChild(a); last = m.index + m[0].length; } if (last < src.length) el.appendChild(document.createTextNode(src.slice(last))); }\nfunction buildDescBox() { var box = document.createElement('div'); box.id = 'vdescbox'; box.style.cssText = 'position:fixed;left:10px;top:50px;z-index:60;background:rgba(13,17,23,.94);border:1px solid #30363d;border-radius:8px;padding:10px 12px;color:#e6edf3;font:12px sans-serif;max-width:320px;display:none'; var t = document.createElement('div'); t.id = 'vdesc-title'; t.style.cssText = 'font-weight:bold;margin-bottom:4px;padding-right:16px'; var b = document.createElement('div'); b.id = 'vdesc-body'; b.style.cssText = 'white-space:pre-wrap'; var x = document.createElement('button'); x.textContent = '✕'; x.style.cssText = 'position:absolute;top:4px;right:6px;background:none;border:none;color:#e6edf3;cursor:pointer'; x.addEventListener('click', function(){ box.style.display = 'none'; }); box.appendChild(t); box.appendChild(b); box.appendChild(x); document.body.appendChild(box); }\nfunction buildFlowBox() { var flows = DOC.flows || []; if (!flows.length) return; var box = document.createElement('div'); box.id = 'vflowbox'; box.style.cssText = 'position:fixed;left:10px;bottom:10px;z-index:60;background:rgba(13,17,23,.92);border:1px solid #30363d;border-radius:8px;padding:8px 10px;color:#e6edf3;font:12px sans-serif;min-width:170px'; var h = '<div style=\\'font-weight:bold;margin-bottom:4px\\'>フロー</div>'; flows.forEach(function(f) { var off = !!hiddenFlows[f.id]; h += '<div data-vflow=\\'' + f.id + '\\' style=\\'display:flex;align-items:center;gap:6px;padding:2px 0;cursor:pointer;' + (off ? 'opacity:.45' : '') + '\\'><span style=\\'width:10px;height:10px;border-radius:3px;display:inline-block;background:' + f.color + '\\'></span><span style=\\'flex:1\\'>' + esc(f.name) + '</span><span>' + (off ? '🙈' : '👁') + '</span></div>'; }); box.innerHTML = h; document.body.appendChild(box); box.addEventListener('click', function(ev) { var row = ev.target.closest('[data-vflow]'); if (!row) return; var id = row.getAttribute('data-vflow'); hiddenFlows[id] = !hiddenFlows[id]; var old = document.getElementById('vflowbox'); if (old) old.remove(); render(); }); }\nfunction render(){ if (!document.getElementById('vflowbox')) buildFlowBox(); if (!document.getElementById('vviewbox')) buildViewBox(); if (!document.getElementById('vdescbox')) buildDescBox();\n  var L = curLevel();\n  nodesEl.innerHTML = '';\n  svg.innerHTML = '<defs>'\n    + '<marker id=\"arr\" viewBox=\"0 0 10 10\" refX=\"9\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 0 L 10 5 L 0 10 z\" fill=\"#8b949e\"/><\/marker>'\n    + '<marker id=\"arrS\" viewBox=\"0 0 10 10\" refX=\"9\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M 0 0 L 10 5 L 0 10 z\" fill=\"#8b949e\"/><\/marker>'\n    + '<\/defs>';\n  var parentIds = {};\n  L.nodes.forEach(function(n){ if (n.parentId) parentIds[n.parentId] = true; });\n  L.nodes.forEach(function(n){\n    var hasKid = L.nodes.some(function(m){ return m.id !== n.id && m.x >= n.x - 1 && m.y >= n.y - 1 && m.x + m.width <= n.x + n.width + 1 && m.y + m.height <= n.y + n.height + 1; });\n    if (hasKid) parentIds[n.id] = true;\n  });\n  var mz = 0;\n  L.nodes.forEach(function(n){ if (parentIds[n.id]) mz = Math.max(mz, n.z || 0); });\n  svg.style.zIndex = mz + 1;\n  if (L.frame && L.cont){\n    var g = document.createElement('div');\n    g.className = 'ghost';\n    g.style.left = L.frame.x + 'px'; g.style.top = L.frame.y + 'px';\n    g.style.width = L.frame.w + 'px'; g.style.height = L.frame.h + 'px';\n    g.innerHTML = '<span class=\"glabel\">' + esc(L.cont.text || L.cont.type) + ' \u306e\u5883\u754c<\/span>';\n    nodesEl.appendChild(g);\n  }\n  L.nodes.forEach(function(n){\n    var st = n.style || {};\n    var el = document.createElement('div');\n    el.className = 'vnode' + (n.type === 'port' ? ' port' : '');\n    if (n.type === 'port' && n.deepLinked) el.classList.add('linked');\n    if (n.type === 'port') { var contN = flatMode ? (n._top ? nodeById(DOC.nodes, n._top) : null) : L.cont; if (isGhostV(n, contN)) el.classList.add('vghost'); }\n    el.style.left = n.x + 'px'; el.style.top = n.y + 'px';\n    el.style.width = n.width + 'px'; el.style.height = n.height + 'px';\n    el.style.zIndex = n.z || 0;\n    el.setAttribute('data-nid', n.id);\n    el.style.background = st.fill || '#1e293b';\n    el.style.border = (st.strokeWidth !== undefined ? st.strokeWidth : (n.type === 'text' ? 0 : 1)) + 'px solid ' + (st.stroke || '#334155');\n    el.style.borderRadius = n.type === 'ellipse' ? '50%' : n.type === 'rounded' ? '16px' : n.type === 'port' ? '999px' : '4px';\n    if (n.type === 'text'){ el.style.background = 'transparent'; el.style.border = 'none'; }\n    if (st.iconOnly){ el.style.background = 'transparent'; el.style.border = 'none'; }\n    if (st.opacity !== undefined) el.style.opacity = st.opacity;\n    var jc = st.textVAlign === 'top' ? 'flex-start' : st.textVAlign === 'bottom' ? 'flex-end' : 'center';\n    var ai = st.textAlign === 'left' ? 'flex-start' : st.textAlign === 'right' ? 'flex-end' : 'center';\n    el.style.justifyContent = jc; el.style.alignItems = ai;\n    var inner = '';\n    if (n.type === 'image' && n.imgSrc) inner += '<img src=\"' + esc(n.imgSrc) + '\">';\n    else if (SHAPES[n.type]) inner += '<svg class=\"vshape\" viewBox=\"0 0 100 100\" preserveAspectRatio=\"none\"><g fill=\"' + esc(st.fill || '#1e293b') + '\" stroke=\"' + esc(st.stroke || '#334155') + '\" stroke-width=\"2\">' + SHAPES[n.type] + '<\/g><\/svg>';\n    else if (n.type === 'table' && n.table){ var tcells = ''; for (var rr = 0; rr < n.table.rows; rr++){ for (var cc = 0; cc < n.table.cols; cc++){ var cv = (n.table.cells[rr] && n.table.cells[rr][cc]) || ''; tcells += '<div class=\"vtcell' + (rr === 0 ? ' vthead' : '') + '\">' + esc(cv) + '</div>'; } } inner += '<div class=\"vtable\" style=\"grid-template-columns: repeat(' + n.table.cols + ', 1fr)\">' + tcells + '</div>'; }\n    else if (n.customIcon){ var csz = st.iconOnly ? Math.max(24, Math.min(220, Math.round(Math.min(n.width, n.height * 0.72) * 0.8))) : Math.max(18, Math.min(140, Math.round(Math.min(n.width, n.height) * 0.48))); inner += '<img src=\"' + n.customIcon + '\" style=\"width:' + csz + 'px;height:' + csz + 'px;object-fit:contain\">'; }\n    else if (ICONS[n.type]){\n      var isz = st.iconOnly ? Math.max(24, Math.min(220, Math.round(Math.min(n.width, n.height * 0.72) * 0.8))) : Math.max(18, Math.min(140, Math.round(Math.min(n.width, n.height) * 0.48)));\n      inner += '<svg viewBox=\"0 0 48 48\" class=\"vicon\" style=\"width:' + isz + 'px;height:' + isz + 'px\">' + ICONS[n.type] + '<\/svg>';\n    }\n    var tfs = st.fontSize || 14;\n    var tstyle = 'font-size:' + tfs + 'px;color:' + esc(st.fontColor || '#f1f5f9') + ';text-align:' + (st.textAlign || 'center')\n      + (st.bold ? ';font-weight:700' : '') + (st.underline ? ';text-decoration:underline' : '') + (st.strike ? ';text-decoration:line-through' : '')\n      + (st.textBg ? ';background:' + esc(st.textBg) : '');\n    if (n.type !== 'table') inner += '<div class=\"vtext\" style=\"' + tstyle + '\">' + richHtml(n) + '<\/div>';\n    if (n.label) inner += '<span class=\"vlabel\"' + (n.labelColor ? ' style=\"background:' + esc(n.labelColor) + '\"' : '') + '>' + esc(n.label) + '<\/span>';\n    if (n.inner){\n      var cnt = n.inner.nodes.filter(function(x){ return x.type !== 'port'; }).length;\n      inner += '<span class=\"vbadge\"><button data-enter=\"' + esc(n.id) + '\">\u2922 ' + cnt + '<\/button><button data-enter=\"' + esc(n.id) + '\">\u958b\u304f<\/button><\/span>';\n    }\n    if (n.url){ el.style.cursor = 'pointer'; el.setAttribute('data-url', n.url); el.title = n.url; }\n    el.innerHTML = inner;\n    nodesEl.appendChild(el);\n  });\n  function markerForV(color, start){\n    if (!color) return start ? 'arrS' : 'arr';\n    var id = 'varr' + (start ? 'S' : 'E') + String(color).replace(/[^a-zA-Z0-9]/g, '');\n    var defs = svg.querySelector('defs');\n    if (defs && !document.getElementById(id)){\n      var m = document.createElementNS(NS, 'marker');\n      m.setAttribute('id', id); m.setAttribute('viewBox', '0 0 10 10'); m.setAttribute('refX', '9'); m.setAttribute('refY', '5'); m.setAttribute('markerWidth', '6'); m.setAttribute('markerHeight', '6'); m.setAttribute('orient', 'auto-start-reverse');\n      var mp = document.createElementNS(NS, 'path');\n      mp.setAttribute('d', 'M 0 0 L 10 5 L 0 10 z'); mp.setAttribute('fill', color);\n      m.appendChild(mp); defs.appendChild(m);\n    }\n    return id;\n  }\n  L.edges.forEach(function(e){ if (!flowVis(e)) return;\n    var d = pathFor(L, e);\n    var p = document.createElementNS(NS, 'path');\n    p.setAttribute('d', d);\n    p.setAttribute('stroke', e.color || '#8b949e');\n    p.setAttribute('stroke-width', e.width || 2);\n    if (e.dash === 'dash') p.setAttribute('stroke-dasharray', '7 5');\n    else if (e.dash === 'dot'){ p.setAttribute('stroke-dasharray', '0.1 5'); p.setAttribute('stroke-linecap', 'round'); }\n    var arrows = e.arrows || 'end';\n    if (arrows === 'end' || arrows === 'both') p.setAttribute('marker-end', 'url(#' + markerForV(e.color, false) + ')');\n    if (arrows === 'both' || arrows === 'start') p.setAttribute('marker-start', 'url(#' + markerForV(e.color, true) + ')');\n    svg.appendChild(p);\n    if (e.label){\n      try {\n        var len = p.getTotalLength(), lpos = (typeof e.labelPos === 'number' ? e.labelPos : 0.5), mid = p.getPointAtLength(len * lpos);\n        var loff = (typeof e.labelOff === 'number' ? e.labelOff : 0), lx = mid.x, ly = mid.y;\n        if (loff){ var pa = p.getPointAtLength(Math.max(0, len * lpos - 2)), pb = p.getPointAtLength(Math.min(len, len * lpos + 2)); var gx = pb.x - pa.x, gy = pb.y - pa.y, gl = Math.hypot(gx, gy) || 1; lx = mid.x + (-gy / gl) * loff; ly = mid.y + (gx / gl) * loff; }\n        var tx = document.createElementNS(NS, 'text');\n        tx.setAttribute('class', 'elbl');\n        tx.setAttribute('text-anchor', 'middle');\n        var lns = String(e.label).split('\\n');\n        tx.setAttribute('x', lx); tx.setAttribute('y', ly - 6 - (lns.length - 1) * 6);\n        lns.forEach(function(ln2, ix){ var ts = document.createElementNS(NS, 'tspan'); ts.setAttribute('x', lx); if (ix > 0) ts.setAttribute('dy', 13); ts.textContent = ln2; tx.appendChild(ts); });\n        svg.appendChild(tx);\n      } catch (err) {}\n    }\n    if (e.msgRefs && e.msgRefs.length){\n      try {\n        var mids = [];\n        e.msgRefs.forEach(function(r){ var ow = nodeById(L.nodes, r.node); if (!ow || !ow.ifGroups) return; ow.ifGroups.forEach(function(g){ (g.items || []).forEach(function(it){ if (it.id === r.id) mids.push(it.id); }); }); });\n        if (mids.length){\n          var len2 = p.getTotalLength(), mid2 = p.getPointAtLength(len2 * (typeof e.labelPos === \"number\" ? e.labelPos : 0.5));\n          var tx2 = document.createElementNS(NS, \"text\"); tx2.setAttribute('class', 'emsg');\n          tx2.setAttribute(\"x\", mid2.x); tx2.setAttribute(\"y\", mid2.y + (e.label ? 12 : -6));\n          tx2.setAttribute(\"text-anchor\", \"middle\");\n          tx2.style.fill = \"#38bdf8\";\n          tx2.textContent = mids.join(\", \");\n          svg.appendChild(tx2);\n        }\n      } catch (err) {}\n    }\n  });\n  renderCrumbs();\n  applyView();\n}\nfunction renderCrumbs(){\n  var c = document.getElementById('crumbs');\n  c.innerHTML = '';\n  var mk = function(label, depth){\n    var b = document.createElement('button');\n    b.textContent = label;\n    b.addEventListener('click', function(){ flatMode = false; flatCache = null; var bf = document.getElementById('btn-flat'); if (bf) bf.textContent = '全展開'; path = path.slice(0, depth); render(); fit(); });\n    return b;\n  };\n  c.appendChild(mk('\u5168\u4f53', 0));\n  path.forEach(function(id, i){\n    var sep = document.createElement('span'); sep.textContent = '>';\n    c.appendChild(sep);\n    var n = null, nodes = DOC.nodes;\n    for (var k = 0; k <= i; k++){ n = nodeById(nodes, path[k]); nodes = n && n.inner ? n.inner.nodes : []; }\n    c.appendChild(mk(n ? (n.text || n.type) : id, i + 1));\n  });\n  if (flatMode){ var sp = document.createElement('span'); sp.textContent = '>'; c.appendChild(sp); var cur = document.createElement('span'); cur.textContent = '全展開'; cur.style.color = '#e6edf3'; c.appendChild(cur); }\n}\nfunction applyView(){ world.style.transform = 'translate(' + view.x + 'px,' + view.y + 'px) scale(' + view.scale + ')'; }\nfunction fit(){\n  var L = curLevel();\n  var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;\n  var add = function(x, y){ minX = Math.min(minX, x); minY = Math.min(minY, y); maxX = Math.max(maxX, x); maxY = Math.max(maxY, y); };\n  L.nodes.forEach(function(n){ add(n.x, n.y); add(n.x + n.width, n.y + n.height); });\n  L.edges.forEach(function(e){ if (!flowVis(e)) return;\n    ['source', 'target'].forEach(function(k){\n      var p = anchorPt(L, e, k); add(p.x, p.y);\n      if (e.points) e.points.forEach(function(pt){ add(pt.x, pt.y); });\n    });\n  });\n  if (L.frame){ add(L.frame.x, L.frame.y); add(L.frame.x + L.frame.w, L.frame.y + L.frame.h); }\n  if (!isFinite(minX)){ view = { x: 40, y: 40, scale: 1 }; applyView(); return; }\n  var w = vp.clientWidth, h = vp.clientHeight;\n  var sc = Math.min(1.5, Math.min((w - 80) / Math.max(1, maxX - minX), (h - 80) / Math.max(1, maxY - minY)));\n  view.scale = sc;\n  view.x = (w - (maxX - minX) * sc) / 2 - minX * sc;\n  view.y = (h - (maxY - minY) * sc) / 2 - minY * sc;\n  applyView();\n}\nfunction enter(id){ path.push(id); render(); fit(); }\nfunction up(){ if (path.length){ path.pop(); render(); fit(); } }\nnodesEl.addEventListener('click', function(e){\n  var b = e.target.closest ? e.target.closest('[data-enter]') : null;\n  if (b) { var eid = b.getAttribute('data-enter'); if (flatMode) { var fn = flatLevel().nodes.filter(function(v){ return v.id === eid; })[0]; path = (fn && fn._top) ? [fn._top, eid] : [eid]; flatMode = false; flatCache = null; var bf2 = document.getElementById('btn-flat'); if (bf2) bf2.textContent = '全展開'; render(); fit(); } else enter(eid); }\n  var ve = (!b && e.target.closest) ? e.target.closest('[data-url]') : null;\n  if (ve){ var u2 = ve.getAttribute('data-url'); if (!/^(https?:\\/\\/|mailto:)/i.test(u2)) u2 = 'https://' + u2; window.open(u2, '_blank', 'noopener'); }\n  var vn = (!b && e.target.closest) ? e.target.closest('.vnode') : null;\n  var dbox = document.getElementById('vdescbox');\n  if (vn && dbox){ var nn = nodeById(curLevel().nodes, vn.getAttribute('data-nid')); if (nn && nn.desc){ document.getElementById('vdesc-title').textContent = nn.text || nn.type; linkifyV(document.getElementById('vdesc-body'), nn.desc); dbox.style.display = 'block'; } else dbox.style.display = 'none'; }\n});\ndocument.getElementById('btn-fit').addEventListener('click', fit);\ndocument.getElementById('btn-flat').addEventListener('click', function(){ flatMode = !flatMode; flatCache = null; path = []; this.textContent = flatMode ? '通常表示' : '全展開'; render(); fit(); });\ndocument.getElementById('btn-zin').addEventListener('click', function(){ view.scale = Math.min(5, view.scale * 1.25); applyView(); });\ndocument.getElementById('btn-zout').addEventListener('click', function(){ view.scale = Math.max(0.1, view.scale / 1.25); applyView(); });\ndocument.addEventListener('keydown', function(e){ if (e.key === 'Escape') up(); });\nvar drag = null;\nvp.addEventListener('pointerdown', function(e){ drag = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y, tgt: e.target }; vp.setPointerCapture(e.pointerId); });\nvp.addEventListener('pointermove', function(e){\n  if (!drag) return;\n  view.x = drag.vx + (e.clientX - drag.x);\n  view.y = drag.vy + (e.clientY - drag.y);\n  applyView();\n});\nvp.addEventListener('pointerup', function(e){ if (drag && drag.tgt && drag.tgt !== vp && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 5) { drag.tgt.dispatchEvent(new MouseEvent('click', { bubbles: true })); } drag = null; });\nvp.addEventListener('wheel', function(e){\n  e.preventDefault();\n  var r = vp.getBoundingClientRect();\n  var mx = e.clientX - r.left, my = e.clientY - r.top;\n  var f = Math.exp(-e.deltaY * 0.0012);\n  var ns = Math.min(5, Math.max(0.1, view.scale * f));\n  view.x = mx - (mx - view.x) * (ns / view.scale);\n  view.y = my - (my - view.y) * (ns / view.scale);\n  view.scale = ns;\n  applyView();\n}, { passive: false });\nrender();\nfit();\n<\/script>\n<\/body>\n<\/html>\n";
 window.FileManager.exportHTML = function() {
         if (!Store.nodes.length && !(Store._doc && Store._doc.nodes.length)) { alert('ノードがありません'); return; }
         const json = Store.serialize();
@@ -4693,6 +4830,7 @@ window.FileManager.exportHTML = function() {
         const tabName = (window.TabManager && TabManager.activeTab && TabManager.activeTab()) ? TabManager.activeTab().name : 'architecture';
         a.download = (tabName.replace(/[\\/:*?"<>|]/g, '_') || 'architecture') + '.html';
         a.click();
+        if (window.Toast) Toast.show('HTMLを書き出しました'); // ★v1.34.0
         URL.revokeObjectURL(a.href);
     };
 
@@ -4722,6 +4860,7 @@ window.FileManager.importAIJson = function(text) {
     const parsed = Store.parseDoc(cleaned);
     if (!parsed || !parsed.nodes.length) return false;
     if (window.TabManager) TabManager.addTab('AI取込', parsed);
+    if (window.Toast) Toast.show('AIの図を取り込みました'); // ★v1.34.0
     else { Store.deserialize(cleaned); if (window.LayerNav) LayerNav.reset(); window.NodeManager.renderAll(); window.LineManager.renderAll(); }
     return true;
 };
@@ -4751,7 +4890,7 @@ window.FileManager.exportConnections = function(format) {
     };
     walk(doc.nodes, doc.edges, '');
     const head = ['レイヤー', '接続元', '元アンカー', '接続先', '先アンカー', 'ラベル', '分類', '線種', '電文'];
-    const dl = (content, name, type) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([content], { type })); a.download = name; a.click(); URL.revokeObjectURL(a.href); };
+    const dl = (content, name, type) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([content], { type })); a.download = name; a.click(); URL.revokeObjectURL(a.href); if (window.Toast) Toast.show('接続一覧を書き出しました'); }; // ★v1.34.0
     const tabName = (window.TabManager && TabManager.activeTab && TabManager.activeTab()) ? TabManager.activeTab().name : 'connections';
     if (format === 'md') {
         const esc = s => String(s).replace(/\|/g, '\\|').replace(/\n/g, ' ');
@@ -4782,14 +4921,14 @@ window.FileManager._fallbackCopy = function(text, done) {
     ta.remove(); if (done) done();
 };
 =====FILE: js/context.js=====
-// version: 1.33.0
+// version: 1.35.0
 window.ContextMenu = {
     el: null,
     init() {
         this.el = document.getElementById('context-menu');
         const viewport = document.getElementById('viewport');
         viewport.addEventListener('contextmenu', (e) => {
-            if (window.Store && Store.viewMode) { e.preventDefault(); return; }
+            if (window.Store && (Store.viewMode || Store.flatMode)) { e.preventDefault(); return; }
             e.preventDefault();
             const nodeEl = e.target.closest ? e.target.closest('.canvas-node') : null;
             const pathEl = e.target.tagName === 'path' ? e.target : null;
@@ -4863,7 +5002,7 @@ window.ContextMenu = {
     }
 };
 =====FILE: js/panel.js=====
-// version: 1.33.0
+// version: 1.35.0
 window.StylePanel = {
     init() {
         const $ = id => document.getElementById(id);
@@ -5534,12 +5673,15 @@ window.StylePanel = {
     refresh() {
         const $ = id => document.getElementById(id);
         const panel = $('prop-panel'); if (!panel) return;
+        // ★v1.34.0: 選択対象が変わった時だけ内容をふわっと差し替える
+        { const key = Store.selectedNodes.join(',') + '|' + (Store.selectedEdgeId || '');
+          if (this._panelKey !== key) { this._panelKey = key; panel.classList.remove('panel-content-in'); void panel.offsetWidth; panel.classList.add('panel-content-in'); } }
         const hasNode = Store.selectedNodes.length > 0;
         const edge = Store.edges.find(v => v.id === Store.selectedEdgeId);
         const peCount = $('pe-count');
         if (peCount) { const n = (Store.selectedEdgeIds || []).length; peCount.textContent = n > 1 ? `(${n}本選択中・一括変更)` : ''; }
         // ★v1.29.0: パネルは常時表示 (まさき指示)。隠すのは折りたたみ操作の時だけ
-        panel.classList.toggle('hidden', !!(window.SideBars && SideBars.propCollapsed));
+        if (window.SideBars && SideBars._animBar) SideBars._animBar(panel, !!SideBars.propCollapsed, 'right'); else panel.classList.toggle('hidden', !!(window.SideBars && SideBars.propCollapsed)); // ★v1.34.0: ふわっと開閉
         $('prop-empty').style.display = (!hasNode && !edge) ? 'block' : 'none';
         // ★v1.3.4: hidden クラスも付け外しする。style.css のフォールバック
         // (.hidden { display:none !important }) があるため、inline style だけでは
@@ -5660,6 +5802,7 @@ window.StylePanel = {
 
 window.Templates = {
     apply(kind) {
+        if (Store.flatMode) { if (window.Toast) Toast.show('全展開ビューではテンプレートを使えません'); return; } // ★v1.35.0
         const NM = window.NodeManager, LM = window.LineManager;
         const mk = (type, x, y, text) => { NM.createNode(type, x, y, null, text); return Store.nodes[Store.nodes.length - 1].id; };
         if (kind === '3tier') {
@@ -5689,6 +5832,7 @@ window.Templates = {
         LM.renderAll();
         window.CanvasManager.fitView();
         if (window.History) History.push();
+        if (window.Toast) Toast.show('テンプレートを適用しました'); // ★v1.34.0
     }
 };
 
@@ -5770,7 +5914,7 @@ window.Minimap = {
     }
 };
 =====FILE: js/layer.js=====
-// version: 1.33.0
+// version: 1.35.0
 // 内部レイヤ編集 (ドリルイン)・境界ポート・展開ビュー (表示変換のみ) を担う。
 window.LayerNav = {
     stack: [],   // [{ id, label }] ルートから現在のコンテナまでの経路
@@ -5797,6 +5941,7 @@ window.LayerNav = {
 
     // ===== ドリルイン / アウト =====
     enter(nodeId) {
+        if (Store.flatMode && window.FlatView) { FlatView.drillFromFlat(nodeId); return; } // ★v1.35.0
         const node = Store.nodes.find(n => n.id === nodeId);
         if (!node || node.type === 'port') return;
         if (!node.inner) node.inner = { nodes: [], edges: [], view: null, frame: { x: 0, y: 0, w: 880, h: 620 } };
@@ -5811,8 +5956,17 @@ window.LayerNav = {
         Store.selectedEdgeId = null;
         this.expandedId = null;
         this._disp = null; this._expSize = null; // ★v1.4.3: 残すと戻った後に大きいまま中身なしになる
+        if (window.NodeManager) NodeManager.cancelPosAnim(); // ★v1.35.0: レイヤーが変わったら位置アニメは無効
         this._rerender();
+        this._fadeSwitch();
         if (window.History) History.push();
+    },
+    // ★v1.34.0: レイヤー切替時にキャンバスをふわっとフェードさせる
+    _fadeSwitch() {
+        const c = document.getElementById('canvas-container');
+        if (!c) return;
+        c.classList.remove('layer-fade'); void c.offsetWidth; c.classList.add('layer-fade');
+        setTimeout(() => c.classList.remove('layer-fade'), 300);
     },
 
     exitTo(depth) {
@@ -5835,13 +5989,16 @@ window.LayerNav = {
         Store.selectedEdgeId = null;
         this.expandedId = null;
         this._disp = null; this._expSize = null; // ★v1.4.3
+        if (window.NodeManager) NodeManager.cancelPosAnim(); // ★v1.35.0
         this._rerender();
+        this._fadeSwitch();
     },
 
     // ファイル読込・Undo 等でドキュメントが差し替わったとき
     reset() {
         this.stack = [];
         this._ctx = [];
+        if (window.NodeManager) NodeManager.cancelPosAnim(); // ★v1.35.0
         this.expandedId = null;
         this._disp = null; this._expSize = null; // ★v1.4.3
 
@@ -6037,9 +6194,10 @@ window.LayerNav = {
         const r = cont.getBoundingClientRect();
         const vp = NodeManager.visPos(node), vs = NodeManager.visSize(node);
         const sc = Store.view.scale || 1;
-        Store.view.x = Math.round(r.width / 2 - (vp.x + vs.w / 2) * sc);
-        Store.view.y = Math.round(r.height / 2 - (vp.y + vs.h / 2) * sc);
-        if (window.CanvasManager) CanvasManager.updateTransform();
+        const tx = Math.round(r.width / 2 - (vp.x + vs.w / 2) * sc);
+        const ty = Math.round(r.height / 2 - (vp.y + vs.h / 2) * sc);
+        if (window.CanvasManager && CanvasManager.animateViewTo) CanvasManager.animateViewTo({ x: tx, y: ty, scale: sc });
+        else { Store.view.x = tx; Store.view.y = ty; if (window.CanvasManager) CanvasManager.updateTransform(); }
     },
     portTargetNode(port) {
         if (!port || port.type !== 'port') return null;
@@ -6324,8 +6482,10 @@ window.LayerNav = {
     },
 
     toggleExpand(id) {
+        if (Store.flatMode) return; // ★v1.35.0: 全展開中は展開ビュー不可
         if (this.expandedId === id) this.collapse();
         else {
+            const before = window.NodeManager ? NodeManager.snapshotVis() : null; // ★v1.34.0
             this.syncAllPorts(); // ★v1.4.2: 後から足した線も展開に反映する
             this.expandedId = id;
             const n = Store.nodes.find(v => v.id === id);
@@ -6333,16 +6493,19 @@ window.LayerNav = {
             this.computeDisplay();
             window.NodeManager.renderAll();
             window.LineManager.renderAll();
+            if (before) NodeManager.animateFromSnapshot(before);
         }
     },
 
     collapse() {
         if (!this.expandedId) return;
+        const before = window.NodeManager ? NodeManager.snapshotVis() : null; // ★v1.34.0
         this.expandedId = null;
         this._expSize = null;
         this._disp = null;
         window.NodeManager.renderAll();
         window.LineManager.renderAll();
+        if (before) NodeManager.animateFromSnapshot(before);
     },
 
     // ★v1.4.1 (§16 案1): 表示マップを計算する。保存座標は一切変更しない。
@@ -6437,7 +6600,7 @@ window.LayerNav = {
 if (document.readyState !== 'loading') LayerNav.init();
 else document.addEventListener('DOMContentLoaded', () => LayerNav.init());
 =====FILE: js/app.js=====
- // version: 1.33.0
+ // version: 1.35.0
 // ===== v1.7.0: タブ (複数ファイルの並行編集) =====
 // 各タブは自分の文書 (nodes/edges)・ビュー・分類・Undo履歴を持つ。
 // ライブ状態 (Store._doc 等) は常にアクティブタブのもので、切替時に退避・復元する。
@@ -6457,7 +6620,11 @@ window.TabManager = {
     },
     captureCurrent() {
         const t = this.activeTab(); if (!t) return;
-        if (window.LayerNav && LayerNav.isDeep()) {
+        if (Store.flatMode && window.FlatView && FlatView._saved) {
+            // ★v1.35.0: 全展開ビュー表示中は合成レベルではなく元の図を捕捉する
+            t.view = { ...FlatView._saved.view };
+            Store._doc = { nodes: FlatView._saved.nodes, edges: FlatView._saved.edges };
+        } else if (window.LayerNav && LayerNav.isDeep()) {
             const rv = LayerNav.rootView();
             if (rv) t.view = { x: rv.x, y: rv.y, scale: rv.scale };
         } else {
@@ -6491,12 +6658,14 @@ window.TabManager = {
         this.saveAutosave();
     },
     switchTo(id) {
+        if (Store.flatMode && window.FlatView) FlatView.exit(); // ★v1.35.0
         if (id === this.activeId) return;
         const t = this.tabs.find(v => v.id === id); if (!t) return;
         this.captureCurrent();
         this.activate(t);
     },
     addTab(name, parsed) {
+        if (Store.flatMode && window.FlatView) FlatView.exit(); // ★v1.35.0
         const t = this.makeTab(name, parsed);
         this.captureCurrent();
         this.tabs.push(t);
@@ -6785,8 +6954,10 @@ window.AutoLayout = {
         return { pos, w: Math.max(0, totalW), h: Math.max(0, totalH) };
     },
     run() {
+        if (Store.flatMode) { if (window.Toast) Toast.show('全展開ビューでは自動整列できません'); return; } // ★v1.35.0
         const nodes = Store.nodes.filter(n => n.type !== 'port');
         if (!nodes.length) return;
+        const _beforeVis = window.NodeManager ? NodeManager.snapshotVis() : null; // ★v1.34.0
         const byId = new Map(nodes.map(n => [n.id, n]));
         // 子グループ: parentId 優先、無ければ幾何包含 (最小の包むノード)
         const childrenOf = new Map();
@@ -6835,11 +7006,155 @@ window.AutoLayout = {
         window.NodeManager.renderAll();
         window.LineManager.renderAll();
         if (window.History) History.push();
+        if (_beforeVis) NodeManager.animateFromSnapshot(_beforeVis, 320); // ★v1.34.0
+        if (window.Toast) Toast.show('自動整列しました');
+    }
+};
+
+// ★v1.35.0: 全展開ビュー (エディタ本体)。内部レイヤーを一時的にすべて展開して表示する
+// 「ビュー変更」であってデータ変換ではない: 元の配列は保持し、表示用クローンに差し替えるだけ。
+// 終了すれば元の図にそのまま戻る。表示中は編集不可 (閲覧・パン・ズーム・ドリルインのみ)
+window.FlatView = {
+    _saved: null,
+    get active() { return !!Store.flatMode; },
+    _containerOf(n, roots) {
+        if (n.parentId) { const p = roots.find(v => v.id === n.parentId); if (p && p !== n) return p; }
+        let best = null, bestArea = Infinity;
+        roots.forEach(m => {
+            if (m === n) return;
+            const area = m.width * m.height;
+            if (area <= n.width * n.height) return;
+            if (n.x >= m.x - 1 && n.y >= m.y - 1 && n.x + n.width <= m.x + m.width + 1 && n.y + n.height <= m.y + m.height + 1 && area < bestArea) { best = m; bestArea = area; }
+        });
+        return best;
+    },
+    buildFlat() {
+        const roots = Store.nodes;
+        const tops = roots.filter(n => n.inner && n.inner.nodes && n.inner.nodes.length && !this._containerOf(n, roots));
+        const topSet = new Set(tops.map(t => t.id));
+        const resolveTop = (id) => {
+            let cur = roots.find(v => v.id === id), guard = 0;
+            while (cur && guard++ < 10) { if (topSet.has(cur.id)) return cur; cur = this._containerOf(cur, roots); }
+            return null;
+        };
+        const sorted = [...tops].sort((a, b) => (a.y - b.y) || (a.x - b.x));
+        const GAP = 140, MARGIN = 40, MAXW = 2700;
+        const nodes = [], edges = [], usedIds = new Set();
+        const portMaps = new Map();
+        let cx = MARGIN, cy = MARGIN, rowH = 0;
+        sorted.forEach(top => {
+            const inner = top.inner;
+            const fr = inner.frame || (() => { let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; inner.nodes.forEach(n => { x0 = Math.min(x0, n.x); y0 = Math.min(y0, n.y); x1 = Math.max(x1, n.x + n.width); y1 = Math.max(y1, n.y + n.height); }); return { x: x0, y: y0, w: Math.max(240, x1 - x0), h: Math.max(180, y1 - y0) }; })();
+            const w = fr.w + 40, h = fr.h + 60;
+            if (cx + w > MAXW && cx > MARGIN) { cx = MARGIN; cy += rowH + GAP; rowH = 0; }
+            const px = cx, py = cy;
+            cx += w + GAP; rowH = Math.max(rowH, h);
+            const frame = { ...top, id: 'flat_' + top.id, x: px, y: py, width: w, height: h, z: 0, parentId: null, inner: top.inner, style: { ...(top.style || {}), textVAlign: 'top' } };
+            nodes.push(frame); usedIds.add(frame.id);
+            const idMap = new Map(), portMap = new Map();
+            inner.nodes.forEach(n => {
+                let nid = n.id;
+                if (usedIds.has(nid)) nid = n.id + '@' + top.id;
+                usedIds.add(nid); idMap.set(n.id, nid);
+                const c = { ...n, id: nid, x: px + 20 + (n.x - fr.x), y: py + 40 + (n.y - fr.y), z: (n.z || 0) + 1, _top: top.id };
+                if (c.parentId && idMap.has(c.parentId)) c.parentId = idMap.get(c.parentId);
+                nodes.push(c);
+                if (n.type === 'port' && n.portKey) portMap.set(n.portKey, c);
+            });
+            portMaps.set(top.id, portMap);
+            (inner.edges || []).forEach(e => {
+                if (!idMap.has(e.sourceId) || !idMap.has(e.targetId)) return;
+                edges.push({ ...e, id: 'flat_' + top.id + '_' + e.id, sourceId: idMap.get(e.sourceId), targetId: idMap.get(e.targetId) });
+            });
+        });
+        Store.edges.forEach(e => {
+            if (!e.sourceId || !e.targetId) return;
+            const sTop = resolveTop(e.sourceId), tTop = resolveTop(e.targetId);
+            if (!sTop || !tTop || sTop === tTop) return;
+            const sp = portMaps.get(sTop.id).get(e.id + ':source');
+            const tp = portMaps.get(tTop.id).get(e.id + ':target');
+            edges.push({ ...e, id: 'flat_' + e.id, points: undefined,
+                sourceId: sp ? sp.id : 'flat_' + sTop.id, sourceAnchor: sp ? sp.side : e.sourceAnchor,
+                targetId: tp ? tp.id : 'flat_' + tTop.id, targetAnchor: tp ? tp.side : e.targetAnchor });
+        });
+        return { nodes, edges };
+    },
+    enter() {
+        if (Store.flatMode) return;
+        if (window.LayerNav && LayerNav.isDeep()) LayerNav.exitTo(0);
+        const flat = this.buildFlat();
+        if (!flat.nodes.length) { if (window.Toast) Toast.show('展開できる内部レイヤーがありません'); return; }
+        this._saved = { nodes: Store.nodes, edges: Store.edges, view: { ...Store.view } };
+        Store.nodes = flat.nodes; Store.edges = flat.edges;
+        Store.flatMode = true;
+        Store.selectedNodes = []; Store.selectedEdgeId = null; if (Store.selectedEdgeIds) Store.selectedEdgeIds = [];
+        NodeManager.renderAll(); LineManager.renderAll();
+        if (window.CanvasManager) CanvasManager.fitView();
+        this._syncBtn();
+        if (window.Toast) Toast.show('全展開ビュー (一時表示・編集はできません)');
+    },
+    exit() {
+        if (!Store.flatMode) return;
+        const saved = this._saved;
+        Store.flatMode = false; this._saved = null;
+        if (saved && Store.nodes !== saved.nodes) { Store.nodes = saved.nodes; Store.edges = saved.edges; Store.view = { ...saved.view }; }
+        Store.selectedNodes = []; Store.selectedEdgeId = null; if (Store.selectedEdgeIds) Store.selectedEdgeIds = [];
+        NodeManager.renderAll(); LineManager.renderAll();
+        if (window.CanvasManager) CanvasManager.updateTransform();
+        this._syncBtn();
+    },
+    toggle() { Store.flatMode ? this.exit() : this.enter(); },
+    drillFromFlat(cloneId) {
+        let realId = String(cloneId || '');
+        if (realId.startsWith('flat_')) realId = realId.slice(5);
+        else if (realId.includes('@')) realId = realId.split('@')[0];
+        this.exit();
+        const target = window.LayerNav ? LayerNav._findNodeDeep(realId) : null;
+        if (!target || !window.LayerNav) return;
+        if (Store.nodes.some(n => n.id === realId)) {
+            if (target.inner) LayerNav.enter(realId);
+        } else {
+            const chain = LayerNav._levelChain(realId);
+            if (chain) { chain.forEach(id => LayerNav.enter(id)); if (target.inner) LayerNav.enter(realId); }
+        }
+    },
+    _syncBtn() {
+        const b = document.getElementById('btn-flatview');
+        if (b) b.classList.toggle('flat-on', !!Store.flatMode);
     }
 };
 
 
 // ★v1.18.0: 左右バーの折りたたみ (端タブ ▶/◀ で開閉、状態は localStorage に保持)
+// ★v1.35.0: テキスト内の URL をリンク化して要素に流し込む (説明欄用)
+window.linkifyText = function(el, text) {
+    el.textContent = '';
+    const re = /https?:\/\/[^\s<>"']+/g;
+    let last = 0, m;
+    const src = String(text || '');
+    while ((m = re.exec(src))) {
+        if (m.index > last) el.appendChild(document.createTextNode(src.slice(last, m.index)));
+        const a = document.createElement('a');
+        a.href = m[0]; a.textContent = m[0]; a.target = '_blank'; a.rel = 'noopener';
+        a.style.color = '#38bdf8'; a.style.textDecoration = 'underline';
+        a.addEventListener('click', (ev) => ev.stopPropagation());
+        el.appendChild(a);
+        last = m.index + m[0].length;
+    }
+    if (last < src.length) el.appendChild(document.createTextNode(src.slice(last)));
+};
+
+// ★v1.34.0: トースト通知
+window.Toast = {
+    show(msg) {
+        const box = document.getElementById('toasts'); if (!box) return;
+        const t = document.createElement('div');
+        t.className = 'toast'; t.textContent = msg;
+        box.appendChild(t);
+        setTimeout(() => { t.classList.add('hide'); setTimeout(() => t.remove(), 320); }, 2400);
+    }
+};
+
 window.SideBars = {
     paletteCollapsed: false,
     propCollapsed: false,
@@ -6855,10 +7170,25 @@ window.SideBars = {
             localStorage.setItem('infra-prop-collapsed', this.propCollapsed ? '1' : '0');
         } catch (e) {}
     },
+    // ★v1.34.0: バーの開閉をふわっと (閉じる時はアニメ後に hidden)
+    _animBar(el, collapse, side) {
+        if (!el) return;
+        const outCls = side === 'left' ? 'bar-out-left' : 'bar-out-right';
+        const inCls = side === 'left' ? 'bar-in-left' : 'bar-in-right';
+        if (collapse) {
+            if (el.classList.contains('hidden')) return;
+            el.classList.add(outCls);
+            setTimeout(() => { el.classList.remove(outCls); if (side === 'left' ? this.paletteCollapsed : this.propCollapsed) el.classList.add('hidden'); }, 190);
+        } else {
+            const wasHidden = el.classList.contains('hidden');
+            el.classList.remove('hidden');
+            if (wasHidden) { el.classList.add(inCls); setTimeout(() => el.classList.remove(inCls), 280); }
+        }
+    },
     apply() {
         const pal = document.getElementById('palette-panel');
         const ptab = document.getElementById('palette-tab');
-        if (pal) pal.classList.toggle('hidden', this.paletteCollapsed);
+        this._animBar(pal, this.paletteCollapsed, 'left');
         if (ptab) ptab.classList.toggle('hidden', !this.paletteCollapsed);
         const rtab = document.getElementById('prop-tab');
         if (rtab) rtab.classList.toggle('hidden', !this.propCollapsed);
@@ -6943,6 +7273,7 @@ window.SideBars = {
     if (!tabsRestored && window.History) History.reset();
     if (window.buildColorPopup) window.buildColorPopup();
     document.getElementById('btn-autolayout')?.addEventListener('click', () => { if (window.AutoLayout) AutoLayout.run(); });
+    document.getElementById('btn-flatview')?.addEventListener('click', () => { if (window.FlatView) FlatView.toggle(); });
     if (window.DiagramSearch) DiagramSearch.init();
  
      // テーマ切替
@@ -6991,7 +7322,7 @@ window.SideBars = {
          const n = el ? Store.nodes.find(v => v.id === el.id) : null;
          if (n && n.type !== 'port' && n.desc) {
              document.getElementById('vi-title').textContent = (n.text || n.type || '').split('\n')[0];
-             document.getElementById('vi-body').textContent = n.desc;
+             window.linkifyText(document.getElementById('vi-body'), n.desc); // ★v1.35.0: URLをリンク化
              viewInfo.classList.remove('hidden');
          } else hideViewInfo();
      });
