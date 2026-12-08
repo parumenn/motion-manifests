@@ -323,7 +323,7 @@ data:
       }
       # ゆさくら（統合テナント /yusakura/）の短縮リンクと管理ページ認証
       location ~ "^/yusakura/r/([A-Z][0-9]{2})$" {
-        return 302 /yusakura/#r/$1;
+        return 302 /yusakura/out/$1;
       }
       location = /yusakura/admin.html {
         add_header Cache-Control "no-store" always;
@@ -353,7 +353,7 @@ data:
       }
       # びより（統合テナント /biyori/）の短縮リンクと管理ページ認証
       location ~ "^/biyori/r/([A-Z][0-9]{2})$" {
-        return 302 /biyori/#r/$1;
+        return 302 /biyori/out/$1;
       }
       location = /biyori/admin.html {
         add_header Cache-Control "no-store" always;
@@ -383,7 +383,7 @@ data:
       }
       # よい（統合テナント /yoi/）の短縮リンクと管理ページ認証
       location ~ "^/yoi/r/([A-Z][0-9]{2})$" {
-        return 302 /yoi/#r/$1;
+        return 302 /yoi/out/$1;
       }
       location = /yoi/admin.html {
         add_header Cache-Control "no-store" always;
@@ -622,6 +622,48 @@ data:
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_intercept_errors on;
       }
+      # yoi (display switch): tenant top page served by the platform SSR
+      # (PLATFORM_PUBLIC_SLUGS on item-users). Rollback: delete this block
+      # and restore the /yoi/r/ redirect target to /yoi/#r/$1, then
+      # update the checksum annotation.
+      location = /yoi/ {
+        rewrite ^ /api/v1/platform/pub/yoi break;
+        proxy_pass http://item-users-svc.default.svc.cluster.local:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header Cookie $http_cookie;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_intercept_errors on;
+      }
+      # yusakura (display switch): tenant top page served by the platform SSR
+      # (PLATFORM_PUBLIC_SLUGS on item-users). Rollback: delete this block
+      # and restore the /yusakura/r/ redirect target to /yusakura/#r/$1, then
+      # update the checksum annotation.
+      location = /yusakura/ {
+        rewrite ^ /api/v1/platform/pub/yusakura break;
+        proxy_pass http://item-users-svc.default.svc.cluster.local:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header Cookie $http_cookie;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_intercept_errors on;
+      }
+      # biyori (display switch): tenant top page served by the platform SSR
+      # (PLATFORM_PUBLIC_SLUGS on item-users). Rollback: delete this block
+      # and restore the /biyori/r/ redirect target to /biyori/#r/$1, then
+      # update the checksum annotation.
+      location = /biyori/ {
+        rewrite ^ /api/v1/platform/pub/biyori break;
+        proxy_pass http://item-users-svc.default.svc.cluster.local:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header Cookie $http_cookie;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_intercept_errors on;
+      }
       location / {
         try_files $uri $uri/ @poster;
       }
@@ -671,7 +713,7 @@ spec:
         app: link-app
       annotations:
         # ConfigMap(default.conf) の sha256。conf 変更時は必ず更新し Pod をロールさせる。
-        checksum/link-nginx-conf: "53da84b5f1c1c27f108ce79657d47334c87c49dc554c3ee15c5a3d40c610c55e"
+        checksum/link-nginx-conf: "e74583ea0603a348973928e959c571b2de6f63da3444f6cc0f947262bbc73933"
     spec:
       containers:
       - name: git-sync
