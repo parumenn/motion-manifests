@@ -413,7 +413,7 @@ data:
       }
       # にこ（統合テナント /nico/）の短縮リンクと管理ページ認証
       location ~ "^/nico/r/([A-Z][0-9]{2})$" {
-        return 302 /nico/#r/$1;
+        return 302 /nico/out/$1;
       }
       location = /nico/admin.html {
         add_header Cache-Control "no-store" always;
@@ -608,6 +608,20 @@ data:
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_intercept_errors on;
       }
+      # nico (display switch): tenant top page served by the platform SSR
+      # (PLATFORM_PUBLIC_SLUGS on item-users). Rollback: delete this block
+      # and restore the /nico/r/ redirect target to /nico/#r/$1, then
+      # update the checksum annotation.
+      location = /nico/ {
+        rewrite ^ /api/v1/platform/pub/nico break;
+        proxy_pass http://item-users-svc.default.svc.cluster.local:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header Cookie $http_cookie;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_intercept_errors on;
+      }
       location / {
         try_files $uri $uri/ @poster;
       }
@@ -657,7 +671,7 @@ spec:
         app: link-app
       annotations:
         # ConfigMap(default.conf) の sha256。conf 変更時は必ず更新し Pod をロールさせる。
-        checksum/link-nginx-conf: "f4284c117e26681cdd14a67c6dc9c2be1d0636f904c347cd7f1aed61c5b866ef"
+        checksum/link-nginx-conf: "53da84b5f1c1c27f108ce79657d47334c87c49dc554c3ee15c5a3d40c610c55e"
     spec:
       containers:
       - name: git-sync
