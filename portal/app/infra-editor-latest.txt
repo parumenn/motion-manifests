@@ -506,14 +506,14 @@
      <script>
          // ★修正: 明示的に window の直下に定義し、他のJSファイルから確実に参照できるようにする
          window.AppVersion = {
-             html: "1.35.1",
-             css: "1.35.1",
-             store: "1.35.1",
-             canvas: "1.35.1",
-             node: "1.35.1",
-             line: "1.35.1",
-             file: "1.35.1",
-             app: "1.35.1",
+             html: "1.36.0",
+             css: "1.36.0",
+             store: "1.36.0",
+             canvas: "1.36.0",
+             node: "1.36.0",
+             line: "1.36.0",
+             file: "1.36.0",
+             app: "1.36.0",
              getAll() {
                  return `[Version Info]\nHTML: ${this.html}\nCSS: ${this.css}\nStore: ${this.store}\nCanvas: ${this.canvas}\nNode: ${this.node}\nLine: ${this.line}\nFile: ${this.file}\nApp: ${this.app}`;
              }
@@ -1184,7 +1184,7 @@ header button:active { transform: scale(.93); }
 /* ★v1.35.0: 全展開ボタンの有効状態 */
 #btn-flatview.flat-on { background: var(--primary); color: #fff; }
 =====FILE: js/store.js=====
- // version: 1.35.1
+ // version: 1.36.0
  window.Store = {
      nodes: [],
      edges: [],
@@ -1412,7 +1412,7 @@ document.addEventListener('keydown', (e) => {
     }
 });
 =====FILE: js/canvas.js=====
- // version: 1.35.1
+ // version: 1.36.0
  window.CanvasManager = {
      viewport: null,
      container: null,
@@ -1748,7 +1748,7 @@ document.addEventListener('keydown', (e) => {
     }
 };
 =====FILE: js/node.js=====
-// version: 1.35.1
+// version: 1.36.0
 window.NodeManager = {
     draggedType: null,
     nodeCounter: 0,
@@ -2903,8 +2903,7 @@ window.NodeManager = {
                 Store.selectedNodes.push(n.id);
                 document.getElementById(n.id)?.classList.add('selected');
             });
-            this.updateToolbar();
-            if (window.StylePanel) StylePanel.refresh();
+            if (!this._batch) { this.updateToolbar(); if (window.StylePanel) StylePanel.refresh(); }
             return;
         }
         if (!keepOthers) this.deselectAll();
@@ -2912,8 +2911,7 @@ window.NodeManager = {
             Store.selectedNodes.push(el.id);
             el.classList.add('selected');
         }
-        this.updateToolbar();
-        if (window.StylePanel) StylePanel.refresh();
+        if (!this._batch) { this.updateToolbar(); if (window.StylePanel) StylePanel.refresh(); }
     },
 
     // ★v1.3.4: 全選択 (Ctrl+A)
@@ -2941,8 +2939,7 @@ window.NodeManager = {
             if (el) el.classList.remove('selected');
         });
         Store.selectedNodes = [];
-        this.updateToolbar();
-        if (window.StylePanel) StylePanel.refresh();
+        if (!this._batch) { this.updateToolbar(); if (window.StylePanel) StylePanel.refresh(); } // ★v1.36.0: バッチ中は省略
     },
 
     deleteSelected() {
@@ -3117,6 +3114,12 @@ window.NodeManager = {
         this.updateBadgeVisibility();
     },
     renderAll() {
+        // ★v1.36.0: renderNode 末尾の選択処理で「最後のノードが選択状態」になるのを防ぎ、
+        // 再描画前の選択を復元する (リロード後に選択が残る不具合の修正)。
+        // あわせて描画中はパネル再構築を最後の1回に束ねる (レイヤーを開くのが重い不具合の修正)。
+        const prevSel = [...Store.selectedNodes];
+        const prevEdge = Store.selectedEdgeId, prevEdges = [...(Store.selectedEdgeIds || [])];
+        this._batch = true;
         const back = document.getElementById('node-layer-back');
         if (back) back.innerHTML = '';
         // ★修正(1.1.0): レイヤーを空にする際、浮動ハンドルも一緒に除去する。
@@ -3125,9 +3128,17 @@ window.NodeManager = {
         // 背景クリックやドラッグのイベントを横取りして操作不能に見える原因になっていた。
         // (LineManager.renderAll 側でも除去しているが、呼び出し順に依存しないよう両方で消す)
         this.layer.innerHTML = '';
-        Store.nodes.forEach(nodeData => this.renderNode(nodeData));
+        try { Store.nodes.forEach(nodeData => this.renderNode(nodeData)); } finally { this._batch = false; }
         if (window.LayerNav) LayerNav.renderChrome();
         this.renderBadges();
+        Store.selectedNodes = prevSel.filter(id => Store.nodes.some(n => n.id === id));
+        document.querySelectorAll('.canvas-node.selected').forEach(el => { if (!Store.selectedNodes.includes(el.id)) el.classList.remove('selected'); });
+        Store.selectedNodes.forEach(id => { const el = document.getElementById(id); if (el) el.classList.add('selected'); });
+        Store.selectedEdgeId = (prevEdge && Store.edges.some(e => e.id === prevEdge)) ? prevEdge : null;
+        Store.selectedEdgeIds = prevEdges.filter(id => Store.edges.some(e => e.id === id));
+        if ((prevEdge || prevEdges.length) && window.LineManager) LineManager.renderAll();
+        this.updateToolbar();
+        if (window.StylePanel) StylePanel.refresh();
     },
 
     // ===== レイヤー (重なり順) 操作 =====
@@ -3279,7 +3290,7 @@ window.NodeManager = {
     cutSelection() { this.copySelection(); this.deleteSelected(); }
 };
 =====FILE: js/line.js=====
- // version: 1.35.1
+ // version: 1.36.0
  window.LineManager = {
      layer: null,
      tempPath: null,
@@ -3315,16 +3326,30 @@ window.NodeManager = {
              if (e.target.classList.contains('anchor')) {
                  e.stopPropagation();
                  window.NodeManager.deselectAll();
+                 this.deselectAll(); // ★v1.36.0: 線の選択も解除する (解除漏れ対策)
                  const nodeEl = e.target.closest('.canvas-node');
                  this.pendingEdge = { nodeId: nodeEl.id, pos: e.target.dataset.pos, startX: e.clientX, startY: e.clientY };
                  return;
              }
-             // ★v1.4.2: ハンドル/線/ノードのいずれが対象でも、ポインタがアンカー中心の
+             // ★v1.4.2: ハンドル/線が対象のとき、ポインタがアンカー中心の
              // 近傍 (画面 10px) にあれば新規描画を優先する。ハンドルは 16px 外側に
              // ずらしてあるため、ハンドルを掴む操作とはここで分離できる。
+             // ★v1.36.0 (まさき報告): 対象をハンドル/線だけに限定する。従来はキャンバスや
+             // ノード本体のクリックまで近傍のアンカーに横取りされ、近くのコネクタが
+             // 勝手に選ばれたり、選択解除のクリックが届かなかったりした。
              {
+                 const tCls = e.target.classList;
+                 const onHandleOrEdge = !!(tCls && (tCls.contains('floating-handle') || tCls.contains('edge-hit') || tCls.contains('edge-path')));
                  const wpG = window.CanvasManager.toWorld(e.clientX, e.clientY);
                  const nearG = this.findSnapAnchor(wpG.x, wpG.y, null);
+                 // ★v1.36.0: ノード本体が対象の場合は「そのノード自身のアンカー中心から
+                 // 5px以内」のときだけ線引きを優先する (辺の真ん中を掴む従来操作の救済)。
+                 // 他ノードのアンカーやキャンバスは横取りしない。
+                 const tgtNode = (e.target.closest && e.target.closest('.canvas-node')) || null;
+                 const onOwnNode = !!(nearG && tgtNode && nearG.nodeId === tgtNode.id);
+                 // 対象種別ごとの許容半径: ハンドル/線=10px、自ノード=5px、それ以外
+                 // (キャンバス等) =3px — アンカー中心ほぼ真上だけは線引きとみなす
+                 const nearLimit = onHandleOrEdge ? 10 : (onOwnNode ? 5 : 3);
                  if (nearG) {
                      const nd = Store.nodes.find(n => n.id === nearG.nodeId);
                      // アンカー中心 (辺の中央) からの距離で判定する
@@ -3334,9 +3359,10 @@ window.NodeManager = {
                          : nearG.pos === 'top' ? { x: vpA.x + vsA.w / 2, y: vpA.y }
                          : { x: vpA.x + vsA.w / 2, y: vpA.y + vsA.h };
                      const distW = Math.hypot(wpG.x - ac.x, wpG.y - ac.y);
-                     if (nd && distW * Store.view.scale <= 10) {
+                     if (nd && distW * Store.view.scale <= nearLimit) {
                          e.stopPropagation();
                          window.NodeManager.deselectAll();
+                         this.deselectAll(); // ★v1.36.0
                          this.pendingEdge = { nodeId: nearG.nodeId, pos: nearG.pos, startX: e.clientX, startY: e.clientY };
                          return;
                      }
@@ -4282,7 +4308,7 @@ window.NodeManager = {
              hit.setAttribute('d', pathStr);
              hit.setAttribute('class', 'edge-hit');
              hit.dataset.edgeId = edge.id;
-             hit.setAttribute('stroke-width', String(Math.max(22, 26 / Store.view.scale)));
+             hit.setAttribute('stroke-width', String(Math.max(16, 20 / Store.view.scale))); // ★v1.36.0: 判定を少し細くする (まさき報告: 近傍クリックの横取り)
              this.layer.appendChild(hit);
 
              const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
@@ -4505,7 +4531,7 @@ window.NodeManager = {
     }
 };
 =====FILE: js/file.js=====
-// version: 1.35.1
+// version: 1.36.0
 window.FileManager = {
     init() {
         document.getElementById('btn-save').addEventListener('click', () => {
@@ -4922,7 +4948,7 @@ window.FileManager._fallbackCopy = function(text, done) {
     ta.remove(); if (done) done();
 };
 =====FILE: js/context.js=====
-// version: 1.35.1
+// version: 1.36.0
 window.ContextMenu = {
     el: null,
     init() {
@@ -5003,7 +5029,7 @@ window.ContextMenu = {
     }
 };
 =====FILE: js/panel.js=====
-// version: 1.35.1
+// version: 1.36.0
 window.StylePanel = {
     init() {
         const $ = id => document.getElementById(id);
@@ -5915,7 +5941,7 @@ window.Minimap = {
     }
 };
 =====FILE: js/layer.js=====
-// version: 1.35.1
+// version: 1.36.0
 // 内部レイヤ編集 (ドリルイン)・境界ポート・展開ビュー (表示変換のみ) を担う。
 window.LayerNav = {
     stack: [],   // [{ id, label }] ルートから現在のコンテナまでの経路
@@ -6601,7 +6627,7 @@ window.LayerNav = {
 if (document.readyState !== 'loading') LayerNav.init();
 else document.addEventListener('DOMContentLoaded', () => LayerNav.init());
 =====FILE: js/app.js=====
- // version: 1.35.1
+ // version: 1.36.0
 // ===== v1.7.0: タブ (複数ファイルの並行編集) =====
 // 各タブは自分の文書 (nodes/edges)・ビュー・分類・Undo履歴を持つ。
 // ライブ状態 (Store._doc 等) は常にアクティブタブのもので、切替時に退避・復元する。
