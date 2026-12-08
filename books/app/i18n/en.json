@@ -580,7 +580,7 @@
  "ui.056": "List of services that can be linked. The service that you use is automatically imported into the book shelves when you connect with your account. Click \"Add Account\" for each service.",
  "ui.057": "Register the login ID and password for each service to automatically sync your bookshelf per account (multiple accounts per service are supported). Passwords are stored encrypted and never shown on screen. If two-factor authentication is required, you will be asked for a code during sync (codes are not stored).",
  "ui.058": "Google SSO",
- "ui.059": "Please create an account with a blank password, and use the official login screen from \"Log in with browser\" on the card.",
+ "ui.059": "Please create an account with a blank password. You can also add your library using the import feature.",
  "ui.060": "Connect your account",
  "ui.061": "Sync all",
  "ui.062": "Terms of Use",

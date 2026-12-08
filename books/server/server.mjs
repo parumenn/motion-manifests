@@ -406,6 +406,8 @@ function syncRelease(accountId) {
   }
 }
 const syncBusy = false; // 互換参照用 (実判定は syncRunning を使う)
+// 一時停止フラグ (2026-12-08 運用措置): BOOKS_SYNC_DISABLED=1 の間は同期・対話型ログインを実行しない
+const SYNC_DISABLED = process.env.BOOKS_SYNC_DISABLED === '1';
 const pendingMfa = new Map(); // accountId -> { jar, form, url, expires }
 
 class CookieJar {
@@ -1831,6 +1833,7 @@ function iloginPromoteQueue() {
   }
 }
 async function iloginStart(acc) {
+if (SYNC_DISABLED) return { code: 503, body: { error: 'browser_login_suspended', message: MSG.browserLoginSuspended } };
 const cfg = BROWSER_LOGIN_CONFIGS[acc.platform];
 if (!cfg) return { code: 400, body: { error: 'browser_login_not_supported', message: msgFor(currentLang(), 'srv.007') } };
 if (!vaultReady()) return { code: 503, body: { error: 'vault_not_configured', message: msgFor(currentLang(), 'srv.008') } };
@@ -2905,6 +2908,7 @@ async function runAutoSyncFor(acc, force) {
 }
 let autoTickBusy = false;
 async function autoSyncTick() {
+  if (SYNC_DISABLED) return;
   if (autoTickBusy) return;
   autoTickBusy = true;
   try {
@@ -3318,9 +3322,10 @@ const sr = seriesFor(x.w, uid);
 return { ...rest, visibility: x.vis, holdings: x.holdings, seriesKey: sr.key, seriesName: sr.name, seriesVolume: sr.volume, seriesSource: sr.source };
 });
 const me = await curUser(req);
-return sendJson(res, 200, { accounts: myAccounts.map(a => { const pa = publicAccount(a); delete pa.ownerId; pa.autoSync = { nextAt: (a.credentialEnc || a.sessionEnc) ? autoNextAt(a) : null, lastAttemptAt: (a.auto && a.auto.lastAttemptAt) || null }; return pa; }), works, platforms: state.platforms, vaultReady: vaultReady(),
+return sendJson(res, 200, { accounts: myAccounts.map(a => { const pa = publicAccount(a); delete pa.ownerId; pa.autoSync = { nextAt: (!SYNC_DISABLED && (a.credentialEnc || a.sessionEnc)) ? autoNextAt(a) : null, lastAttemptAt: (a.auto && a.auto.lastAttemptAt) || null }; return pa; }), works, platforms: state.platforms, vaultReady: vaultReady(),
 notices: activeNotices(),
-browserLoginPlatforms: Object.keys(BROWSER_LOGIN_CONFIGS),
+browserLoginPlatforms: SYNC_DISABLED ? [] : Object.keys(BROWSER_LOGIN_CONFIGS),
+syncSuspended: SYNC_DISABLED,
 secretUnlocked: unlocked, counts, totals: { works: myWorks.length, holdings: totalHoldings }, pfCounts, accCounts,
 me: me ? { email: me.email, role: me.role, language: langOfUser(uid) } : null, security: { passkeys: state.passkeys.filter(k => k.userId === uid).length, totpEnabled: totpEnabled(uid) } });
 }
@@ -3375,6 +3380,7 @@ const accSync = /^\/api\/accounts\/([A-Za-z0-9_]+)\/sync$/.exec(p);
 if (accSync && req.method === 'POST') {
 const acc = ownAccount(req, accSync[1]);
 if (!acc) return sendJson(res, 404, { error: 'not_found'});
+if (SYNC_DISABLED) return sendJson(res, 503, { error: 'sync_suspended', message: MSG.syncSuspended });
 if (!acc.credentialEnc && !acc.sessionEnc) return sendJson(res, 400, { error: 'no_credential', message: msgFor(currentLang(), 'srv.025')});
 if (iloginForAccount(acc.id)) return sendJson(res, 409, { error: 'browser_login_active', message: msgFor(currentLang(), 'srv.026')});
 if (syncBlockCheck(acc.ownerId)) { await audit(acc.ownerId, 'sync_blocked_dos', { account: acc.id }); return sendJson(res, 429, { error: 'sync_blocked', message: MSG.syncBlocked }); }
@@ -3717,6 +3723,7 @@ await audit(meA.id, 'admin_notice_deleted', { notice: admNotice[1] });
 return sendJson(res, 200, { ok: true });
 }
 if (p === '/api/admin/autosync' && req.method === 'POST') {
+if (SYNC_DISABLED) return sendJson(res, 503, { error: 'sync_suspended', message: MSG.syncSuspended });
 const ab = await readBody(req).catch(() => ({}));
 await audit(meA.id, 'admin_autosync_triggered', { account: ab.accountId || 'due' });
 if (ab.accountId) {

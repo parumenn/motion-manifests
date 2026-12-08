@@ -305,7 +305,7 @@ a{color:var(--accent)}
   <!-- ACCOUNTS -->
   <section id="tab-accounts" class="hidden">
     <p class="note" data-i18n="ui.057">各サービスのログインIDとパスワードを登録すると、アカウント単位で本棚を自動同期できます（1サービスに複数アカウント可）。パスワードは暗号化して保存し、画面に表示しません。2FAが必要な場合は、同期の途中でコード入力を求めます（コードは保存しません）。<br>
-    <b data-i18n="ui.058">Google SSO等でログインしているサービス</b><span data-i18n="ui.059">は、パスワードを空欄のままアカウントを作成し、カードの「ブラウザでログイン」から公式ログイン画面をご自身で操作して連携してください（対応サービスのみ）。</span></p>
+    <b data-i18n="ui.058">Google SSO等でログインしているサービス</b><span data-i18n="ui.059">は、パスワードを空欄のままアカウントを作成してください。ライブラリの取り込みにはインポート機能もご利用いただけます。</span></p>
     <div class="toolbar">
       <select id="accPlatform"></select>
       <input id="accLabel" placeholder="ラベル（例：メイン / サブ）" data-i18n-attr="placeholder:ui.171">
@@ -314,6 +314,7 @@ a{color:var(--accent)}
       <button id="accAdd" class="primary" data-i18n="ui.060">アカウントを連携</button>
       <button id="accSyncAll" data-i18n="ui.061">すべて同期</button>
     </div>
+    <p id="syncSuspendedNote" class="note" style="display:none">自動同期は一時停止中です（アカウントの登録・変更と本棚の閲覧は通常どおりご利用いただけます）。</p>
     <div class="err" id="accErr"></div>
     <div class="cards" id="accList"></div>
   </section>
@@ -782,7 +783,7 @@ const CONN = { not_linked:[t('js.058'),''], linked:[t('js.059'),'ok'], auth_erro
 /* 再試行しても直らない同期エラー (CAPTCHA/SSO/方式自体が不可)。この場合は「今すぐ同期」を出さず理由側に寄せる */
 const HARD_SYNC_ERRORS = ['captcha_required','rakuten_challenger_required','apple_library_not_available'];
 const hardSyncBlock = a => !!(a.last_sync_result && HARD_SYNC_ERRORS.includes(a.last_sync_result.error));
-const canSync = a => (a.hasCredential || a.hasSession) && a.connection_status !== 'twofa_pending' && !hardSyncBlock(a);
+const canSync = a => !S.syncSuspended && (a.hasCredential || a.hasSession) && a.connection_status !== 'twofa_pending' && !hardSyncBlock(a);
 function connBadge(a){ const [label, cls] = CONN[a.connection_status] || [t('js.064'),'']; return `<span class="badge ${cls}">${label}</span>`; }
 function maskLoginId(a){
   const id = a.loginId || a.loginIdHint || '';
@@ -801,6 +802,8 @@ function renderSyncSummary(){
   el.innerHTML = ICON.warn + t('js.065') + bad.map(a=>`${esc(pfName(a.platform))}/${esc(a.label)} ${CONN[a.connection_status]?CONN[a.connection_status][0]:''}`).join(t('js.066')) + t('js.067');
 }
 function renderAccounts(){
+  const sa = $('#accSyncAll'); if (sa) sa.style.display = S.syncSuspended ? 'none' : '';
+  const sn = $('#syncSuspendedNote'); if (sn) sn.style.display = S.syncSuspended ? '' : 'none';
   $('#accList').innerHTML = S.accounts.length ? S.accounts.map(a=>`
     <div class="card"><h3>${esc(pfName(a.platform))} / ${esc(a.label)} ${connBadge(a)}</h3>
     <p>${maskLoginId(a)?`${t('js.068')}${maskLoginId(a)}<br>`:''}${t('js.078')}${esc(fmtD(a.createdAt))}${t('js.079')}${(S.accCounts && S.accCounts[a.id]) ?? S.works.filter(w=>w.holdings.some(h=>h.accountId===a.id)).length}${t('js.080')}${a.last_sync_at?`${t('js.069')}${esc(fmtDT(a.last_sync_at))}<br>`:''}
