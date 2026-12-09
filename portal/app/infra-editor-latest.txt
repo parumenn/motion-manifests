@@ -508,14 +508,14 @@
      <script>
          // ★修正: 明示的に window の直下に定義し、他のJSファイルから確実に参照できるようにする
          window.AppVersion = {
-             html: "1.45.0",
-             css: "1.45.0",
-             store: "1.45.0",
-             canvas: "1.45.0",
-             node: "1.45.0",
-             line: "1.45.0",
-             file: "1.45.0",
-             app: "1.45.0",
+             html: "1.46.0",
+             css: "1.46.0",
+             store: "1.46.0",
+             canvas: "1.46.0",
+             node: "1.46.0",
+             line: "1.46.0",
+             file: "1.46.0",
+             app: "1.46.0",
              getAll() {
                  return `[Version Info]\nHTML: ${this.html}\nCSS: ${this.css}\nStore: ${this.store}\nCanvas: ${this.canvas}\nNode: ${this.node}\nLine: ${this.line}\nFile: ${this.file}\nApp: ${this.app}`;
              }
@@ -576,6 +576,22 @@
                 </div>
                 <div id="pp-refsel-list" class="flex flex-col gap-0.5 max-h-44 overflow-auto"></div>
                 <div class="text-[11px] text-textMuted">相手側レイヤーの中から、境界の外に出したいものだけ選んでください。表示はドラッグで動かせます</div>
+            </div>
+            <div id="pp-manualpair" class="hidden flex-col gap-1 border border-sky-900 rounded p-2">
+                <div class="flex items-center justify-between gap-2">
+                    <span class="text-xs">接続の対応付け（手動ポート）</span>
+                    <span class="text-[10px] text-textMuted">双方登録で有効</span>
+                </div>
+                <div id="pp-manualpair-state" class="text-xs text-textMuted"></div>
+                <div id="pp-manualpair-detail" class="hidden flex-col gap-1">
+                    <label class="flex items-center justify-between gap-2 text-xs">名前 <input id="pp-manualpair-name" type="text" placeholder="例: 決済API連携" class="w-28 bg-appBg border border-panelBorder rounded px-1 py-0.5 text-xs"></label>
+                    <div class="flex items-center justify-between gap-2">
+                        <span class="text-xs">監視リンク（対応付け側）</span>
+                        <button type="button" id="pp-manualpair-mon-add" class="px-2 py-0.5 bg-panelBorder hover:bg-slate-600 rounded text-xs">＋追加</button>
+                    </div>
+                    <div id="pp-manualpair-mon-rows" class="flex flex-col gap-1"></div>
+                    <div class="text-[11px] text-textMuted">対応付け側に監視リンクがあると、ポートにつながる線のチップはこちらを優先表示します</div>
+                </div>
             </div>
             <div id="pp-share" class="flex flex-col gap-1 border border-panelBorder rounded p-2">
                 <div class="text-xs text-textMuted">内部レイヤの共通化</div>
@@ -1265,7 +1281,7 @@ header button:active { transform: scale(.93); }
 .edge-mon-txt { font-size: 11px; text-anchor: middle; pointer-events: none; }
 .edge-mon-hit { fill: rgba(16,185,129,.18); stroke: rgba(16,185,129,.55); pointer-events: all; cursor: pointer; }
 =====FILE: js/imgstore.js=====
-// version: 1.45.0
+// version: 1.46.0
 // ★v1.37.0: 画像ストレージ (IndexedDB)
 // 画像はバイナリのまま IndexedDB に保存し、図の中には 'idb:<id>' の参照だけを持たせる。
 // これで自動保存 (localStorage) と Undo が画像の重さから解放される。
@@ -1380,7 +1396,7 @@ window.ImageStore = {
     }
 };
 =====FILE: js/store.js=====
- // version: 1.45.0
+ // version: 1.46.0
  window.Store = {
      nodes: [],
      edges: [],
@@ -1523,7 +1539,7 @@ window.ImageStore = {
              const favicon = (typeof data.favicon === 'string' && data.favicon.startsWith('data:image/') && data.favicon.length < 1000000) ? data.favicon : null;
              // ★v1.43.0: 論理接続 (内部線同士の1対1対応付け) の正規化。旧ファイルには無いので空になる
              const saneMonL = (ms) => (Array.isArray(ms) ? ms : []).filter(m => m && typeof m.url === 'string').map(m => ({ name: typeof m.name === 'string' ? m.name : '', url: m.url }));
-             const links = (Array.isArray(data.links) ? data.links : []).filter(l => l && typeof l.id === 'string' && typeof l.parentEdgeId === 'string' && typeof l.source === 'string' && typeof l.target === 'string').map(l => ({ id: l.id, parentEdgeId: l.parentEdgeId, source: l.source, target: l.target, name: typeof l.name === 'string' ? l.name : '', monLinks: saneMonL(l.monLinks) }));
+             const links = (Array.isArray(data.links) ? data.links : []).filter(l => l && typeof l.id === 'string' && ((typeof l.parentEdgeId === 'string' && typeof l.source === 'string' && typeof l.target === 'string') || (l.kind === 'manual' && Array.isArray(l.ports) && l.ports.length === 2 && l.ports.every(p => typeof p === 'string')))).map(l => l.kind === 'manual' ? { id: l.id, kind: 'manual', ports: [...l.ports], name: typeof l.name === 'string' ? l.name : '', monLinks: saneMonL(l.monLinks) } : { id: l.id, parentEdgeId: l.parentEdgeId, source: l.source, target: l.target, name: typeof l.name === 'string' ? l.name : '', monLinks: saneMonL(l.monLinks) });
              // ★v1.24.0: 内部レイヤ共通化 (innerLink) — 同じリンクIDのノードは同じ inner を共有する
              { const groups = new Map(); const walkLink = (list) => { (list || []).forEach(n => { if (n.innerLink) { if (!groups.has(n.innerLink)) groups.set(n.innerLink, []); groups.get(n.innerLink).push(n); } if (n.inner) walkLink(n.inner.nodes); }); }; walkLink(nodes); groups.forEach(members => { if (members.length < 2) return; const canon = members.find(m => m.inner); if (canon) members.forEach(m => { m.inner = canon.inner; }); }); }
              return { nodes, edges, view, edgeCategories, flows, favicon, links };
@@ -1547,6 +1563,7 @@ window.ImageStore = {
          if (this.flatMode && window.FlatView) FlatView.exit(); // ★v1.35.0: 読込で全展開は解除
          this._doc = { nodes: this.nodes, edges: this.edges, links: parsed.links || [] };
          if (window.LayerNav && LayerNav.pruneLinks) LayerNav.pruneLinks(); // ★v1.43.0
+        if (window.LayerNav && LayerNav.pruneManualLinks) LayerNav.pruneManualLinks(); // ★v1.46.0: 宙に浮いたリンク先・表示選択を掃除
          // ★v1.37.0: 旧形式 (data URL 埋め込み) の画像を IndexedDB 参照へ移行する
          if (window.ImageStore) { const _dr = this._doc; ImageStore.migrateDoc(_dr).then(ch => { if (ch && Store._doc === _dr) { if (window.NodeManager) NodeManager.renderAll(); if (window.LineManager) LineManager.renderAll(); } }).catch(() => {}); }
          this.selectedNodes = [];
@@ -1614,7 +1631,7 @@ document.addEventListener('keydown', (e) => {
     }
 });
 =====FILE: js/canvas.js=====
- // version: 1.45.0
+ // version: 1.46.0
  window.CanvasManager = {
      viewport: null,
      container: null,
@@ -1963,7 +1980,7 @@ document.addEventListener('keydown', (e) => {
     }
 };
 =====FILE: js/node.js=====
-// version: 1.45.0
+// version: 1.46.0
 window.NodeManager = {
     draggedType: null,
     nodeCounter: 0,
@@ -3207,6 +3224,8 @@ window.NodeManager = {
             }
         });
         Store.selectedNodes = [];
+        // ★v1.46.0: 消えたオブジェクトを指す手動ポートのリンクは自動で外す
+        if (window.LayerNav && LayerNav.pruneManualLinks) LayerNav.pruneManualLinks();
         // ★v1.4.8: 展開中のノードを削除したら展開状態も畳む。残すと存在しない
         // ノードの展開サイズが表示計算に残り、周囲の押しのけが解けない。
         if (window.LayerNav && LayerNav.expandedId && deleting.has(LayerNav.expandedId)) LayerNav.collapse();
@@ -3544,7 +3563,7 @@ window.NodeManager = {
     cutSelection() { this.copySelection(); this.deleteSelected(); }
 };
 =====FILE: js/line.js=====
- // version: 1.45.0
+ // version: 1.46.0
  window.LineManager = {
      layer: null,
      tempPath: null,
@@ -4889,7 +4908,7 @@ window.NodeManager = {
     }
 };
 =====FILE: js/file.js=====
-// version: 1.45.0
+// version: 1.46.0
 window.FileManager = {
     init() {
         document.getElementById('btn-save').addEventListener('click', async () => {
@@ -5318,7 +5337,7 @@ window.FileManager._fallbackCopy = function(text, done) {
     ta.remove(); if (done) done();
 };
 =====FILE: js/context.js=====
-// version: 1.45.0
+// version: 1.46.0
 window.ContextMenu = {
     el: null,
     init() {
@@ -5399,7 +5418,7 @@ window.ContextMenu = {
     }
 };
 =====FILE: js/panel.js=====
-// version: 1.45.0
+// version: 1.46.0
 // ★v1.41.0: 監視アイコン (波形パルス)。絵文字は使わず SVG で描く (まさき指示)。
 window.MON_PULSE_D = 'M2 12h5l3-7 4 14 3-7h5';
 window.monIconSvg = function(px) { return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="width:' + px + 'px;height:' + px + 'px;vertical-align:-1px"><path d="' + window.MON_PULSE_D + '"/></svg>'; };
@@ -5767,6 +5786,23 @@ window.StylePanel = {
         });
         $('pe-pair-mon-add')?.addEventListener('click', () => {
             const l = pairLink(); if (!l) return;
+            if (!l.monLinks) l.monLinks = [];
+            l.monLinks.push({ name: '', url: '' });
+            this.afterMonChange(); this.refresh();
+        });
+        // ★v1.46.0: 手動ポート対応付けの名前・監視リンク
+        const mpLink = (create) => {
+            if (!this._mpPortId || !window.LayerNav) return null;
+            const port = LayerNav._findNodeDeep(this._mpPortId);
+            return port ? LayerNav.manualLinkOf(port, create) : null;
+        };
+        $('pp-manualpair-name')?.addEventListener('change', (ev) => {
+            const l = mpLink(true); if (!l) return;
+            l.name = ev.target.value.trim();
+            if (window.History) History.push();
+        });
+        $('pp-manualpair-mon-add')?.addEventListener('click', () => {
+            const l = mpLink(true); if (!l) return;
             if (!l.monLinks) l.monLinks = [];
             l.monLinks.push({ name: '', url: '' });
             this.afterMonChange(); this.refresh();
@@ -6434,6 +6470,21 @@ window.StylePanel = {
               if (rs) { const showRs = !!(n && n.type === 'port' && n.showRef);
                 rs.classList.toggle('hidden', !showRs); rs.style.display = showRs ? 'flex' : 'none';
                 if (showRs) this.buildRefSelList(n); } }
+            // ★v1.46.0: 手動ポート同士の対応付け (名前・監視リンク)
+            { const mp = $('pp-manualpair');
+              if (mp) { const LN = window.LayerNav;
+                const isMp = !!(n && n.type === 'port' && n.manual);
+                mp.classList.toggle('hidden', !isMp); mp.style.display = isMp ? 'flex' : 'none';
+                if (isMp) { this._mpPortId = n.id;
+                  const pair = LN && LN.manualPairPort ? LN.manualPairPort(n) : null;
+                  const stEl = $('pp-manualpair-state');
+                  if (stEl) stEl.textContent = pair ? ('相互登録済み: ' + (pair.text || '相手ポート')) : '相手側のレイヤーにも手動ポートを登録して、こちらへリンクすると有効になります';
+                  const det = $('pp-manualpair-detail');
+                  if (det) { det.classList.toggle('hidden', !pair); det.style.display = pair ? 'flex' : 'none'; }
+                  if (pair) { const link = LN.manualLinkOf(n, false);
+                    const nm = $('pp-manualpair-name'); if (nm && document.activeElement !== nm) nm.value = link ? (link.name || '') : '';
+                    const mr = $('pp-manualpair-mon-rows'); if (mr && !mr.contains(document.activeElement)) this.buildMonRows(mr, link || { monLinks: [] }); }
+                } else this._mpPortId = null; } }
             // ★v1.7.0: 手動ポート選択時のみリンク先セレクトを表示し、候補を全階層から作る
             const pl = $('pp-portlink');
             if (pl) {
@@ -6627,7 +6678,7 @@ window.Minimap = {
     }
 };
 =====FILE: js/layer.js=====
-// version: 1.45.0
+// version: 1.46.0
 // 内部レイヤ編集 (ドリルイン)・境界ポート・展開ビュー (表示変換のみ) を担う。
 window.LayerNav = {
     stack: [],   // [{ id, label }] ルートから現在のコンテナまでの経路
@@ -7037,10 +7088,48 @@ window.LayerNav = {
         if (!pa || !pb) return false;
         return pa.parentEdgeId === l.parentEdgeId && pb.parentEdgeId === l.parentEdgeId && pa.end === 'source' && pb.end === 'target';
     },
-    pruneLinks() { const links = this.docLinks(); for (let i = links.length - 1; i >= 0; i--) { if (!this._linkValid(links[i])) links.splice(i, 1); } },
+    pruneLinks() { const links = this.docLinks(); for (let i = links.length - 1; i >= 0; i--) { const l = links[i]; const okL = l.kind === 'manual' ? this._manualLinkValid(l) : this._linkValid(l); if (!okL) links.splice(i, 1); } },
+    // ★v1.46.0 (まさき決定): リンク先オブジェクトが消えたら、手動ポートのリンクは自動で外す。
+    // 表示選択 (refSel) の宙に浮いた ID も一緒に掃除する
+    pruneManualLinks() {
+        const exists = (id) => !!this._findNodeDeep(id);
+        const walk = (list) => { (list || []).forEach(n => {
+            if (n.type === 'port' && n.manual && n.linkTo && !exists(n.linkTo)) {
+                n.linkTo = null;
+                if (typeof n.text === 'string' && n.text.startsWith('⇄ ')) n.text = 'ポート';
+            }
+            if (Array.isArray(n.refSel)) { for (let i = n.refSel.length - 1; i >= 0; i--) if (!exists(n.refSel[i])) n.refSel.splice(i, 1); }
+            if (n.inner) walk(n.inner.nodes);
+        }); };
+        walk(Store._doc ? Store._doc.nodes : Store.nodes);
+    },
+    // ★v1.46.0 (まさき決定): 手動ポート同士も対応付けできるようにする (名前・監視リンク)
+    manualPairPort(port) {
+        if (!port || !port.manual || !port.linkTo) return null;
+        const myLevel = this.levelOfNode(port.id); if (!myLevel) return null;
+        const tgtLevel = this.levelOfNode(port.linkTo); if (!tgtLevel || tgtLevel === myLevel) return null;
+        const myIds = new Set(myLevel.list.map(n => n.id));
+        return tgtLevel.list.find(q => q.type === 'port' && q.manual && q.linkTo && (myIds.has(q.linkTo) || q.linkTo === port.id)) || null;
+    },
+    manualLinkOf(port, create) {
+        const q = this.manualPairPort(port); if (!q) return null;
+        const links = this.docLinks();
+        let l = links.find(v => v.kind === 'manual' && v.ports && v.ports.includes(port.id) && v.ports.includes(q.id));
+        if (!l && create) { l = { id: 'link-' + Date.now().toString(36) + Math.floor(Math.random() * 1e4), kind: 'manual', ports: [port.id, q.id], name: '', monLinks: [] }; links.push(l); }
+        return l || null;
+    },
+    _manualLinkValid(l) {
+        if (!l.ports || l.ports.length !== 2) return false;
+        const a = this._findNodeDeep(l.ports[0]), b = this._findNodeDeep(l.ports[1]);
+        if (!a || !b || !a.manual || !b.manual) return false;
+        return this.manualPairPort(a) === b || this.manualPairPort(b) === a;
+    },
     effMonLinks(edge) {
         const p = this.pairOf(edge);
         if (p && p.link.monLinks && p.link.monLinks.length) return p.link.monLinks;
+        // ★v1.46.0: 手動ポートの対応付けの監視リンクも、そのポートにつながる線のチップで優先表示
+        const port = [edge.sourceId, edge.targetId].map(id => Store.nodes.find(n => n.id === id)).find(n => n && n.type === 'port' && n.manual);
+        if (port) { const l = this.manualLinkOf(port, false); if (l && l.monLinks && l.monLinks.length) return l.monLinks; }
         return edge.monLinks || [];
     },
     envOfNode(id) {
@@ -7771,7 +7860,7 @@ window.LayerNav = {
 if (document.readyState !== 'loading') LayerNav.init();
 else document.addEventListener('DOMContentLoaded', () => LayerNav.init());
 =====FILE: js/app.js=====
- // version: 1.45.0
+ // version: 1.46.0
 // ===== v1.7.0: タブ (複数ファイルの並行編集) =====
 // 各タブは自分の文書 (nodes/edges)・ビュー・分類・Undo履歴を持つ。
 // ライブ状態 (Store._doc 等) は常にアクティブタブのもので、切替時に退避・復元する。
