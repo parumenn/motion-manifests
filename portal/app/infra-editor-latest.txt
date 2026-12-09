@@ -472,6 +472,7 @@
             <div id="view-toggles" class="absolute top-2 right-3 z-40 gap-1.5">
                 <button id="vt-lbl" class="px-2 py-1 bg-panelBg/90 border border-panelBorder rounded text-xs" title="線ラベルの表示/非表示">線ラベル 👁</button>
                 <button id="vt-msg" class="px-2 py-1 bg-panelBg/90 border border-panelBorder rounded text-xs" title="電文の表示/非表示">電文 👁</button>
+                <button id="vt-mon" class="px-2 py-1 bg-panelBg/90 border border-panelBorder rounded text-xs" title="監視リンク (線のチップとオブジェクトのバッジ) の表示/非表示">監視リンク 👁</button>
             </div>
              <div id="world" class="absolute top-0 left-0 w-full h-full">
             <div id="node-layer-back" class="absolute top-0 left-0 w-full h-full"></div>
@@ -508,14 +509,14 @@
      <script>
          // ★修正: 明示的に window の直下に定義し、他のJSファイルから確実に参照できるようにする
          window.AppVersion = {
-             html: "1.47.0",
-             css: "1.47.0",
-             store: "1.47.0",
-             canvas: "1.47.0",
-             node: "1.47.0",
-             line: "1.47.0",
-             file: "1.47.0",
-             app: "1.47.0",
+             html: "1.48.0",
+             css: "1.48.0",
+             store: "1.48.0",
+             canvas: "1.48.0",
+             node: "1.48.0",
+             line: "1.48.0",
+             file: "1.48.0",
+             app: "1.48.0",
              getAll() {
                  return `[Version Info]\nHTML: ${this.html}\nCSS: ${this.css}\nStore: ${this.store}\nCanvas: ${this.canvas}\nNode: ${this.node}\nLine: ${this.line}\nFile: ${this.file}\nApp: ${this.app}`;
              }
@@ -1065,8 +1066,8 @@ details.palette-group summary::-webkit-details-marker { color: var(--text-muted)
 .ghost-frame-label { position: absolute; top: -22px; left: 0; font-size: 11px; color: #f59e0b; white-space: nowrap; }
 .canvas-node.node-port { border-radius: 999px !important; font-size: 11px; }
 .canvas-node.node-port .node-text { white-space: nowrap; overflow: hidden; }
-#view-toggles { display: none; }
-body.view-mode #view-toggles { display: flex; }
+/* ★v1.48.0: 表示トグルは編集モードでも使う (まさき要望) */
+#view-toggles { display: flex; }
 .canvas-node.node-port .anchor { width: 10px; height: 10px; }
 .canvas-node.expanded-node { overflow: visible; }
 .canvas-node.expanded-node .anchor, .canvas-node.expanded-node .resize-handle { display: none !important; }
@@ -1281,7 +1282,7 @@ header button:active { transform: scale(.93); }
 .edge-mon-txt { font-size: 11px; text-anchor: middle; pointer-events: none; }
 .edge-mon-hit { fill: rgba(16,185,129,.18); stroke: rgba(16,185,129,.55); pointer-events: all; cursor: pointer; }
 =====FILE: js/imgstore.js=====
-// version: 1.47.0
+// version: 1.48.0
 // ★v1.37.0: 画像ストレージ (IndexedDB)
 // 画像はバイナリのまま IndexedDB に保存し、図の中には 'idb:<id>' の参照だけを持たせる。
 // これで自動保存 (localStorage) と Undo が画像の重さから解放される。
@@ -1396,7 +1397,7 @@ window.ImageStore = {
     }
 };
 =====FILE: js/store.js=====
- // version: 1.47.0
+ // version: 1.48.0
  window.Store = {
      nodes: [],
      edges: [],
@@ -1438,6 +1439,7 @@ window.ImageStore = {
     viewMode: false, // ★v1.15.0: ビューモード (閲覧のみ)
     hideLabels: false, // ★v1.19.0: ビュー側の線ラベル一括非表示 (保存しない)
     hideMsgs: false, // ★v1.19.0: ビュー側の電文一括非表示 (保存しない)
+    hideMon: false, // ★v1.48.0: 監視リンクのチップ/バッジ一括非表示 (保存しない)
     findFlow(id) { return (this.flows || []).find(v => v.id === id) || null; },
     edgeVisible(e) {
         const f = e && e.flowIds;
@@ -1631,7 +1633,7 @@ document.addEventListener('keydown', (e) => {
     }
 });
 =====FILE: js/canvas.js=====
- // version: 1.47.0
+ // version: 1.48.0
  window.CanvasManager = {
      viewport: null,
      container: null,
@@ -1980,7 +1982,7 @@ document.addEventListener('keydown', (e) => {
     }
 };
 =====FILE: js/node.js=====
-// version: 1.47.0
+// version: 1.48.0
 window.NodeManager = {
     draggedType: null,
     nodeCounter: 0,
@@ -3317,7 +3319,7 @@ window.NodeManager = {
                 cluster.appendChild(bOpen);
             }
             // ★v1.40.0: 監視リンクのバッジ
-            if (data.monLinks && data.monLinks.length) {
+            if (data.monLinks && data.monLinks.length && !Store.hideMon) { // ★v1.48.0: 監視リンク一括非表示
                 const bMon = document.createElement('button');
                 bMon.className = 'badge-btn';
                 bMon.title = '監視リンク (' + data.monLinks.length + '件)';
@@ -3563,7 +3565,7 @@ window.NodeManager = {
     cutSelection() { this.copySelection(); this.deleteSelected(); }
 };
 =====FILE: js/line.js=====
- // version: 1.47.0
+ // version: 1.48.0
  window.LineManager = {
      layer: null,
      tempPath: null,
@@ -4679,7 +4681,7 @@ window.NodeManager = {
              // ★v1.40.0: 監視リンクのチップ (線の真ん中あたり、ラベル/電文の下)
              // ★v1.43.0: 論理接続の監視リンクを優先 (一元化)。チップは編集モードでもクリックで開く
              const effMon = (window.LayerNav && LayerNav.effMonLinks) ? LayerNav.effMonLinks(edge) : (edge.monLinks || []);
-             if (effMon.length) {
+             if (effMon.length && !Store.hideMon) { // ★v1.48.0: 監視リンク一括非表示
                  const len3 = path.getTotalLength ? path.getTotalLength() : 0;
                  const mid3 = len3 ? path.getPointAtLength(len3 * (typeof edge.labelPos === 'number' ? edge.labelPos : 0.5)) : { x: (startPos.x + endPos.x) / 2, y: (startPos.y + endPos.y) / 2 };
                  let monBase = labelLastY !== null ? labelLastY : mid3.y - 6;
@@ -4908,7 +4910,7 @@ window.NodeManager = {
     }
 };
 =====FILE: js/file.js=====
-// version: 1.47.0
+// version: 1.48.0
 window.FileManager = {
     init() {
         document.getElementById('btn-save').addEventListener('click', async () => {
@@ -5337,7 +5339,7 @@ window.FileManager._fallbackCopy = function(text, done) {
     ta.remove(); if (done) done();
 };
 =====FILE: js/context.js=====
-// version: 1.47.0
+// version: 1.48.0
 window.ContextMenu = {
     el: null,
     init() {
@@ -5418,7 +5420,7 @@ window.ContextMenu = {
     }
 };
 =====FILE: js/panel.js=====
-// version: 1.47.0
+// version: 1.48.0
 // ★v1.41.0: 監視アイコン (波形パルス)。絵文字は使わず SVG で描く (まさき指示)。
 window.MON_PULSE_D = 'M2 12h5l3-7 4 14 3-7h5';
 window.monIconSvg = function(px) { return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="width:' + px + 'px;height:' + px + 'px;vertical-align:-1px"><path d="' + window.MON_PULSE_D + '"/></svg>'; };
@@ -6678,7 +6680,7 @@ window.Minimap = {
     }
 };
 =====FILE: js/layer.js=====
-// version: 1.47.0
+// version: 1.48.0
 // 内部レイヤ編集 (ドリルイン)・境界ポート・展開ビュー (表示変換のみ) を担う。
 window.LayerNav = {
     stack: [],   // [{ id, label }] ルートから現在のコンテナまでの経路
@@ -7935,7 +7937,7 @@ window.LayerNav = {
 if (document.readyState !== 'loading') LayerNav.init();
 else document.addEventListener('DOMContentLoaded', () => LayerNav.init());
 =====FILE: js/app.js=====
- // version: 1.47.0
+ // version: 1.48.0
 // ===== v1.7.0: タブ (複数ファイルの並行編集) =====
 // 各タブは自分の文書 (nodes/edges)・ビュー・分類・Undo履歴を持つ。
 // ライブ状態 (Store._doc 等) は常にアクティブタブのもので、切替時に退避・復元する。
@@ -8679,10 +8681,12 @@ window.SideBars = {
              b.textContent = label + (Store[key] ? ' 🙈' : ' 👁');
              b.style.opacity = Store[key] ? '.55' : '';
              if (window.LineManager) LineManager.renderAll();
+             if (window.NodeManager) NodeManager.renderAll(); // ★v1.48.0: 監視リンクのバッジも切り替える
          });
      };
      bindViewToggle('vt-lbl', 'hideLabels', '線ラベル');
      bindViewToggle('vt-msg', 'hideMsgs', '電文');
+     bindViewToggle('vt-mon', 'hideMon', '監視リンク'); // ★v1.48.0
 
      // 設定メニュー
      const btnSettings = document.getElementById('btn-settings');
