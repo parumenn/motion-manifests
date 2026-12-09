@@ -509,14 +509,14 @@
      <script>
          // ★修正: 明示的に window の直下に定義し、他のJSファイルから確実に参照できるようにする
          window.AppVersion = {
-             html: "1.48.0",
-             css: "1.48.0",
-             store: "1.48.0",
-             canvas: "1.48.0",
-             node: "1.48.0",
-             line: "1.48.0",
-             file: "1.48.0",
-             app: "1.48.0",
+             html: "1.49.0",
+             css: "1.49.0",
+             store: "1.49.0",
+             canvas: "1.49.0",
+             node: "1.49.0",
+             line: "1.49.0",
+             file: "1.49.0",
+             app: "1.49.0",
              getAll() {
                  return `[Version Info]\nHTML: ${this.html}\nCSS: ${this.css}\nStore: ${this.store}\nCanvas: ${this.canvas}\nNode: ${this.node}\nLine: ${this.line}\nFile: ${this.file}\nApp: ${this.app}`;
              }
@@ -1282,7 +1282,7 @@ header button:active { transform: scale(.93); }
 .edge-mon-txt { font-size: 11px; text-anchor: middle; pointer-events: none; }
 .edge-mon-hit { fill: rgba(16,185,129,.18); stroke: rgba(16,185,129,.55); pointer-events: all; cursor: pointer; }
 =====FILE: js/imgstore.js=====
-// version: 1.48.0
+// version: 1.49.0
 // ★v1.37.0: 画像ストレージ (IndexedDB)
 // 画像はバイナリのまま IndexedDB に保存し、図の中には 'idb:<id>' の参照だけを持たせる。
 // これで自動保存 (localStorage) と Undo が画像の重さから解放される。
@@ -1397,7 +1397,7 @@ window.ImageStore = {
     }
 };
 =====FILE: js/store.js=====
- // version: 1.48.0
+ // version: 1.49.0
  window.Store = {
      nodes: [],
      edges: [],
@@ -1590,12 +1590,24 @@ window.History = {
         // ★v1.10.0: Undo/Redo でメイン画面に追い出さない (まさき指摘)。
         // 今いるレイヤーの経路を覚えておき、復元後に辿り直す (消えた階層で止まる)。
         const path = (window.LayerNav && LayerNav.stack) ? LayerNav.stack.map(x => x.id) : [];
+        // ★v1.49.0: 画面位置 (パン/ズーム) は Undo/Redo の対象にしない (まさき指摘)。
+        // 経路上の各階層の今の表示位置を覚えておき、復元後にそのまま戻す。
+        const views = [];
+        if (window.LayerNav) {
+            const ctx = LayerNav._ctx || [];
+            for (let d = 0; d <= path.length; d++) views.push(d < ctx.length ? { ...ctx[d].view } : { ...Store.view });
+        }
         if (!Store.deserialize(snap)) return;
         if (window.LayerNav) {
             LayerNav.reset();
             for (const id of path) {
                 const n = Store.nodes.find(v => v.id === id);
                 if (n && n.inner) LayerNav.enter(id); else break;
+            }
+            if (views.length) {
+                const ctx = LayerNav._ctx || [];
+                for (let d = 0; d < ctx.length && d < views.length; d++) ctx[d].view = { ...views[d] };
+                Store.view = { ...views[Math.min(LayerNav.stack.length, views.length - 1)] };
             }
         }
         // ★v1.3.2: 復元後に存在しないノード/線への選択参照を掃除する
@@ -1633,7 +1645,7 @@ document.addEventListener('keydown', (e) => {
     }
 });
 =====FILE: js/canvas.js=====
- // version: 1.48.0
+ // version: 1.49.0
  window.CanvasManager = {
      viewport: null,
      container: null,
@@ -1982,7 +1994,7 @@ document.addEventListener('keydown', (e) => {
     }
 };
 =====FILE: js/node.js=====
-// version: 1.48.0
+// version: 1.49.0
 window.NodeManager = {
     draggedType: null,
     nodeCounter: 0,
@@ -3565,7 +3577,7 @@ window.NodeManager = {
     cutSelection() { this.copySelection(); this.deleteSelected(); }
 };
 =====FILE: js/line.js=====
- // version: 1.48.0
+ // version: 1.49.0
  window.LineManager = {
      layer: null,
      tempPath: null,
@@ -4910,7 +4922,7 @@ window.NodeManager = {
     }
 };
 =====FILE: js/file.js=====
-// version: 1.48.0
+// version: 1.49.0
 window.FileManager = {
     init() {
         document.getElementById('btn-save').addEventListener('click', async () => {
@@ -5339,7 +5351,7 @@ window.FileManager._fallbackCopy = function(text, done) {
     ta.remove(); if (done) done();
 };
 =====FILE: js/context.js=====
-// version: 1.48.0
+// version: 1.49.0
 window.ContextMenu = {
     el: null,
     init() {
@@ -5420,7 +5432,7 @@ window.ContextMenu = {
     }
 };
 =====FILE: js/panel.js=====
-// version: 1.48.0
+// version: 1.49.0
 // ★v1.41.0: 監視アイコン (波形パルス)。絵文字は使わず SVG で描く (まさき指示)。
 window.MON_PULSE_D = 'M2 12h5l3-7 4 14 3-7h5';
 window.monIconSvg = function(px) { return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="width:' + px + 'px;height:' + px + 'px;vertical-align:-1px"><path d="' + window.MON_PULSE_D + '"/></svg>'; };
@@ -6680,7 +6692,7 @@ window.Minimap = {
     }
 };
 =====FILE: js/layer.js=====
-// version: 1.48.0
+// version: 1.49.0
 // 内部レイヤ編集 (ドリルイン)・境界ポート・展開ビュー (表示変換のみ) を担う。
 window.LayerNav = {
     stack: [],   // [{ id, label }] ルートから現在のコンテナまでの経路
@@ -7937,7 +7949,7 @@ window.LayerNav = {
 if (document.readyState !== 'loading') LayerNav.init();
 else document.addEventListener('DOMContentLoaded', () => LayerNav.init());
 =====FILE: js/app.js=====
- // version: 1.48.0
+ // version: 1.49.0
 // ===== v1.7.0: タブ (複数ファイルの並行編集) =====
 // 各タブは自分の文書 (nodes/edges)・ビュー・分類・Undo履歴を持つ。
 // ライブ状態 (Store._doc 等) は常にアクティブタブのもので、切替時に退避・復元する。
