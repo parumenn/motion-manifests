@@ -508,14 +508,14 @@
      <script>
          // ★修正: 明示的に window の直下に定義し、他のJSファイルから確実に参照できるようにする
          window.AppVersion = {
-             html: "1.44.2",
-             css: "1.44.2",
-             store: "1.44.2",
-             canvas: "1.44.2",
-             node: "1.44.2",
-             line: "1.44.2",
-             file: "1.44.2",
-             app: "1.44.2",
+             html: "1.45.0",
+             css: "1.45.0",
+             store: "1.45.0",
+             canvas: "1.45.0",
+             node: "1.45.0",
+             line: "1.45.0",
+             file: "1.45.0",
+             app: "1.45.0",
              getAll() {
                  return `[Version Info]\nHTML: ${this.html}\nCSS: ${this.css}\nStore: ${this.store}\nCanvas: ${this.canvas}\nNode: ${this.node}\nLine: ${this.line}\nFile: ${this.file}\nApp: ${this.app}`;
              }
@@ -541,6 +541,12 @@
             <button id="btn-prop-collapse" class="px-1.5 py-0.5 bg-panelBorder hover:bg-slate-600 rounded text-[10px]" title="プロパティを隠す">隠す ▶</button>
         </div>
         <div id="prop-empty" class="text-textMuted text-xs">オブジェクトを選択すると、ここで色や線を編集できます。</div>
+        <div id="pp-ghost" class="hidden flex-col gap-1 border border-dashed border-sky-800 rounded p-2">
+            <span class="text-xs">ゴーストポート（片側リンク）</span>
+            <div id="pp-ghost-text" class="text-[11px] text-textMuted"></div>
+            <button type="button" id="pp-ghost-convert" class="px-2 py-1 bg-panelBorder hover:bg-slate-600 rounded text-xs">実ポートにする（双方の接続にする）</button>
+            <div class="text-[11px] text-textMuted">実ポートにすると、このレイヤーにも本物のポートができて、線を引いたり、表示するオブジェクトを選んだりできます</div>
+        </div>
         <div id="prop-node" class="hidden flex-col gap-2">
             <div id="pp-portlink" class="hidden flex-col gap-1 border border-sky-800 rounded p-2">
                 <div class="flex items-center justify-between gap-2">
@@ -1245,6 +1251,9 @@ header button:active { transform: scale(.93); }
 
 /* ★v1.39.0: 境界外の接続先コピー (表示専用) */
 .ext-ref-node { position: absolute; display: flex; align-items: center; justify-content: center; gap: 4px; border-radius: 8px; background: var(--node-bg); outline: 2px dashed rgba(56,189,248,.75); outline-offset: 2px; opacity: .95; pointer-events: auto; cursor: grab; }
+.ghost-port-node { position: absolute; display: flex; align-items: center; justify-content: center; border: 1.5px dashed rgba(56,189,248,.85); border-radius: 999px; background: rgba(56,189,248,.10); color: var(--text); font-size: 11px; opacity: .75; pointer-events: auto; cursor: pointer; white-space: nowrap; overflow: hidden; padding: 0 8px; }
+.ghost-port-node:hover { opacity: 1; }
+.ghost-port-node.selected { opacity: 1; outline: 2px solid rgba(56,189,248,.9); outline-offset: 1px; }
 .ext-ref-node:active { cursor: grabbing; }
 .ext-ref-icon { width: 30px; height: 30px; flex: none; }
 .ext-ref-img { width: 100%; height: 100%; object-fit: contain; }
@@ -1256,7 +1265,7 @@ header button:active { transform: scale(.93); }
 .edge-mon-txt { font-size: 11px; text-anchor: middle; pointer-events: none; }
 .edge-mon-hit { fill: rgba(16,185,129,.18); stroke: rgba(16,185,129,.55); pointer-events: all; cursor: pointer; }
 =====FILE: js/imgstore.js=====
-// version: 1.44.2
+// version: 1.45.0
 // ★v1.37.0: 画像ストレージ (IndexedDB)
 // 画像はバイナリのまま IndexedDB に保存し、図の中には 'idb:<id>' の参照だけを持たせる。
 // これで自動保存 (localStorage) と Undo が画像の重さから解放される。
@@ -1371,7 +1380,7 @@ window.ImageStore = {
     }
 };
 =====FILE: js/store.js=====
- // version: 1.44.2
+ // version: 1.45.0
  window.Store = {
      nodes: [],
      edges: [],
@@ -1605,7 +1614,7 @@ document.addEventListener('keydown', (e) => {
     }
 });
 =====FILE: js/canvas.js=====
- // version: 1.44.2
+ // version: 1.45.0
  window.CanvasManager = {
      viewport: null,
      container: null,
@@ -1954,7 +1963,7 @@ document.addEventListener('keydown', (e) => {
     }
 };
 =====FILE: js/node.js=====
-// version: 1.44.2
+// version: 1.45.0
 window.NodeManager = {
     draggedType: null,
     nodeCounter: 0,
@@ -3535,7 +3544,7 @@ window.NodeManager = {
     cutSelection() { this.copySelection(); this.deleteSelected(); }
 };
 =====FILE: js/line.js=====
- // version: 1.44.2
+ // version: 1.45.0
  window.LineManager = {
      layer: null,
      tempPath: null,
@@ -4880,7 +4889,7 @@ window.NodeManager = {
     }
 };
 =====FILE: js/file.js=====
-// version: 1.44.2
+// version: 1.45.0
 window.FileManager = {
     init() {
         document.getElementById('btn-save').addEventListener('click', async () => {
@@ -5309,7 +5318,7 @@ window.FileManager._fallbackCopy = function(text, done) {
     ta.remove(); if (done) done();
 };
 =====FILE: js/context.js=====
-// version: 1.44.2
+// version: 1.45.0
 window.ContextMenu = {
     el: null,
     init() {
@@ -5390,7 +5399,7 @@ window.ContextMenu = {
     }
 };
 =====FILE: js/panel.js=====
-// version: 1.44.2
+// version: 1.45.0
 // ★v1.41.0: 監視アイコン (波形パルス)。絵文字は使わず SVG で描く (まさき指示)。
 window.MON_PULSE_D = 'M2 12h5l3-7 4 14 3-7h5';
 window.monIconSvg = function(px) { return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="width:' + px + 'px;height:' + px + 'px;vertical-align:-1px"><path d="' + window.MON_PULSE_D + '"/></svg>'; };
@@ -5738,6 +5747,10 @@ window.StylePanel = {
             if (window.LineManager) LineManager.renderAll();
             if (window.History) History.push();
             this.refresh();
+        });
+        $('pp-ghost-convert')?.addEventListener('click', (ev) => {
+            const gid = ev.currentTarget.dataset.ghostId;
+            if (gid && window.LayerNav) LayerNav.convertGhost(gid);
         });
         $('pe-pair-clear')?.addEventListener('click', () => {
             const e = pairEdge(); if (!e || !window.LayerNav) return;
@@ -6220,6 +6233,18 @@ window.StylePanel = {
         if (rb) rb.style.visibility = port.refOff ? 'visible' : 'hidden';
     },
     // ★v1.43.0: 対応付けセクションの表示更新
+    // ★v1.45.0: ゴーストポート選択時に出す専用パネル
+    showGhostPanel(g) {
+        const sec = document.getElementById('pp-ghost');
+        if (!sec || !g) return;
+        const empty = document.getElementById('prop-empty');
+        if (empty) { empty.classList.add('hidden'); empty.style.display = 'none'; }
+        sec.classList.remove('hidden'); sec.style.display = 'flex';
+        const tx = document.getElementById('pp-ghost-text');
+        if (tx) tx.textContent = '「' + (g.srcContainer.text || g.srcContainer.type) + '」のレイヤーのポートから、ここの「' + (g.target ? (g.target.text || g.target.type) : '') + '」へリンクされています。その先のオブジェクト: ' + (g.served ? (g.served.text || g.served.type) : '（相手側でまだ線が引かれていません）');
+        const btn = document.getElementById('pp-ghost-convert');
+        if (btn) btn.dataset.ghostId = g.id;
+    },
     refreshPairSection(edge) {
         const sec = document.getElementById('pe-pair');
         if (!sec) return;
@@ -6339,6 +6364,8 @@ window.StylePanel = {
     refresh() {
         const $ = id => document.getElementById(id);
         const panel = $('prop-panel'); if (!panel) return;
+        // ★v1.45.0: 通常の選択に移ったらゴーストポートのパネルは閉じる
+        { const gh = $('pp-ghost'); if (gh) { gh.classList.add('hidden'); gh.style.display = 'none'; } }
         // ★v1.34.0: 選択対象が変わった時だけ内容をふわっと差し替える
         { const key = Store.selectedNodes.join(',') + '|' + (Store.selectedEdgeId || '');
           if (this._panelKey !== key) { this._panelKey = key; panel.classList.remove('panel-content-in'); void panel.offsetWidth; panel.classList.add('panel-content-in'); } }
@@ -6600,7 +6627,7 @@ window.Minimap = {
     }
 };
 =====FILE: js/layer.js=====
-// version: 1.44.2
+// version: 1.45.0
 // 内部レイヤ編集 (ドリルイン)・境界ポート・展開ビュー (表示変換のみ) を担う。
 window.LayerNav = {
     stack: [],   // [{ id, label }] ルートから現在のコンテナまでの経路
@@ -7089,7 +7116,109 @@ window.LayerNav = {
                 if (rt) { const rect = this.refRectFor(n, rt.node); if (rect) out.push({ port: n, edgeId: null, fallback: true, target: rt.node, env: rt.env, rect: withOff(rect) }); }
             }
         });
+        // ★v1.45.0: ゴーストポートの先のオブジェクトも境界外に出す
+        this.ghostPorts().forEach(g => {
+            if (!g.served) return;
+            const pseudo = this._ghostPseudo(g);
+            const rect = this.refRectFor(pseudo, g.served);
+            if (rect) out.push({ port: pseudo, edgeId: null, fallback: true, ghost: true, target: g.served, env: this.envOfNode(g.served.id), rect });
+        });
         return out;
+    },
+    // ★v1.45.0 (まさき仕様決定): 片側だけ手動ポートでリンクされている場合に、相手側の境界へ
+    // ゴーストポートを出す。実ポート化 (convertGhost) で双方の実接続に変換できる。
+    ghostPorts() {
+        if (!this.isDeep()) return [];
+        const cur = this._container();
+        if (!cur || !cur.inner) return [];
+        const curIds = new Set((cur.inner.nodes || []).map(n => n.id));
+        const out = [];
+        const walk = (list) => {
+            (list || []).forEach(n => {
+                if (!n.inner) return;
+                if (n !== cur) (n.inner.nodes || []).forEach(p => {
+                    if (p.type !== 'port' || !p.manual || !p.linkTo || !curIds.has(p.linkTo)) return;
+                    const recip = (cur.inner.nodes || []).some(q => q.type === 'port' && q.manual && q.linkTo && (n.inner.nodes || []).some(x => x.id === q.linkTo));
+                    if (recip) return;
+                    let served = null;
+                    (n.inner.edges || []).forEach(e => {
+                        if (served || (e.sourceId !== p.id && e.targetId !== p.id)) return;
+                        const fid = e.sourceId === p.id ? e.targetId : e.sourceId;
+                        const fn = (n.inner.nodes || []).find(x => x.id === fid);
+                        if (fn && fn.type !== 'port') served = fn;
+                    });
+                    out.push({ id: 'ghost:' + p.id, srcPort: p, srcContainer: n, target: (cur.inner.nodes || []).find(x => x.id === p.linkTo), served });
+                });
+                walk(n.inner.nodes);
+            });
+        };
+        walk(Store._doc ? Store._doc.nodes : []);
+        return out;
+    },
+    _ghostRect(g) {
+        const cur = this._container();
+        if (!cur || !cur.inner || !cur.inner.frame || !g.target) return null;
+        const f = cur.inner.frame, t = g.target;
+        const cx = t.x + (t.width || 120) / 2, cy = t.y + (t.height || 80) / 2;
+        const dL = cx - f.x, dR = (f.x + f.w) - cx, dT = cy - f.y, dB = (f.y + f.h) - cy;
+        const m = Math.min(dL, dR, dT, dB);
+        const side = m === dL ? 'left' : m === dR ? 'right' : m === dT ? 'top' : 'bottom';
+        let tt = (side === 'left' || side === 'right') ? (cy - f.y) / (f.h || 1) : (cx - f.x) / (f.w || 1);
+        tt = Math.max(0.08, Math.min(0.92, tt));
+        let x, y;
+        if (side === 'left') { x = f.x - 60; y = f.y + tt * f.h - 17; }
+        else if (side === 'right') { x = f.x + f.w - 60; y = f.y + tt * f.h - 17; }
+        else if (side === 'top') { x = f.x + tt * f.w - 60; y = f.y - 17; }
+        else { x = f.x + tt * f.w - 60; y = f.y + f.h - 17; }
+        return { x, y, side, t: tt };
+    },
+    _ghostPseudo(g) {
+        const r = this._ghostRect(g) || { x: 0, y: 0, side: 'left', t: 0.5 };
+        return { id: g.id, x: r.x, y: r.y, width: 120, height: 34, side: r.side, ghostLink: g.srcPort.id };
+    },
+    renderGhosts() {
+        const layer = document.getElementById('ext-ref-layer');
+        if (!layer || !this.isDeep() || Store.flatMode) return;
+        this.ghostPorts().forEach(g => {
+            const r = this._ghostRect(g); if (!r) return;
+            const div = document.createElement('div');
+            div.className = 'ghost-port-node' + (this._ghostSel === g.id ? ' selected' : '');
+            div.dataset.ghostId = g.id;
+            div.style.left = r.x + 'px'; div.style.top = r.y + 'px';
+            div.style.width = '120px'; div.style.height = '34px';
+            div.textContent = g.srcPort.text || ('⇄ ' + (g.srcContainer.text || g.srcContainer.type));
+            div.title = 'ゴーストポート: 「' + (g.srcContainer.text || '') + '」側のポートから「' + (g.target.text || '') + '」へリンクされています。クリックで詳細';
+            div.addEventListener('mousedown', (ev) => { ev.stopPropagation(); ev.preventDefault(); this.selectGhost(g.id); });
+            layer.appendChild(div);
+        });
+    },
+    selectGhost(id) {
+        this._ghostSel = id;
+        if (window.NodeManager) NodeManager.deselectAll();
+        if (window.LineManager) LineManager.deselectAll();
+        document.querySelectorAll('.ghost-port-node').forEach(d => d.classList.toggle('selected', d.dataset.ghostId === id));
+        const g = this.ghostPorts().find(v => v.id === id);
+        if (g && window.StylePanel && StylePanel.showGhostPanel) StylePanel.showGhostPanel(g);
+    },
+    // ★v1.45.0: ゴーストを実ポート化する (双方の実接続への変換)
+    convertGhost(id) {
+        const g = this.ghostPorts().find(v => v.id === id);
+        if (!g) return null;
+        const cur = this._container();
+        const r = this._ghostRect(g); if (!cur || !r) return null;
+        const nid = 'node-' + Date.now().toString(36) + Math.floor(Math.random() * 1e4);
+        const linkTo = g.served ? g.served.id : g.srcPort.id;
+        // showRef は ON で引き継ぐ (ゴーストで見えていた外表示が、変換した途端に消えないように)
+        const q = { id: nid, type: 'port', manual: true, portKey: 'manual:' + nid, text: '', x: r.x, y: r.y, width: 120, height: 34, side: r.side, t: r.t, linkTo, showRef: true };
+        q.text = '⇄ ' + ((window.StylePanel && StylePanel.linkPathText) ? StylePanel.linkPathText(linkTo).replace(/ \/ /g, '/') : (g.served ? g.served.text : g.srcPort.text) || '');
+        cur.inner.nodes.push(q);
+        this._ghostSel = null;
+        if (window.NodeManager) NodeManager.renderAll();
+        if (window.LineManager) LineManager.renderAll();
+        const el = document.getElementById(nid);
+        if (el && window.NodeManager) { NodeManager.selectNode(el, false); if (window.StylePanel) StylePanel.refresh(); }
+        if (window.History) History.push();
+        return q;
     },
     // ポートの外側に targets のコピーを並べる矩形群 (辺方向にセンタリングして積む)
     _refRects(port, targets) {
@@ -7131,7 +7260,7 @@ window.LayerNav = {
         layer.innerHTML = '';
         if (!this.isDeep() || Store.flatMode) return;
         const NM = window.NodeManager;
-        this.refPorts().forEach(({ port, target, env, rect }) => {
+        this.refPorts().forEach(({ port, target, env, rect, ghost }) => {
             const st = target.style || {};
             const div = document.createElement('div');
             div.className = 'ext-ref-node';
@@ -7147,8 +7276,13 @@ window.LayerNav = {
             if (target.text) inner += `<div class="ext-ref-text">${NM ? NM.escapeHtml(target.text) : target.text}</div>`;
             if (env) inner += `<div class="ext-ref-tag">${NM ? NM.escapeHtml(env) : env}</div>`;
             div.innerHTML = inner;
+            // ★v1.45.0: ゴースト側のコピーはドラッグ不可。クリックでゴーストを選択する
+            if (ghost && !Store.viewMode) {
+                div.style.cursor = 'pointer';
+                div.addEventListener('mousedown', (ev) => { ev.stopPropagation(); ev.preventDefault(); this.selectGhost(port.id); });
+            }
             // ★v1.44.0: 表示グループはドラッグで移動でき、クリックでポートを選択する
-            if (!Store.viewMode) {
+            if (!ghost && !Store.viewMode) {
                 div.addEventListener('mousedown', (ev) => {
                     if (Store.viewMode || Store.flatMode) return;
                     ev.stopPropagation(); ev.preventDefault();
@@ -7182,6 +7316,7 @@ window.LayerNav = {
             layer.appendChild(div);
             if (target.type === 'image' && window.ImageStore) { const im = div.querySelector('img'); if (im) ImageStore.applyTo(im, target.imgSrc); }
         });
+        this.renderGhosts();
     },
 
     // ★v1.7.0 (まさき要望): 手動ポートの追加。自動ポートと違い、親の線とは
@@ -7636,7 +7771,7 @@ window.LayerNav = {
 if (document.readyState !== 'loading') LayerNav.init();
 else document.addEventListener('DOMContentLoaded', () => LayerNav.init());
 =====FILE: js/app.js=====
- // version: 1.44.2
+ // version: 1.45.0
 // ===== v1.7.0: タブ (複数ファイルの並行編集) =====
 // 各タブは自分の文書 (nodes/edges)・ビュー・分類・Undo履歴を持つ。
 // ライブ状態 (Store._doc 等) は常にアクティブタブのもので、切替時に退避・復元する。
