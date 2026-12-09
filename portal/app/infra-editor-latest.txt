@@ -508,14 +508,14 @@
      <script>
          // ★修正: 明示的に window の直下に定義し、他のJSファイルから確実に参照できるようにする
          window.AppVersion = {
-             html: "1.44.1",
-             css: "1.44.1",
-             store: "1.44.1",
-             canvas: "1.44.1",
-             node: "1.44.1",
-             line: "1.44.1",
-             file: "1.44.1",
-             app: "1.44.1",
+             html: "1.44.2",
+             css: "1.44.2",
+             store: "1.44.2",
+             canvas: "1.44.2",
+             node: "1.44.2",
+             line: "1.44.2",
+             file: "1.44.2",
+             app: "1.44.2",
              getAll() {
                  return `[Version Info]\nHTML: ${this.html}\nCSS: ${this.css}\nStore: ${this.store}\nCanvas: ${this.canvas}\nNode: ${this.node}\nLine: ${this.line}\nFile: ${this.file}\nApp: ${this.app}`;
              }
@@ -1256,7 +1256,7 @@ header button:active { transform: scale(.93); }
 .edge-mon-txt { font-size: 11px; text-anchor: middle; pointer-events: none; }
 .edge-mon-hit { fill: rgba(16,185,129,.18); stroke: rgba(16,185,129,.55); pointer-events: all; cursor: pointer; }
 =====FILE: js/imgstore.js=====
-// version: 1.44.1
+// version: 1.44.2
 // ★v1.37.0: 画像ストレージ (IndexedDB)
 // 画像はバイナリのまま IndexedDB に保存し、図の中には 'idb:<id>' の参照だけを持たせる。
 // これで自動保存 (localStorage) と Undo が画像の重さから解放される。
@@ -1371,7 +1371,7 @@ window.ImageStore = {
     }
 };
 =====FILE: js/store.js=====
- // version: 1.44.1
+ // version: 1.44.2
  window.Store = {
      nodes: [],
      edges: [],
@@ -1605,7 +1605,7 @@ document.addEventListener('keydown', (e) => {
     }
 });
 =====FILE: js/canvas.js=====
- // version: 1.44.1
+ // version: 1.44.2
  window.CanvasManager = {
      viewport: null,
      container: null,
@@ -1954,7 +1954,7 @@ document.addEventListener('keydown', (e) => {
     }
 };
 =====FILE: js/node.js=====
-// version: 1.44.1
+// version: 1.44.2
 window.NodeManager = {
     draggedType: null,
     nodeCounter: 0,
@@ -3535,7 +3535,7 @@ window.NodeManager = {
     cutSelection() { this.copySelection(); this.deleteSelected(); }
 };
 =====FILE: js/line.js=====
- // version: 1.44.1
+ // version: 1.44.2
  window.LineManager = {
      layer: null,
      tempPath: null,
@@ -4880,7 +4880,7 @@ window.NodeManager = {
     }
 };
 =====FILE: js/file.js=====
-// version: 1.44.1
+// version: 1.44.2
 window.FileManager = {
     init() {
         document.getElementById('btn-save').addEventListener('click', async () => {
@@ -5309,7 +5309,7 @@ window.FileManager._fallbackCopy = function(text, done) {
     ta.remove(); if (done) done();
 };
 =====FILE: js/context.js=====
-// version: 1.44.1
+// version: 1.44.2
 window.ContextMenu = {
     el: null,
     init() {
@@ -5390,7 +5390,7 @@ window.ContextMenu = {
     }
 };
 =====FILE: js/panel.js=====
-// version: 1.44.1
+// version: 1.44.2
 // ★v1.41.0: 監視アイコン (波形パルス)。絵文字は使わず SVG で描く (まさき指示)。
 window.MON_PULSE_D = 'M2 12h5l3-7 4 14 3-7h5';
 window.monIconSvg = function(px) { return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="width:' + px + 'px;height:' + px + 'px;vertical-align:-1px"><path d="' + window.MON_PULSE_D + '"/></svg>'; };
@@ -6200,6 +6200,8 @@ window.StylePanel = {
             row.className = 'flex items-center gap-2 text-xs cursor-pointer';
             const cb = document.createElement('input');
             cb.type = 'checkbox'; cb.checked = sel.has(o.id);
+            // ★v1.44.2: 手動ポートのリンク先は常時表示 (チェックを外せないよう固定)
+            if (port.manual && cp.target && o.id === cp.target.id) { cb.checked = true; cb.disabled = true; }
             cb.addEventListener('change', () => {
                 if (!Array.isArray(port.refSel)) port.refSel = [];
                 const i = port.refSel.indexOf(o.id);
@@ -6210,7 +6212,7 @@ window.StylePanel = {
                 if (window.History) History.push();
             });
             const sp = document.createElement('span');
-            sp.textContent = o.text || o.type;
+            sp.textContent = (o.text || o.type) + ((port.manual && cp.target && o.id === cp.target.id) ? '（リンク先）' : '');
             row.appendChild(cb); row.appendChild(sp);
             list.appendChild(row);
         });
@@ -6598,7 +6600,7 @@ window.Minimap = {
     }
 };
 =====FILE: js/layer.js=====
-// version: 1.44.1
+// version: 1.44.2
 // 内部レイヤ編集 (ドリルイン)・境界ポート・展開ビュー (表示変換のみ) を担う。
 window.LayerNav = {
     stack: [],   // [{ id, label }] ルートから現在のコンテナまでの経路
@@ -7044,11 +7046,14 @@ window.LayerNav = {
             const cp = this.refCounterpart(n);
             const selIds = (Array.isArray(n.refSel) ? n.refSel : []).filter(id => cp && cp.objects.some(o => o.id === id));
             if (cp && selIds.length) {
-                const targets = selIds.map(id => cp.objects.find(o => o.id === id));
+                let targets = selIds.map(id => cp.objects.find(o => o.id === id));
+                // ★v1.44.2: 手動ポートのリンク先は選択と無関係に常時表示し、延長線も引く
+                const linkTargetId = (n.manual && cp.target && !targets.some(t => t && t.id === cp.target.id)) ? cp.target.id : null;
+                if (linkTargetId) targets = [cp.target, ...targets];
                 const rects = this._refRects(n, targets);
                 const touching = Store.edges.filter(e => e.sourceId === n.id || e.targetId === n.id);
                 targets.forEach((t, i) => {
-                    if (!rects[i]) return;
+                    if (!t || !rects[i]) return;
                     let edgeId = null;
                     for (const e of touching) {
                         const p = this.pairOf(e);
@@ -7058,7 +7063,9 @@ window.LayerNav = {
                         const far = this.farNodeOf(oloc.edge, oloc.container);
                         if (far && far.id === t.id) { edgeId = e.id; break; }
                     }
-                    out.push({ port: n, edgeId, target: t, env: this.envOfNode(t.id), rect: withOff(rects[i]) });
+                    const ent = { port: n, edgeId, target: t, env: this.envOfNode(t.id), rect: withOff(rects[i]) };
+                    if (linkTargetId && t.id === linkTargetId) ent.fallback = true;
+                    out.push(ent);
                 });
                 return;
             }
@@ -7629,7 +7636,7 @@ window.LayerNav = {
 if (document.readyState !== 'loading') LayerNav.init();
 else document.addEventListener('DOMContentLoaded', () => LayerNav.init());
 =====FILE: js/app.js=====
- // version: 1.44.1
+ // version: 1.44.2
 // ===== v1.7.0: タブ (複数ファイルの並行編集) =====
 // 各タブは自分の文書 (nodes/edges)・ビュー・分類・Undo履歴を持つ。
 // ライブ状態 (Store._doc 等) は常にアクティブタブのもので、切替時に退避・復元する。
