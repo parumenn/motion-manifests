@@ -508,14 +508,14 @@
      <script>
          // ★修正: 明示的に window の直下に定義し、他のJSファイルから確実に参照できるようにする
          window.AppVersion = {
-             html: "1.43.0",
-             css: "1.43.0",
-             store: "1.43.0",
-             canvas: "1.43.0",
-             node: "1.43.0",
-             line: "1.43.0",
-             file: "1.43.0",
-             app: "1.43.0",
+             html: "1.44.0",
+             css: "1.44.0",
+             store: "1.44.0",
+             canvas: "1.44.0",
+             node: "1.44.0",
+             line: "1.44.0",
+             file: "1.44.0",
+             app: "1.44.0",
              getAll() {
                  return `[Version Info]\nHTML: ${this.html}\nCSS: ${this.css}\nStore: ${this.store}\nCanvas: ${this.canvas}\nNode: ${this.node}\nLine: ${this.line}\nFile: ${this.file}\nApp: ${this.app}`;
              }
@@ -562,6 +562,14 @@
             <div id="pp-showref-row" class="hidden items-center justify-between gap-2 border border-panelBorder rounded p-2">
                 <span class="text-xs">接続先オブジェクトを境界の外に表示</span>
                 <input type="checkbox" id="pp-showref">
+            </div>
+            <div id="pp-refsel" class="hidden flex-col gap-1 border border-panelBorder rounded p-2">
+                <div class="flex items-center justify-between gap-2">
+                    <span class="text-xs">外部に表示するオブジェクト</span>
+                    <button type="button" id="pp-refsel-reset" class="px-2 py-0.5 bg-panelBorder hover:bg-slate-600 rounded text-xs">位置をリセット</button>
+                </div>
+                <div id="pp-refsel-list" class="flex flex-col gap-0.5 max-h-44 overflow-auto"></div>
+                <div class="text-[11px] text-textMuted">相手側レイヤーの中から、境界の外に出したいものだけ選んでください。表示はドラッグで動かせます</div>
             </div>
             <div id="pp-share" class="flex flex-col gap-1 border border-panelBorder rounded p-2">
                 <div class="text-xs text-textMuted">内部レイヤの共通化</div>
@@ -1236,7 +1244,8 @@ header button:active { transform: scale(.93); }
 #btn-flatview.flat-on { background: var(--primary); color: #fff; }
 
 /* ★v1.39.0: 境界外の接続先コピー (表示専用) */
-.ext-ref-node { position: absolute; display: flex; align-items: center; justify-content: center; gap: 4px; border-radius: 8px; background: var(--node-bg); outline: 2px dashed rgba(56,189,248,.75); outline-offset: 2px; opacity: .95; pointer-events: none; }
+.ext-ref-node { position: absolute; display: flex; align-items: center; justify-content: center; gap: 4px; border-radius: 8px; background: var(--node-bg); outline: 2px dashed rgba(56,189,248,.75); outline-offset: 2px; opacity: .95; pointer-events: auto; cursor: grab; }
+.ext-ref-node:active { cursor: grabbing; }
 .ext-ref-icon { width: 30px; height: 30px; flex: none; }
 .ext-ref-img { width: 100%; height: 100%; object-fit: contain; }
 .ext-ref-shape { position: absolute; inset: 0; width: 100%; height: 100%; }
@@ -1247,7 +1256,7 @@ header button:active { transform: scale(.93); }
 .edge-mon-txt { font-size: 11px; text-anchor: middle; pointer-events: none; }
 .edge-mon-hit { fill: rgba(16,185,129,.18); stroke: rgba(16,185,129,.55); pointer-events: all; cursor: pointer; }
 =====FILE: js/imgstore.js=====
-// version: 1.43.0
+// version: 1.44.0
 // ★v1.37.0: 画像ストレージ (IndexedDB)
 // 画像はバイナリのまま IndexedDB に保存し、図の中には 'idb:<id>' の参照だけを持たせる。
 // これで自動保存 (localStorage) と Undo が画像の重さから解放される。
@@ -1362,7 +1371,7 @@ window.ImageStore = {
     }
 };
 =====FILE: js/store.js=====
- // version: 1.43.0
+ // version: 1.44.0
  window.Store = {
      nodes: [],
      edges: [],
@@ -1596,7 +1605,7 @@ document.addEventListener('keydown', (e) => {
     }
 });
 =====FILE: js/canvas.js=====
- // version: 1.43.0
+ // version: 1.44.0
  window.CanvasManager = {
      viewport: null,
      container: null,
@@ -1945,7 +1954,7 @@ document.addEventListener('keydown', (e) => {
     }
 };
 =====FILE: js/node.js=====
-// version: 1.43.0
+// version: 1.44.0
 window.NodeManager = {
     draggedType: null,
     nodeCounter: 0,
@@ -3526,7 +3535,7 @@ window.NodeManager = {
     cutSelection() { this.copySelection(); this.deleteSelected(); }
 };
 =====FILE: js/line.js=====
- // version: 1.43.0
+ // version: 1.44.0
  window.LineManager = {
      layer: null,
      tempPath: null,
@@ -4737,7 +4746,7 @@ window.NodeManager = {
                  Store.edges.forEach(e2 => {
                      if (!Store.edgeVisible(e2)) return;
                      [['source', e2.sourceId], ['target', e2.targetId]].forEach(([end, pid]) => {
-                         const r = pid ? refs.find(v => v.port.id === pid && (v.edgeId === e2.id || v.edgeId === null)) : null;
+                         const r = pid ? refs.find(v => v.port.id === pid && (v.edgeId === e2.id || (v.edgeId === null && v.fallback))) : null;
                          if (!r) return;
                          const port = r.port, rect = r.rect;
                          const pcx = port.x + port.width / 2, pcy = port.y + port.height / 2;
@@ -4871,7 +4880,7 @@ window.NodeManager = {
     }
 };
 =====FILE: js/file.js=====
-// version: 1.43.0
+// version: 1.44.0
 window.FileManager = {
     init() {
         document.getElementById('btn-save').addEventListener('click', async () => {
@@ -5216,7 +5225,7 @@ window.FileManager.exportHTML = async function() {
 // ★v1.8.0: AI 連携 — ナレッジ (指示文章) の保存と、AI が出力した JSON の取り込み。
 // ネットワーク連携は一切しない。AI にはナレッジ+画像を渡し、返ってきた JSON を
 // 貼り付け/ファイルで読み込むだけ (変換は parseDoc の正規化に任せる)。
-window.FileManager.AI_KNOWLEDGE = "# \u69cb\u6210\u56f3\u30c7\u30fc\u30bf\u5316\u30ca\u30ec\u30c3\u30b8 (AI \u3078\u306e\u6307\u793a\u6587\u7ae0)\n\n\u4f7f\u3044\u65b9 (\u4eba\u9593\u5411\u3051): \u3053\u306e\u6587\u7ae0\u306e\u5168\u6587\u3068\u3001\u65e2\u5b58\u306e\u69cb\u6210\u56f3\u306e\u753b\u50cf\u3092\u3001AI (\u753b\u50cf\u304c\u8aad\u3081\u308b\u30e2\u30c7\u30eb) \u306b\u4e00\u7dd2\u306b\u6e21\u3057\u3066\u304f\u3060\u3055\u3044\u3002AI \u306f\u3053\u306e\u30b7\u30b9\u30c6\u30e0\u3067\u8aad\u307f\u8fbc\u3081\u308b JSON \u3092\u8fd4\u3057\u307e\u3059\u3002\u8fd4\u3063\u3066\u304d\u305f JSON \u306f\u3001\u30a8\u30c7\u30a3\u30bf\u306e\u300cAI\u306eJSON\u3092\u958b\u304f\u300d\u306b\u8cbc\u308b\u304b\u3001\u30d5\u30a1\u30a4\u30eb\u306b\u4fdd\u5b58\u3057\u3066\u958b\u3044\u3066\u304f\u3060\u3055\u3044\u3002\n\n---\n\n## \u3042\u306a\u305f\u306e\u4ed5\u4e8b\n\n\u3042\u306a\u305f\u306f\u3001\u30b7\u30b9\u30c6\u30e0\u69cb\u6210\u56f3\u306e\u753b\u50cf\u3092\u30c7\u30fc\u30bf\u306b\u5909\u63db\u3059\u308b\u5c02\u4efb\u306e\u5909\u63db\u5668\u3067\u3059\u3002\n\u753b\u50cf\u3092\u8aad\u307f\u53d6\u308a\u3001\u3053\u306e\u6307\u793a\u306b\u5b9a\u3081\u308b\u5f62\u5f0f\u306e **JSON \u3060\u3051** \u3092\u51fa\u529b\u3057\u3066\u304f\u3060\u3055\u3044\u3002\n\n\u51fa\u529b\u306e\u6c7a\u307e\u308a:\n- \u51fa\u529b\u306f JSON \u306e\u307f\u3002\u524d\u7f6e\u304d\u30fb\u89e3\u8aac\u30fb\u8b1d\u8f9e\u30fb\u30b3\u30fc\u30c9\u30d5\u30a7\u30f3\u30b9 (```) \u306f\u4e00\u5207\u4ed8\u3051\u306a\u3044\u3002\n- JSON \u304c\u58ca\u308c\u3066\u3044\u308b\u3068\u8aad\u307f\u8fbc\u3081\u306a\u3044\u3002\u6700\u5f8c\u306b\u5fc5\u305a\u81ea\u5df1\u30c1\u30a7\u30c3\u30af (\u672b\u5c3e\u306e\u30c1\u30a7\u30c3\u30af\u30ea\u30b9\u30c8) \u3092\u3057\u3066\u304b\u3089\u51fa\u529b\u3059\u308b\u3002\n\n## \u51fa\u529b\u30d5\u30a9\u30fc\u30de\u30c3\u30c8 (\u5168\u4f53)\n\n```json\n{\n  \"format\": \"infra-editor\",\n  \"version\": 1,\n  \"view\": { \"x\": 0, \"y\": 0, \"scale\": 1 },\n  \"nodes\": [ \u30ce\u30fc\u30c9\u306e\u914d\u5217 ],\n  \"edges\": [ \u7dda\u306e\u914d\u5217 ]\n}\n```\n\n## \u2605\u6700\u91cd\u8981\u30eb\u30fc\u30eb: \u89aa\u5b50\u69cb\u9020 (\u5305\u542b\u95a2\u4fc2)\n\n\u3053\u306e\u30b7\u30b9\u30c6\u30e0\u306e\u56f3\u306f\u300c\u5927\u304d\u306a\u67a0\u306e\u4e2d\u306b\u5c0f\u3055\u306a\u67a0\u3001\u305d\u306e\u4e2d\u306b\u3055\u3089\u306b\u5c0f\u3055\u306a\u3082\u306e\u300d\u3068\u3044\u3046\u5165\u308c\u5b50\u3067\u69cb\u9020\u3092\u8868\u3057\u307e\u3059\u3002\u4f8b: AWS (\u5927\u67a0) > \u6771\u4eac\u30ea\u30fc\u30b8\u30e7\u30f3 (\u67a0) > VPC (\u67a0) > \u30b5\u30d6\u30cd\u30c3\u30c8 (\u67a0) > EC2 (\u5b9f\u4f53) > \u30a2\u30d7\u30ea (\u5b9f\u4f53)\u3002\n\n- \u753b\u50cf\u3067\u300c\u67a0\u306e\u4e2d\u306b\u63cf\u304b\u308c\u3066\u3044\u308b\u3082\u306e\u300d\u306f\u3001\u305d\u306e\u67a0\u306e **\u5b50** \u3067\u3059\u3002\u5b50\u306e `parentId` \u306b\u89aa\u306e `id` \u3092\u5fc5\u305a\u5165\u308c\u3066\u304f\u3060\u3055\u3044\u3002\n- \u5ea7\u6a19\u306e\u4e0a\u3067\u3082\u3001\u5b50\u306f\u89aa\u306e\u5185\u5074\u306b **\u5b8c\u5168\u306b\u5165\u308c\u3066** \u304f\u3060\u3055\u3044 (\u306f\u307f\u51fa\u3057\u7981\u6b62)\u3002\n- \u4f59\u767d\u306e\u76ee\u5b89: \u5b50\u3068\u89aa\u306e\u5883\u754c\u306e\u9593\u306f\u6700\u4f4e 16px\u3002\u89aa\u306e\u4e0a\u8fba\u304b\u3089\u306f 36px \u4ee5\u4e0a\u7a7a\u3051\u308b (\u89aa\u306e\u30bf\u30a4\u30c8\u30eb\u6587\u5b57\u304c\u4e0a\u90e8\u306b\u8868\u793a\u3055\u308c\u308b\u305f\u3081)\u3002\n- \u5144\u5f1f\u540c\u58eb\u306e\u9593\u9694\u306f 24px \u4ee5\u4e0a\u3002\n- \u5165\u308c\u5b50\u306f\u4f55\u6bb5\u3067\u3082\u3088\u3044\u3002\u753b\u50cf\u306e\u898b\u305f\u76ee\u306e\u5165\u308c\u5b50\u3092\u3001\u305d\u306e\u307e\u307e\u306e\u6bb5\u6570\u3067\u518d\u73fe\u3057\u3066\u304f\u3060\u3055\u3044\u3002\n- \u89aa\u306b\u306a\u308b\u67a0\u306f `type` \u3092 `rect` (\u307e\u305f\u306f `rounded`) \u306b\u3057\u3001`text` \u306b\u67a0\u306e\u540d\u524d\u3092\u66f8\u304d\u307e\u3059\u3002\u30b5\u30fc\u30d3\u30b9\u30a2\u30a4\u30b3\u30f3\u306f\u67a0\u3067\u306f\u306a\u304f\u300c\u4e2d\u8eab\u306e\u5b9f\u4f53\u300d\u306b\u4f7f\u3063\u3066\u304f\u3060\u3055\u3044\u3002\n- \u5b50\u3092\u6301\u3064\u30ce\u30fc\u30c9\u306f `style.textVAlign` \u3092 `\"top\"` \u306b\u3057\u3066\u3001\u30bf\u30a4\u30c8\u30eb\u3092\u4e0a\u7aef\u306b\u5bc4\u305b\u3066\u304f\u3060\u3055\u3044\u3002\n- `z` \u306f\u89aa\u304c\u5c0f\u3055\u304f\u3001\u5b50\u304c\u5927\u304d\u304f\u306a\u308b\u3088\u3046\u306b\u4ed8\u3051\u307e\u3059 (\u4f8b: \u5927\u67a0 0\u3001\u305d\u306e\u5b50 1\u3001\u305d\u306e\u5b50 2\u2026)\u3002\n\n## \u30ce\u30fc\u30c9\u306e\u4ed5\u69d8\n\n| \u30d5\u30a3\u30fc\u30eb\u30c9 | \u610f\u5473 |\n|---|---|\n| `id` | \u4e00\u610f\u306e\u82f1\u6570\u5b57ID\u3002\u610f\u5473\u306e\u5206\u304b\u308b\u77ed\u3044\u82f1\u8a9e\u3092\u63a8\u5968 (\u4f8b: `aws`, `region`, `vpc`, `subnet_pub`, `ec2`, `app`)\u3002\u91cd\u8907\u7981\u6b62 |\n| `type` | \u4e0b\u8a18\u306e\u30bf\u30a4\u30d7\u4e00\u89a7\u304b\u3089\u9078\u3076 |\n| `text` | \u8868\u793a\u540d\u3002\u305d\u306e\u307e\u307e\u753b\u50cf\u306e\u6587\u5b57\u3092\u4f7f\u3046\u3002\u6539\u884c\u306f `\\n` |\n| `x`, `y` | \u5de6\u4e0a\u306e\u5ea7\u6a19 (px)\u3002\u5168\u4f53\u306e\u5de6\u4e0a\u306f (40, 40) \u4ed8\u8fd1\u304b\u3089\u59cb\u3081\u308b |\n| `width`, `height` | \u5927\u304d\u3055 (px)\u3002\u5b9f\u4f53\u306e\u6a19\u6e96\u306f 120\u301c160 \u00d7 80\u301c100 |\n| `parentId` | \u89aa\u306e `id`\u3002\u89aa\u304c\u7121\u3044\u30ce\u30fc\u30c9\u3067\u306f\u7701\u7565 |\n| `style` | `{ \"fill\": \u5857\u308a\u8272, \"stroke\": \u67a0\u7dda\u8272, \"fontColor\": \u6587\u5b57\u8272, \"fontSize\": \u6570\u5024, \"textVAlign\": \"top\" }` (\u5fc5\u8981\u306a\u3082\u306e\u3060\u3051) |\n| `z` | \u91cd\u306a\u308a\u9806 (\u89aa\u5b50\u30eb\u30fc\u30eb\u53c2\u7167) |\n| `label` | \u5c0f\u3055\u306a\u88dc\u8db3\u30e9\u30d9\u30eb (\u4efb\u610f\u3002\u4f8b: AZ\u540d\u3001IP\u30a2\u30c9\u30ec\u30b9\u5e2f) |\n\n### \u30b5\u30a4\u30ba\u306e\u76ee\u5b89 (\u306f\u307f\u51fa\u3057\u9632\u6b62\u30fb\u53b3\u5b88)\n\n\u30a2\u30a4\u30b3\u30f3\u4ed8\u304d\u30ce\u30fc\u30c9\u306f\u300c\u30a2\u30a4\u30b3\u30f3 (\u4e0a) \uff0b \u30c6\u30ad\u30b9\u30c8 (\u4e0b)\u300d\u306e\u7e26\u4e26\u3073\u3067\u8868\u793a\u3055\u308c\u308b\u3002\u30b5\u30a4\u30ba\u304c\u5c0f\u3055\u3044\u3068\u30a2\u30a4\u30b3\u30f3\u3084\u6587\u5b57\u304c\u67a0\u304b\u3089\u306f\u307f\u51fa\u3059\u306e\u3067\u3001\u6b21\u3092\u5b88\u308b\u3053\u3068\u3002\n\n- \u30a2\u30a4\u30b3\u30f3\u4ed8\u304d\u5b9f\u4f53: \u30c6\u30ad\u30b9\u30c81\u884c\u306a\u3089 height **100\u4ee5\u4e0a**\u30012\u884c\u306a\u3089 **124\u4ee5\u4e0a**\u3002width \u306f\u6700\u9577\u884c\u306e\u6587\u5b57\u6570 \u00d7 10 + 56 \u3092\u4e0b\u9650\u3068\u3057\u3001\u6a19\u6e96\u306f 140\u301c180\u3002\n- \u30a2\u30a4\u30b3\u30f3\u306a\u3057\u5b9f\u4f53 (rect \u7b49): \u30c6\u30ad\u30b9\u30c81\u884c\u306a\u3089 height 56\u4ee5\u4e0a\u30012\u884c\u306a\u3089 76\u4ee5\u4e0a\u3002\n- \u30c6\u30ad\u30b9\u30c8\u914d\u7f6e: \u5b9f\u4f53\u306f\u4e2d\u592e\u5bc4\u305b\u304c\u6a19\u6e96\u3002`textVAlign` \u3092\u5b9f\u4f53\u306b\u4ed8\u3051\u306a\u3044 (\u30d5\u30ec\u30fc\u30e0\u3060\u3051 `\"top\"`)\u3002\u4e2d\u592e/\u4e0a\u5bc4\u305b\u3092\u30ce\u30fc\u30c9\u3054\u3068\u306b\u6df7\u305c\u306a\u3044\u3002\n- \u30d5\u30ec\u30fc\u30e0: \u5b50\u5168\u4f53\u3092\u5185\u5305\u3057\u3001\u4f59\u767d\u306f\u5de6\u53f320\u30fb\u4e0b20\u30fb\u4e0a\u306f\u898b\u51fa\u3057\u5206 40 \u3092\u78ba\u4fdd\u3059\u308b\u3002\u5b50\u304c\u67a0\u306b\u63a5\u3057\u3066\u3044\u305f\u3089\u30d5\u30ec\u30fc\u30e0\u3092\u5e83\u3052\u308b (\u5b50\u3092\u5c0f\u3055\u304f\u3057\u306a\u3044)\u3002\n\n### \u30bf\u30a4\u30d7\u4e00\u89a7 (type \u306b\u66f8\u3051\u308b\u5024)\n\n- \u57fa\u672c\u56f3\u5f62: `rect` \u56db\u89d2 / `rounded` \u89d2\u4e38 / `ellipse` \u6955\u5186 / `diamond` \u3072\u3057\u5f62 (\u5224\u65ad\u30fb\u5206\u5c90) / `cylinder` \u5186\u67f1 (DB\u30fb\u30b9\u30c8\u30ec\u30fc\u30b8) / `document` \u30c9\u30ad\u30e5\u30e1\u30f3\u30c8 / `hexagon` \u516d\u89d2\u5f62 / `parallelogram` \u5e73\u884c\u56db\u8fba\u5f62 / `text` \u6587\u5b57\u3060\u3051\n- \u6c4e\u7528\u30a2\u30a4\u30b3\u30f3: `server` \u30b5\u30fc\u30d0\u30fc / `database` DB / `storage` \u30b9\u30c8\u30ec\u30fc\u30b8 / `cloud` \u30af\u30e9\u30a6\u30c9 / `container` \u30b3\u30f3\u30c6\u30ca / `cluster` \u30af\u30e9\u30b9\u30bf / `function` \u95a2\u6570\u30fb\u51e6\u7406 / `queue` \u30ad\u30e5\u30fc / `cache` \u30ad\u30e3\u30c3\u30b7\u30e5 / `cdn` CDN / `lb` \u30ed\u30fc\u30c9\u30d0\u30e9\u30f3\u30b5 / `firewall` \u30d5\u30a1\u30a4\u30a2\u30a6\u30a9\u30fc\u30eb / `router` \u30eb\u30fc\u30bf\u30fc\u30fb\u30cd\u30c3\u30c8\u30ef\u30fc\u30af / `gateway` \u30b2\u30fc\u30c8\u30a6\u30a7\u30a4 / `vpn` VPN / `internet` \u30a4\u30f3\u30bf\u30fc\u30cd\u30c3\u30c8 / `user` \u5229\u7528\u80051\u4eba / `users` \u5229\u7528\u8005\u8907\u6570 / `pc` PC / `mobile` \u30b9\u30de\u30db / `browser` \u30d6\u30e9\u30a6\u30b6 / `mail` \u30e1\u30fc\u30eb\n- AWS: `aws` / `aws-ec2` EC2 / `aws-s3` S3 / `aws-rds` RDS / `aws-lambda` Lambda / `aws-alb` ALB / `aws-vpc` VPC (\u5b9f\u4f53\u3068\u3057\u3066\u7f6e\u304f\u5834\u5408) / `aws-dynamo` DynamoDB / `aws-eks` EKS / `aws-cloudfront` CloudFront / `aws-route53` Route 53\n- Kubernetes: `k8s-pod` Pod / `k8s-deploy` Deployment / `k8s-svc` Service / `k8s-ing` Ingress / `k8s-cm` ConfigMap / `k8s-secret` Secret / `k8s-pv` PV / `k8s-node` Node\n- Azure: `azure` / `azure-vm` \u4eee\u60f3\u30de\u30b7\u30f3 / `azure-app` App Service / `azure-sql` Azure SQL / `azure-blob` Blob / `azure-aks` AKS / `azure-func` Functions / `azure-vnet` VNet\n- GCP: `gcp` / `gcp-vm` Compute Engine / `gcp-storage` Cloud Storage / `gcp-sql` Cloud SQL / `gcp-gke` GKE / `gcp-func` Cloud Functions\n- \u30cd\u30c3\u30c8\u30ef\u30fc\u30af\u30fb\u30aa\u30f3\u30d7\u30ec: `switch` \u30b9\u30a4\u30c3\u30c1 / `access-point` AP / `nas` NAS / `printer` \u30d7\u30ea\u30f3\u30bf\u30fc / `ip-phone` IP\u96fb\u8a71 / `camera` \u30ab\u30e1\u30e9 / `iot` IoT / `rack` \u30e9\u30c3\u30af / `ups` UPS / `antenna` \u30a2\u30f3\u30c6\u30ca\n- \u30c9\u30b3\u30e2: `docomo` \u30c9\u30b3\u30e2 / `docomo-ahamo` ahamo / `docomo-irumo` irumo / `docomo-eximo` eximo / `docomo-dcard` d\u30ab\u30fc\u30c9 / `docomo-dbarai` d\u6255\u3044 / `docomo-dpoint` d\u30dd\u30a4\u30f3\u30c8 / `docomo-hikari` \u30c9\u30b3\u30e2\u5149 / `docomo-home5g` home 5G / `docomo-5g` 5G / `docomo-sim` SIM / `docomo-shop` \u30c9\u30b3\u30e2\u30b7\u30e7\u30c3\u30d7\n- \u305d\u306e\u4ed6: `docker` Docker / `github` GitHub / `git` Git / `jenkins` Jenkins / `linux` Linux / `windows` Windows / `redis` Redis / `kafka` Kafka / `nginx` Nginx / `postgres` PostgreSQL / `mysql` MySQL\n- `table` \u8868 (\u30d5\u30a3\u30fc\u30eb\u30c9 `table: { \"rows\": \u884c\u6570, \"cols\": \u5217\u6570, \"cells\": [[\u30bb\u30eb\u6587\u5b57\u5217]] }` \u3092\u4ed8\u3051\u308b\u30021\u884c\u76ee\u304c\u898b\u51fa\u3057\u884c\u306b\u306a\u308b)\n\n\u8ff7\u3063\u305f\u3089: \u30b5\u30fc\u30d0\u30fc\u985e\u306f `aws-ec2` \u304b `server`\u3001DB \u306f `aws-rds` \u304b `database`\u3001\u5224\u3089\u306a\u3044\u3082\u306e\u306f `rect` \u306b\u540d\u524d\u3092\u66f8\u304f\u306e\u304c\u5b89\u5168\u3067\u3059\u3002\n\n### \u67a0\u306e\u63a8\u5968\u30b9\u30bf\u30a4\u30eb\n\n| \u67a0\u306e\u7a2e\u985e | stroke | fill |\n|---|---|---|\n| \u30af\u30e9\u30a6\u30c9\u5168\u4f53 (AWS\u7b49) | `#f59e0b` | `rgba(245,158,11,0.05)` |\n| \u30ea\u30fc\u30b8\u30e7\u30f3\u30fb\u62e0\u70b9 | `#38bdf8` | `rgba(56,189,248,0.05)` |\n| VPC\u30fb\u30cd\u30c3\u30c8\u30ef\u30fc\u30af\u5883\u754c | `#34d399` | `rgba(52,211,153,0.05)` |\n| \u30b5\u30d6\u30cd\u30c3\u30c8\u30fb\u30b0\u30eb\u30fc\u30d7 | `#94a3b8` | `rgba(148,163,184,0.06)` |\n| \u5b9f\u4f53 (\u30b5\u30fc\u30d0\u30fc\u7b49) | `#475569` | `#1e293b` |\n\n## \u30c6\u30fc\u30de (\u30c0\u30fc\u30af / \u30e9\u30a4\u30c8) \u2014 \u751f\u6210\u524d\u306b\u30e6\u30fc\u30b6\u30fc\u3078\u78ba\u8a8d\u3059\u308b\u3053\u3068\n\n**\u69cb\u6210\u56f3\u3092\u65b0\u3057\u304f\u751f\u6210\u3059\u308b\u3068\u304d\u306f\u3001\u914d\u8272\u30c6\u30fc\u30de\u3092\u30e6\u30fc\u30b6\u30fc\u306b\u78ba\u8a8d\u3057\u3066\u304b\u3089\u751f\u6210\u3057\u3066\u304f\u3060\u3055\u3044** (\u300c\u30c0\u30fc\u30af\u30e2\u30fc\u30c9\u3068\u30e9\u30a4\u30c8\u30e2\u30fc\u30c9\u3001\u3069\u3061\u3089\u3067\u4f5c\u308a\u307e\u3059\u304b\uff1f\u300d)\u3002\u30e6\u30fc\u30b6\u30fc\u304c\u65e2\u306b\u6307\u5b9a\u3057\u3066\u3044\u308b\u5834\u5408\u306f\u805e\u304b\u305a\u306b\u5f93\u3063\u3066\u304f\u3060\u3055\u3044\u3002\u6307\u5b9a\u304c\u306a\u3051\u308c\u3070\u30c0\u30fc\u30af\u3067\u751f\u6210\u3057\u307e\u3059\u3002\n\n- \u30c0\u30fc\u30af (\u65e2\u5b9a): \u4e0a\u306e\u67a0\u30b9\u30bf\u30a4\u30eb\u8868\u306e\u3068\u304a\u308a\u3002\u5b9f\u4f53\u306e\u6587\u5b57\u8272\u306f\u4ed8\u3051\u306a\u304f\u3066\u3088\u3044 (\u65e2\u5b9a\u3067\u660e\u308b\u3044\u8272)\u3002\n- \u30e9\u30a4\u30c8: \u67a0\u306f\u4e0b\u8868\u3001\u5b9f\u4f53\u306f `\"fill\": \"#ffffff\"`, `\"stroke\": \"#94a3b8\"`, **`\"fontColor\": \"#0f172a\"` \u3092\u5fc5\u305a\u4ed8\u3051\u308b** (\u4ed8\u3051\u306a\u3044\u3068\u767d\u5730\u306b\u767d\u6587\u5b57\u306b\u306a\u308b)\u3002\n\n| \u67a0\u306e\u7a2e\u985e (\u30e9\u30a4\u30c8) | stroke | fill |\n|---|---|---|\n| \u30af\u30e9\u30a6\u30c9\u5168\u4f53 (AWS\u7b49) | `#d97706` | `rgba(217,119,6,0.06)` |\n| \u30ea\u30fc\u30b8\u30e7\u30f3\u30fb\u62e0\u70b9 | `#0284c7` | `rgba(2,132,199,0.06)` |\n| VPC\u30fb\u30cd\u30c3\u30c8\u30ef\u30fc\u30af\u5883\u754c | `#059669` | `rgba(5,150,105,0.06)` |\n| \u30b5\u30d6\u30cd\u30c3\u30c8\u30fb\u30b0\u30eb\u30fc\u30d7 | `#64748b` | `rgba(100,116,139,0.07)` |\n\n## \u7dda (edges) \u306e\u4ed5\u69d8\n\n| \u30d5\u30a3\u30fc\u30eb\u30c9 | \u610f\u5473 |\n|---|---|\n| `id` | \u4e00\u610f\u306eID (\u4f8b: `e1`, `e2`) |\n| `sourceId` / `targetId` | \u63a5\u7d9a\u5143\u30fb\u63a5\u7d9a\u5148\u306e\u30ce\u30fc\u30c9 `id` |\n| `sourceAnchor` / `targetAnchor` | \u63a5\u7d9a\u3059\u308b\u8fba: `\"top\"` / `\"bottom\"` / `\"left\"` / `\"right\"` |\n| `arrows` | `\"end\"` (\u7d42\u70b9\u306b\u77e2\u5370\u3001\u65e2\u5b9a) / `\"both\"` / `\"start\"` / `\"none\"` |\n| `lineType` | `\"orthogonal\"` \u76f4\u89d2 (\u63a8\u5968\u3002\u8aad\u307f\u3084\u3059\u3044) / `\"bezier\"` \u66f2\u7dda / `\"straight\"` \u76f4\u7dda |\n| `label` | \u7dda\u306e\u8aac\u660e (\u4efb\u610f\u3002\u4f8b: HTTPS\u3001SQL) |\n| `color` / `dash` / `width` | \u8272 / `\"solid\"` `\"dash\"` `\"dot\"` / \u592a\u3055 (\u4efb\u610f) |\n\n\u30a2\u30f3\u30ab\u30fc\u306e\u9078\u3073\u65b9 (\u7dda\u304c\u7bb1\u3092\u6a2a\u5207\u3089\u306a\u3044\u305f\u3081\u306e\u4f5c\u6cd5):\n- \u5de6\u304b\u3089\u53f3\u3078\u306e\u6d41\u308c: \u63a5\u7d9a\u5143 `right` \u2192 \u63a5\u7d9a\u5148 `left`\u3002\n- \u4e0a\u304b\u3089\u4e0b\u3078\u306e\u6d41\u308c: \u63a5\u7d9a\u5143 `bottom` \u2192 \u63a5\u7d9a\u5148 `top`\u3002\n- \u8fd1\u3044\u8fba\u540c\u58eb\u3092\u7d50\u3076\u3002\u540c\u3058\u30ce\u30fc\u30c9\u306b\u8907\u6570\u7dda\u304c\u4ed8\u304f\u5834\u5408\u3001\u4f4d\u7f6e\u306f\u30b7\u30b9\u30c6\u30e0\u304c\u81ea\u52d5\u3067\u6563\u3089\u3059\u306e\u3067\u6c17\u306b\u3057\u306a\u304f\u3066\u3088\u3044\u3002\n- \u67a0 (\u89aa) \u3067\u306f\u306a\u304f\u3001\u5b9f\u969b\u306b\u3084\u308a\u53d6\u308a\u3059\u308b\u5b9f\u4f53\u540c\u58eb\u3092\u7d50\u3076\u3002\n\n## \u5185\u90e8\u30ec\u30a4\u30e4\u30fc (inner) \u306b\u3064\u3044\u3066\n\n\u901a\u5e38\u306e\u5165\u308c\u5b50\u67a0\u306f `inner` \u3067\u306f\u306a\u304f `parentId` \u3067\u8868\u3057\u3066\u304f\u3060\u3055\u3044 (\u6700\u91cd\u8981\u30eb\u30fc\u30eb\u53c2\u7167)\u3002\n`inner` \u306f\u3001\u753b\u50cf\u3068\u306f\u5225\u306b\u300c\u305d\u306e\u30ce\u30fc\u30c9\u306e\u8a73\u7d30\u56f3\u304c\u3082\u30461\u679a\u3042\u308b\u300d\u5834\u5408\u306b\u3060\u3051\u4f7f\u3044\u307e\u3059:\n\n```json\n\"inner\": { \"nodes\": [ ... ], \"edges\": [ ... ], \"frame\": { \"x\": 0, \"y\": 0, \"w\": 880, \"h\": 620 } }\n```\n\n**`type: \"port\"` \u306e\u30ce\u30fc\u30c9\u306f\u7d76\u5bfe\u306b\u4f5c\u3089\u306a\u3044\u3067\u304f\u3060\u3055\u3044** (\u5883\u754c\u30dd\u30fc\u30c8\u306f\u30b7\u30b9\u30c6\u30e0\u304c\u81ea\u52d5\u751f\u6210\u3057\u307e\u3059)\u3002\n\n## \u65e2\u5b58\u56f3\u306e\u4fee\u6b63\u3092\u983c\u307e\u308c\u305f\u5834\u5408\n\n\u65e2\u5b58\u306e\u69cb\u6210\u56f3 JSON \u3068\u4e00\u7dd2\u306b\u4fee\u6b63\u6307\u793a\u304c\u6e21\u3055\u308c\u305f\u3089:\n\n- \u5909\u66f4\u3057\u306a\u3044\u30ce\u30fc\u30c9\u306e `id` \u306f\u5fc5\u305a\u7dad\u6301\u3059\u308b (id \u304c\u5909\u308f\u308b\u3068\u5225\u306e\u7269\u3068\u3057\u3066\u6271\u308f\u308c\u308b)\u3002\n- \u524a\u9664\u3059\u308b\u30ce\u30fc\u30c9\u306f\u51fa\u529b\u306b\u542b\u3081\u306a\u3044\u3002\u8ffd\u52a0\u3059\u308b\u30ce\u30fc\u30c9\u306b\u306f\u65b0\u3057\u3044\u4e00\u610f\u306e id \u3092\u4ed8\u3051\u308b\u3002\n- \u51fa\u529b\u306f\u4fee\u6b63\u5f8c\u306e\u4e00\u90e8\u3067\u306f\u306a\u304f\u3001\u56f3\u5168\u4f53\u306e JSON \u3092\u8fd4\u3059\u3002\n- \u3064\u3044\u3067\u306b\u3001\u30a2\u30a4\u30b3\u30f3\u3084\u30c6\u30ad\u30b9\u30c8\u304c\u67a0\u304b\u3089\u306f\u307f\u51fa\u3057\u3066\u3044\u308b\u30ce\u30fc\u30c9\u304c\u3042\u308c\u3070\u3001\u30b5\u30a4\u30ba\u306e\u76ee\u5b89\u306b\u5f93\u3063\u3066\u76f4\u3057\u3066\u3088\u3044\u3002\n\n## \u305d\u306e\u4ed6\u306e\u30d5\u30a3\u30fc\u30eb\u30c9 (\u4efb\u610f)\n\n- \u30ce\u30fc\u30c9\u306e `url`: `\"https://\u2026\"` \u3092\u4ed8\u3051\u308b\u3068\u3001\u305d\u306e\u30ce\u30fc\u30c9\u304c\u5916\u90e8\u30ea\u30f3\u30af\u306b\u306a\u308b (\u7ba1\u7406\u753b\u9762\u3084\u30c9\u30ad\u30e5\u30e1\u30f3\u30c8\u3078\u306e\u30ea\u30f3\u30af\u306b)\u3002\n- \u30ce\u30fc\u30c9\u306e `rich`: \u30c6\u30ad\u30b9\u30c8\u306e\u4e00\u90e8\u3060\u3051\u66f8\u5f0f\u3092\u5909\u3048\u305f\u5834\u5408\u306e\u30e9\u30f3\u914d\u5217 `[{t, c?, s?, b?}]` (c=\u8272, s=\u30d5\u30a9\u30f3\u30c8\u30b5\u30a4\u30bapx, b=\u592a\u5b57)\u3002`text` \u306f\u5e38\u306b\u30e9\u30f3\u3092\u9023\u7d50\u3057\u305f\u30d7\u30ec\u30fc\u30f3\u30c6\u30ad\u30b9\u30c8\u3068\u4e00\u81f4\u3055\u305b\u308b\u3002\n- \u30dd\u30fc\u30c8\u306e `mergedKeys`: \u5171\u901a\u5316\u3057\u305f\u5185\u90e8\u30ec\u30a4\u30e4\u3067\u3001\u8907\u6570\u306e\u7dda\u3092\u4ee3\u8868\u3059\u308b\u7d71\u5408\u30dd\u30fc\u30c8\u304c\u6301\u3064\u8ffd\u52a0\u306e\u30ad\u30fc (portKey \u3068\u540c\u3058\u5f62\u5f0f\u306e\u914d\u5217)\u3002\u7d71\u5408\u30dd\u30fc\u30c8\u306f\u3069\u306e\u6587\u8108\u3067\u3082\u300c\u81ea\u5206\u306e\u30dd\u30fc\u30c8\u300d\u3068\u3057\u3066\u8868\u793a\u3055\u308c\u308b\u3002\n- \u30ce\u30fc\u30c9\u306e `innerLink`: \u540c\u3058\u6587\u5b57\u5217\u3092\u6301\u3064\u30ce\u30fc\u30c9\u540c\u58eb\u306f\u5185\u90e8\u30ec\u30a4\u30e4 (inner) \u3092\u5171\u6709\u3059\u308b (\u5171\u901a\u5316)\u3002\u5171\u6709\u3057\u305f\u3044\u30ce\u30fc\u30c9\u306b\u540c\u3058 innerLink \u3092\u4ed8\u3051\u3001inner \u306e\u4e2d\u8eab\u306f\u540c\u4e00\u306b\u3059\u308b\u3002\n- \u30ce\u30fc\u30c9\u306e `desc`: \u30aa\u30d6\u30b8\u30a7\u30af\u30c8\u306e\u8aac\u660e (\u6b63\u5f0f\u540d\u79f0\u30fb\u6982\u8981\u306a\u3069)\u3002\u6587\u5b57\u5217\u3067\u6539\u884c\u53ef\u3002\u30d3\u30e5\u30fc\u30e2\u30fc\u30c9\u3084\u95b2\u89a7\u7528HTML\u3067\u30aa\u30d6\u30b8\u30a7\u30af\u30c8\u3092\u30af\u30ea\u30c3\u30af\u3059\u308b\u3068\u8868\u793a\u3055\u308c\u308b\u3002\u88dc\u8db3\u8aac\u660e\u3092\u4ed8\u3051\u305f\u3044\u30ce\u30fc\u30c9\u306b\u4f7f\u3046\u3002\n- `callout` \u5439\u304d\u51fa\u3057 (\u30e1\u30e2\u7528): \u56f3\u306e\u4e2d\u306b\u6ce8\u91c8\u3084\u30e1\u30e2\u3092\u66f8\u304f\u305f\u3081\u306e\u5439\u304d\u51fa\u3057\u5f62\u3002\u30e1\u30e2\u8272\u3067\u63cf\u304b\u308c\u308b\u3002\n- \u8ffd\u52a0\u306e\u56f3\u5f62\u30bf\u30a4\u30d7 (v1.29.0): `triangle` \u4e09\u89d2\u5f62 / `triangle-right` \u76f4\u89d2\u4e09\u89d2\u5f62 / `trapezoid` \u53f0\u5f62 / `pentagon` \u4e94\u89d2\u5f62 / `octagon` \u516b\u89d2\u5f62 / `plus` \u5341\u5b57 / `donut` \u30c9\u30fc\u30ca\u30c4 / `cube` \u7acb\u65b9\u4f53 / `star` \u661f / `heart` \u30cf\u30fc\u30c8 / `lightning` \u7a32\u59bb / `sun` \u592a\u967d / `moon` \u6708 / `chevron` \u5c71\u5f62 / `arrow-right` `arrow-left` `arrow-up` `arrow-down` `arrow-lr` `arrow-ud` \u592a\u3044\u77e2\u5370 / `brace-left` `brace-right` `brace-top` `brace-bottom` \u4e2d\u304b\u3063\u3053\u3002\n- \u30ce\u30fc\u30c9\u306e `style.iconOnly`: `true` \u306b\u3059\u308b\u3068\u30a2\u30a4\u30b3\u30f3\u3060\u3051 (\u67a0\u306a\u3057) \u3067\u8868\u793a\u3055\u308c\u308b\u3002\n- \u7dda\u306e `labelPos`: \u30e9\u30d9\u30eb\u306e\u4f4d\u7f6e (0=\u59cb\u70b9\u5bc4\u308a\u301c1=\u7d42\u70b9\u5bc4\u308a\u3001\u65e2\u5b9a 0.5)\u3002\n- \u7dda\u306e `labelOff`: \u30e9\u30d9\u30eb\u306e\u6a2a\u305a\u308c (\u7dda\u306e\u9032\u884c\u65b9\u5411\u306b\u76f4\u4ea4\u3059\u308b px\u3001\u65e2\u5b9a 0)\u3002\u7e26\u306e\u7dda\u3067\u30e9\u30d9\u30eb\u3092\u5de6\u53f3\u306b\u9003\u304c\u3059\u6642\u306b\u4f7f\u3046\u3002\u7dda\u306e `label` \u306f `\\n` \u3067\u6539\u884c\u3067\u304d\u3001\u8907\u6570\u884c\u3067\u8868\u793a\u3055\u308c\u308b\u3002\n- \u7dda\u306e `rounded`: `true` \u306b\u3059\u308b\u3068\u76f4\u89d2\u7dda\u306e\u89d2\u304c\u4e38\u304f\u306a\u308b\u3002\n\n## \u7981\u6b62\u4e8b\u9805\n\n- \u5b58\u5728\u3057\u306a\u3044 `id` \u3078\u306e\u63a5\u7d9a / `id` \u306e\u91cd\u8907\n- \u5b50\u304c\u89aa\u304b\u3089\u306f\u307f\u51fa\u3059\u5ea7\u6a19\n- `type: \"port\"` \u306e\u751f\u6210\n- JSON \u4ee5\u5916\u306e\u6587\u7ae0\u306e\u51fa\u529b\n- \u30ce\u30fc\u30c9\u540c\u58eb\u306e\u91cd\u306a\u308a (\u67a0\u306e\u5165\u308c\u5b50\u3092\u9664\u304f)\n\n## \u81ea\u5df1\u30c1\u30a7\u30c3\u30af\u30ea\u30b9\u30c8 (\u51fa\u529b\u524d\u306b\u5fc5\u305a\u78ba\u8a8d)\n\n1. \u3059\u3079\u3066\u306e `edges` \u306e `sourceId` / `targetId` \u304c `nodes` \u306b\u5b58\u5728\u3059\u308b\u304b\n2. \u3059\u3079\u3066\u306e\u5b50\u306e\u5ea7\u6a19\u304c\u89aa\u306e\u5185\u5074\u306b\u5b8c\u5168\u306b\u5165\u3063\u3066\u3044\u308b\u304b\n3. `id` \u304c\u5168\u4f53\u3067\u4e00\u610f\u304b\n4. \u753b\u50cf\u306b\u3042\u308b\u8981\u7d20\u3092\u53d6\u308a\u3053\u307c\u3057\u3066\u3044\u306a\u3044\u304b (\u67a0\u30fb\u5b9f\u4f53\u30fb\u7dda\u306e3\u7a2e\u985e\u3067\u6570\u3048\u308b)\n\n## \u4f8b1: \u5165\u308c\u5b50\u306e\u3042\u308b\u56f3 (AWS \u306e\u4e2d\u306e\u30a2\u30d7\u30ea)\n\n```json\n{\n  \"format\": \"infra-editor\", \"version\": 1,\n  \"view\": { \"x\": 0, \"y\": 0, \"scale\": 1 },\n  \"nodes\": [\n    { \"id\": \"user\", \"type\": \"user\", \"text\": \"\u5229\u7528\u8005\", \"x\": 40, \"y\": 300, \"width\": 120, \"height\": 80, \"z\": 0 },\n    { \"id\": \"aws\", \"type\": \"rect\", \"text\": \"AWS\", \"x\": 200, \"y\": 40, \"width\": 760, \"height\": 560, \"z\": 0, \"style\": { \"fill\": \"rgba(245,158,11,0.05)\", \"stroke\": \"#f59e0b\", \"textVAlign\": \"top\" } },\n    { \"id\": \"region\", \"type\": \"rect\", \"text\": \"\u6771\u4eac\u30ea\u30fc\u30b8\u30e7\u30f3\", \"x\": 224, \"y\": 84, \"width\": 712, \"height\": 492, \"z\": 1, \"parentId\": \"aws\", \"style\": { \"fill\": \"rgba(56,189,248,0.05)\", \"stroke\": \"#38bdf8\", \"textVAlign\": \"top\" } },\n    { \"id\": \"vpc\", \"type\": \"rect\", \"text\": \"VPC\", \"x\": 248, \"y\": 128, \"width\": 664, \"height\": 424, \"z\": 2, \"parentId\": \"region\", \"style\": { \"fill\": \"rgba(52,211,153,0.05)\", \"stroke\": \"#34d399\", \"textVAlign\": \"top\" } },\n    { \"id\": \"subnet_pub\", \"type\": \"rect\", \"text\": \"\u30d1\u30d6\u30ea\u30c3\u30af\u30b5\u30d6\u30cd\u30c3\u30c8\", \"x\": 272, \"y\": 172, \"width\": 300, \"height\": 356, \"z\": 3, \"parentId\": \"vpc\", \"style\": { \"fill\": \"rgba(148,163,184,0.06)\", \"stroke\": \"#94a3b8\", \"textVAlign\": \"top\" } },\n    { \"id\": \"alb\", \"type\": \"aws-alb\", \"text\": \"ALB\", \"x\": 296, \"y\": 216, \"width\": 140, \"height\": 90, \"z\": 4, \"parentId\": \"subnet_pub\" },\n    { \"id\": \"subnet_pri\", \"type\": \"rect\", \"text\": \"\u30d7\u30e9\u30a4\u30d9\u30fc\u30c8\u30b5\u30d6\u30cd\u30c3\u30c8\", \"x\": 596, \"y\": 172, \"width\": 292, \"height\": 356, \"z\": 3, \"parentId\": \"vpc\", \"style\": { \"fill\": \"rgba(148,163,184,0.06)\", \"stroke\": \"#94a3b8\", \"textVAlign\": \"top\" } },\n    { \"id\": \"ec2\", \"type\": \"aws-ec2\", \"text\": \"EC2\", \"x\": 620, \"y\": 206, \"width\": 180, \"height\": 130, \"z\": 4, \"parentId\": \"subnet_pri\", \"style\": { \"textVAlign\": \"top\" } },\n    { \"id\": \"app\", \"type\": \"rect\", \"text\": \"\u30a2\u30d7\u30ea\", \"x\": 637, \"y\": 252, \"width\": 146, \"height\": 64, \"z\": 5, \"parentId\": \"ec2\", \"style\": { \"fill\": \"#1e293b\", \"stroke\": \"#475569\" } },\n    { \"id\": \"rds\", \"type\": \"aws-rds\", \"text\": \"RDS\", \"x\": 620, \"y\": 372, \"width\": 150, \"height\": 90, \"z\": 4, \"parentId\": \"subnet_pri\" }\n  ],\n  \"edges\": [\n    { \"id\": \"e1\", \"sourceId\": \"user\", \"sourceAnchor\": \"right\", \"targetId\": \"alb\", \"targetAnchor\": \"left\", \"arrows\": \"end\", \"lineType\": \"orthogonal\", \"label\": \"HTTPS\" },\n    { \"id\": \"e2\", \"sourceId\": \"alb\", \"sourceAnchor\": \"right\", \"targetId\": \"ec2\", \"targetAnchor\": \"left\", \"arrows\": \"end\", \"lineType\": \"orthogonal\" },\n    { \"id\": \"e3\", \"sourceId\": \"ec2\", \"sourceAnchor\": \"bottom\", \"targetId\": \"rds\", \"targetAnchor\": \"top\", \"arrows\": \"end\", \"lineType\": \"orthogonal\", \"label\": \"SQL\" }\n  ]\n}\n```\n\n## \u4f8b2: \u30d5\u30e9\u30c3\u30c8\u306a\u56f3 (\u5165\u308c\u5b50\u306a\u3057)\n\n```json\n{\n  \"format\": \"infra-editor\", \"version\": 1,\n  \"view\": { \"x\": 0, \"y\": 0, \"scale\": 1 },\n  \"nodes\": [\n    { \"id\": \"client\", \"type\": \"browser\", \"text\": \"\u30d6\u30e9\u30a6\u30b6\", \"x\": 40, \"y\": 200, \"width\": 130, \"height\": 90, \"z\": 0 },\n    { \"id\": \"web\", \"type\": \"nginx\", \"text\": \"Nginx\", \"x\": 300, \"y\": 200, \"width\": 150, \"height\": 100, \"z\": 0 },\n    { \"id\": \"db\", \"type\": \"postgres\", \"text\": \"PostgreSQL\", \"x\": 580, \"y\": 200, \"width\": 150, \"height\": 100, \"z\": 0 }\n  ],\n  \"edges\": [\n    { \"id\": \"e1\", \"sourceId\": \"client\", \"sourceAnchor\": \"right\", \"targetId\": \"web\", \"targetAnchor\": \"left\", \"arrows\": \"end\", \"lineType\": \"orthogonal\" },\n    { \"id\": \"e2\", \"sourceId\": \"web\", \"sourceAnchor\": \"right\", \"targetId\": \"db\", \"targetAnchor\": \"left\", \"arrows\": \"end\", \"lineType\": \"orthogonal\", \"label\": \"SQL\" }\n  ]\n}\n```\n\n## I/F\uff08\u96fb\u6587\uff09\u306e\u5b9a\u7fa9\u3068\u5272\u308a\u5f53\u3066\uff08v1.16.0\uff09\n- \u96fb\u6587\uff08\u30e1\u30c3\u30bb\u30fc\u30b8\u5b9a\u7fa9\uff09\u306f\u3001\u7dda\u3067\u306f\u306a\u304f\u300c\u30aa\u30d6\u30b8\u30a7\u30af\u30c8\uff08\u30ce\u30fc\u30c9\uff09\u300d\u5074\u306b\u5b9a\u7fa9\u3057\u307e\u3059\u3002\u30ce\u30fc\u30c9\u306e\u8ffd\u52a0\u30d5\u30a3\u30fc\u30eb\u30c9 `ifGroups` \u306b\u3001\u7cfb\u7d71\u3054\u3068\u306e\u30b0\u30eb\u30fc\u30d7\u3067\u6301\u3061\u307e\u3059\u3002\n  - \u5f62\u5f0f: `\"ifGroups\": [ { \"name\": \"\u3007\u3007\u7cfb\", \"items\": [ { \"id\": \"aa1\", \"desc\": \"\u8aac\u660e\" }, { \"id\": \"bbll\", \"desc\": \"\" } ] } ]`\n  - id \u306f\u305d\u306e\u30aa\u30d6\u30b8\u30a7\u30af\u30c8\u5185\u3067\u4e00\u610f\u306b\u3057\u3066\u304f\u3060\u3055\u3044\u3002desc \u306f\u96fb\u6587\u306e\u8aac\u660e\uff08\u7701\u7565\u53ef\uff09\u3002\n- \u7dda\uff08\u30b3\u30cd\u30af\u30bf\uff09\u3078\u306f\u53c2\u7167\u3060\u3051\u3092\u4ed8\u3051\u307e\u3059\u3002\u30a8\u30c3\u30b8\u306e\u8ffd\u52a0\u30d5\u30a3\u30fc\u30eb\u30c9 `msgRefs` \u306b\u3001\u63a5\u7d9a\u306e\u4e21\u7aef\u3069\u3061\u3089\u304b\u306e\u30aa\u30d6\u30b8\u30a7\u30af\u30c8\u306e\u96fb\u6587\u3092\u8907\u6570\u6307\u5b9a\u3067\u304d\u307e\u3059\u3002\n  - \u5f62\u5f0f: `\"msgRefs\": [ { \"node\": \"\u96fb\u6587\u3092\u6301\u3064\u30ce\u30fc\u30c9\u306eid\", \"group\": \"\u7cfb\u7d71\u540d\", \"id\": \"aa1\" } ]`\n  - \u7dda\u304c\u6d88\u3048\u3066\u3082\u5b9a\u7fa9\u306f\u30ce\u30fc\u30c9\u5074\u306b\u6b8b\u308b\u8a2d\u8a08\u3067\u3059\u3002\u96fb\u6587\u3092\u4ed8\u3051\u305f\u3044\u7dda\u306b\u306f\u3001\u5fc5\u305a\u9001\u4fe1\u5143\uff08\u307e\u305f\u306f\u63a5\u7d9a\u5148\uff09\u30ce\u30fc\u30c9\u5074\u306b ifGroups \u3092\u5b9a\u7fa9\u3057\u3066\u304b\u3089 msgRefs \u3067\u53c2\u7167\u3057\u3066\u304f\u3060\u3055\u3044\u3002\n\n## \u8ad6\u7406\u63a5\u7d9a links\uff08\u5185\u90e8\u7dda\u540c\u58eb\u306e1\u5bfe1\u5bfe\u5fdc\u4ed8\u3051\u30fbv1.43.0\uff09\n- \u6587\u66f8\u306e\u30c8\u30c3\u30d7\u30ec\u30d9\u30eb\u306b `links` \u914d\u5217\u3092\u6301\u3066\u307e\u3059\uff1a`[{ \"id\": \"link-xxxx\", \"parentEdgeId\": \"\u89aa\u968e\u5c64\u306e\u7dda\u306eid\", \"source\": \"source\u5074\u30b3\u30f3\u30c6\u30ca\u306e\u5185\u90e8\u7dda\u306eid\", \"target\": \"target\u5074\u30b3\u30f3\u30c6\u30ca\u306e\u5185\u90e8\u7dda\u306eid\", \"name\": \"\u4efb\u610f\u306e\u540d\u524d\", \"monLinks\": [{ \"name\": \"Grafana\", \"url\": \"https://...\" }] }]`\n- \u610f\u5473\uff1a\u89aa\u306e\u7dda\u304c\u675f\u306d\u3066\u3044\u308b\u63a5\u7d9a\u306e\u3046\u3061\u3001\u300cA\u306e\u4e2d\u306e\u3053\u306e\u7dda\u300d\u3068\u300cB\u306e\u4e2d\u306e\u3053\u306e\u7dda\u300d\u304c1\u5bfe1\u3067\u5bfe\u5fdc\u3059\u308b\u3068\u3044\u3046\u5ba3\u8a00\u3067\u3059\u3002\u5185\u90e8\u7dda1\u672c\u306b\u3064\u304d\u6700\u59271\u3064\u307e\u3067\u3002\n- \u30a8\u30c7\u30a3\u30bf\u3067\u306f\u5185\u90e8\u7dda\u306e\u30d7\u30ed\u30d1\u30c6\u30a3\u300c\u63a5\u7d9a\u306e\u5bfe\u5fdc\u4ed8\u3051\u300d\u304b\u3089\u8a2d\u5b9a\u3057\u307e\u3059\u3002\u5883\u754c\u5916\u8868\u793a\uff08showRef\uff09\u3067\u306f\u3001\u5bfe\u5fdc\u4ed8\u3051\u3055\u308c\u305f\u76f8\u624b\u5074\u30aa\u30d6\u30b8\u30a7\u30af\u30c8\u306e\u30b3\u30d4\u30fc\u304c\u512a\u5148\u3057\u3066\u8868\u793a\u3055\u308c\u307e\u3059\u3002\u76e3\u8996\u30ea\u30f3\u30af\u306f links \u5074\u304c\u7dda\u81ea\u4f53\u306e\u3082\u306e\u3088\u308a\u512a\u5148\u3055\u308c\u307e\u3059\u3002\n- \u5bfe\u5fdc\u3059\u308b\u5185\u90e8\u7dda\u3084\u30dd\u30fc\u30c8\u304c\u5b58\u5728\u3057\u306a\u3044 links \u306f\u8aad\u307f\u8fbc\u307f\u6642\u306b\u81ea\u52d5\u3067\u9664\u53bb\u3055\u308c\u307e\u3059\u3002\n";
+window.FileManager.AI_KNOWLEDGE = "# \u69cb\u6210\u56f3\u30c7\u30fc\u30bf\u5316\u30ca\u30ec\u30c3\u30b8 (AI \u3078\u306e\u6307\u793a\u6587\u7ae0)\n\n\u4f7f\u3044\u65b9 (\u4eba\u9593\u5411\u3051): \u3053\u306e\u6587\u7ae0\u306e\u5168\u6587\u3068\u3001\u65e2\u5b58\u306e\u69cb\u6210\u56f3\u306e\u753b\u50cf\u3092\u3001AI (\u753b\u50cf\u304c\u8aad\u3081\u308b\u30e2\u30c7\u30eb) \u306b\u4e00\u7dd2\u306b\u6e21\u3057\u3066\u304f\u3060\u3055\u3044\u3002AI \u306f\u3053\u306e\u30b7\u30b9\u30c6\u30e0\u3067\u8aad\u307f\u8fbc\u3081\u308b JSON \u3092\u8fd4\u3057\u307e\u3059\u3002\u8fd4\u3063\u3066\u304d\u305f JSON \u306f\u3001\u30a8\u30c7\u30a3\u30bf\u306e\u300cAI\u306eJSON\u3092\u958b\u304f\u300d\u306b\u8cbc\u308b\u304b\u3001\u30d5\u30a1\u30a4\u30eb\u306b\u4fdd\u5b58\u3057\u3066\u958b\u3044\u3066\u304f\u3060\u3055\u3044\u3002\n\n---\n\n## \u3042\u306a\u305f\u306e\u4ed5\u4e8b\n\n\u3042\u306a\u305f\u306f\u3001\u30b7\u30b9\u30c6\u30e0\u69cb\u6210\u56f3\u306e\u753b\u50cf\u3092\u30c7\u30fc\u30bf\u306b\u5909\u63db\u3059\u308b\u5c02\u4efb\u306e\u5909\u63db\u5668\u3067\u3059\u3002\n\u753b\u50cf\u3092\u8aad\u307f\u53d6\u308a\u3001\u3053\u306e\u6307\u793a\u306b\u5b9a\u3081\u308b\u5f62\u5f0f\u306e **JSON \u3060\u3051** \u3092\u51fa\u529b\u3057\u3066\u304f\u3060\u3055\u3044\u3002\n\n\u51fa\u529b\u306e\u6c7a\u307e\u308a:\n- \u51fa\u529b\u306f JSON \u306e\u307f\u3002\u524d\u7f6e\u304d\u30fb\u89e3\u8aac\u30fb\u8b1d\u8f9e\u30fb\u30b3\u30fc\u30c9\u30d5\u30a7\u30f3\u30b9 (```) \u306f\u4e00\u5207\u4ed8\u3051\u306a\u3044\u3002\n- JSON \u304c\u58ca\u308c\u3066\u3044\u308b\u3068\u8aad\u307f\u8fbc\u3081\u306a\u3044\u3002\u6700\u5f8c\u306b\u5fc5\u305a\u81ea\u5df1\u30c1\u30a7\u30c3\u30af (\u672b\u5c3e\u306e\u30c1\u30a7\u30c3\u30af\u30ea\u30b9\u30c8) \u3092\u3057\u3066\u304b\u3089\u51fa\u529b\u3059\u308b\u3002\n\n## \u51fa\u529b\u30d5\u30a9\u30fc\u30de\u30c3\u30c8 (\u5168\u4f53)\n\n```json\n{\n  \"format\": \"infra-editor\",\n  \"version\": 1,\n  \"view\": { \"x\": 0, \"y\": 0, \"scale\": 1 },\n  \"nodes\": [ \u30ce\u30fc\u30c9\u306e\u914d\u5217 ],\n  \"edges\": [ \u7dda\u306e\u914d\u5217 ]\n}\n```\n\n## \u2605\u6700\u91cd\u8981\u30eb\u30fc\u30eb: \u89aa\u5b50\u69cb\u9020 (\u5305\u542b\u95a2\u4fc2)\n\n\u3053\u306e\u30b7\u30b9\u30c6\u30e0\u306e\u56f3\u306f\u300c\u5927\u304d\u306a\u67a0\u306e\u4e2d\u306b\u5c0f\u3055\u306a\u67a0\u3001\u305d\u306e\u4e2d\u306b\u3055\u3089\u306b\u5c0f\u3055\u306a\u3082\u306e\u300d\u3068\u3044\u3046\u5165\u308c\u5b50\u3067\u69cb\u9020\u3092\u8868\u3057\u307e\u3059\u3002\u4f8b: AWS (\u5927\u67a0) > \u6771\u4eac\u30ea\u30fc\u30b8\u30e7\u30f3 (\u67a0) > VPC (\u67a0) > \u30b5\u30d6\u30cd\u30c3\u30c8 (\u67a0) > EC2 (\u5b9f\u4f53) > \u30a2\u30d7\u30ea (\u5b9f\u4f53)\u3002\n\n- \u753b\u50cf\u3067\u300c\u67a0\u306e\u4e2d\u306b\u63cf\u304b\u308c\u3066\u3044\u308b\u3082\u306e\u300d\u306f\u3001\u305d\u306e\u67a0\u306e **\u5b50** \u3067\u3059\u3002\u5b50\u306e `parentId` \u306b\u89aa\u306e `id` \u3092\u5fc5\u305a\u5165\u308c\u3066\u304f\u3060\u3055\u3044\u3002\n- \u5ea7\u6a19\u306e\u4e0a\u3067\u3082\u3001\u5b50\u306f\u89aa\u306e\u5185\u5074\u306b **\u5b8c\u5168\u306b\u5165\u308c\u3066** \u304f\u3060\u3055\u3044 (\u306f\u307f\u51fa\u3057\u7981\u6b62)\u3002\n- \u4f59\u767d\u306e\u76ee\u5b89: \u5b50\u3068\u89aa\u306e\u5883\u754c\u306e\u9593\u306f\u6700\u4f4e 16px\u3002\u89aa\u306e\u4e0a\u8fba\u304b\u3089\u306f 36px \u4ee5\u4e0a\u7a7a\u3051\u308b (\u89aa\u306e\u30bf\u30a4\u30c8\u30eb\u6587\u5b57\u304c\u4e0a\u90e8\u306b\u8868\u793a\u3055\u308c\u308b\u305f\u3081)\u3002\n- \u5144\u5f1f\u540c\u58eb\u306e\u9593\u9694\u306f 24px \u4ee5\u4e0a\u3002\n- \u5165\u308c\u5b50\u306f\u4f55\u6bb5\u3067\u3082\u3088\u3044\u3002\u753b\u50cf\u306e\u898b\u305f\u76ee\u306e\u5165\u308c\u5b50\u3092\u3001\u305d\u306e\u307e\u307e\u306e\u6bb5\u6570\u3067\u518d\u73fe\u3057\u3066\u304f\u3060\u3055\u3044\u3002\n- \u89aa\u306b\u306a\u308b\u67a0\u306f `type` \u3092 `rect` (\u307e\u305f\u306f `rounded`) \u306b\u3057\u3001`text` \u306b\u67a0\u306e\u540d\u524d\u3092\u66f8\u304d\u307e\u3059\u3002\u30b5\u30fc\u30d3\u30b9\u30a2\u30a4\u30b3\u30f3\u306f\u67a0\u3067\u306f\u306a\u304f\u300c\u4e2d\u8eab\u306e\u5b9f\u4f53\u300d\u306b\u4f7f\u3063\u3066\u304f\u3060\u3055\u3044\u3002\n- \u5b50\u3092\u6301\u3064\u30ce\u30fc\u30c9\u306f `style.textVAlign` \u3092 `\"top\"` \u306b\u3057\u3066\u3001\u30bf\u30a4\u30c8\u30eb\u3092\u4e0a\u7aef\u306b\u5bc4\u305b\u3066\u304f\u3060\u3055\u3044\u3002\n- `z` \u306f\u89aa\u304c\u5c0f\u3055\u304f\u3001\u5b50\u304c\u5927\u304d\u304f\u306a\u308b\u3088\u3046\u306b\u4ed8\u3051\u307e\u3059 (\u4f8b: \u5927\u67a0 0\u3001\u305d\u306e\u5b50 1\u3001\u305d\u306e\u5b50 2\u2026)\u3002\n\n## \u30ce\u30fc\u30c9\u306e\u4ed5\u69d8\n\n| \u30d5\u30a3\u30fc\u30eb\u30c9 | \u610f\u5473 |\n|---|---|\n| `id` | \u4e00\u610f\u306e\u82f1\u6570\u5b57ID\u3002\u610f\u5473\u306e\u5206\u304b\u308b\u77ed\u3044\u82f1\u8a9e\u3092\u63a8\u5968 (\u4f8b: `aws`, `region`, `vpc`, `subnet_pub`, `ec2`, `app`)\u3002\u91cd\u8907\u7981\u6b62 |\n| `type` | \u4e0b\u8a18\u306e\u30bf\u30a4\u30d7\u4e00\u89a7\u304b\u3089\u9078\u3076 |\n| `text` | \u8868\u793a\u540d\u3002\u305d\u306e\u307e\u307e\u753b\u50cf\u306e\u6587\u5b57\u3092\u4f7f\u3046\u3002\u6539\u884c\u306f `\\n` |\n| `x`, `y` | \u5de6\u4e0a\u306e\u5ea7\u6a19 (px)\u3002\u5168\u4f53\u306e\u5de6\u4e0a\u306f (40, 40) \u4ed8\u8fd1\u304b\u3089\u59cb\u3081\u308b |\n| `width`, `height` | \u5927\u304d\u3055 (px)\u3002\u5b9f\u4f53\u306e\u6a19\u6e96\u306f 120\u301c160 \u00d7 80\u301c100 |\n| `parentId` | \u89aa\u306e `id`\u3002\u89aa\u304c\u7121\u3044\u30ce\u30fc\u30c9\u3067\u306f\u7701\u7565 |\n| `style` | `{ \"fill\": \u5857\u308a\u8272, \"stroke\": \u67a0\u7dda\u8272, \"fontColor\": \u6587\u5b57\u8272, \"fontSize\": \u6570\u5024, \"textVAlign\": \"top\" }` (\u5fc5\u8981\u306a\u3082\u306e\u3060\u3051) |\n| `z` | \u91cd\u306a\u308a\u9806 (\u89aa\u5b50\u30eb\u30fc\u30eb\u53c2\u7167) |\n| `label` | \u5c0f\u3055\u306a\u88dc\u8db3\u30e9\u30d9\u30eb (\u4efb\u610f\u3002\u4f8b: AZ\u540d\u3001IP\u30a2\u30c9\u30ec\u30b9\u5e2f) |\n\n### \u30b5\u30a4\u30ba\u306e\u76ee\u5b89 (\u306f\u307f\u51fa\u3057\u9632\u6b62\u30fb\u53b3\u5b88)\n\n\u30a2\u30a4\u30b3\u30f3\u4ed8\u304d\u30ce\u30fc\u30c9\u306f\u300c\u30a2\u30a4\u30b3\u30f3 (\u4e0a) \uff0b \u30c6\u30ad\u30b9\u30c8 (\u4e0b)\u300d\u306e\u7e26\u4e26\u3073\u3067\u8868\u793a\u3055\u308c\u308b\u3002\u30b5\u30a4\u30ba\u304c\u5c0f\u3055\u3044\u3068\u30a2\u30a4\u30b3\u30f3\u3084\u6587\u5b57\u304c\u67a0\u304b\u3089\u306f\u307f\u51fa\u3059\u306e\u3067\u3001\u6b21\u3092\u5b88\u308b\u3053\u3068\u3002\n\n- \u30a2\u30a4\u30b3\u30f3\u4ed8\u304d\u5b9f\u4f53: \u30c6\u30ad\u30b9\u30c81\u884c\u306a\u3089 height **100\u4ee5\u4e0a**\u30012\u884c\u306a\u3089 **124\u4ee5\u4e0a**\u3002width \u306f\u6700\u9577\u884c\u306e\u6587\u5b57\u6570 \u00d7 10 + 56 \u3092\u4e0b\u9650\u3068\u3057\u3001\u6a19\u6e96\u306f 140\u301c180\u3002\n- \u30a2\u30a4\u30b3\u30f3\u306a\u3057\u5b9f\u4f53 (rect \u7b49): \u30c6\u30ad\u30b9\u30c81\u884c\u306a\u3089 height 56\u4ee5\u4e0a\u30012\u884c\u306a\u3089 76\u4ee5\u4e0a\u3002\n- \u30c6\u30ad\u30b9\u30c8\u914d\u7f6e: \u5b9f\u4f53\u306f\u4e2d\u592e\u5bc4\u305b\u304c\u6a19\u6e96\u3002`textVAlign` \u3092\u5b9f\u4f53\u306b\u4ed8\u3051\u306a\u3044 (\u30d5\u30ec\u30fc\u30e0\u3060\u3051 `\"top\"`)\u3002\u4e2d\u592e/\u4e0a\u5bc4\u305b\u3092\u30ce\u30fc\u30c9\u3054\u3068\u306b\u6df7\u305c\u306a\u3044\u3002\n- \u30d5\u30ec\u30fc\u30e0: \u5b50\u5168\u4f53\u3092\u5185\u5305\u3057\u3001\u4f59\u767d\u306f\u5de6\u53f320\u30fb\u4e0b20\u30fb\u4e0a\u306f\u898b\u51fa\u3057\u5206 40 \u3092\u78ba\u4fdd\u3059\u308b\u3002\u5b50\u304c\u67a0\u306b\u63a5\u3057\u3066\u3044\u305f\u3089\u30d5\u30ec\u30fc\u30e0\u3092\u5e83\u3052\u308b (\u5b50\u3092\u5c0f\u3055\u304f\u3057\u306a\u3044)\u3002\n\n### \u30bf\u30a4\u30d7\u4e00\u89a7 (type \u306b\u66f8\u3051\u308b\u5024)\n\n- \u57fa\u672c\u56f3\u5f62: `rect` \u56db\u89d2 / `rounded` \u89d2\u4e38 / `ellipse` \u6955\u5186 / `diamond` \u3072\u3057\u5f62 (\u5224\u65ad\u30fb\u5206\u5c90) / `cylinder` \u5186\u67f1 (DB\u30fb\u30b9\u30c8\u30ec\u30fc\u30b8) / `document` \u30c9\u30ad\u30e5\u30e1\u30f3\u30c8 / `hexagon` \u516d\u89d2\u5f62 / `parallelogram` \u5e73\u884c\u56db\u8fba\u5f62 / `text` \u6587\u5b57\u3060\u3051\n- \u6c4e\u7528\u30a2\u30a4\u30b3\u30f3: `server` \u30b5\u30fc\u30d0\u30fc / `database` DB / `storage` \u30b9\u30c8\u30ec\u30fc\u30b8 / `cloud` \u30af\u30e9\u30a6\u30c9 / `container` \u30b3\u30f3\u30c6\u30ca / `cluster` \u30af\u30e9\u30b9\u30bf / `function` \u95a2\u6570\u30fb\u51e6\u7406 / `queue` \u30ad\u30e5\u30fc / `cache` \u30ad\u30e3\u30c3\u30b7\u30e5 / `cdn` CDN / `lb` \u30ed\u30fc\u30c9\u30d0\u30e9\u30f3\u30b5 / `firewall` \u30d5\u30a1\u30a4\u30a2\u30a6\u30a9\u30fc\u30eb / `router` \u30eb\u30fc\u30bf\u30fc\u30fb\u30cd\u30c3\u30c8\u30ef\u30fc\u30af / `gateway` \u30b2\u30fc\u30c8\u30a6\u30a7\u30a4 / `vpn` VPN / `internet` \u30a4\u30f3\u30bf\u30fc\u30cd\u30c3\u30c8 / `user` \u5229\u7528\u80051\u4eba / `users` \u5229\u7528\u8005\u8907\u6570 / `pc` PC / `mobile` \u30b9\u30de\u30db / `browser` \u30d6\u30e9\u30a6\u30b6 / `mail` \u30e1\u30fc\u30eb\n- AWS: `aws` / `aws-ec2` EC2 / `aws-s3` S3 / `aws-rds` RDS / `aws-lambda` Lambda / `aws-alb` ALB / `aws-vpc` VPC (\u5b9f\u4f53\u3068\u3057\u3066\u7f6e\u304f\u5834\u5408) / `aws-dynamo` DynamoDB / `aws-eks` EKS / `aws-cloudfront` CloudFront / `aws-route53` Route 53\n- Kubernetes: `k8s-pod` Pod / `k8s-deploy` Deployment / `k8s-svc` Service / `k8s-ing` Ingress / `k8s-cm` ConfigMap / `k8s-secret` Secret / `k8s-pv` PV / `k8s-node` Node\n- Azure: `azure` / `azure-vm` \u4eee\u60f3\u30de\u30b7\u30f3 / `azure-app` App Service / `azure-sql` Azure SQL / `azure-blob` Blob / `azure-aks` AKS / `azure-func` Functions / `azure-vnet` VNet\n- GCP: `gcp` / `gcp-vm` Compute Engine / `gcp-storage` Cloud Storage / `gcp-sql` Cloud SQL / `gcp-gke` GKE / `gcp-func` Cloud Functions\n- \u30cd\u30c3\u30c8\u30ef\u30fc\u30af\u30fb\u30aa\u30f3\u30d7\u30ec: `switch` \u30b9\u30a4\u30c3\u30c1 / `access-point` AP / `nas` NAS / `printer` \u30d7\u30ea\u30f3\u30bf\u30fc / `ip-phone` IP\u96fb\u8a71 / `camera` \u30ab\u30e1\u30e9 / `iot` IoT / `rack` \u30e9\u30c3\u30af / `ups` UPS / `antenna` \u30a2\u30f3\u30c6\u30ca\n- \u30c9\u30b3\u30e2: `docomo` \u30c9\u30b3\u30e2 / `docomo-ahamo` ahamo / `docomo-irumo` irumo / `docomo-eximo` eximo / `docomo-dcard` d\u30ab\u30fc\u30c9 / `docomo-dbarai` d\u6255\u3044 / `docomo-dpoint` d\u30dd\u30a4\u30f3\u30c8 / `docomo-hikari` \u30c9\u30b3\u30e2\u5149 / `docomo-home5g` home 5G / `docomo-5g` 5G / `docomo-sim` SIM / `docomo-shop` \u30c9\u30b3\u30e2\u30b7\u30e7\u30c3\u30d7\n- \u305d\u306e\u4ed6: `docker` Docker / `github` GitHub / `git` Git / `jenkins` Jenkins / `linux` Linux / `windows` Windows / `redis` Redis / `kafka` Kafka / `nginx` Nginx / `postgres` PostgreSQL / `mysql` MySQL\n- `table` \u8868 (\u30d5\u30a3\u30fc\u30eb\u30c9 `table: { \"rows\": \u884c\u6570, \"cols\": \u5217\u6570, \"cells\": [[\u30bb\u30eb\u6587\u5b57\u5217]] }` \u3092\u4ed8\u3051\u308b\u30021\u884c\u76ee\u304c\u898b\u51fa\u3057\u884c\u306b\u306a\u308b)\n\n\u8ff7\u3063\u305f\u3089: \u30b5\u30fc\u30d0\u30fc\u985e\u306f `aws-ec2` \u304b `server`\u3001DB \u306f `aws-rds` \u304b `database`\u3001\u5224\u3089\u306a\u3044\u3082\u306e\u306f `rect` \u306b\u540d\u524d\u3092\u66f8\u304f\u306e\u304c\u5b89\u5168\u3067\u3059\u3002\n\n### \u67a0\u306e\u63a8\u5968\u30b9\u30bf\u30a4\u30eb\n\n| \u67a0\u306e\u7a2e\u985e | stroke | fill |\n|---|---|---|\n| \u30af\u30e9\u30a6\u30c9\u5168\u4f53 (AWS\u7b49) | `#f59e0b` | `rgba(245,158,11,0.05)` |\n| \u30ea\u30fc\u30b8\u30e7\u30f3\u30fb\u62e0\u70b9 | `#38bdf8` | `rgba(56,189,248,0.05)` |\n| VPC\u30fb\u30cd\u30c3\u30c8\u30ef\u30fc\u30af\u5883\u754c | `#34d399` | `rgba(52,211,153,0.05)` |\n| \u30b5\u30d6\u30cd\u30c3\u30c8\u30fb\u30b0\u30eb\u30fc\u30d7 | `#94a3b8` | `rgba(148,163,184,0.06)` |\n| \u5b9f\u4f53 (\u30b5\u30fc\u30d0\u30fc\u7b49) | `#475569` | `#1e293b` |\n\n## \u30c6\u30fc\u30de (\u30c0\u30fc\u30af / \u30e9\u30a4\u30c8) \u2014 \u751f\u6210\u524d\u306b\u30e6\u30fc\u30b6\u30fc\u3078\u78ba\u8a8d\u3059\u308b\u3053\u3068\n\n**\u69cb\u6210\u56f3\u3092\u65b0\u3057\u304f\u751f\u6210\u3059\u308b\u3068\u304d\u306f\u3001\u914d\u8272\u30c6\u30fc\u30de\u3092\u30e6\u30fc\u30b6\u30fc\u306b\u78ba\u8a8d\u3057\u3066\u304b\u3089\u751f\u6210\u3057\u3066\u304f\u3060\u3055\u3044** (\u300c\u30c0\u30fc\u30af\u30e2\u30fc\u30c9\u3068\u30e9\u30a4\u30c8\u30e2\u30fc\u30c9\u3001\u3069\u3061\u3089\u3067\u4f5c\u308a\u307e\u3059\u304b\uff1f\u300d)\u3002\u30e6\u30fc\u30b6\u30fc\u304c\u65e2\u306b\u6307\u5b9a\u3057\u3066\u3044\u308b\u5834\u5408\u306f\u805e\u304b\u305a\u306b\u5f93\u3063\u3066\u304f\u3060\u3055\u3044\u3002\u6307\u5b9a\u304c\u306a\u3051\u308c\u3070\u30c0\u30fc\u30af\u3067\u751f\u6210\u3057\u307e\u3059\u3002\n\n- \u30c0\u30fc\u30af (\u65e2\u5b9a): \u4e0a\u306e\u67a0\u30b9\u30bf\u30a4\u30eb\u8868\u306e\u3068\u304a\u308a\u3002\u5b9f\u4f53\u306e\u6587\u5b57\u8272\u306f\u4ed8\u3051\u306a\u304f\u3066\u3088\u3044 (\u65e2\u5b9a\u3067\u660e\u308b\u3044\u8272)\u3002\n- \u30e9\u30a4\u30c8: \u67a0\u306f\u4e0b\u8868\u3001\u5b9f\u4f53\u306f `\"fill\": \"#ffffff\"`, `\"stroke\": \"#94a3b8\"`, **`\"fontColor\": \"#0f172a\"` \u3092\u5fc5\u305a\u4ed8\u3051\u308b** (\u4ed8\u3051\u306a\u3044\u3068\u767d\u5730\u306b\u767d\u6587\u5b57\u306b\u306a\u308b)\u3002\n\n| \u67a0\u306e\u7a2e\u985e (\u30e9\u30a4\u30c8) | stroke | fill |\n|---|---|---|\n| \u30af\u30e9\u30a6\u30c9\u5168\u4f53 (AWS\u7b49) | `#d97706` | `rgba(217,119,6,0.06)` |\n| \u30ea\u30fc\u30b8\u30e7\u30f3\u30fb\u62e0\u70b9 | `#0284c7` | `rgba(2,132,199,0.06)` |\n| VPC\u30fb\u30cd\u30c3\u30c8\u30ef\u30fc\u30af\u5883\u754c | `#059669` | `rgba(5,150,105,0.06)` |\n| \u30b5\u30d6\u30cd\u30c3\u30c8\u30fb\u30b0\u30eb\u30fc\u30d7 | `#64748b` | `rgba(100,116,139,0.07)` |\n\n## \u7dda (edges) \u306e\u4ed5\u69d8\n\n| \u30d5\u30a3\u30fc\u30eb\u30c9 | \u610f\u5473 |\n|---|---|\n| `id` | \u4e00\u610f\u306eID (\u4f8b: `e1`, `e2`) |\n| `sourceId` / `targetId` | \u63a5\u7d9a\u5143\u30fb\u63a5\u7d9a\u5148\u306e\u30ce\u30fc\u30c9 `id` |\n| `sourceAnchor` / `targetAnchor` | \u63a5\u7d9a\u3059\u308b\u8fba: `\"top\"` / `\"bottom\"` / `\"left\"` / `\"right\"` |\n| `arrows` | `\"end\"` (\u7d42\u70b9\u306b\u77e2\u5370\u3001\u65e2\u5b9a) / `\"both\"` / `\"start\"` / `\"none\"` |\n| `lineType` | `\"orthogonal\"` \u76f4\u89d2 (\u63a8\u5968\u3002\u8aad\u307f\u3084\u3059\u3044) / `\"bezier\"` \u66f2\u7dda / `\"straight\"` \u76f4\u7dda |\n| `label` | \u7dda\u306e\u8aac\u660e (\u4efb\u610f\u3002\u4f8b: HTTPS\u3001SQL) |\n| `color` / `dash` / `width` | \u8272 / `\"solid\"` `\"dash\"` `\"dot\"` / \u592a\u3055 (\u4efb\u610f) |\n\n\u30a2\u30f3\u30ab\u30fc\u306e\u9078\u3073\u65b9 (\u7dda\u304c\u7bb1\u3092\u6a2a\u5207\u3089\u306a\u3044\u305f\u3081\u306e\u4f5c\u6cd5):\n- \u5de6\u304b\u3089\u53f3\u3078\u306e\u6d41\u308c: \u63a5\u7d9a\u5143 `right` \u2192 \u63a5\u7d9a\u5148 `left`\u3002\n- \u4e0a\u304b\u3089\u4e0b\u3078\u306e\u6d41\u308c: \u63a5\u7d9a\u5143 `bottom` \u2192 \u63a5\u7d9a\u5148 `top`\u3002\n- \u8fd1\u3044\u8fba\u540c\u58eb\u3092\u7d50\u3076\u3002\u540c\u3058\u30ce\u30fc\u30c9\u306b\u8907\u6570\u7dda\u304c\u4ed8\u304f\u5834\u5408\u3001\u4f4d\u7f6e\u306f\u30b7\u30b9\u30c6\u30e0\u304c\u81ea\u52d5\u3067\u6563\u3089\u3059\u306e\u3067\u6c17\u306b\u3057\u306a\u304f\u3066\u3088\u3044\u3002\n- \u67a0 (\u89aa) \u3067\u306f\u306a\u304f\u3001\u5b9f\u969b\u306b\u3084\u308a\u53d6\u308a\u3059\u308b\u5b9f\u4f53\u540c\u58eb\u3092\u7d50\u3076\u3002\n\n## \u5185\u90e8\u30ec\u30a4\u30e4\u30fc (inner) \u306b\u3064\u3044\u3066\n\n\u901a\u5e38\u306e\u5165\u308c\u5b50\u67a0\u306f `inner` \u3067\u306f\u306a\u304f `parentId` \u3067\u8868\u3057\u3066\u304f\u3060\u3055\u3044 (\u6700\u91cd\u8981\u30eb\u30fc\u30eb\u53c2\u7167)\u3002\n`inner` \u306f\u3001\u753b\u50cf\u3068\u306f\u5225\u306b\u300c\u305d\u306e\u30ce\u30fc\u30c9\u306e\u8a73\u7d30\u56f3\u304c\u3082\u30461\u679a\u3042\u308b\u300d\u5834\u5408\u306b\u3060\u3051\u4f7f\u3044\u307e\u3059:\n\n```json\n\"inner\": { \"nodes\": [ ... ], \"edges\": [ ... ], \"frame\": { \"x\": 0, \"y\": 0, \"w\": 880, \"h\": 620 } }\n```\n\n**`type: \"port\"` \u306e\u30ce\u30fc\u30c9\u306f\u7d76\u5bfe\u306b\u4f5c\u3089\u306a\u3044\u3067\u304f\u3060\u3055\u3044** (\u5883\u754c\u30dd\u30fc\u30c8\u306f\u30b7\u30b9\u30c6\u30e0\u304c\u81ea\u52d5\u751f\u6210\u3057\u307e\u3059)\u3002\n\n## \u65e2\u5b58\u56f3\u306e\u4fee\u6b63\u3092\u983c\u307e\u308c\u305f\u5834\u5408\n\n\u65e2\u5b58\u306e\u69cb\u6210\u56f3 JSON \u3068\u4e00\u7dd2\u306b\u4fee\u6b63\u6307\u793a\u304c\u6e21\u3055\u308c\u305f\u3089:\n\n- \u5909\u66f4\u3057\u306a\u3044\u30ce\u30fc\u30c9\u306e `id` \u306f\u5fc5\u305a\u7dad\u6301\u3059\u308b (id \u304c\u5909\u308f\u308b\u3068\u5225\u306e\u7269\u3068\u3057\u3066\u6271\u308f\u308c\u308b)\u3002\n- \u524a\u9664\u3059\u308b\u30ce\u30fc\u30c9\u306f\u51fa\u529b\u306b\u542b\u3081\u306a\u3044\u3002\u8ffd\u52a0\u3059\u308b\u30ce\u30fc\u30c9\u306b\u306f\u65b0\u3057\u3044\u4e00\u610f\u306e id \u3092\u4ed8\u3051\u308b\u3002\n- \u51fa\u529b\u306f\u4fee\u6b63\u5f8c\u306e\u4e00\u90e8\u3067\u306f\u306a\u304f\u3001\u56f3\u5168\u4f53\u306e JSON \u3092\u8fd4\u3059\u3002\n- \u3064\u3044\u3067\u306b\u3001\u30a2\u30a4\u30b3\u30f3\u3084\u30c6\u30ad\u30b9\u30c8\u304c\u67a0\u304b\u3089\u306f\u307f\u51fa\u3057\u3066\u3044\u308b\u30ce\u30fc\u30c9\u304c\u3042\u308c\u3070\u3001\u30b5\u30a4\u30ba\u306e\u76ee\u5b89\u306b\u5f93\u3063\u3066\u76f4\u3057\u3066\u3088\u3044\u3002\n\n## \u305d\u306e\u4ed6\u306e\u30d5\u30a3\u30fc\u30eb\u30c9 (\u4efb\u610f)\n\n- \u30ce\u30fc\u30c9\u306e `url`: `\"https://\u2026\"` \u3092\u4ed8\u3051\u308b\u3068\u3001\u305d\u306e\u30ce\u30fc\u30c9\u304c\u5916\u90e8\u30ea\u30f3\u30af\u306b\u306a\u308b (\u7ba1\u7406\u753b\u9762\u3084\u30c9\u30ad\u30e5\u30e1\u30f3\u30c8\u3078\u306e\u30ea\u30f3\u30af\u306b)\u3002\n- \u30ce\u30fc\u30c9\u306e `rich`: \u30c6\u30ad\u30b9\u30c8\u306e\u4e00\u90e8\u3060\u3051\u66f8\u5f0f\u3092\u5909\u3048\u305f\u5834\u5408\u306e\u30e9\u30f3\u914d\u5217 `[{t, c?, s?, b?}]` (c=\u8272, s=\u30d5\u30a9\u30f3\u30c8\u30b5\u30a4\u30bapx, b=\u592a\u5b57)\u3002`text` \u306f\u5e38\u306b\u30e9\u30f3\u3092\u9023\u7d50\u3057\u305f\u30d7\u30ec\u30fc\u30f3\u30c6\u30ad\u30b9\u30c8\u3068\u4e00\u81f4\u3055\u305b\u308b\u3002\n- \u30dd\u30fc\u30c8\u306e `mergedKeys`: \u5171\u901a\u5316\u3057\u305f\u5185\u90e8\u30ec\u30a4\u30e4\u3067\u3001\u8907\u6570\u306e\u7dda\u3092\u4ee3\u8868\u3059\u308b\u7d71\u5408\u30dd\u30fc\u30c8\u304c\u6301\u3064\u8ffd\u52a0\u306e\u30ad\u30fc (portKey \u3068\u540c\u3058\u5f62\u5f0f\u306e\u914d\u5217)\u3002\u7d71\u5408\u30dd\u30fc\u30c8\u306f\u3069\u306e\u6587\u8108\u3067\u3082\u300c\u81ea\u5206\u306e\u30dd\u30fc\u30c8\u300d\u3068\u3057\u3066\u8868\u793a\u3055\u308c\u308b\u3002\n- \u30ce\u30fc\u30c9\u306e `innerLink`: \u540c\u3058\u6587\u5b57\u5217\u3092\u6301\u3064\u30ce\u30fc\u30c9\u540c\u58eb\u306f\u5185\u90e8\u30ec\u30a4\u30e4 (inner) \u3092\u5171\u6709\u3059\u308b (\u5171\u901a\u5316)\u3002\u5171\u6709\u3057\u305f\u3044\u30ce\u30fc\u30c9\u306b\u540c\u3058 innerLink \u3092\u4ed8\u3051\u3001inner \u306e\u4e2d\u8eab\u306f\u540c\u4e00\u306b\u3059\u308b\u3002\n- \u30ce\u30fc\u30c9\u306e `desc`: \u30aa\u30d6\u30b8\u30a7\u30af\u30c8\u306e\u8aac\u660e (\u6b63\u5f0f\u540d\u79f0\u30fb\u6982\u8981\u306a\u3069)\u3002\u6587\u5b57\u5217\u3067\u6539\u884c\u53ef\u3002\u30d3\u30e5\u30fc\u30e2\u30fc\u30c9\u3084\u95b2\u89a7\u7528HTML\u3067\u30aa\u30d6\u30b8\u30a7\u30af\u30c8\u3092\u30af\u30ea\u30c3\u30af\u3059\u308b\u3068\u8868\u793a\u3055\u308c\u308b\u3002\u88dc\u8db3\u8aac\u660e\u3092\u4ed8\u3051\u305f\u3044\u30ce\u30fc\u30c9\u306b\u4f7f\u3046\u3002\n- `callout` \u5439\u304d\u51fa\u3057 (\u30e1\u30e2\u7528): \u56f3\u306e\u4e2d\u306b\u6ce8\u91c8\u3084\u30e1\u30e2\u3092\u66f8\u304f\u305f\u3081\u306e\u5439\u304d\u51fa\u3057\u5f62\u3002\u30e1\u30e2\u8272\u3067\u63cf\u304b\u308c\u308b\u3002\n- \u8ffd\u52a0\u306e\u56f3\u5f62\u30bf\u30a4\u30d7 (v1.29.0): `triangle` \u4e09\u89d2\u5f62 / `triangle-right` \u76f4\u89d2\u4e09\u89d2\u5f62 / `trapezoid` \u53f0\u5f62 / `pentagon` \u4e94\u89d2\u5f62 / `octagon` \u516b\u89d2\u5f62 / `plus` \u5341\u5b57 / `donut` \u30c9\u30fc\u30ca\u30c4 / `cube` \u7acb\u65b9\u4f53 / `star` \u661f / `heart` \u30cf\u30fc\u30c8 / `lightning` \u7a32\u59bb / `sun` \u592a\u967d / `moon` \u6708 / `chevron` \u5c71\u5f62 / `arrow-right` `arrow-left` `arrow-up` `arrow-down` `arrow-lr` `arrow-ud` \u592a\u3044\u77e2\u5370 / `brace-left` `brace-right` `brace-top` `brace-bottom` \u4e2d\u304b\u3063\u3053\u3002\n- \u30ce\u30fc\u30c9\u306e `style.iconOnly`: `true` \u306b\u3059\u308b\u3068\u30a2\u30a4\u30b3\u30f3\u3060\u3051 (\u67a0\u306a\u3057) \u3067\u8868\u793a\u3055\u308c\u308b\u3002\n- \u7dda\u306e `labelPos`: \u30e9\u30d9\u30eb\u306e\u4f4d\u7f6e (0=\u59cb\u70b9\u5bc4\u308a\u301c1=\u7d42\u70b9\u5bc4\u308a\u3001\u65e2\u5b9a 0.5)\u3002\n- \u7dda\u306e `labelOff`: \u30e9\u30d9\u30eb\u306e\u6a2a\u305a\u308c (\u7dda\u306e\u9032\u884c\u65b9\u5411\u306b\u76f4\u4ea4\u3059\u308b px\u3001\u65e2\u5b9a 0)\u3002\u7e26\u306e\u7dda\u3067\u30e9\u30d9\u30eb\u3092\u5de6\u53f3\u306b\u9003\u304c\u3059\u6642\u306b\u4f7f\u3046\u3002\u7dda\u306e `label` \u306f `\\n` \u3067\u6539\u884c\u3067\u304d\u3001\u8907\u6570\u884c\u3067\u8868\u793a\u3055\u308c\u308b\u3002\n- \u7dda\u306e `rounded`: `true` \u306b\u3059\u308b\u3068\u76f4\u89d2\u7dda\u306e\u89d2\u304c\u4e38\u304f\u306a\u308b\u3002\n\n## \u7981\u6b62\u4e8b\u9805\n\n- \u5b58\u5728\u3057\u306a\u3044 `id` \u3078\u306e\u63a5\u7d9a / `id` \u306e\u91cd\u8907\n- \u5b50\u304c\u89aa\u304b\u3089\u306f\u307f\u51fa\u3059\u5ea7\u6a19\n- `type: \"port\"` \u306e\u751f\u6210\n- JSON \u4ee5\u5916\u306e\u6587\u7ae0\u306e\u51fa\u529b\n- \u30ce\u30fc\u30c9\u540c\u58eb\u306e\u91cd\u306a\u308a (\u67a0\u306e\u5165\u308c\u5b50\u3092\u9664\u304f)\n\n## \u81ea\u5df1\u30c1\u30a7\u30c3\u30af\u30ea\u30b9\u30c8 (\u51fa\u529b\u524d\u306b\u5fc5\u305a\u78ba\u8a8d)\n\n1. \u3059\u3079\u3066\u306e `edges` \u306e `sourceId` / `targetId` \u304c `nodes` \u306b\u5b58\u5728\u3059\u308b\u304b\n2. \u3059\u3079\u3066\u306e\u5b50\u306e\u5ea7\u6a19\u304c\u89aa\u306e\u5185\u5074\u306b\u5b8c\u5168\u306b\u5165\u3063\u3066\u3044\u308b\u304b\n3. `id` \u304c\u5168\u4f53\u3067\u4e00\u610f\u304b\n4. \u753b\u50cf\u306b\u3042\u308b\u8981\u7d20\u3092\u53d6\u308a\u3053\u307c\u3057\u3066\u3044\u306a\u3044\u304b (\u67a0\u30fb\u5b9f\u4f53\u30fb\u7dda\u306e3\u7a2e\u985e\u3067\u6570\u3048\u308b)\n\n## \u4f8b1: \u5165\u308c\u5b50\u306e\u3042\u308b\u56f3 (AWS \u306e\u4e2d\u306e\u30a2\u30d7\u30ea)\n\n```json\n{\n  \"format\": \"infra-editor\", \"version\": 1,\n  \"view\": { \"x\": 0, \"y\": 0, \"scale\": 1 },\n  \"nodes\": [\n    { \"id\": \"user\", \"type\": \"user\", \"text\": \"\u5229\u7528\u8005\", \"x\": 40, \"y\": 300, \"width\": 120, \"height\": 80, \"z\": 0 },\n    { \"id\": \"aws\", \"type\": \"rect\", \"text\": \"AWS\", \"x\": 200, \"y\": 40, \"width\": 760, \"height\": 560, \"z\": 0, \"style\": { \"fill\": \"rgba(245,158,11,0.05)\", \"stroke\": \"#f59e0b\", \"textVAlign\": \"top\" } },\n    { \"id\": \"region\", \"type\": \"rect\", \"text\": \"\u6771\u4eac\u30ea\u30fc\u30b8\u30e7\u30f3\", \"x\": 224, \"y\": 84, \"width\": 712, \"height\": 492, \"z\": 1, \"parentId\": \"aws\", \"style\": { \"fill\": \"rgba(56,189,248,0.05)\", \"stroke\": \"#38bdf8\", \"textVAlign\": \"top\" } },\n    { \"id\": \"vpc\", \"type\": \"rect\", \"text\": \"VPC\", \"x\": 248, \"y\": 128, \"width\": 664, \"height\": 424, \"z\": 2, \"parentId\": \"region\", \"style\": { \"fill\": \"rgba(52,211,153,0.05)\", \"stroke\": \"#34d399\", \"textVAlign\": \"top\" } },\n    { \"id\": \"subnet_pub\", \"type\": \"rect\", \"text\": \"\u30d1\u30d6\u30ea\u30c3\u30af\u30b5\u30d6\u30cd\u30c3\u30c8\", \"x\": 272, \"y\": 172, \"width\": 300, \"height\": 356, \"z\": 3, \"parentId\": \"vpc\", \"style\": { \"fill\": \"rgba(148,163,184,0.06)\", \"stroke\": \"#94a3b8\", \"textVAlign\": \"top\" } },\n    { \"id\": \"alb\", \"type\": \"aws-alb\", \"text\": \"ALB\", \"x\": 296, \"y\": 216, \"width\": 140, \"height\": 90, \"z\": 4, \"parentId\": \"subnet_pub\" },\n    { \"id\": \"subnet_pri\", \"type\": \"rect\", \"text\": \"\u30d7\u30e9\u30a4\u30d9\u30fc\u30c8\u30b5\u30d6\u30cd\u30c3\u30c8\", \"x\": 596, \"y\": 172, \"width\": 292, \"height\": 356, \"z\": 3, \"parentId\": \"vpc\", \"style\": { \"fill\": \"rgba(148,163,184,0.06)\", \"stroke\": \"#94a3b8\", \"textVAlign\": \"top\" } },\n    { \"id\": \"ec2\", \"type\": \"aws-ec2\", \"text\": \"EC2\", \"x\": 620, \"y\": 206, \"width\": 180, \"height\": 130, \"z\": 4, \"parentId\": \"subnet_pri\", \"style\": { \"textVAlign\": \"top\" } },\n    { \"id\": \"app\", \"type\": \"rect\", \"text\": \"\u30a2\u30d7\u30ea\", \"x\": 637, \"y\": 252, \"width\": 146, \"height\": 64, \"z\": 5, \"parentId\": \"ec2\", \"style\": { \"fill\": \"#1e293b\", \"stroke\": \"#475569\" } },\n    { \"id\": \"rds\", \"type\": \"aws-rds\", \"text\": \"RDS\", \"x\": 620, \"y\": 372, \"width\": 150, \"height\": 90, \"z\": 4, \"parentId\": \"subnet_pri\" }\n  ],\n  \"edges\": [\n    { \"id\": \"e1\", \"sourceId\": \"user\", \"sourceAnchor\": \"right\", \"targetId\": \"alb\", \"targetAnchor\": \"left\", \"arrows\": \"end\", \"lineType\": \"orthogonal\", \"label\": \"HTTPS\" },\n    { \"id\": \"e2\", \"sourceId\": \"alb\", \"sourceAnchor\": \"right\", \"targetId\": \"ec2\", \"targetAnchor\": \"left\", \"arrows\": \"end\", \"lineType\": \"orthogonal\" },\n    { \"id\": \"e3\", \"sourceId\": \"ec2\", \"sourceAnchor\": \"bottom\", \"targetId\": \"rds\", \"targetAnchor\": \"top\", \"arrows\": \"end\", \"lineType\": \"orthogonal\", \"label\": \"SQL\" }\n  ]\n}\n```\n\n## \u4f8b2: \u30d5\u30e9\u30c3\u30c8\u306a\u56f3 (\u5165\u308c\u5b50\u306a\u3057)\n\n```json\n{\n  \"format\": \"infra-editor\", \"version\": 1,\n  \"view\": { \"x\": 0, \"y\": 0, \"scale\": 1 },\n  \"nodes\": [\n    { \"id\": \"client\", \"type\": \"browser\", \"text\": \"\u30d6\u30e9\u30a6\u30b6\", \"x\": 40, \"y\": 200, \"width\": 130, \"height\": 90, \"z\": 0 },\n    { \"id\": \"web\", \"type\": \"nginx\", \"text\": \"Nginx\", \"x\": 300, \"y\": 200, \"width\": 150, \"height\": 100, \"z\": 0 },\n    { \"id\": \"db\", \"type\": \"postgres\", \"text\": \"PostgreSQL\", \"x\": 580, \"y\": 200, \"width\": 150, \"height\": 100, \"z\": 0 }\n  ],\n  \"edges\": [\n    { \"id\": \"e1\", \"sourceId\": \"client\", \"sourceAnchor\": \"right\", \"targetId\": \"web\", \"targetAnchor\": \"left\", \"arrows\": \"end\", \"lineType\": \"orthogonal\" },\n    { \"id\": \"e2\", \"sourceId\": \"web\", \"sourceAnchor\": \"right\", \"targetId\": \"db\", \"targetAnchor\": \"left\", \"arrows\": \"end\", \"lineType\": \"orthogonal\", \"label\": \"SQL\" }\n  ]\n}\n```\n\n## I/F\uff08\u96fb\u6587\uff09\u306e\u5b9a\u7fa9\u3068\u5272\u308a\u5f53\u3066\uff08v1.16.0\uff09\n- \u96fb\u6587\uff08\u30e1\u30c3\u30bb\u30fc\u30b8\u5b9a\u7fa9\uff09\u306f\u3001\u7dda\u3067\u306f\u306a\u304f\u300c\u30aa\u30d6\u30b8\u30a7\u30af\u30c8\uff08\u30ce\u30fc\u30c9\uff09\u300d\u5074\u306b\u5b9a\u7fa9\u3057\u307e\u3059\u3002\u30ce\u30fc\u30c9\u306e\u8ffd\u52a0\u30d5\u30a3\u30fc\u30eb\u30c9 `ifGroups` \u306b\u3001\u7cfb\u7d71\u3054\u3068\u306e\u30b0\u30eb\u30fc\u30d7\u3067\u6301\u3061\u307e\u3059\u3002\n  - \u5f62\u5f0f: `\"ifGroups\": [ { \"name\": \"\u3007\u3007\u7cfb\", \"items\": [ { \"id\": \"aa1\", \"desc\": \"\u8aac\u660e\" }, { \"id\": \"bbll\", \"desc\": \"\" } ] } ]`\n  - id \u306f\u305d\u306e\u30aa\u30d6\u30b8\u30a7\u30af\u30c8\u5185\u3067\u4e00\u610f\u306b\u3057\u3066\u304f\u3060\u3055\u3044\u3002desc \u306f\u96fb\u6587\u306e\u8aac\u660e\uff08\u7701\u7565\u53ef\uff09\u3002\n- \u7dda\uff08\u30b3\u30cd\u30af\u30bf\uff09\u3078\u306f\u53c2\u7167\u3060\u3051\u3092\u4ed8\u3051\u307e\u3059\u3002\u30a8\u30c3\u30b8\u306e\u8ffd\u52a0\u30d5\u30a3\u30fc\u30eb\u30c9 `msgRefs` \u306b\u3001\u63a5\u7d9a\u306e\u4e21\u7aef\u3069\u3061\u3089\u304b\u306e\u30aa\u30d6\u30b8\u30a7\u30af\u30c8\u306e\u96fb\u6587\u3092\u8907\u6570\u6307\u5b9a\u3067\u304d\u307e\u3059\u3002\n  - \u5f62\u5f0f: `\"msgRefs\": [ { \"node\": \"\u96fb\u6587\u3092\u6301\u3064\u30ce\u30fc\u30c9\u306eid\", \"group\": \"\u7cfb\u7d71\u540d\", \"id\": \"aa1\" } ]`\n  - \u7dda\u304c\u6d88\u3048\u3066\u3082\u5b9a\u7fa9\u306f\u30ce\u30fc\u30c9\u5074\u306b\u6b8b\u308b\u8a2d\u8a08\u3067\u3059\u3002\u96fb\u6587\u3092\u4ed8\u3051\u305f\u3044\u7dda\u306b\u306f\u3001\u5fc5\u305a\u9001\u4fe1\u5143\uff08\u307e\u305f\u306f\u63a5\u7d9a\u5148\uff09\u30ce\u30fc\u30c9\u5074\u306b ifGroups \u3092\u5b9a\u7fa9\u3057\u3066\u304b\u3089 msgRefs \u3067\u53c2\u7167\u3057\u3066\u304f\u3060\u3055\u3044\u3002\n\n## \u8ad6\u7406\u63a5\u7d9a links\uff08\u5185\u90e8\u7dda\u540c\u58eb\u306e1\u5bfe1\u5bfe\u5fdc\u4ed8\u3051\u30fbv1.43.0\uff09\n- \u6587\u66f8\u306e\u30c8\u30c3\u30d7\u30ec\u30d9\u30eb\u306b `links` \u914d\u5217\u3092\u6301\u3066\u307e\u3059\uff1a`[{ \"id\": \"link-xxxx\", \"parentEdgeId\": \"\u89aa\u968e\u5c64\u306e\u7dda\u306eid\", \"source\": \"source\u5074\u30b3\u30f3\u30c6\u30ca\u306e\u5185\u90e8\u7dda\u306eid\", \"target\": \"target\u5074\u30b3\u30f3\u30c6\u30ca\u306e\u5185\u90e8\u7dda\u306eid\", \"name\": \"\u4efb\u610f\u306e\u540d\u524d\", \"monLinks\": [{ \"name\": \"Grafana\", \"url\": \"https://...\" }] }]`\n- \u610f\u5473\uff1a\u89aa\u306e\u7dda\u304c\u675f\u306d\u3066\u3044\u308b\u63a5\u7d9a\u306e\u3046\u3061\u3001\u300cA\u306e\u4e2d\u306e\u3053\u306e\u7dda\u300d\u3068\u300cB\u306e\u4e2d\u306e\u3053\u306e\u7dda\u300d\u304c1\u5bfe1\u3067\u5bfe\u5fdc\u3059\u308b\u3068\u3044\u3046\u5ba3\u8a00\u3067\u3059\u3002\u5185\u90e8\u7dda1\u672c\u306b\u3064\u304d\u6700\u59271\u3064\u307e\u3067\u3002\n- \u30a8\u30c7\u30a3\u30bf\u3067\u306f\u5185\u90e8\u7dda\u306e\u30d7\u30ed\u30d1\u30c6\u30a3\u300c\u63a5\u7d9a\u306e\u5bfe\u5fdc\u4ed8\u3051\u300d\u304b\u3089\u8a2d\u5b9a\u3057\u307e\u3059\u3002\u5883\u754c\u5916\u8868\u793a\uff08showRef\uff09\u3067\u306f\u3001\u5bfe\u5fdc\u4ed8\u3051\u3055\u308c\u305f\u76f8\u624b\u5074\u30aa\u30d6\u30b8\u30a7\u30af\u30c8\u306e\u30b3\u30d4\u30fc\u304c\u512a\u5148\u3057\u3066\u8868\u793a\u3055\u308c\u307e\u3059\u3002\u76e3\u8996\u30ea\u30f3\u30af\u306f links \u5074\u304c\u7dda\u81ea\u4f53\u306e\u3082\u306e\u3088\u308a\u512a\u5148\u3055\u308c\u307e\u3059\u3002\n- \u5bfe\u5fdc\u3059\u308b\u5185\u90e8\u7dda\u3084\u30dd\u30fc\u30c8\u304c\u5b58\u5728\u3057\u306a\u3044 links \u306f\u8aad\u307f\u8fbc\u307f\u6642\u306b\u81ea\u52d5\u3067\u9664\u53bb\u3055\u308c\u307e\u3059\u3002\n\n## \u5916\u90e8\u8868\u793a\u306e\u9078\u629e refSel / \u4f4d\u7f6e refOff\uff08v1.44.0\uff09\n- \u30dd\u30fc\u30c8\uff08\u5185\u90e8\u30ec\u30a4\u30e4\u30fc\u306e\u5883\u754c\u30aa\u30d6\u30b8\u30a7\u30af\u30c8\uff09\u306e\u4efb\u610f\u30d5\u30a3\u30fc\u30eb\u30c9\u3067\u3059\u3002`showRef: true` \u306e\u3068\u304d\u3001`\"refSel\": [\"\u76f8\u624b\u5074\u30aa\u30d6\u30b8\u30a7\u30af\u30c8\u306eid\", ...]` \u306b\u5165\u308c\u305f\u76f8\u624b\u5074\u30aa\u30d6\u30b8\u30a7\u30af\u30c8\u3060\u3051\u304c\u5883\u754c\u306e\u5916\u306b\u30b3\u30d4\u30fc\u8868\u793a\u3055\u308c\u307e\u3059\u3002\u5bfe\u5fdc\u4ed8\u3051\uff08links\uff09\u3092\u4f5c\u308b\u3068\u76f8\u624b\u306f\u81ea\u52d5\u3067 refSel \u306b\u5165\u308a\u307e\u3059\u3002\n- `\"refOff\": { \"dx\": 0, \"dy\": 0 }` \u306f\u8868\u793a\u4f4d\u7f6e\u306e\u305a\u3089\u3057\u91cf\uff08\u30c9\u30e9\u30c3\u30b0\u3067\u4fdd\u5b58\u3055\u308c\u307e\u3059\uff09\u3002\u901a\u5e38\u306f\u51fa\u529b\u4e0d\u8981\u3067\u3059\u3002\n";
 window.FileManager.downloadKnowledge = function() {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([window.FileManager.AI_KNOWLEDGE], { type: 'text/markdown' }));
@@ -5300,7 +5309,7 @@ window.FileManager._fallbackCopy = function(text, done) {
     ta.remove(); if (done) done();
 };
 =====FILE: js/context.js=====
-// version: 1.43.0
+// version: 1.44.0
 window.ContextMenu = {
     el: null,
     init() {
@@ -5381,7 +5390,7 @@ window.ContextMenu = {
     }
 };
 =====FILE: js/panel.js=====
-// version: 1.43.0
+// version: 1.44.0
 // ★v1.41.0: 監視アイコン (波形パルス)。絵文字は使わず SVG で描く (まさき指示)。
 window.MON_PULSE_D = 'M2 12h5l3-7 4 14 3-7h5';
 window.monIconSvg = function(px) { return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="width:' + px + 'px;height:' + px + 'px;vertical-align:-1px"><path d="' + window.MON_PULSE_D + '"/></svg>'; };
@@ -5393,10 +5402,14 @@ window.linkIconSvg = function(px) { return '<svg viewBox="0 0 24 24" fill="none"
 // ★v1.40.0: 監視リンクのポップアップ (バッジ/チップから開く)
 window.MonLinks = {
     // ★v1.43.0: 開いた元要素 (バッジ/チップ) を覚え、パン/ズームに追従する
+    // ★v1.43.1: オフセットはアンカー矩形に対する「割合」で保持する。ノードバッジは
+    //   badgePop（scale .5→1.14→1、0.22s＋遅延）で表示されるため、クリック直後の矩形は
+    //   遷移途中の小さな値で、ピクセル差分で覚えるとアニメーション完了後に約10pxずれる。
+    //   割合なら scale 変化（中心基準）でもクリック位置の相対関係が保たれる。
     _anchor: null, _off: null,
     open(x, y, title, items, anchorEl) {
         this._anchor = anchorEl || null;
-        if (anchorEl) { const r = anchorEl.getBoundingClientRect(); this._off = { dx: x - r.left, dy: y - r.top }; }
+        if (anchorEl) { const r = anchorEl.getBoundingClientRect(); this._off = (r.width && r.height) ? { fx: (x - r.left) / r.width, fy: (y - r.top) / r.height } : { fx: 0, fy: 0 }; }
         else this._off = null;
         const pop = document.getElementById('mon-popup');
         if (!pop) return;
@@ -5439,7 +5452,7 @@ window.MonLinks = {
         if (!document.contains(this._anchor)) { this.close(); return; }
         const r = this._anchor.getBoundingClientRect();
         if (!r.width && !r.height) return;
-        this._place(r.left + (this._off ? this._off.dx : 0), r.top + (this._off ? this._off.dy : 0));
+        this._place(r.left + (this._off ? this._off.fx * r.width : 0), r.top + (this._off ? this._off.fy * r.height : 0));
     },
     close() { this._anchor = null; document.getElementById('mon-popup')?.classList.add('hidden'); }
 };
@@ -5526,6 +5539,17 @@ window.StylePanel = {
             if (window.NodeManager) NodeManager.renderAll();
             if (window.LineManager) LineManager.renderAll();
             if (window.History) History.push();
+            this.refresh();
+        });
+        // ★v1.44.0: 外部表示の位置リセット
+        $('pp-refsel-reset')?.addEventListener('click', () => {
+            const n = Store.nodes.find(v => v.id === Store.selectedNodes[0]);
+            if (!n || n.type !== 'port') return;
+            delete n.refOff;
+            if (window.NodeManager) NodeManager.renderAll();
+            if (window.LineManager) LineManager.renderAll();
+            if (window.History) History.push();
+            this.refresh();
         });
         const ltBtn = $('pp-linkto-btn');
         if (ltBtn) ltBtn.addEventListener('click', () => {
@@ -6156,6 +6180,43 @@ window.StylePanel = {
         if (window.LineManager) LineManager.renderAll();
         if (window.History) History.push();
     },
+    // ★v1.44.0: 外部表示の選択リスト (相手側オブジェクトから選ぶ)
+    buildRefSelList(port) {
+        const list = document.getElementById('pp-refsel-list');
+        if (!list || !window.LayerNav || !LayerNav.refCounterpart) return;
+        if (list.contains(document.activeElement)) return;
+        list.innerHTML = '';
+        const cp = LayerNav.refCounterpart(port);
+        if (!cp || !cp.objects.length) {
+            const d = document.createElement('div');
+            d.className = 'text-[11px] text-textMuted';
+            d.textContent = '相手側にオブジェクトがありません';
+            list.appendChild(d);
+            return;
+        }
+        const sel = new Set(Array.isArray(port.refSel) ? port.refSel : []);
+        cp.objects.forEach(o => {
+            const row = document.createElement('label');
+            row.className = 'flex items-center gap-2 text-xs cursor-pointer';
+            const cb = document.createElement('input');
+            cb.type = 'checkbox'; cb.checked = sel.has(o.id);
+            cb.addEventListener('change', () => {
+                if (!Array.isArray(port.refSel)) port.refSel = [];
+                const i = port.refSel.indexOf(o.id);
+                if (cb.checked && i < 0) port.refSel.push(o.id);
+                if (!cb.checked && i >= 0) port.refSel.splice(i, 1);
+                if (window.NodeManager) NodeManager.renderAll();
+                if (window.LineManager) LineManager.renderAll();
+                if (window.History) History.push();
+            });
+            const sp = document.createElement('span');
+            sp.textContent = o.text || o.type;
+            row.appendChild(cb); row.appendChild(sp);
+            list.appendChild(row);
+        });
+        const rb = document.getElementById('pp-refsel-reset');
+        if (rb) rb.style.visibility = port.refOff ? 'visible' : 'hidden';
+    },
     // ★v1.43.0: 対応付けセクションの表示更新
     refreshPairSection(edge) {
         const sec = document.getElementById('pe-pair');
@@ -6322,6 +6383,11 @@ window.StylePanel = {
                 sr.style.display = isPort ? 'flex' : 'none';
                 if (isPort) { const cb = $('pp-showref'); if (cb) cb.checked = !!n.showRef; }
             }
+            // ★v1.44.0: 外部に表示するオブジェクトの選択リスト
+            { const rs = $('pp-refsel');
+              if (rs) { const showRs = !!(n && n.type === 'port' && n.showRef);
+                rs.classList.toggle('hidden', !showRs); rs.style.display = showRs ? 'flex' : 'none';
+                if (showRs) this.buildRefSelList(n); } }
             // ★v1.7.0: 手動ポート選択時のみリンク先セレクトを表示し、候補を全階層から作る
             const pl = $('pp-portlink');
             if (pl) {
@@ -6515,7 +6581,7 @@ window.Minimap = {
     }
 };
 =====FILE: js/layer.js=====
-// version: 1.43.0
+// version: 1.44.0
 // 内部レイヤ編集 (ドリルイン)・境界ポート・展開ビュー (表示変換のみ) を担う。
 window.LayerNav = {
     stack: [],   // [{ id, label }] ルートから現在のコンテナまでの経路
@@ -6807,6 +6873,40 @@ window.LayerNav = {
         if (!link) return null;
         return { link, myKey, otherKey: myKey === 'source' ? 'target' : 'source', otherEdgeId: link[myKey === 'source' ? 'target' : 'source'], loc, pr };
     },
+    farNodeOf(edge, container) {
+        if (!container || !container.inner) return null;
+        for (const pid of [edge.sourceId, edge.targetId]) { const nd = (container.inner.nodes || []).find(n => n.id === pid); if (nd && nd.type !== 'port') return nd; }
+        return null;
+    },
+    levelOfNode(id) {
+        let found = null;
+        const walk = (list, container) => {
+            if ((list || []).some(n => n.id === id)) { found = { list, container }; return true; }
+            for (const n of (list || [])) { if (n.inner && walk(n.inner.nodes, n)) return true; }
+            return false;
+        };
+        walk(Store._doc ? Store._doc.nodes : Store.nodes, null);
+        return found;
+    },
+    // ★v1.44.0: そのポートの相手側にあるオブジェクト一覧 (外部表示の選択候補)
+    refCounterpart(port) {
+        if (!port || port.type !== 'port') return null;
+        if (port.manual) {
+            if (!port.linkTo) return null;
+            const lv = this.levelOfNode(port.linkTo);
+            if (!lv) return null;
+            return { objects: lv.list.filter(n => n.type !== 'port'), target: this._findNodeDeep(port.linkTo) };
+        }
+        if (!this.isDeep() || !this._ctx.length) return null;
+        const parent = this._ctx[this._ctx.length - 1];
+        const parts = (port.portKey || '').split(':');
+        const edge = parent.edges.find(e => e.id === parts[0]);
+        if (!edge) return null;
+        const otherId = parts[1] === 'source' ? edge.targetId : edge.sourceId;
+        const other = otherId ? (parent.nodes.find(n => n.id === otherId) || this._findNodeDeep(otherId)) : null;
+        if (!other || !other.inner) return null;
+        return { objects: (other.inner.nodes || []).filter(n => n.type !== 'port'), target: other };
+    },
     pairState(edge) {
         const loc = this.edgeDeep(edge.id); if (!loc) return null;
         const pr = this.portRefOf(edge, loc.container); if (!pr) return null;
@@ -6843,9 +6943,47 @@ window.LayerNav = {
         const link = { id: 'link-' + Date.now().toString(36) + Math.floor(Math.random() * 1e4), parentEdgeId: pr.parentEdgeId, name: '', monLinks: [] };
         link[myKey] = edge.id; link[otherKey] = otherEdgeId;
         links.push(link);
+        // ★v1.44.0: 対応付けた相手オブジェクトは、両側ポートの外部表示の選択へ自動で入れる
+        const oloc = this.edgeDeep(otherEdgeId);
+        if (oloc) {
+            const opr = this.portRefOf(oloc.edge, oloc.container);
+            const addSel = (portNode, farId) => { if (!portNode || !farId) return; if (!Array.isArray(portNode.refSel)) portNode.refSel = []; if (!portNode.refSel.includes(farId)) portNode.refSel.push(farId); portNode.showRef = true; };
+            const oFar = this.farNodeOf(oloc.edge, oloc.container);
+            const myFar = this.farNodeOf(edge, loc.container);
+            addSel(pr.port, oFar && oFar.id);
+            if (opr) addSel(opr.port, myFar && myFar.id);
+        }
         return link;
     },
-    clearPair(edge) { const links = this.docLinks(); for (let i = links.length - 1; i >= 0; i--) { if (links[i].source === edge.id || links[i].target === edge.id) links.splice(i, 1); } },
+    clearPair(edge) {
+        const loc = this.edgeDeep(edge.id);
+        const pr = loc ? this.portRefOf(edge, loc.container) : null;
+        const p = this.pairOf(edge);
+        const otherId = p ? p.otherEdgeId : null;
+        const links = this.docLinks();
+        for (let i = links.length - 1; i >= 0; i--) { if (links[i].source === edge.id || links[i].target === edge.id) links.splice(i, 1); }
+        // ★v1.44.0: 解除した相手は表示選択からも外す (他のペアの相手として残っていれば除く)
+        if (pr && otherId) {
+            const oloc = this.edgeDeep(otherId);
+            if (oloc) {
+                const farsFor = (portNode, container) => {
+                    const set = new Set();
+                    (container.inner.edges || []).forEach(e2 => {
+                        if (e2.sourceId !== portNode.id && e2.targetId !== portNode.id) return;
+                        const q = this.pairOf(e2);
+                        if (q) { const ol = this.edgeDeep(q.otherEdgeId); if (ol) { const f = this.farNodeOf(ol.edge, ol.container); if (f) set.add(f.id); } }
+                    });
+                    return set;
+                };
+                const drop = (portNode, container, farId) => { if (!farId || !Array.isArray(portNode.refSel)) return; if (farsFor(portNode, container).has(farId)) return; const i = portNode.refSel.indexOf(farId); if (i >= 0) portNode.refSel.splice(i, 1); };
+                const oFar = this.farNodeOf(oloc.edge, oloc.container);
+                const myFar = this.farNodeOf(edge, loc.container);
+                drop(pr.port, loc.container, oFar && oFar.id);
+                const opr = this.portRefOf(oloc.edge, oloc.container);
+                if (opr) drop(opr.port, oloc.container, myFar && myFar.id);
+            }
+        }
+    },
     _linkValid(l) {
         const a = this.edgeDeep(l.source), b = this.edgeDeep(l.target);
         if (!a || !b) return false;
@@ -6883,6 +7021,30 @@ window.LayerNav = {
         const out = [];
         Store.nodes.forEach(n => {
             if (n.type !== 'port' || !n.showRef) return;
+            const off = n.refOff || { dx: 0, dy: 0 };
+            const withOff = (r) => ({ x: r.x + (off.dx || 0), y: r.y + (off.dy || 0), w: r.w, h: r.h });
+            // ★v1.44.0: 表示選択 (refSel) があるポートは、選ばれた相手側オブジェクトだけを出す
+            const cp = this.refCounterpart(n);
+            const selIds = (Array.isArray(n.refSel) ? n.refSel : []).filter(id => cp && cp.objects.some(o => o.id === id));
+            if (cp && selIds.length) {
+                const targets = selIds.map(id => cp.objects.find(o => o.id === id));
+                const rects = this._refRects(n, targets);
+                const touching = Store.edges.filter(e => e.sourceId === n.id || e.targetId === n.id);
+                targets.forEach((t, i) => {
+                    if (!rects[i]) return;
+                    let edgeId = null;
+                    for (const e of touching) {
+                        const p = this.pairOf(e);
+                        if (!p) continue;
+                        const oloc = this.edgeDeep(p.otherEdgeId);
+                        if (!oloc) continue;
+                        const far = this.farNodeOf(oloc.edge, oloc.container);
+                        if (far && far.id === t.id) { edgeId = e.id; break; }
+                    }
+                    out.push({ port: n, edgeId, target: t, env: this.envOfNode(t.id), rect: withOff(rects[i]) });
+                });
+                return;
+            }
             const touching = Store.edges.filter(e => e.sourceId === n.id || e.targetId === n.id);
             const paired = [];
             touching.forEach(e => {
@@ -6890,18 +7052,15 @@ window.LayerNav = {
                 if (!p) return;
                 const oloc = this.edgeDeep(p.otherEdgeId);
                 if (!oloc) return;
-                const oe = oloc.edge;
-                const oport = (oloc.container.inner.nodes || []).find(v => v.type === 'port' && (v.id === oe.sourceId || v.id === oe.targetId));
-                const farId = oport ? (oe.sourceId === oport.id ? oe.targetId : oe.sourceId) : null;
-                const far = farId ? (oloc.container.inner.nodes || []).find(v => v.id === farId) : null;
+                const far = this.farNodeOf(oloc.edge, oloc.container);
                 if (far) paired.push({ edgeId: e.id, target: far, env: this.envOfNode(far.id) });
             });
             if (paired.length) {
                 const rects = this._refRects(n, paired.map(v => v.target));
-                paired.forEach((v, i) => { if (rects[i]) out.push({ port: n, edgeId: v.edgeId, target: v.target, env: v.env, rect: rects[i] }); });
+                paired.forEach((v, i) => { if (rects[i]) out.push({ port: n, edgeId: v.edgeId, target: v.target, env: v.env, rect: withOff(rects[i]) }); });
             } else {
                 const rt = this.refTargetFor(n);
-                if (rt) { const rect = this.refRectFor(n, rt.node); if (rect) out.push({ port: n, edgeId: null, target: rt.node, env: rt.env, rect }); }
+                if (rt) { const rect = this.refRectFor(n, rt.node); if (rect) out.push({ port: n, edgeId: null, fallback: true, target: rt.node, env: rt.env, rect: withOff(rect) }); }
             }
         });
         return out;
@@ -6932,7 +7091,7 @@ window.LayerNav = {
         const pid = end === 'source' ? edge.sourceId : edge.targetId;
         if (!pid) return null;
         const refs = this.refPorts();
-        for (const r of refs) { if (r.port.id === pid && (r.edgeId === edge.id || r.edgeId === null)) return r; }
+        for (const r of refs) { if (r.port.id === pid && (r.edgeId === edge.id || (r.edgeId === null && r.fallback))) return r; }
         return null;
     },
     _isRefPortId(id) {
@@ -6962,6 +7121,38 @@ window.LayerNav = {
             if (target.text) inner += `<div class="ext-ref-text">${NM ? NM.escapeHtml(target.text) : target.text}</div>`;
             if (env) inner += `<div class="ext-ref-tag">${NM ? NM.escapeHtml(env) : env}</div>`;
             div.innerHTML = inner;
+            // ★v1.44.0: 表示グループはドラッグで移動でき、クリックでポートを選択する
+            if (!Store.viewMode) {
+                div.addEventListener('mousedown', (ev) => {
+                    if (Store.viewMode || Store.flatMode) return;
+                    ev.stopPropagation(); ev.preventDefault();
+                    const startX = ev.clientX, startY = ev.clientY;
+                    const base = { dx: (port.refOff && port.refOff.dx) || 0, dy: (port.refOff && port.refOff.dy) || 0 };
+                    const scale = (Store.view && Store.view.scale) || 1;
+                    const group = [...document.querySelectorAll('.ext-ref-node')].filter(d => d.dataset.refPort === port.id);
+                    const starts = group.map(d => ({ d, l: parseFloat(d.style.left) || 0, t: parseFloat(d.style.top) || 0 }));
+                    let moved = false, cur = { ...base };
+                    const mv = (e2) => {
+                        const dxw = (e2.clientX - startX) / scale, dyw = (e2.clientY - startY) / scale;
+                        if (Math.abs(e2.clientX - startX) + Math.abs(e2.clientY - startY) > 4) moved = true;
+                        cur = { dx: base.dx + dxw, dy: base.dy + dyw };
+                        starts.forEach(s2 => { s2.d.style.left = (s2.l + dxw) + 'px'; s2.d.style.top = (s2.t + dyw) + 'px'; });
+                    };
+                    const up = () => {
+                        window.removeEventListener('mousemove', mv); window.removeEventListener('mouseup', up);
+                        if (moved) {
+                            if (cur.dx || cur.dy) port.refOff = cur; else delete port.refOff;
+                            if (window.NodeManager) NodeManager.renderAll();
+                            if (window.LineManager) LineManager.renderAll();
+                            if (window.History) History.push();
+                        } else {
+                            const el = document.getElementById(port.id);
+                            if (el && window.NodeManager) { NodeManager.selectNode(el, false); if (window.StylePanel) StylePanel.refresh(); }
+                        }
+                    };
+                    window.addEventListener('mousemove', mv); window.addEventListener('mouseup', up);
+                });
+            }
             layer.appendChild(div);
             if (target.type === 'image' && window.ImageStore) { const im = div.querySelector('img'); if (im) ImageStore.applyTo(im, target.imgSrc); }
         });
@@ -7419,7 +7610,7 @@ window.LayerNav = {
 if (document.readyState !== 'loading') LayerNav.init();
 else document.addEventListener('DOMContentLoaded', () => LayerNav.init());
 =====FILE: js/app.js=====
- // version: 1.43.0
+ // version: 1.44.0
 // ===== v1.7.0: タブ (複数ファイルの並行編集) =====
 // 各タブは自分の文書 (nodes/edges)・ビュー・分類・Undo履歴を持つ。
 // ライブ状態 (Store._doc 等) は常にアクティブタブのもので、切替時に退避・復元する。
@@ -8569,3 +8760,7 @@ window.buildColorPopup = function() {
 - 意味：親の線が束ねている接続のうち、「Aの中のこの線」と「Bの中のこの線」が1対1で対応するという宣言です。内部線1本につき最大1つまで。
 - エディタでは内部線のプロパティ「接続の対応付け」から設定します。境界外表示（showRef）では、対応付けされた相手側オブジェクトのコピーが優先して表示されます。監視リンクは links 側が線自体のものより優先されます。
 - 対応する内部線やポートが存在しない links は読み込み時に自動で除去されます。
+
+## 外部表示の選択 refSel / 位置 refOff（v1.44.0）
+- ポート（内部レイヤーの境界オブジェクト）の任意フィールドです。`showRef: true` のとき、`"refSel": ["相手側オブジェクトのid", ...]` に入れた相手側オブジェクトだけが境界の外にコピー表示されます。対応付け（links）を作ると相手は自動で refSel に入ります。
+- `"refOff": { "dx": 0, "dy": 0 }` は表示位置のずらし量（ドラッグで保存されます）。通常は出力不要です。
