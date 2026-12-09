@@ -508,14 +508,14 @@
      <script>
          // ★修正: 明示的に window の直下に定義し、他のJSファイルから確実に参照できるようにする
          window.AppVersion = {
-             html: "1.44.0",
-             css: "1.44.0",
-             store: "1.44.0",
-             canvas: "1.44.0",
-             node: "1.44.0",
-             line: "1.44.0",
-             file: "1.44.0",
-             app: "1.44.0",
+             html: "1.44.1",
+             css: "1.44.1",
+             store: "1.44.1",
+             canvas: "1.44.1",
+             node: "1.44.1",
+             line: "1.44.1",
+             file: "1.44.1",
+             app: "1.44.1",
              getAll() {
                  return `[Version Info]\nHTML: ${this.html}\nCSS: ${this.css}\nStore: ${this.store}\nCanvas: ${this.canvas}\nNode: ${this.node}\nLine: ${this.line}\nFile: ${this.file}\nApp: ${this.app}`;
              }
@@ -691,7 +691,7 @@
                     <span class="text-[10px] text-textMuted">相手側オブジェクトと1対1</span>
                 </div>
                 <div id="pe-pair-state" class="text-xs text-textMuted"></div>
-                <div class="flex items-center gap-1">
+                <div id="pe-pair-row" class="flex items-center gap-1">
                     <select id="pe-pair-select" class="flex-1 min-w-0 bg-appBg border border-panelBorder rounded px-1 py-0.5 text-xs"></select>
                     <button type="button" id="pe-pair-clear" class="px-2 py-0.5 shrink-0 bg-panelBorder hover:bg-slate-600 rounded text-xs">解除</button>
                 </div>
@@ -1256,7 +1256,7 @@ header button:active { transform: scale(.93); }
 .edge-mon-txt { font-size: 11px; text-anchor: middle; pointer-events: none; }
 .edge-mon-hit { fill: rgba(16,185,129,.18); stroke: rgba(16,185,129,.55); pointer-events: all; cursor: pointer; }
 =====FILE: js/imgstore.js=====
-// version: 1.44.0
+// version: 1.44.1
 // ★v1.37.0: 画像ストレージ (IndexedDB)
 // 画像はバイナリのまま IndexedDB に保存し、図の中には 'idb:<id>' の参照だけを持たせる。
 // これで自動保存 (localStorage) と Undo が画像の重さから解放される。
@@ -1371,7 +1371,7 @@ window.ImageStore = {
     }
 };
 =====FILE: js/store.js=====
- // version: 1.44.0
+ // version: 1.44.1
  window.Store = {
      nodes: [],
      edges: [],
@@ -1605,7 +1605,7 @@ document.addEventListener('keydown', (e) => {
     }
 });
 =====FILE: js/canvas.js=====
- // version: 1.44.0
+ // version: 1.44.1
  window.CanvasManager = {
      viewport: null,
      container: null,
@@ -1954,7 +1954,7 @@ document.addEventListener('keydown', (e) => {
     }
 };
 =====FILE: js/node.js=====
-// version: 1.44.0
+// version: 1.44.1
 window.NodeManager = {
     draggedType: null,
     nodeCounter: 0,
@@ -3535,7 +3535,7 @@ window.NodeManager = {
     cutSelection() { this.copySelection(); this.deleteSelected(); }
 };
 =====FILE: js/line.js=====
- // version: 1.44.0
+ // version: 1.44.1
  window.LineManager = {
      layer: null,
      tempPath: null,
@@ -4880,7 +4880,7 @@ window.NodeManager = {
     }
 };
 =====FILE: js/file.js=====
-// version: 1.44.0
+// version: 1.44.1
 window.FileManager = {
     init() {
         document.getElementById('btn-save').addEventListener('click', async () => {
@@ -5309,7 +5309,7 @@ window.FileManager._fallbackCopy = function(text, done) {
     ta.remove(); if (done) done();
 };
 =====FILE: js/context.js=====
-// version: 1.44.0
+// version: 1.44.1
 window.ContextMenu = {
     el: null,
     init() {
@@ -5390,7 +5390,7 @@ window.ContextMenu = {
     }
 };
 =====FILE: js/panel.js=====
-// version: 1.44.0
+// version: 1.44.1
 // ★v1.41.0: 監視アイコン (波形パルス)。絵文字は使わず SVG で描く (まさき指示)。
 window.MON_PULSE_D = 'M2 12h5l3-7 4 14 3-7h5';
 window.monIconSvg = function(px) { return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="width:' + px + 'px;height:' + px + 'px;vertical-align:-1px"><path d="' + window.MON_PULSE_D + '"/></svg>'; };
@@ -6223,10 +6223,27 @@ window.StylePanel = {
         if (!sec) return;
         const LN = window.LayerNav;
         const st = (edge && LN && LN.pairState) ? LN.pairState(edge) : null;
-        if (!st) { sec.classList.add('hidden'); sec.style.display = 'none'; return; }
-        sec.classList.remove('hidden'); sec.style.display = 'flex';
+        const rowEl = document.getElementById('pe-pair-row');
         const stateEl = document.getElementById('pe-pair-state');
-        if (stateEl) stateEl.textContent = st.link ? ('対応付け済み: ' + st.counterpartLabel) : '未対応付け（相手側の線を選ぶと1対1で対応します）';
+        if (!st) {
+            // ★v1.44.1: 対象外の線では、設定の場所が分かるよう案内だけ出す (まさき報告: プロパティに項目が見当たらない)
+            let hint = '';
+            if (edge && LN) {
+                const src = Store.nodes.find(n => n.id === edge.sourceId), tgt = Store.nodes.find(n => n.id === edge.targetId);
+                if ((src && src.inner) || (tgt && tgt.inner)) hint = '内部レイヤー同士の対応付けは、レイヤーの中に入って、ポートにつながる線を選ぶと、ここで設定できます';
+                else if (LN.isDeep && LN.isDeep()) hint = 'ポートにつながる線を選ぶと、相手側の内部レイヤーの線との対応付けが、ここで設定できます';
+            }
+            if (!hint) { sec.classList.add('hidden'); sec.style.display = 'none'; return; }
+            sec.classList.remove('hidden'); sec.style.display = 'flex';
+            if (stateEl) stateEl.textContent = hint;
+            if (rowEl) rowEl.style.display = 'none';
+            const det0 = document.getElementById('pe-pair-detail');
+            if (det0) { det0.classList.add('hidden'); det0.style.display = 'none'; }
+            return;
+        }
+        sec.classList.remove('hidden'); sec.style.display = 'flex';
+        if (rowEl) rowEl.style.display = '';
+        if (stateEl) stateEl.textContent = st.link ? ('対応付け済み: ' + st.counterpartLabel) : (st.candidates.length ? '未対応付け（相手側の線を選ぶと1対1で対応します）' : '未対応付け（相手側のレイヤーで、対応するポートに線がまだつながっていません。相手側で線をポートまで引くと、ここに候補が出ます）');
         const sel = document.getElementById('pe-pair-select');
         if (sel && document.activeElement !== sel) {
             sel.innerHTML = '';
@@ -6581,7 +6598,7 @@ window.Minimap = {
     }
 };
 =====FILE: js/layer.js=====
-// version: 1.44.0
+// version: 1.44.1
 // 内部レイヤ編集 (ドリルイン)・境界ポート・展開ビュー (表示変換のみ) を担う。
 window.LayerNav = {
     stack: [],   // [{ id, label }] ルートから現在のコンテナまでの経路
@@ -7058,7 +7075,9 @@ window.LayerNav = {
             if (paired.length) {
                 const rects = this._refRects(n, paired.map(v => v.target));
                 paired.forEach((v, i) => { if (rects[i]) out.push({ port: n, edgeId: v.edgeId, target: v.target, env: v.env, rect: withOff(rects[i]) }); });
-            } else {
+            } else if (n.manual) {
+                // ★v1.44.1: 自動ポートでは「相手の入れ物」のコピーを出さない (まさき指示: ポートの先は常時、相手の内部レイヤーのオブジェクトだけ)。
+                // 手動ポートは利用者が明示的にリンクしたオブジェクト自身が対象なので従来どおり出す
                 const rt = this.refTargetFor(n);
                 if (rt) { const rect = this.refRectFor(n, rt.node); if (rect) out.push({ port: n, edgeId: null, fallback: true, target: rt.node, env: rt.env, rect: withOff(rect) }); }
             }
@@ -7610,7 +7629,7 @@ window.LayerNav = {
 if (document.readyState !== 'loading') LayerNav.init();
 else document.addEventListener('DOMContentLoaded', () => LayerNav.init());
 =====FILE: js/app.js=====
- // version: 1.44.0
+ // version: 1.44.1
 // ===== v1.7.0: タブ (複数ファイルの並行編集) =====
 // 各タブは自分の文書 (nodes/edges)・ビュー・分類・Undo履歴を持つ。
 // ライブ状態 (Store._doc 等) は常にアクティブタブのもので、切替時に退避・復元する。
