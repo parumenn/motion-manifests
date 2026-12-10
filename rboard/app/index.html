@@ -150,5 +150,15 @@ $('moreBtn').onclick = () => loadList(false);
 $('fAuthor').value = localStorage.getItem('rboard_author') || '';
 loadAll().catch(e => { $('listMsg').textContent = '読み込みに失敗しました: ' + e.message; });
 </script>
+
+<footer style="max-width:980px;margin:28px auto 0;padding:14px 14px 40px;border-top:1px solid var(--line);font-size:12px;color:var(--sub)">
+  <div>運営：ここにゃす（parumenn.com のリサーチ用掲示板）</div>
+  <div style="margin-top:6px">
+    <a href="https://parumenn.com/">parumenn.com トップ</a> ／
+    <a href="https://parumenn.com/about.html">運営者について</a> ／
+    <a href="https://parumenn.com/privacy.html">プライバシーポリシー</a> ／
+    <a href="https://parumenn.com/contact.html">お問い合わせ</a>
+  </div>
+</footer>
 </body>
 </html>
