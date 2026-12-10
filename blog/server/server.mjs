@@ -11059,7 +11059,7 @@ function pageHtml(opts) {
     ${headExtras()}
   </head>
   <body>
-    <header><p><a href="/">${SITE_TITLE}</a></p></header>
+    <header><p><a href="/"><img src="/logo.svg" alt="${SITE_TITLE}" style="height:44px;width:auto;max-width:80vw" /></a></p></header>
     <main>
 ${opts.body}
     </main>
@@ -11071,9 +11071,120 @@ ${opts.body}
   </body>
 </html>`;
 }
-function markdownToParagraphs(md) {
-  const text = md.replace(/```[\s\S]*?```/g, (m) => m.replace(/```/g, "")).replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/^#{1,6}\s+/gm, "").replace(/[*_`>]/g, "").replace(/^-\s+/gm, "\u30FB");
-  return text.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean).map((p) => `      <p>${escapeHtml(p).replace(/\n/g, "<br />")}</p>`).join(`
+function slugifyHeading(text) {
+  return `h-${text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "").slice(0, 60)}`;
+}
+function parseImgWidth(title) {
+  if (!title)
+    return;
+  const m = /^w(\d{1,3})(?:\s|$)/.exec(title.trim());
+  if (m) {
+    const w = Number(m[1]);
+    if (w >= 10 && w <= 100)
+      return w;
+  }
+  return;
+}
+function ssrImgHtml(alt, src, title, mediaUrls) {
+  let resolved = src;
+  if (src.startsWith("media:")) {
+    resolved = mediaUrls[src.slice("media:".length)] ?? "";
+  }
+  if (!resolved)
+    return escapeHtml(alt);
+  const width = parseImgWidth(title);
+  const style = width ? ` style="width:${width}%"` : "";
+  return `<img src="${escapeHtml(resolved)}" alt="${escapeHtml(alt)}" loading="lazy"${style} />`;
+}
+function plainText(mdText) {
+  return mdText.replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*_`>]/g, "").trim();
+}
+function renderArticleBody(md, mediaUrls) {
+  const lines = md.split(`
+`);
+  const blocks = [];
+  const headings = [];
+  const seen = new Map;
+  let para = [];
+  const flushPara = () => {
+    if (para.length === 0)
+      return;
+    const chunk = para.join(`
+`);
+    para = [];
+    const imgs = [];
+    const protectedText = chunk.replace(/!\[([^\]]*)\]\(([^)\s]+)(?:\s+"([^"]*)")?\)/g, (_m, alt, src, title) => {
+      imgs.push(ssrImgHtml(alt, src, title, mediaUrls));
+      return `\x01${imgs.length - 1}\x02`;
+    });
+    const text = protectedText.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*_`>]/g, "").replace(/^-\s+/gm, "\u30FB");
+    const html = escapeHtml(text).replace(/\n/g, "<br />").replace(/\u0001(\d+)\u0002/g, (_m, n) => imgs[Number(n)] ?? "");
+    blocks.push(`      <p>${html}</p>`);
+  };
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i] ?? "";
+    const trimmed = line.trim();
+    if (trimmed.startsWith("```")) {
+      flushPara();
+      const code = [];
+      i += 1;
+      while (i < lines.length && !(lines[i] ?? "").trim().startsWith("```")) {
+        code.push(lines[i] ?? "");
+        i += 1;
+      }
+      blocks.push(`      <pre><code>${escapeHtml(code.join(`
+`))}</code></pre>`);
+      i += 1;
+      continue;
+    }
+    const h = /^(#{1,3})\s+(.+)$/.exec(trimmed);
+    if (h) {
+      flushPara();
+      const level = h[1]?.length ?? 2;
+      const text = plainText((h[2] ?? "").trim());
+      const base = slugifyHeading(text);
+      const n = (seen.get(base) ?? 0) + 1;
+      seen.set(base, n);
+      const id = n === 1 ? base : `${base}-${n}`;
+      headings.push({ level, text, id });
+      const tag = level <= 2 ? "h2" : "h3";
+      blocks.push(`      <${tag} id="${id}" style="scroll-margin-top:80px">${escapeHtml(text)}</${tag}>`);
+      i += 1;
+      continue;
+    }
+    const imgOnly = /^!\[([^\]]*)\]\(([^)\s]+)(?:\s+"([^"]*)")?\)$/.exec(trimmed);
+    if (imgOnly) {
+      flushPara();
+      blocks.push(`      <p>${ssrImgHtml(imgOnly[1] ?? "", imgOnly[2] ?? "", imgOnly[3], mediaUrls)}</p>`);
+      i += 1;
+      continue;
+    }
+    if (trimmed === "<!-- ad -->" || trimmed === "<!-- paid -->" || trimmed === "---" || trimmed === "***") {
+      flushPara();
+      i += 1;
+      continue;
+    }
+    if (trimmed === "") {
+      flushPara();
+      i += 1;
+      continue;
+    }
+    para.push(line);
+    i += 1;
+  }
+  flushPara();
+  if (headings.length > 1) {
+    const items = headings.map((h) => `        <li${h.level === 3 ? ' style="margin-left:1em"' : ""}><a href="#${h.id}">${escapeHtml(h.text)}</a></li>`).join(`
+`);
+    blocks.unshift(`      <nav aria-label="\u76EE\u6B21">
+        <p>\u76EE\u6B21</p>
+        <ol>
+${items}
+        </ol>
+      </nav>`);
+  }
+  return blocks.join(`
 `);
 }
 var seoCache = null;
@@ -11228,6 +11339,10 @@ var server = Bun.serve({
       const rows = await db.select().from(articles).where(eq(articles.slug, slug));
       const a = rows[0];
       if (a && a.status === "published" && !a.noindex) {
+        const mediaRows = await db.select().from(media);
+        const mediaUrls = {};
+        for (const m of mediaRows)
+          mediaUrls[String(m.id)] = `/blobs/${m.blobKey}`;
         const jsonLd = {
           "@context": "https://schema.org",
           "@type": "BlogPosting",
@@ -11247,7 +11362,7 @@ var server = Bun.serve({
           body: `      <article>
         <h1>${escapeHtml(a.title)}</h1>
         <p>${escapeHtml(a.subtitle)}</p>
-${markdownToParagraphs(a.body)}
+${renderArticleBody(a.body, mediaUrls)}
         <p><a href="/#/article/${a.slug}">\u3053\u306E\u8A18\u4E8B\u3092\u30D6\u30ED\u30B0\u3067\u8AAD\u3080</a></p>
       </article>
       <script type="application/ld+json">${JSON.stringify(jsonLd)}</script>`
