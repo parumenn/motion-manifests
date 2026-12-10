@@ -337,6 +337,7 @@ function pageShell({ title, bodyHtml, headExtra = '', theme = null, noindex = tr
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+${noindex ? '' : '<meta name="google-adsense-account" content="ca-pub-8961158026153736">\n<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-8961158026153736" crossorigin="anonymous"></script>\n'}
 ${noindex ? '<meta name="robots" content="noindex, nofollow">\n' : ''}<title>${esc(title)}</title>
 ${headExtra}<script async src="https://www.googletagmanager.com/gtag/js?id=G-M28LEYF08C"></script>
 <script>window.dataLayer = window.dataLayer || [];function gtag(){dataLayer.push(arguments);}gtag('js', new Date());gtag('config', 'G-M28LEYF08C');</script>

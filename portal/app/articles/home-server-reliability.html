@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="google-adsense-account" content="ca-pub-8961158026153736">
+<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-8961158026153736" crossorigin="anonymous"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>個人サービスを止めないための工夫｜バックアップ・復旧・監視の実践｜parumenn.com</title>
+<meta name="description" content="自宅Kubernetesで個人サービスを運用するうえで実践している、止めないための工夫をまとめました。データベースの日次バックアップと復旧リハーサル、異常時だけ知らせる監視、障害時の切り分け手順、GitOpsによる変更管理について書いています。">
+<link rel="canonical" href="https://parumenn.com/articles/home-server-reliability.html">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="parumenn.com">
+<meta property="og:title" content="個人サービスを止めないための工夫｜バックアップ・復旧・監視の実践">
+<meta property="og:description" content="自宅Kubernetes運用で実践している、日次バックアップと復旧リハーサル、異常だけ知らせる監視、障害時の切り分け手順について。">
+<meta property="og:url" content="https://parumenn.com/articles/home-server-reliability.html">
+<meta property="article:published_time" content="2026-12-11">
+<meta name="twitter:card" content="summary">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<style>
+  :root { --ink:#5B4636; --line:#EADFD2; --bg:#FFFBF3; --accent:#B07B4F; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { font-family:"Hiragino Maru Gothic ProN","Hiragino Sans","Noto Sans JP",sans-serif; background:var(--bg); color:var(--ink); line-height:1.9; }
+  a { color:var(--accent); }
+  .wrap { max-width:720px; margin:0 auto; padding:0 16px 48px; }
+  header.site { border-bottom:1px solid var(--line); background:#fff; }
+  .site-inner { max-width:760px; margin:0 auto; padding:14px 16px; display:flex; flex-wrap:wrap; align-items:center; gap:10px 18px; }
+  .logo { font-size:20px; font-weight:800; letter-spacing:.03em; color:var(--ink); text-decoration:none; }
+  nav.main { display:flex; flex-wrap:wrap; gap:6px 14px; font-size:13px; }
+  nav.main a { color:var(--ink); text-decoration:none; opacity:.85; padding:9px 2px; }
+  nav.main a:hover { text-decoration:underline; opacity:1; }
+nav.main a:focus-visible, a:focus-visible, button:focus-visible { outline:3px solid var(--accent); outline-offset:2px; }
+  .crumb { font-size:12px; opacity:.65; margin:18px 0 6px; }
+  h1 { font-size:24px; font-weight:800; line-height:1.5; margin-bottom:8px; }
+  .date { font-size:12px; opacity:.65; margin-bottom:16px; }
+  article h2 { font-size:18px; font-weight:800; margin:30px 0 10px; }
+  article p { font-size:15px; margin-bottom:12px; }
+  article ul { padding-left:20px; font-size:15px; margin-bottom:12px; }
+  .note { background:#FFF4E5; border:1px solid #F0D9AE; border-radius:12px; padding:12px 14px; font-size:13px; margin:16px 0; }
+  footer.site { margin-top:44px; border-top:1px solid var(--line); padding-top:18px; font-size:12px; text-align:center; line-height:1.9; opacity:.85; }
+  footer.site nav { display:flex; flex-wrap:wrap; justify-content:center; gap:4px 14px; margin-bottom:8px; }
+  footer.site a { color:var(--ink); text-decoration:none; }
+  footer.site a:hover { text-decoration:underline; }
+</style>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "Article",
+  "headline": "個人サービスを止めないための工夫｜バックアップ・復旧・監視の実践",
+  "datePublished": "2026-12-11",
+  "dateModified": "2026-12-11",
+  "inLanguage": "ja",
+  "author": { "@type": "Organization", "name": "parumenn.com", "url": "https://parumenn.com/about.html" },
+  "publisher": { "@type": "Organization", "name": "parumenn.com", "url": "https://parumenn.com/" },
+  "mainEntityOfPage": "https://parumenn.com/articles/home-server-reliability.html"
+}
+</script>
+<!-- Google tag (gtag.js) -->
+<script async src="https://www.googletagmanager.com/gtag/js?id=G-M28LEYF08C"></script>
+<script>
+  window.dataLayer = window.dataLayer || [];
+  function gtag(){dataLayer.push(arguments);}
+  gtag('js', new Date());
+  gtag('config', 'G-M28LEYF08C');
+</script>
+</head>
+<body>
+<header class="site">
+  <div class="site-inner">
+    <a class="logo" href="/">parumenn.com</a>
+    <nav class="main">
+      <a href="/">トップ</a>
+      <a href="/#services">サービス</a>
+      <a href="/articles/home-kubernetes.html">記事</a>
+      <a href="/about.html">運営者について</a>
+      <a href="/privacy.html">プライバシーポリシー</a>
+      <a href="/terms.html">利用規約</a>
+      <a href="/contact.html">お問い合わせ</a>
+    </nav>
+  </div>
+</header>
+<div class="wrap">
+  <div class="crumb"><a href="/">トップ</a> ＞ 記事 ＞ 個人サービスを止めないための工夫</div>
+  <article>
+    <h1>個人サービスを止めないための工夫｜バックアップ・復旧・監視の実践</h1>
+    <p class="date">2026年12月11日 公開</p>
+
+    <p>「<a href="/articles/home-kubernetes.html">自宅Kubernetesで個人サービスを運用する話</a>」では構成の全体像を紹介しました。この記事では一歩進めて、運用の中で実際に効いた「止めないための工夫」を、バックアップ、監視、障害対応、変更管理の4つに分けてまとめます。個人運用は「自分しか対応できる人がいない」ことが前提なので、仕組みでカバーできる範囲をできるだけ広げるのが基本方針です。</p>
+
+    <h2>バックアップは「戻せること」まで含めて設計する</h2>
+    <p>データベースは毎日自動でバックアップを取り、暗号化して世代管理しています。日次分は2週間分、月次分は長期に残す形で、誤って消したデータと、障害で壊れたデータの両方に備えています。ただし、バックアップは「取得できている」だけでは不十分で、「実際に戻せる」ことが確認できて初めて意味があります。そのため、新しいバックアップの仕組みを入れたときは、本番とは別の場所へ復元するリハーサルを行い、データ件数が一致するところまで確認してから運用に入れました。</p>
+    <p>もうひとつ大事なのが、設定のバックアップです。クラスタの状態はGitOpsでGitリポジトリに宣言してあるため、マニフェスト自体がそのまま「再構築の手順書」になります。データはバックアップから、構成はGitから。この2つが揃うと、最悪の事態でも「作り直す」判断ができます。</p>
+
+    <h2>監視は「異常のときだけ知らせる」</h2>
+    <p>メトリクスの収集はPrometheus、可視化はGrafanaで行っています。個人運用で監視が続かない最大の理由は、通知が多すぎて見なくなることです。そこで、日次チェックのような定期確認は「正常なときは報告しない、異常・判断が必要・承認が必要なときだけ知らせる」というルールに寄せています。ログは静かに残し続け、人の注意は異常時にだけ使う。この線引きをしてから、監視が形骸化しなくなりました。</p>
+    <div class="note">メモリ使用率の警告が続いた時期がありました。数値を毎日眺めるのではなく「しきい値を超えたら知らせる」にしていたため、悪化のタイミングを取りこぼさずに対応できました。</div>
+
+    <h2>障害時は「どこで落ちているか」を順に切り分ける</h2>
+    <p>サイトが開けないとき、原因はアプリとは限りません。経験上、切り分けは外側から順に行うのが早いです。</p>
+    <ul>
+      <li><strong>公開入口</strong>: DNSとCloudflare Tunnelが生きているか</li>
+      <li><strong>入口の振り分け</strong>: Ingressの設定ミスで特定のパスだけ落ちていないか</li>
+      <li><strong>アプリ</strong>: Podが動いているか、再起動を繰り返していないか</li>
+      <li><strong>データ</strong>: データベースへ接続できているか</li>
+    </ul>
+    <p>実際に、アプリやPodは正常なのに、入口の振り分け設定が原因で特定のパスだけ404になったことがありました。「アプリが動いている＝サイトが正常」ではない、というのが自宅運用で得た大きな教訓です。配信されていること、ログインできること、端末から見えることは、それぞれ別の状態として確認するようにしています。</p>
+
+    <h2>変更は小さく、戻せる形で入れる</h2>
+    <p>変更管理もGitOpsに寄せています。共有している設定ファイルを変更するときは、着手直前に最新の状態を取り直し、直前の変更が自分の作業コピーに含まれているか差分で確認してから、自分の変更だけを入れます。過去に、別の作業の直前コミットを含まないコピーで上書きし、入れたばかりの修正を消してしまったことがあるためです。pushした後は「自分の変更が入ったこと」と「直前の変更が残っていること」の両方を本番で確認します。</p>
+    <p>また、重たいビルド作業はサービスが動いているホストでは行わない、というルールも事故から生まれました。メモリに余裕のないホストで大きなビルドを回すと、ホスト全体が止まります。ビルドは別の環境、ホストでは配信と実行だけ、という役割分担が個人運用では安全です。</p>
+
+    <h2>まとめ</h2>
+    <p>止めないための工夫は、どれも派手なものではありません。バックアップを復旧まで確認すること、監視は異常時だけ知らせること、障害は外側から切り分けること、変更は戻せる形で入れること。この地味な積み重ねが、個人でも「作って終わり」ではなく「運用し続ける」状態を作ります。関連する構成の話は「<a href="/articles/home-kubernetes.html">自宅Kubernetesで個人サービスを運用する話</a>」にまとめています。</p>
+  </article>
+
+  <footer class="site">
+    <nav>
+      <a href="/">トップ</a>
+      <a href="/#services">サービス</a>
+      <a href="/about.html">運営者について</a>
+      <a href="/privacy.html">プライバシーポリシー</a>
+      <a href="/terms.html">利用規約</a>
+      <a href="/contact.html">お問い合わせ</a>
+    </nav>
+    <div>© 2026 parumenn.com</div>
+  </footer>
+</div>
+</body>
+</html>
