@@ -494,7 +494,7 @@
      <script>
          // ★修正: 明示的に window の直下に定義し、他のJSファイルから確実に参照できるようにする
          window.AppVersion = {
-             html: "1.54.2",
+             html: "1.55.0",
              css: "1.54.2",
              store: "1.54.2",
              canvas: "1.54.2",
@@ -1368,10 +1368,10 @@ header button:active { transform: scale(.93); }
 .edge-mon-txt { font-size: 11px; text-anchor: middle; pointer-events: none; }
 .edge-mon-hit { fill: rgba(16,185,129,.18); stroke: rgba(16,185,129,.55); pointer-events: all; cursor: pointer; }
 =====FILE: js/imgstore.js=====
-// version: 1.54.2
+// version: 1.55.0
 // ★v1.37.0: 画像ストレージ (IndexedDB)
 // 画像はバイナリのまま IndexedDB に保存し、図の中には 'idb:<id>' の参照だけを持たせる。
-// これで自動保存 (localStorage) と Undo が画像の重さから解放される。
+// これで自動保存と Undo が画像の重さから解放される。
 // 共有・書き出しのときだけ ImageStore.inlineDoc で実データ (data URL) に戻す。
 window.ImageStore = {
     DB_NAME: 'infra-images', STORE: 'blobs',
@@ -1453,6 +1453,8 @@ window.ImageStore = {
             }
         });
         await Promise.all(jobs);
+        // 参照への置換も保存対象の変更。起動中の保存抑止は TabManager 側で扱う。
+        if (changed && window.Store && Store.markChanged) Store.markChanged();
         return changed;
     },
     async allIds() {
@@ -1472,18 +1474,86 @@ window.ImageStore = {
         });
         if (this._urls.has(id)) { URL.revokeObjectURL(this._urls.get(id)); this._urls.delete(id); }
     },
-    // どのタブからも参照されていない画像を掃除する
-    async gc(docs) {
+    // 保存時刻 (at) だけを集める。Blob 本体はカーソル上でも遅延参照で、ここでは読まない。
+    async _meta() {
+        const db = await this.open();
+        return new Promise((res, rej) => {
+            const out = [];
+            const rq = db.transaction(this.STORE, 'readonly').objectStore(this.STORE).openCursor();
+            rq.onsuccess = () => {
+                const cur = rq.result;
+                if (!cur) { res(out); return; }
+                out.push({ id: cur.key, at: cur.value ? cur.value.at : null });
+                cur.continue();
+            };
+            rq.onerror = () => rej(rq.error);
+        });
+    },
+    // どのタブからも参照されていない画像を掃除する。ただし Undo 履歴や貼り付け直後の
+    // 状態は現在の文書に現れないため、保存から7日以内の画像は未参照でも残す。
+    // 時刻不明の旧レコードも安全側に倒して残す (minAgeMs: 0 の明示指定時だけ対象にする)。
+    async gc(docs, options) {
+        const minAgeMs = (options && typeof options.minAgeMs === 'number') ? options.minAgeMs : 7 * 24 * 60 * 60 * 1000;
         const keep = new Set();
         (docs || []).forEach(d => this._walk(d.nodes, n => { if (n.imgSrc && this.isRef(n.imgSrc)) keep.add(this.refId(n.imgSrc)); }));
-        const ids = await this.allIds();
+        const now = Date.now();
         let removed = 0;
-        for (const id of ids) if (!keep.has(id)) { await this.remove(id); removed++; }
+        for (const m of await this._meta()) {
+            if (keep.has(m.id)) continue;
+            if (minAgeMs > 0 && (typeof m.at !== 'number' || !Number.isFinite(m.at) || now - m.at < minAgeMs)) continue;
+            await this.remove(m.id); removed++;
+        }
         return removed;
     }
 };
+
+// 自動保存専用の IndexedDB。画像 DB (infra-images) とは分け、既存 DB の版は上げない。
+// localStorage の容量上限で大図面が丸ごと保存できなくなる問題への対策。
+// レコードは key 'current' の文字列1本 (中身は schema 4 の JSON、文書は二重エンコードしない)。
+window.AutosaveStore = {
+    DB_NAME: 'infra-autosave', STORE: 'state', KEY: 'current',
+    _db: null, _dbp: null,
+    open() {
+        if (!this._dbp) {
+            this._dbp = new Promise((res, rej) => {
+                let rq;
+                // indexedDB 自体への参照・open が同期例外になる環境 (不透明オリジン等) がある
+                try { rq = indexedDB.open(this.DB_NAME, 1); } catch (e) { rej(e); return; }
+                rq.onupgradeneeded = () => { if (!rq.result.objectStoreNames.contains(this.STORE)) rq.result.createObjectStore(this.STORE); };
+                rq.onsuccess = () => { this._db = rq.result; res(rq.result); };
+                rq.onerror = () => rej(rq.error || new Error('infra-autosave を開けません'));
+            });
+        }
+        return this._dbp;
+    },
+    _get(db) {
+        return new Promise((res, rej) => {
+            const rq = db.transaction(this.STORE, 'readonly').objectStore(this.STORE).get(this.KEY);
+            rq.onsuccess = () => res(rq.result === undefined ? null : rq.result);
+            rq.onerror = () => rej(rq.error);
+        });
+    },
+    load() { return this._db ? this._get(this._db) : this.open().then(db => this._get(db)); },
+    _put(db, value) {
+        return new Promise((res, rej) => {
+            const tx = db.transaction(this.STORE, 'readwrite');
+            tx.objectStore(this.STORE).put(value, this.KEY);
+            tx.oncomplete = () => res(true);
+            tx.onerror = () => rej(tx.error);
+            tx.onabort = () => rej(tx.error || new Error('自動保存トランザクションが中断しました'));
+        });
+    },
+    // DB を保持していればトランザクションを同期的に開始する (pagehide / beforeunload でも
+    // 非同期の open 待ちを挟まずに書き込みを発行できる)。
+    put(value) { return this._db ? this._put(this._db, value) : this.open().then(db => this._put(db, value)); }
+};
+// スクリプト読込の時点で読み出しを始めておき、起動処理が待つ時間を最小にする。
+// 成否どちらでも必ず解決し、不可用 (available: false) と空 (value: null) を区別する。
+window.AutosaveStore.initial = window.AutosaveStore.load()
+    .then(value => ({ available: true, value }))
+    .catch(error => ({ available: false, value: null, error }));
 =====FILE: js/store.js=====
- // version: 1.54.2
+ // version: 1.55.0
  window.Store = {
      nodes: [],
      edges: [],
@@ -1604,7 +1674,16 @@ window.ImageStore = {
      // serialize は format/version を刻印し、deserialize は旧形式 (version 無し含む) を
      // 正規化して取り込む。項目の改名・削除時は deserialize に旧名からの移行を必ず追加する。
      FORMAT_VERSION: 1,
-     serialize() {
+     // 変更検知用の単調増加リビジョン。自動保存はこれが進んだときだけシリアライズする
+     // (大図面では変更なしの定期シリアライズ自体が100ms級の無駄になる)。
+     _rev: 0,
+     markChanged() {
+         this._rev++;
+         if (window.TabManager && TabManager._scheduleAutosave) TabManager._scheduleAutosave();
+     },
+     // 既定はコンパクト JSON (履歴・ファイル・自動保存の容量を約37%削減)。
+     // 人や AI に渡すテキストだけ pretty=true で整形する。読込側は空白非依存。
+     serialize(pretty = false) {
          // ★v1.4.0: 内部レイヤ編集中でも保存対象は常にルート文書 (_doc)。
          // view もルートのものを書き出す (編集中のレイヤの view は inner.view に保持)。
          // ★v1.4.4: ルート編集中は _doc を現在の配列に張り直してから書く。
@@ -1612,14 +1691,18 @@ window.ImageStore = {
          if (!(window.LayerNav && LayerNav.isDeep())) { const _fs = (this.flatMode && window.FlatView && FlatView._saved) ? FlatView._saved : null; this._doc = { nodes: _fs ? _fs.nodes : this.nodes, edges: _fs ? _fs.edges : this.edges, links: (this._doc && this._doc.links) || [] }; } // ★v1.35.0: 全展開中は元の図を書く
          const doc = this._doc || { nodes: this.nodes, edges: this.edges };
          const v = (window.LayerNav && LayerNav.isDeep()) ? LayerNav.rootView() : this.view;
-         return JSON.stringify({ format: 'infra-editor', version: this.FORMAT_VERSION, nodes: doc.nodes, edges: doc.edges, view: v, edgeCategories: this.edgeCategories || [], legendGroups: this.legendGroups || [], sequences: this.sequences || [], links: doc.links || [], favicon: this.BUILTIN_FAVICON }, null, 2);
+         return JSON.stringify({ format: 'infra-editor', version: this.FORMAT_VERSION, nodes: doc.nodes, edges: doc.edges, view: v, edgeCategories: this.edgeCategories || [], legendGroups: this.legendGroups || [], sequences: this.sequences || [], links: doc.links || [], favicon: this.BUILTIN_FAVICON }, null, pretty ? 2 : undefined);
      },
  
      // ★v1.7.0: 正規化だけを行い、Store を変更しない版 (タブで複数文書を持つため)。
      // 戻り値 { nodes, edges, view, edgeCategories } / 失敗時 null。
-     parseDoc(jsonString) {
+     // 文字列でもオブジェクトでも受ける (自動保存 schema 4 は文書をオブジェクトのまま
+     // 持つので、二重 JSON の再パースを避けられる)。オブジェクトは呼び出し側で
+     // 使い捨て前提 (正規化で内部を書き換えることがある)。
+     parseDoc(input) {
          try {
-             const data = JSON.parse(jsonString);
+             const data = (typeof input === 'string') ? JSON.parse(input) : input;
+             if (!data || typeof data !== 'object') return null;
              // ★v1.3.5: 壊れた/古いデータでもアプリが落ちないよう正規化する。
              // id の無いノードは捨て、欠けた項目は既定値で埋める (従来は描画時に例外で停止した)
              const num = (v, d) => (typeof v === 'number' && Number.isFinite(v)) ? v : d;
@@ -1762,6 +1845,7 @@ window.ImageStore = {
          this.selectedNodes = [];
          this.selectedEdgeId = null;
          this.selectedEdgeIds = [];
+         this.markChanged(); // Undo/Redo・読込の結果も自動保存対象 (起動中は保存抑止側で吸収)
          return true;
      }
  };
@@ -1769,12 +1853,25 @@ window.ImageStore = {
 window.History = {
     stack: [],
     index: -1,
+    // 全文スナップショットなので件数だけでは大図面で数百MB級になる。
+    // タブごとに合計文字数でも制限し、ただし最低10件は容量より優先して残す。
+    MAX_ENTRIES: 60,
+    MAX_CHARS: 16000000,
+    MIN_ENTRIES: 10,
     push() {
+        // 重複判定より前に dirty 化する: スナップショットが同じでも、直前の操作で
+        // 保存対象 (カメラ等) が動いている可能性を自動保存に拾わせるため。
+        Store.markChanged();
         const snap = Store.serialize();
         if (this.stack[this.index] === snap) return;
         this.stack = this.stack.slice(0, this.index + 1);
         this.stack.push(snap);
-        if (this.stack.length > 60) this.stack.shift();
+        // stack はタブ切替で直接差し替えられるため、合計は別管理せずその場で数える
+        // (最大60件の length 合算は文字列本体に触らないので安い)。
+        while (this.stack.length > this.MAX_ENTRIES) this.stack.shift();
+        let total = 0;
+        for (const s of this.stack) total += s.length;
+        while (total > this.MAX_CHARS && this.stack.length > this.MIN_ENTRIES) total -= this.stack.shift().length;
         this.index = this.stack.length - 1;
     },
     restore(snap) {
@@ -1823,6 +1920,11 @@ window.History = {
     }
 };
 
+// プロパティ欄・モーダル・インライン編集の入力は、確定 (History.push) 前でも
+// 自動保存の対象にする。個別ハンドラへの散布を避け、キャプチャ1本で拾う。
+// 検索欄のような文書外の入力でも1回余分に保存されるだけで、漏れより安全側。
+document.addEventListener('input', () => { window.Store.markChanged(); }, true);
+
 document.addEventListener('keydown', (e) => {
     const ae = document.activeElement;
     if (ae && (ae.isContentEditable || ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA')) return;
@@ -1836,7 +1938,7 @@ document.addEventListener('keydown', (e) => {
     }
 });
 =====FILE: js/canvas.js=====
- // version: 1.54.2
+ // version: 1.55.0
  window.CanvasManager = {
      viewport: null,
      container: null,
@@ -2070,9 +2172,38 @@ document.addEventListener('keydown', (e) => {
         if (window.LineManager) {
             let hitEdge = false;
             const pad = 5;
+            // ★v1.55.0: 長さ測定は切り離した同じ d の path で行う (描画済み要素の
+            // getTotalLength は線ごとにレイアウトを強制し、大容量図で秒単位だった)
+            const probe = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+            // ★v1.55.0: d の制御点から保守的な外接矩形を作って足切りする
+            // (ベジェ/二次曲線は制御点の凸包内、円弧は半径分だけ広げる。
+            //  未知のコマンドがあれば足切りせず従来のサンプリングへ渡す)
+            const pathBox = (d) => {
+                const toks = String(d || '').match(/[A-Za-z]|-?\d*\.?\d+(?:e[-+]?\d+)?/g);
+                if (!toks) return null;
+                let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, arcPad = 0, cmd = null, nums = [];
+                const pt = (x, y) => { if (x < x0) x0 = x; if (y < y0) y0 = y; if (x > x1) x1 = x; if (y > y1) y1 = y; };
+                const flush = () => {
+                    if (!cmd) return true;
+                    if ('MLCQ'.includes(cmd)) { for (let i = 0; i + 1 < nums.length; i += 2) pt(nums[i], nums[i + 1]); }
+                    else if (cmd === 'A') { for (let i = 0; i + 6 < nums.length; i += 7) { arcPad = Math.max(arcPad, Math.abs(nums[i]) + Math.abs(nums[i + 1])); pt(nums[i + 5], nums[i + 6]); } }
+                    else return false;
+                    nums = []; return true;
+                };
+                for (const t of toks) {
+                    if (/^[A-Za-z]$/.test(t)) { if (!flush()) return null; cmd = t; }
+                    else nums.push(parseFloat(t));
+                }
+                if (!flush() || x0 === Infinity) return null;
+                return { x0: x0 - arcPad, y0: y0 - arcPad, x1: x1 + arcPad, y1: y1 + arcPad };
+            };
             Store.edges.forEach(edge => {
-                const el = document.getElementById(edge.id);
-                if (!el || !el.getTotalLength) return;
+                const src = document.getElementById(edge.id);
+                if (!src || !src.getTotalLength) return;
+                const box = pathBox(src.getAttribute('d'));
+                if (box && !(box.x1 > left - pad && box.x0 < right + pad && box.y1 > top - pad && box.y0 < bottom + pad)) return;
+                probe.setAttribute('d', src.getAttribute('d'));
+                const el = probe;
                 let len = 0; try { len = el.getTotalLength(); } catch (err) { return; }
                 if (!len) return;
                 const step = Math.max(4, len / 200);
@@ -2128,6 +2259,17 @@ document.addEventListener('keydown', (e) => {
         if (this._animCur) { this._animCur = null; this.updateTransform(); }
     },
     updateTransform() {
+        // ★v1.55.0: カメラ (Store.view) の変更検知。見た目だけの補間 (_animCur) ではなく
+        // 保存される view そのものを見る。初回は基準を作るだけで、flatMode 中と
+        // _viewSuspended 中 (読込・階層切替など保存側が止めている間) は通知しない。
+        // 基準キーはその間も更新する (解除直後に「変わった」と誤通知しないため)。
+        {
+            const v = Store.view || {};
+            const key = v.x + ',' + v.y + ',' + v.scale;
+            const prev = this._lastViewKey;
+            this._lastViewKey = key;
+            if (prev !== undefined && prev !== key && !Store.flatMode && !this._viewSuspended && Store.markChanged) Store.markChanged();
+        }
         const { x, y, scale } = this._animCur || Store.view;
         // ★v1.3.0: 変換は #world のみに適用 (container への left/top 混入を排除し、
         // カーソル中心ズームの不変条件を厳密に保つ)。グリッドもここで同期する。
@@ -2139,10 +2281,17 @@ document.addEventListener('keydown', (e) => {
         if (zi) zi.textContent = Math.round(scale * 100) + '%';
         // ★v1.43.0: 監視リンクポップアップを開いた元要素へ追従させる (変換の適用後)
         if (window.MonLinks && MonLinks._follow) MonLinks._follow();
-        if (window.Minimap) Minimap.draw();
-        // ★v1.3.2: パン/ズーム中も線が遅れないよう、フレーム単位で線を再計算する
-        if (window.LineManager && !this._tfRaf) {
-            this._tfRaf = requestAnimationFrame(() => { this._tfRaf = null; window.LineManager.renderAll(); });
+        // ★v1.55.0: パン/ズームでは線の幾何は変わらない (変換は #world に掛かる)。
+        // 従来はここで線の全再描画を予約しており、大容量図では1フレームが秒単位だった。
+        // 倍率依存の当たり判定/ハンドル径・バッジ表示の pad・ミニマップだけを
+        // フレーム単位に束ねて更新する。
+        if (!this._tfRaf) {
+            this._tfRaf = requestAnimationFrame(() => {
+                this._tfRaf = null;
+                if (window.LineManager && LineManager._updateScaleDependent) LineManager._updateScaleDependent();
+                if (window.NodeManager && NodeManager.updateBadgeVisibility) NodeManager.updateBadgeVisibility();
+                if (window.Minimap) Minimap.draw();
+            });
         }
     },
 
@@ -2163,9 +2312,13 @@ document.addEventListener('keydown', (e) => {
     },
     fitView() {
         if (!Store.nodes.length) { Store.view = { x: 0, y: 0, scale: 1 }; this.updateTransform(); return; }
-        const bounds = Store.nodes.map(n => window.NodeManager ? NodeManager.visualBounds(n) : { x: n.x, y: n.y, right: n.x + n.width, bottom: n.y + n.height }); // ★v1.54.0
-        const minX = Math.min(...bounds.map(b => b.x)), minY = Math.min(...bounds.map(b => b.y));
-        const maxX = Math.max(...bounds.map(b => b.right)), maxY = Math.max(...bounds.map(b => b.bottom));
+        // ★v1.55.0: spread は数万件で引数上限に当たるため1回走査で求める
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        Store.nodes.forEach(n => {
+            const b = window.NodeManager ? NodeManager.visualBounds(n) : { x: n.x, y: n.y, right: n.x + n.width, bottom: n.y + n.height }; // ★v1.54.0
+            if (b.x < minX) minX = b.x; if (b.y < minY) minY = b.y;
+            if (b.right > maxX) maxX = b.right; if (b.bottom > maxY) maxY = b.bottom;
+        });
         const { insetL, insetR } = this.visibleInsets();
         const vw = Math.max(200, this.viewport.clientWidth - insetL - insetR), vh = this.viewport.clientHeight;
         const scale = Math.max(0.1, Math.min(2, Math.min(vw / (maxX - minX + 120), vh / (maxY - minY + 120))));
@@ -2185,7 +2338,7 @@ document.addEventListener('keydown', (e) => {
     }
 };
 =====FILE: js/node.js=====
-// version: 1.54.2
+// version: 1.55.0
 window.NodeManager = {
     draggedType: null,
     nodeCounter: 0,
@@ -2318,10 +2471,29 @@ window.NodeManager = {
         const name = (file.name || 'カスタム').replace(/\.[^.]+$/, '');
         const r = new FileReader();
         r.onload = () => {
-            this.loadCustomIcons();
-            this.customIcons.push({ id: 'ci_' + Date.now().toString(36), name, dataUrl: String(r.result || '') });
-            this.saveCustomIcons();
-            this.buildCustomPalette();
+            const raw = String(r.result || '');
+            // ★v1.55.0: カスタムアイコンはノードごとに複製され履歴・自動保存へ入るため、
+            // 登録時に最大128pxへ縮小してから保持する (大容量図の膨張防止)。
+            const done = (dataUrl) => {
+                this.loadCustomIcons();
+                this.customIcons.push({ id: 'ci_' + Date.now().toString(36), name, dataUrl });
+                this.saveCustomIcons();
+                this.buildCustomPalette();
+            };
+            const img = new Image();
+            img.onload = () => {
+                const max = 128, w = img.naturalWidth || 0, h = img.naturalHeight || 0;
+                if (!w || !h || Math.max(w, h) <= max) { done(raw); return; }
+                try {
+                    const sc = max / Math.max(w, h);
+                    const cv = document.createElement('canvas');
+                    cv.width = Math.max(1, Math.round(w * sc)); cv.height = Math.max(1, Math.round(h * sc));
+                    cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+                    done(cv.toDataURL('image/png'));
+                } catch (e) { done(raw); }
+            };
+            img.onerror = () => done(raw);
+            img.src = raw;
         };
         r.readAsDataURL(file);
     },
@@ -2686,6 +2858,43 @@ window.NodeManager = {
         else if (anchor === 'left') pt = { x: r.x, y: r.y + r.h * frac };
         else if (anchor === 'right') pt = { x: r.x + r.w, y: r.y + r.h * frac };
         return this.rotatePointAround(pt, { x: p.x + s.w / 2, y: p.y + s.h / 2 }, this.rotationOf(n));
+    },
+    // ★v1.55.0: 「他のノードを幾何的に包む枠」の ID 集合。判定式は従来の全ペア走査と
+    // 完全に同じ (許容1px・自分自身のIDは除外) で、候補だけを空間ハッシュで絞る。
+    // 包まれる側の左上は枠の矩形 (+1px) の中にあるため、その範囲のセルだけ見れば足りる。
+    // 負サイズ・非有限値が混ざる図や、巨大な枠でセル数が膨らむ場合は従来の全走査へ戻す。
+    _containingIds(nodes) {
+        const list = nodes || [];
+        const out = new Set();
+        const inside = (n, m) => m.id !== n.id &&
+            m.x >= n.x - 1 && m.y >= n.y - 1 &&
+            m.x + m.width <= n.x + n.width + 1 && m.y + m.height <= n.y + n.height + 1;
+        const sane = list.every(n => [n.x, n.y, n.width, n.height].every(v => typeof v === 'number' && isFinite(v)) && n.width >= 0 && n.height >= 0);
+        if (!sane || list.length < 64) {
+            list.forEach(n => { if (list.some(m => inside(n, m))) out.add(n.id); });
+            return out;
+        }
+        const CELL = 256;
+        const grid = new Map();
+        list.forEach(m => {
+            const k = Math.floor(m.x / CELL) + ',' + Math.floor(m.y / CELL);
+            if (!grid.has(k)) grid.set(k, []);
+            grid.get(k).push(m);
+        });
+        list.forEach(n => {
+            const cx0 = Math.floor((n.x - 1) / CELL), cx1 = Math.floor((n.x + n.width + 1) / CELL);
+            const cy0 = Math.floor((n.y - 1) / CELL), cy1 = Math.floor((n.y + n.height + 1) / CELL);
+            if ((cx1 - cx0 + 1) * (cy1 - cy0 + 1) > Math.max(256, list.length)) {
+                if (list.some(m => inside(n, m))) out.add(n.id);
+                return;
+            }
+            for (let cx = cx0; cx <= cx1 && !out.has(n.id); cx++)
+                for (let cy = cy0; cy <= cy1; cy++) {
+                    const cell = grid.get(cx + ',' + cy);
+                    if (cell && cell.some(m => inside(n, m))) { out.add(n.id); break; }
+                }
+        });
+        return out;
     },
     // ★v1.4.0: 展開ビューの表示位置/サイズ (保存座標は変更せず、描画だけずらす)
     visPos(n) {
@@ -3108,7 +3317,11 @@ window.NodeManager = {
 
         const layerEl = data.layer === 'back' ? document.getElementById('node-layer-back') : this.layer;
         (layerEl || this.layer).appendChild(el);
-        this.selectNode(el, false);
+        // ★v1.55.0: 全描画 (_batch) 中は末尾の選択処理を省く。選択は renderAll が
+        // 描画前の状態へ復元するのが正で、従来はノードごとに deselectAll
+        // (DOM全走査+場合により線の全再描画) が走り、数千ノードで数秒かかっていた。
+        // 単発の renderNode (新規作成等) は従来どおり選択する。
+        if (!this._batch) this.selectNode(el, false);
     },
 
     // ★v1.3.5: ノード名などを innerHTML に差し込む前の無害化。
@@ -3256,12 +3469,13 @@ window.NodeManager = {
             el.style.height = `${data.height}px`;
             this.fitIcon(el, data);
             this.syncBadges();
-            window.LineManager.renderAll();
+            window.LineManager._scheduleRender(); // ★v1.55.0
         };
 
         const onMouseUp = () => {
             if (isResizing) {
                 isResizing = false;
+                if (window.LineManager) LineManager._flushRender(); // ★v1.55.0: 確定前に描き切る
                 // ★v1.5.1: リサイズも Undo 対象にし、数値欄を同期する
                 if (window.History) History.push();
                 if (window.StylePanel) StylePanel.refresh();
@@ -3297,13 +3511,14 @@ window.NodeManager = {
                 changed = true;
                 el.style.transform = deg ? `rotate(${deg}deg)` : '';
                 this.syncBadges();
-                if (window.LineManager) LineManager.renderAll();
+                if (window.LineManager) LineManager._scheduleRender(); // ★v1.55.0
                 const input = document.getElementById('pp-rotation');
                 if (input && document.activeElement !== input) input.value = deg;
             };
             const up = () => {
                 window.removeEventListener('mousemove', mv);
                 window.removeEventListener('mouseup', up);
+                if (window.LineManager) LineManager._flushRender(); // ★v1.55.0
                 if (changed && window.History) History.push();
                 if (window.StylePanel) StylePanel.refresh();
             };
@@ -3466,9 +3681,7 @@ window.NodeManager = {
 
             // ★修正: ここで確実にLineManagerを呼ぶため、線がスワップせずに追従する
             // ★v1.3.2: 毎イベントの全再描画は重く、実ブラウザで追従ラグになるため rAF に間引く
-            if (!this._dragRaf) {
-                this._dragRaf = requestAnimationFrame(() => { this._dragRaf = null; window.LineManager.renderAll(); });
-            }
+            window.LineManager._scheduleRender(); // ★v1.55.0: 束ね口を共通化
         };
 
         const onMouseUp = () => {
@@ -3485,6 +3698,7 @@ window.NodeManager = {
                 // ドラッグでしか再評価されず、グループで親の外へ出した子に
                 // parentId が残り続け、後から親を動かすと付いてきてしまった。
                 else if (Store.selectedNodes.length > 1) Store.selectedNodes.forEach(id => { const nd = Store.nodes.find(n => n.id === id); if (nd) this.checkParentChildRelationship(nd); });
+                if (window.LineManager) LineManager._flushRender(); // ★v1.55.0: 親子再評価の後に描き切る
                 // ★v1.5.1: ドラッグ終了時に数値 X/Y/W/H の表示も同期する
                 // (else-if の後ろに置く。if と else の間に文を挟むと else が
                 // 直前の if に吸着して複数選択の再評価が走らなくなる罠がある)
@@ -3919,20 +4133,43 @@ window.NodeManager = {
         const layer = document.getElementById('badge-layer');
         if (!layer) return;
         const p = this._badgeHover;
-        const pad = 26 / (Store.view.scale || 1);
+        const scale = Store.view.scale || 1;
+        const pad = 26 / scale;
+        // ★v1.55.0: この呼び出しの中だけでノード表 (先勝ち) と選択集合を作る。
+        // 従来はバッジごとに Store.nodes.find + getBoundingClientRect + toWorld
+        // (その都度 container の矩形測定) で、ホバー1回が数百msになっていた。
+        const byId = new Map();
+        Store.nodes.forEach(n => { if (!byId.has(n.id)) byId.set(n.id, n); });
+        const selected = new Set(Store.selectedNodes);
+        const animating = !!(window.CanvasManager && CanvasManager._animCur);
+        let contRect = null;
+        const toWorld = (cx, cy) => {
+            // CanvasManager.toWorld と同じ式。container 矩形は1回だけ測る
+            if (!contRect) contRect = window.CanvasManager.container.getBoundingClientRect();
+            return { x: (cx - contRect.left - Store.view.x) / Store.view.scale, y: (cy - contRect.top - Store.view.y) / Store.view.scale };
+        };
         layer.querySelectorAll('.node-badges').forEach(cl => {
-            const d = Store.nodes.find(n => n.id === cl.dataset.badgeFor);
+            const d = byId.get(cl.dataset.badgeFor);
             if (!d) return;
-            let show = Store.selectedNodes.includes(d.id) || (window.LayerNav && LayerNav.expandedId === d.id) || this._badgeLock === d.id;
+            let show = selected.has(d.id) || (window.LayerNav && LayerNav.expandedId === d.id) || this._badgeLock === d.id;
             if (!show && p) {
                 const b = this.rotatedBounds(d); // ★v1.54.0
                 show = p.x >= b.x - pad && p.x <= b.right + pad && p.y >= b.y - pad && p.y <= b.bottom + pad;
                 // ★v1.43.0: バッジの表示領域そのものもホバー範囲に含める
-                if (!show && window.CanvasManager) {
-                    const r = cl.getBoundingClientRect();
-                    if (r.width) {
-                        const a = CanvasManager.toWorld(r.left - 4, r.top - 4), b = CanvasManager.toWorld(r.right + 4, r.bottom + 4);
-                        show = p.x >= a.x && p.x <= b.x && p.y >= a.y && p.y <= b.y;
+                if (!show && window.CanvasManager && cl.childElementCount) {
+                    // ★v1.55.0: 配置時に覚えた基準点 (右端・縦中心) で先に絞る。
+                    // バッジ高さは20px固定・右端は基準点そのものなので、縦と右側は
+                    // この範囲の外なら矩形内には入り得ない (横の左側は幅が可変のため絞らない)。
+                    // ビュー遷移アニメーション中は見た目と view がずれるため絞り込みをしない。
+                    const at = cl._badgeAt;
+                    const near = animating || !at ||
+                        (Math.abs(p.y - at.y) <= 12 + 4 / scale && p.x <= at.x + 4 / scale + 2);
+                    if (near) {
+                        const r = cl.getBoundingClientRect();
+                        if (r.width) {
+                            const a = toWorld(r.left - 4, r.top - 4), b2 = toWorld(r.right + 4, r.bottom + 4);
+                            show = p.x >= a.x && p.x <= b2.x && p.y >= a.y && p.y <= b2.y;
+                        }
                     }
                 }
             }
@@ -3965,13 +4202,16 @@ window.NodeManager = {
         // 縦中心は基準上端そのもの = バッジ高さの半分がオブジェクトへ重なる。
         cluster.style.left = `${b.right + 4}px`;
         cluster.style.top = `${b.y}px`;
+        cluster._badgeAt = { x: b.right + 4, y: b.y }; // ★v1.55.0: ホバー判定の絞り込み用
     },
     // ドラッグ等でノードだけ動いた後にバッジ位置を合わせ直す
     syncBadges() {
         const layer = document.getElementById('badge-layer');
         if (!layer) return;
+        const byId = new Map(); // ★v1.55.0: 先勝ちのノード表をこの呼び出し内だけで作る
+        Store.nodes.forEach(n => { if (!byId.has(n.id)) byId.set(n.id, n); });
         layer.querySelectorAll('.node-badges').forEach(cluster => {
-            const data = Store.nodes.find(n => n.id === cluster.dataset.badgeFor);
+            const data = byId.get(cluster.dataset.badgeFor);
             if (data) this._placeBadge(cluster, data);
         });
         this.updateBadgeVisibility();
@@ -3998,11 +4238,13 @@ window.NodeManager = {
         if (window.LayerNav) LayerNav.renderChrome();
         if (window.LayerNav && LayerNav.renderExtRefs) LayerNav.renderExtRefs();
         this.renderBadges();
-        Store.selectedNodes = prevSel.filter(id => Store.nodes.some(n => n.id === id));
-        document.querySelectorAll('.canvas-node.selected').forEach(el => { if (!Store.selectedNodes.includes(el.id)) el.classList.remove('selected'); });
-        Store.selectedNodes.forEach(id => { const el = document.getElementById(id); if (el) el.classList.add('selected'); });
-        Store.selectedEdgeId = (prevEdge && Store.edges.some(e => e.id === prevEdge)) ? prevEdge : null;
-        Store.selectedEdgeIds = prevEdges.filter(id => Store.edges.some(e => e.id === id));
+        { const nodeIds = new Set(Store.nodes.map(n => n.id)), edgeIds = new Set(Store.edges.map(e => e.id)); // ★v1.55.0
+          Store.selectedNodes = prevSel.filter(id => nodeIds.has(id));
+          const selSet = new Set(Store.selectedNodes);
+          document.querySelectorAll('.canvas-node.selected').forEach(el => { if (!selSet.has(el.id)) el.classList.remove('selected'); });
+          Store.selectedNodes.forEach(id => { const el = document.getElementById(id); if (el) el.classList.add('selected'); });
+          Store.selectedEdgeId = (prevEdge && edgeIds.has(prevEdge)) ? prevEdge : null;
+          Store.selectedEdgeIds = prevEdges.filter(id => edgeIds.has(id)); }
         if ((prevEdge || prevEdges.length) && window.LineManager) LineManager.renderAll();
         this.updateToolbar();
         if (window.StylePanel) StylePanel.refresh();
@@ -4159,7 +4401,7 @@ window.NodeManager = {
     cutSelection() { this.copySelection(); this.deleteSelected(); }
 };
 =====FILE: js/line.js=====
- // version: 1.54.2
+ // version: 1.55.0
  window.LineManager = {
      layer: null,
      tempPath: null,
@@ -4386,7 +4628,7 @@ window.NodeManager = {
              }
  
              this.highlightSnapAnchor(e.shiftKey ? null : this.findSnapAnchor(mouseX, mouseY, edge));
-             this.renderAll();
+             this._scheduleRender(); // ★v1.55.0: ガイドは別レイヤーなので束ね描画の後でも残る。確定時は mouseup が描き切る
              if (snapG) this._drawSnapGuides(snapG.gv, snapG.gh); else this._clearSnapGuides();
          });
  
@@ -4473,8 +4715,8 @@ window.NodeManager = {
                  const ed = Store.edges.find(v => v.id === e.target.dataset.edgeId);
                  const idx = parseInt(e.target.dataset.idx, 10);
                  if (!ed || !ed.points || !ed.points[idx]) return;
-                 const mv = (ev) => { const wp = window.CanvasManager.toWorld(ev.clientX, ev.clientY); const sn = this.snapToLines(wp.x, wp.y, ed.id); ed.points[idx] = { x: sn.gv ? sn.x : Math.round(sn.x), y: sn.gh ? sn.y : Math.round(sn.y) }; this.renderAll(); this._drawSnapGuides(sn.gv, sn.gh); };
-                 const up = () => { window.removeEventListener('mousemove', mv); window.removeEventListener('mouseup', up); this._clearSnapGuides(); if (window.History) History.push(); };
+                 const mv = (ev) => { const wp = window.CanvasManager.toWorld(ev.clientX, ev.clientY); const sn = this.snapToLines(wp.x, wp.y, ed.id); ed.points[idx] = { x: sn.gv ? sn.x : Math.round(sn.x), y: sn.gh ? sn.y : Math.round(sn.y) }; this._scheduleRender(); this._drawSnapGuides(sn.gv, sn.gh); };
+                 const up = () => { window.removeEventListener('mousemove', mv); window.removeEventListener('mouseup', up); this._flushRender(); this._clearSnapGuides(); if (window.History) History.push(); };
                  window.addEventListener('mousemove', mv);
                  window.addEventListener('mouseup', up);
                  return;
@@ -4488,8 +4730,8 @@ window.NodeManager = {
                 const part = e.target.dataset.part;
                 const csH = this.getCoordinate(ed, 'source'), ctH = this.getCoordinate(ed, 'target');
                 this.selectEdge(ed.id);
-                const mv = (ev) => { const wp = window.CanvasManager.toWorld(ev.clientX, ev.clientY); const raw = Math.round(axis === 'x' ? wp.x : wp.y); if (part === '2') ed.bend2 = this._snapBendVal(ed, 'bend2', raw, csH, ctH); else ed.bend = this._snapBendVal(ed, 'bend', raw, csH, ctH); this.renderAll(); };
-                const up = () => { window.removeEventListener('mousemove', mv); window.removeEventListener('mouseup', up); if (window.History) History.push(); };
+                const mv = (ev) => { const wp = window.CanvasManager.toWorld(ev.clientX, ev.clientY); const raw = Math.round(axis === 'x' ? wp.x : wp.y); if (part === '2') ed.bend2 = this._snapBendVal(ed, 'bend2', raw, csH, ctH); else ed.bend = this._snapBendVal(ed, 'bend', raw, csH, ctH); this._scheduleRender(); };
+                const up = () => { window.removeEventListener('mousemove', mv); window.removeEventListener('mouseup', up); this._flushRender(); if (window.History) History.push(); };
                 window.addEventListener('mousemove', mv);
                 window.addEventListener('mouseup', up);
                 return;
@@ -4498,7 +4740,8 @@ window.NodeManager = {
              const lblDragEl = (e.target && e.target.closest) ? e.target.closest('.edge-label') : null;
              if (lblDragEl && !lblDragEl.classList.contains('edge-msgs')) {
                  const ed = Store.edges.find(v => v.id === lblDragEl.dataset.edgeId);
-                 const pathEl = ed ? document.getElementById(ed.id) : null;
+                 // ★v1.55.0: 長さ測定は切り離した複製で (描画済み要素はレイアウトを強制する)
+                 const pathEl = (() => { const el = ed ? document.getElementById(ed.id) : null; if (!el) return null; const q = document.createElementNS('http://www.w3.org/2000/svg', 'path'); q.setAttribute('d', el.getAttribute('d')); return q; })();
                  if (!ed || !this._hasDisplayedLabel(ed) || !pathEl || !pathEl.getTotalLength) return;
                  const sx = e.clientX, sy = e.clientY;
                  let dragging = false;
@@ -4519,9 +4762,9 @@ window.NodeManager = {
                      const off = (wp.x - base.x) * (-ty) + (wp.y - base.y) * tx - side;
                      ed.labelPos = Math.round(t * 100) / 100;
                      ed.labelOff = Math.round(Math.max(-120, Math.min(120, off)));
-                     this.renderAll();
+                     this._scheduleRender();
                  };
-                 const up = () => { window.removeEventListener('mousemove', mv); window.removeEventListener('mouseup', up); if (dragging && window.History) History.push(); };
+                 const up = () => { window.removeEventListener('mousemove', mv); window.removeEventListener('mouseup', up); this._flushRender(); if (dragging && window.History) History.push(); };
                  window.addEventListener('mousemove', mv);
                  window.addEventListener('mouseup', up);
                  return;
@@ -4580,7 +4823,7 @@ window.NodeManager = {
                         const wp9 = window.CanvasManager.toWorld(e.clientX, e.clientY);
                         const tol = 10 / Store.view.scale;
                         const bindDrag = (mv9) => {
-                            const up9 = () => { window.removeEventListener('mousemove', mv9); window.removeEventListener('mouseup', up9); if (window.History) History.push(); };
+                            const up9 = () => { window.removeEventListener('mousemove', mv9); window.removeEventListener('mouseup', up9); this._flushRender(); if (window.History) History.push(); };
                             window.addEventListener('mousemove', mv9);
                             window.addEventListener('mouseup', up9);
                         };
@@ -4601,7 +4844,7 @@ window.NodeManager = {
                                 const pt0 = srcLeg ? ed9.sourcePoint : ed9.targetPoint;
                                 if ((srcLeg ? !ed9.sourceId : !ed9.targetId) && pt0 && typeof pt0.x === 'number') {
                                     const p0 = { x: pt0.x, y: pt0.y }, w0 = { x: wp9.x, y: wp9.y };
-                                    bindDrag((ev) => { const wq = window.CanvasManager.toWorld(ev.clientX, ev.clientY); const np = { x: Math.round(p0.x + wq.x - w0.x), y: Math.round(p0.y + wq.y - w0.y) }; if (srcLeg) ed9.sourcePoint = np; else ed9.targetPoint = np; this.renderAll(); });
+                                    bindDrag((ev) => { const wq = window.CanvasManager.toWorld(ev.clientX, ev.clientY); const np = { x: Math.round(p0.x + wq.x - w0.x), y: Math.round(p0.y + wq.y - w0.y) }; if (srcLeg) ed9.sourcePoint = np; else ed9.targetPoint = np; this._scheduleRender(); });
                                     handled9 = true;
                                 }
                                 continue;
@@ -4609,13 +4852,13 @@ window.NodeManager = {
                             const midIdx = si - 1;
                             if (midIdx === 0) {
                                 const ax = ob9.axis, pr = 'bend';
-                                bindDrag((ev) => { const wq = window.CanvasManager.toWorld(ev.clientX, ev.clientY); ed9[pr] = this._snapBendVal(ed9, pr, Math.round(ax === 'x' ? wq.x : wq.y), s9, t9); this.renderAll(); });
+                                bindDrag((ev) => { const wq = window.CanvasManager.toWorld(ev.clientX, ev.clientY); ed9[pr] = this._snapBendVal(ed9, pr, Math.round(ax === 'x' ? wq.x : wq.y), s9, t9); this._scheduleRender(); });
                                 handled9 = true;
                             } else if (midIdx === 1) {
                                 const ob29 = this._orthoBend2(ed9, s9, t9);
                                 if (ob29) {
                                     const ax = ob29.axis, pr = 'bend2';
-                                    bindDrag((ev) => { const wq = window.CanvasManager.toWorld(ev.clientX, ev.clientY); ed9[pr] = this._snapBendVal(ed9, pr, Math.round(ax === 'x' ? wq.x : wq.y), s9, t9); this.renderAll(); });
+                                    bindDrag((ev) => { const wq = window.CanvasManager.toWorld(ev.clientX, ev.clientY); ed9[pr] = this._snapBendVal(ed9, pr, Math.round(ax === 'x' ? wq.x : wq.y), s9, t9); this._scheduleRender(); });
                                     handled9 = true;
                                 }
                             }
@@ -4645,7 +4888,7 @@ window.NodeManager = {
                  }
              }
              if (!this.edgeDrag) return;
-             if (e.buttons === 0) { this.edgeDrag = null; if (window.History) History.push(); return; } // ★v1.4.3
+             if (e.buttons === 0) { this.edgeDrag = null; this._flushRender(); if (window.History) History.push(); return; } // ★v1.4.3
 
              const ed = Store.edges.find(v => v.id === this.edgeDrag.id);
              if (!ed) { this.edgeDrag = null; return; }
@@ -4654,11 +4897,11 @@ window.NodeManager = {
              ed.sourcePoint = { x: this.edgeDrag.s0.x + dx, y: this.edgeDrag.s0.y + dy };
              ed.targetPoint = { x: this.edgeDrag.t0.x + dx, y: this.edgeDrag.t0.y + dy };
             if (this.edgeDrag.p0) ed.points = this.edgeDrag.p0.map(pt => ({ x: pt.x + dx, y: pt.y + dy }));
-             this.renderAll();
+             this._scheduleRender();
          });
          window.addEventListener('mouseup', () => {
              this._pendingEdgeDrag = null;
-             if (this.edgeDrag) { this.edgeDrag = null; if (window.History) History.push(); }
+             if (this.edgeDrag) { this.edgeDrag = null; this._flushRender(); if (window.History) History.push(); }
          });
          // ★v1.6.1: ダブルクリック判定 (動かないクリック2回 = ダブルクリック)。
          // 2回目の mousedown で線がフリー化していた場合はスナップショットで巻き戻す。
@@ -4812,17 +5055,124 @@ window.NodeManager = {
          } catch (e) {}
      },
  
-     getCoordinate(edge, type) {
+    // ===== ★v1.55.0: 大容量最適化 (描画1回分の使い捨てコンテキスト) =====
+    // 常駐キャッシュは作らない。構造・座標・選択・表示設定が描画の途中で変わらない
+    // 範囲だけを1回の描画 (または1回の吸着計算) の中で使い回し、終われば捨てる。
+    // 幾何の計算式・順序・同点処理は従来のまま (表引きとメモ化だけを足す)。
+    _renderCtx() {
+        const ctx = {
+            nodesById: new Map(),       // ID重複は Store.nodes.find と同じ先勝ち
+            anchors: new Map(),         // id -> anchor -> { edges, rankIndex, centerIndex } (両端込み・自己ループも1回)
+            sourceAnchors: new Map(),   // ファン判定用 (始点だけ)
+            targetAnchors: new Map(),   // ファン判定用 (終点だけ)
+            coords: new Map(),          // 線オブジェクト -> { source, target }
+            nodeGeom: new Map(),        // ノード -> { vp, vs }
+            selectedIds: new Set(Store.selectedEdgeIds || []),
+            visible: new Map(),         // 線オブジェクト -> Store.edgeVisible の結果
+            spreadCands: null,          // _spreadBend の候補 (座標込み。初回に作る)
+            docIndex: null,             // LayerNav._docIndex (必要になった時だけ)
+            refs: undefined             // LayerNav.refPorts (syncAllPorts の前後で作り直す)
+        };
+        Store.nodes.forEach(n => { if (!ctx.nodesById.has(n.id)) ctx.nodesById.set(n.id, n); });
+        const group = (id, anchor) => {
+            if (!ctx.anchors.has(id)) ctx.anchors.set(id, new Map());
+            const byAnchor = ctx.anchors.get(id);
+            if (!byAnchor.has(anchor)) byAnchor.set(anchor, { edges: [], rankIndex: null, centerIndex: null });
+            return byAnchor.get(anchor);
+        };
+        const list = (map, id, anchor) => {
+            if (!map.has(id)) map.set(id, new Map());
+            const byAnchor = map.get(id);
+            if (!byAnchor.has(anchor)) byAnchor.set(anchor, []);
+            return byAnchor.get(anchor);
+        };
+        ctx._group = group;
+        Store.edges.forEach(e => {
+            // 従来の filter ((始点一致) || (終点一致)) と同じく、両端が同じ
+            // アンカーの自己ループでもグループには1回だけ入れる。並びは Store.edges 順。
+            group(e.sourceId, e.sourceAnchor).edges.push(e);
+            if (!(e.targetId === e.sourceId && e.targetAnchor === e.sourceAnchor)) group(e.targetId, e.targetAnchor).edges.push(e);
+            list(ctx.sourceAnchors, e.sourceId, e.sourceAnchor).push(e);
+            list(ctx.targetAnchors, e.targetId, e.targetAnchor).push(e);
+        });
+        return ctx;
+    },
+    _ctxList(map, id, anchor) {
+        const byAnchor = map.get(id);
+        return (byAnchor && byAnchor.get(anchor)) || [];
+    },
+    _nodeGeomIn(node, ctx) {
+        if (ctx && ctx.nodeGeom.has(node)) return ctx.nodeGeom.get(node);
+        const g = { vp: window.NodeManager.visPos(node), vs: window.NodeManager.visSize(node) };
+        if (ctx) ctx.nodeGeom.set(node, g);
+        return g;
+    },
+    _visibleIn(edge, ctx) {
+        if (!ctx) return Store.edgeVisible(edge);
+        if (!ctx.visible.has(edge)) ctx.visible.set(edge, Store.edgeVisible(edge));
+        return ctx.visible.get(edge);
+    },
+    _docIndexIn(ctx) {
+        if (!ctx || !window.LayerNav || !LayerNav._docIndex) return null;
+        if (!ctx.docIndex) ctx.docIndex = LayerNav._docIndex();
+        return ctx.docIndex;
+    },
+    _refsIn(ctx) {
+        if (!window.LayerNav || !LayerNav.refPorts) return [];
+        if (!ctx) return LayerNav.refPorts();
+        if (ctx.refs === undefined) ctx.refs = (LayerNav.isDeep && !LayerNav.isDeep()) ? [] : LayerNav.refPorts(this._docIndexIn(ctx));
+        return ctx.refs;
+    },
+    // ★v1.55.0: ドラッグ系の線再描画をフレーム単位に束ねる共通口。
+    // 確定 (mouseup) の前に _flushRender で必ず描き切ること。
+    _scheduleRender() {
+        if (!this._renderRaf) this._renderRaf = requestAnimationFrame(() => { this._renderRaf = null; this.renderAll(); });
+    },
+    _flushRender() {
+        if (this._renderRaf) { cancelAnimationFrame(this._renderRaf); this._renderRaf = null; this.renderAll(); }
+    },
+    // ★v1.55.0: パン/ズームでは線の幾何は変わらない。倍率に依存する
+    // 当たり判定の太さと選択ハンドルの大きさだけを直す (倍率が同じなら何もしない)。
+    _updateScaleDependent() {
+        const scale = Store.view.scale;
+        if (!this.layer || this._appliedScale === scale) return;
+        this._appliedScale = scale;
+        const hitW = String(Math.max(16, 20 / scale));
+        this.layer.querySelectorAll('.edge-hit').forEach(el => el.setAttribute('stroke-width', hitW));
+        const r = String(Math.max(5, 6 / scale));
+        this.layer.querySelectorAll('.waypoint-handle').forEach(el => el.setAttribute('r', r));
+        const sz = Math.max(10, 12 / scale);
+        this.layer.querySelectorAll('.bend-handle').forEach(el => {
+            const cx = parseFloat(el.getAttribute('x')) + parseFloat(el.getAttribute('width')) / 2;
+            const cy = parseFloat(el.getAttribute('y')) + parseFloat(el.getAttribute('height')) / 2;
+            el.setAttribute('x', cx - sz / 2); el.setAttribute('y', cy - sz / 2);
+            el.setAttribute('width', sz); el.setAttribute('height', sz);
+        });
+        const guides = document.getElementById('snap-guides');
+        if (guides) guides.querySelectorAll('line').forEach(el => el.setAttribute('stroke-width', 1.5 / (scale || 1)));
+    },
+
+     getCoordinate(edge, type, ctx) {
+         if (ctx) {
+             let c = ctx.coords.get(edge);
+             if (c && c[type]) return c[type];
+             const v = this._coordinate(edge, type, ctx);
+             if (!c) { c = {}; ctx.coords.set(edge, c); }
+             c[type] = v;
+             return v;
+         }
+         return this._coordinate(edge, type, null);
+     },
+     _coordinate(edge, type, ctx) {
          const id = type === 'source' ? edge.sourceId : edge.targetId;
          const anchor = type === 'source' ? edge.sourceAnchor : edge.targetAnchor;
          const point = type === 'source' ? edge.sourcePoint : edge.targetPoint;
  
          if (id) {
-             const node = Store.nodes.find(n => n.id === id);
+             const node = ctx ? ctx.nodesById.get(id) : Store.nodes.find(n => n.id === id);
              if (!node) return { x: 0, y: 0, dir: 'none' };
              // ★v1.4.0: 展開ビューの表示位置/サイズで端点を計算する (線が押し広げに追従)
-             const vp = window.NodeManager.visPos(node);
-             const vs = window.NodeManager.visSize(node);
+             const { vp, vs } = this._nodeGeomIn(node, ctx);
              // ★v1.4.5: 展開中は端点を「対応ポートのプレビュー位置」に一致させる。
              // 従来は辺の比率位置だったため、内部の線が届くポートの高さと外側の
              // 線の始点がずれ、境界で線が折れて見えた (まさき実地報告)。
@@ -4844,7 +5194,10 @@ window.NodeManager = {
              // にする。1対多で線を引いたとき、接続先の位置関係と散らし位置が
              // 逆転して線同士がクロスしていたため、相手アンカー中心の座標で
              // ソートしてから割り当てる (左右辺なら相手のY順、上下辺ならX順)。
-             const sibs = Store.edges.filter(e2 =>
+             // ★v1.55.0: ctx がある描画ではアンカーグループ表を引く (並び・対象は filter と同じ。
+             // スロット順序は従来どおり保存座標 (生の x/y) で決め、最終端点だけ visPos/visSize)
+             const sibGroup = ctx ? ctx._group(id, anchor) : null;
+             const sibs = sibGroup ? sibGroup.edges : Store.edges.filter(e2 =>
                  (e2.sourceId === id && e2.sourceAnchor === anchor) || (e2.targetId === id && e2.targetAnchor === anchor));
              const NM = window.NodeManager;
              const centerPt = (n) => ({ x: n.x + n.width / 2, y: n.y + n.height / 2 });
@@ -4883,7 +5236,7 @@ window.NodeManager = {
              const centerKey = (e2, nodeId, anch, fallbackNode) => {
                  const o = otherEnd(e2, nodeId, anch);
                  if (o.id) {
-                     const on = Store.nodes.find(n => n.id === o.id);
+                     const on = ctx ? ctx.nodesById.get(o.id) : Store.nodes.find(n => n.id === o.id);
                      if (on) return angleKey(centerPt(on), fallbackNode, anch);
                  }
                  if (o.point) return angleKey(o.point, fallbackNode, anch);
@@ -4895,15 +5248,22 @@ window.NodeManager = {
              const endpointPt = (e2) => {
                  const o = otherEnd(e2, id, anchor);
                  if (o.id) {
-                     const on = Store.nodes.find(n => n.id === o.id);
+                     const on = ctx ? ctx.nodesById.get(o.id) : Store.nodes.find(n => n.id === o.id);
                      if (on) {
-                         const sibs2 = Store.edges.filter(e3 =>
+                         const group2 = ctx ? ctx._group(o.id, o.anchor) : null;
+                         const sibs2 = group2 ? group2.edges : Store.edges.filter(e3 =>
                              (e3.sourceId === o.id && e3.sourceAnchor === o.anchor) || (e3.targetId === o.id && e3.targetAnchor === o.anchor));
                          let frac = 0.5;
                          if (sibs2.length > 1) {
-                             const ordered2 = sibs2.map((e3, i3) => ({ e3, i3, c: centerKey(e3, o.id, o.anchor, on) }))
-                                 .sort((a2, b2) => (a2.c - b2.c) || (a2.i3 - b2.i3));
-                             const idx2 = Math.max(0, ordered2.findIndex(v => v.e3 === e2));
+                             // ★v1.55.0: 相手側の中心順はアンカーグループごとに1回だけ計算する
+                             let centerIndex = group2 ? group2.centerIndex : null;
+                             if (!centerIndex) {
+                                 const ordered2 = sibs2.map((e3, i3) => ({ e3, i3, c: centerKey(e3, o.id, o.anchor, on) }))
+                                     .sort((a2, b2) => (a2.c - b2.c) || (a2.i3 - b2.i3));
+                                 centerIndex = new Map(ordered2.map((v, i3) => [v.e3, i3]));
+                                 if (group2) group2.centerIndex = centerIndex;
+                             }
+                             const idx2 = Math.max(0, centerIndex.has(e2) ? centerIndex.get(e2) : -1);
                              frac = (idx2 + 1) / (sibs2.length + 1);
                          }
                          return NM.rotatePointAround(sidePt(on, o.anchor, frac), centerPt(on), NM.rotationOf(on));
@@ -4913,7 +5273,11 @@ window.NodeManager = {
                  return centerPt(node);
              };
              const nodeCenter = centerPt(node), sVec = sideVec(node, anchor), nVec = normalVec(node, anchor);
-             const ranked = sibs.map((e2, i2) => {
+             // ★v1.55.0: スロット順位はアンカーグループごとに1回だけ計算する
+            // (角度キー・同点の中央寄せ・作成順の扱いは従来の計算そのまま)
+            let rankIndex = sibGroup ? sibGroup.rankIndex : null;
+            if (!rankIndex) {
+            const ranked = sibs.map((e2, i2) => {
                  const p = endpointPt(e2);
                  return { e2, i2, c: centerKey(e2, id, anchor, node), a: angleKey(p, node, anchor), e: project(p, nodeCenter, sVec), d: Math.abs(project(p, nodeCenter, nVec)) };
              }).sort((a2, b2) => (a2.c - b2.c) || (a2.a - b2.a) || (a2.e - b2.e) || (a2.d - b2.d) || (a2.i2 - b2.i2));
@@ -4929,9 +5293,11 @@ window.NodeManager = {
                  }
                  s = t;
              }
-             const ordered = ranked.map(v => v.e2);
-             const idx = Math.max(0, ordered.indexOf(edge));
-             const frac = sibs.length > 1 ? (idx + 1) / (sibs.length + 1) : 0.5;
+                 rankIndex = new Map(ranked.map((v, i2) => [v.e2, i2]));
+                 if (sibGroup) sibGroup.rankIndex = rankIndex;
+             }
+            const idx = Math.max(0, rankIndex.has(edge) ? rankIndex.get(edge) : -1);
+            const frac = sibs.length > 1 ? (idx + 1) / (sibs.length + 1) : 0.5;
              const cr = NM.connectionRect(node, anchor, vp, vs);
              let x = cr.x, y = cr.y;
              if (anchor === 'top') { x += cr.w * frac; }
@@ -4978,14 +5344,14 @@ window.NodeManager = {
     // ★v1.54.0: 端点へスナップした bend/bend2 は絶対座標に置き去りにせず、
     // 現在のスロットへ追随させる。新規ドラッグは bendSnap/bend2Snap に端を記録し、
     // 既存ファイルは旧スロットのスタブ座標へ正確に一致する場合だけ追随対象にする。
-    _anchorSlotPoints(edge, type, current) {
+    _anchorSlotPoints(edge, type, current, ctx) {
         const id = type === 'source' ? edge.sourceId : edge.targetId;
         const anchor = type === 'source' ? edge.sourceAnchor : edge.targetAnchor;
-        const node = id ? Store.nodes.find(n => n.id === id) : null;
+        const node = id ? (ctx ? ctx.nodesById.get(id) : Store.nodes.find(n => n.id === id)) : null;
         if (!node || !['top', 'bottom', 'left', 'right'].includes(anchor)) return [];
-        const count = Store.edges.filter(e2 =>
+        const count = ctx ? ctx._group(id, anchor).edges.length : Store.edges.filter(e2 =>
             (e2.sourceId === id && e2.sourceAnchor === anchor) || (e2.targetId === id && e2.targetAnchor === anchor)).length;
-        const vp = window.NodeManager.visPos(node), vs = window.NodeManager.visSize(node);
+        const { vp, vs } = this._nodeGeomIn(node, ctx);
         const cr = window.NodeManager.connectionRect(node, anchor, vp, vs);
         const fracs = count > 1 ? Array.from({ length: count }, (_, i) => (i + 1) / (count + 1)) : [0.5];
         return fracs.map(frac => {
@@ -4998,7 +5364,7 @@ window.NodeManager = {
             return { ...r, dir: current.dir };
         });
     },
-    _bendValue(edge, prop, axis, start, end) {
+    _bendValue(edge, prop, axis, start, end, ctx) {
         const raw = edge[prop];
         if (typeof raw !== 'number' || !Number.isFinite(raw)) return null;
         const current = { source: start, target: end };
@@ -5008,34 +5374,34 @@ window.NodeManager = {
         const exact = (a, b) => Math.abs(a - b) < 0.01;
         if (exact(raw, outs.source[axis]) || exact(raw, outs.target[axis])) return raw;
         const matches = ['source', 'target'].filter(type =>
-            this._anchorSlotPoints(edge, type, current[type]).some(pt => exact(raw, this._orthoOut(pt)[axis])));
+            this._anchorSlotPoints(edge, type, current[type], ctx).some(pt => exact(raw, this._orthoOut(pt)[axis])));
         if (!matches.length) return raw;
         const type = matches.length === 1 ? matches[0] : (prop === 'bend' ? 'target' : 'source');
         return outs[type][axis];
     },
-    _orthoBend(edge, start, end) {
+    _orthoBend(edge, start, end, ctx) {
         const sOut = this._orthoOut(start), eOut = this._orthoOut(end);
         const sH = start.dir === 'left' || start.dir === 'right';
         const eH = end.dir === 'left' || end.dir === 'right';
         if (sH && eH) {
             const def = (sOut.x + eOut.x) / 2;
-            const bv = this._bendValue(edge, 'bend', 'x', start, end); return { axis: 'x', value: this._clampBendVal('x', bv !== null ? bv : this._spreadBend(edge, true, def, sOut, eOut), start, end) };
+            const bv = this._bendValue(edge, 'bend', 'x', start, end, ctx); return { axis: 'x', value: this._clampBendVal('x', bv !== null ? bv : this._spreadBend(edge, true, def, sOut, eOut, ctx), start, end) };
         }
-        if (sH && !eH) { const bv = this._bendValue(edge, 'bend', 'x', start, end); return { axis: 'x', value: this._clampBendVal('x', bv !== null ? bv : sOut.x, start, end) }; }
-        if (!sH && eH) { const bv = this._bendValue(edge, 'bend', 'y', start, end); return { axis: 'y', value: this._clampBendVal('y', bv !== null ? bv : sOut.y, start, end) }; }
+        if (sH && !eH) { const bv = this._bendValue(edge, 'bend', 'x', start, end, ctx); return { axis: 'x', value: this._clampBendVal('x', bv !== null ? bv : sOut.x, start, end) }; }
+        if (!sH && eH) { const bv = this._bendValue(edge, 'bend', 'y', start, end, ctx); return { axis: 'y', value: this._clampBendVal('y', bv !== null ? bv : sOut.y, start, end) }; }
         const def = (sOut.y + eOut.y) / 2;
-        const bv = this._bendValue(edge, 'bend', 'y', start, end); return { axis: 'y', value: this._clampBendVal('y', bv !== null ? bv : this._spreadBend(edge, false, def, sOut, eOut), start, end) };
+        const bv = this._bendValue(edge, 'bend', 'y', start, end, ctx); return { axis: 'y', value: this._clampBendVal('y', bv !== null ? bv : this._spreadBend(edge, false, def, sOut, eOut, ctx), start, end) };
     },
     // ★v1.11.0: 混合方向 (横→縦 / 縦→横) の「二回目の折り返し」位置。
     // bend が一回目側の区間位置、bend2 は相手側の区間位置。
     // bend2 だけなら折れは 2 回のまま、相手側のスタブが伸縮する (標準的な挙動)。
     // bend と bend2 の両方を指定すると 3 回折れの段差形になる。
-    _orthoBend2(edge, start, end) {
+    _orthoBend2(edge, start, end, ctx) {
         const sOut = this._orthoOut(start), eOut = this._orthoOut(end);
         const sH = start.dir === 'left' || start.dir === 'right';
         const eH = end.dir === 'left' || end.dir === 'right';
-        if (sH && !eH) { const bv = this._bendValue(edge, 'bend2', 'y', start, end); return { axis: 'y', value: bv !== null ? bv : eOut.y }; }
-        if (!sH && eH) { const bv = this._bendValue(edge, 'bend2', 'x', start, end); return { axis: 'x', value: bv !== null ? bv : eOut.x }; }
+        if (sH && !eH) { const bv = this._bendValue(edge, 'bend2', 'y', start, end, ctx); return { axis: 'y', value: bv !== null ? bv : eOut.y }; }
+        if (!sH && eH) { const bv = this._bendValue(edge, 'bend2', 'x', start, end, ctx); return { axis: 'x', value: bv !== null ? bv : eOut.x }; }
         return null;
     },
     // ★v1.11.0 (まさき要望): 折り位置を端まで持っていくと L 字に潰れる位置へ
@@ -5059,14 +5425,14 @@ window.NodeManager = {
     },
     // ★v1.12.0: 直角線の頂点列 (start, スタブ端, 角..., スタブ端, end)。
     // パス生成・線ジャンプ・整列判定で共通に使う。
-    _orthoPoints(edge, start, end) {
+    _orthoPoints(edge, start, end, ctx) {
         const sOut = this._orthoOut(start), eOut = this._orthoOut(end);
         const sH = start.dir === 'left' || start.dir === 'right';
         const eH = end.dir === 'left' || end.dir === 'right';
-        const ob = this._orthoBend(edge, start, end);
+        const ob = this._orthoBend(edge, start, end, ctx);
         if (sH && eH) { const mx = ob.value; return [start, sOut, { x: mx, y: sOut.y }, { x: mx, y: eOut.y }, eOut, end]; }
-        if (sH && !eH) { const bx = ob.value; const ob2 = this._orthoBend2(edge, start, end); const by = ob2 ? ob2.value : eOut.y; return [start, sOut, { x: bx, y: sOut.y }, { x: bx, y: by }, { x: eOut.x, y: by }, eOut, end]; }
-        if (!sH && eH) { const by = ob.value; const ob2 = this._orthoBend2(edge, start, end); const bx = ob2 ? ob2.value : eOut.x; return [start, sOut, { x: sOut.x, y: by }, { x: bx, y: by }, { x: bx, y: eOut.y }, eOut, end]; }
+        if (sH && !eH) { const bx = ob.value; const ob2 = this._orthoBend2(edge, start, end, ctx); const by = ob2 ? ob2.value : eOut.y; return [start, sOut, { x: bx, y: sOut.y }, { x: bx, y: by }, { x: eOut.x, y: by }, eOut, end]; }
+        if (!sH && eH) { const by = ob.value; const ob2 = this._orthoBend2(edge, start, end, ctx); const bx = ob2 ? ob2.value : eOut.x; return [start, sOut, { x: sOut.x, y: by }, { x: bx, y: by }, { x: bx, y: eOut.y }, eOut, end]; }
         const my = ob.value; return [start, sOut, { x: sOut.x, y: my }, { x: eOut.x, y: my }, eOut, end];
     },
     // 頂点列 → SVG パス。radius > 0 なら角を丸める (直角線の角丸)。
@@ -5088,15 +5454,17 @@ window.NodeManager = {
         return d;
     },
     // 線の幾何 (折れ線として扱えるものだけ)。ベジェは null。
-    _edgePoints(edge, start, end) {
+    _edgePoints(edge, start, end, ctx) {
         if (edge.points && edge.points.length) return [start, ...edge.points, end];
         if (edge.lineType === 'straight') return [start, end];
-        if (edge.lineType === 'orthogonal') return this._orthoPoints(edge, start, end);
+        if (edge.lineType === 'orthogonal') return this._orthoPoints(edge, start, end, ctx);
         return null;
     },
     // ★v1.30.0: フリー端点・中継点を既存の線へ吸着 (線を重ねたい時に 1px ズレないように)。
     // 垂直セグメントへは x を、水平セグメントへは y を、頂点へは両軸を吸着。最寄りの候補を採用。
-    snapToLines(x, y, excludeId) {
+    snapToLines(x, y, excludeId, ctx) {
+        // ★v1.55.0: 単発でもこの計算1回分の ctx を作る (線ごとに座標を計算し直さない)
+        if (!ctx) ctx = this._renderCtx();
         const th = 8 / (Store.view.scale || 1);
         let bx = null, by = null;
         const consider = (axis, v, d, seg) => {
@@ -5105,10 +5473,10 @@ window.NodeManager = {
             else { if (!by || d < by.d) by = { v, d, seg }; }
         };
         Store.edges.forEach(e2 => {
-            if (e2.id === excludeId || !Store.edgeVisible(e2)) return;
-            const s = this.getCoordinate(e2, 'source'), t = this.getCoordinate(e2, 'target');
+            if (e2.id === excludeId || !this._visibleIn(e2, ctx)) return;
+            const s = this.getCoordinate(e2, 'source', ctx), t = this.getCoordinate(e2, 'target', ctx);
             if (!s || !t) return;
-            const pts = this._edgePoints(e2, s, t) || [s, t];
+            const pts = this._edgePoints(e2, s, t, ctx) || [s, t];
             pts.forEach(p => {
                 consider('x', p.x, Math.abs(x - p.x), { x1: p.x, y1: p.y - 24, x2: p.x, y2: p.y + 24 });
                 consider('y', p.y, Math.abs(y - p.y), { x1: p.x - 24, y1: p.y, x2: p.x + 24, y2: p.y });
@@ -5151,14 +5519,31 @@ window.NodeManager = {
     _computeJumps(geoMap) {
         const jumps = new Map();
         const list = Store.edges.filter(e => geoMap.get(e.id) && geoMap.get(e.id).pts && !e.rounded);
+        // ★v1.55.0: 外接矩形で足切りする。交差は厳密 (区間の内側同士) なので、
+        // 矩形が触れるだけ (<=) の組も安全側に残して従来の判定へ渡す。
+        const boxes = list.map(e => {
+            const pts = geoMap.get(e.id).pts;
+            let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+            pts.forEach(q => { if (q.x < x0) x0 = q.x; if (q.y < y0) y0 = q.y; if (q.x > x1) x1 = q.x; if (q.y > y1) y1 = q.y; });
+            return { x0, y0, x1, y1 };
+        });
         for (let j = 1; j < list.length; j++) {
             const bj = geoMap.get(list[j].id).pts;
+            const bb = boxes[j];
             for (let i = 0; i < j; i++) {
+                const ba = boxes[i];
+                if (!(ba.x0 <= bb.x1 && bb.x0 <= ba.x1 && ba.y0 <= bb.y1 && bb.y0 <= ba.y1)) continue;
                 const ai = geoMap.get(list[i].id).pts;
                 if (!ai) continue;
                 for (let sb = 0; sb < bj.length - 1; sb++) {
+                    const b0 = bj[sb], b1 = bj[sb + 1];
+                    const bx0 = Math.min(b0.x, b1.x), bx1 = Math.max(b0.x, b1.x);
+                    const by0 = Math.min(b0.y, b1.y), by1 = Math.max(b0.y, b1.y);
                     for (let sa = 0; sa < ai.length - 1; sa++) {
-                        const hit = this._segInt(ai[sa], ai[sa + 1], bj[sb], bj[sb + 1]);
+                        const a0 = ai[sa], a1 = ai[sa + 1];
+                        if (!(Math.min(a0.x, a1.x) <= bx1 && bx0 <= Math.max(a0.x, a1.x) &&
+                              Math.min(a0.y, a1.y) <= by1 && by0 <= Math.max(a0.y, a1.y))) continue;
+                        const hit = this._segInt(a0, a1, b0, b1);
                         if (!hit) continue;
                         const nearVertex = [...ai, ...bj].some(v => Math.hypot(v.x - hit.x, v.y - hit.y) < 11);
                         if (nearVertex) continue;
@@ -5191,16 +5576,29 @@ window.NodeManager = {
         }
         return d;
     },
-    _spreadBend(edge, horiz, def, sOut, eOut) {
+    _spreadBend(edge, horiz, def, sOut, eOut, ctx) {
+        // ★v1.55.0: 通路グループの条件 (中点が2px以内 かつ 区間が重なる) は非推移的なので、
+        // キーで束ね直したりはせず、座標キャッシュの上で従来のアルゴリズムをそのまま回す。
+        // 候補 (自動折れの直角線) とその端点座標だけを ctx に1回分用意する。
+        if (!ctx) ctx = this._renderCtx();
+        if (!ctx.spreadCands) {
+            ctx.spreadCands = [];
+            for (const e2 of Store.edges) {
+                if (e2.lineType !== 'orthogonal' || (e2.points && e2.points.length) || typeof e2.bend === 'number') continue;
+                const a = this.getCoordinate(e2, 'source', ctx), b = this.getCoordinate(e2, 'target', ctx);
+                ctx.spreadCands.push({
+                    e: e2,
+                    aH: a.dir === 'left' || a.dir === 'right', bH: b.dir === 'left' || b.dir === 'right',
+                    aO: this._orthoOut(a), bO: this._orthoOut(b)
+                });
+            }
+        }
         const myLo = horiz ? Math.min(sOut.y, eOut.y) : Math.min(sOut.x, eOut.x);
         const myHi = horiz ? Math.max(sOut.y, eOut.y) : Math.max(sOut.x, eOut.x);
         const group = [];
-        for (const e2 of Store.edges) {
-            if (e2.lineType !== 'orthogonal' || (e2.points && e2.points.length) || typeof e2.bend === 'number') continue;
-            const a = this.getCoordinate(e2, 'source'), b = this.getCoordinate(e2, 'target');
-            const aH = a.dir === 'left' || a.dir === 'right', bH = b.dir === 'left' || b.dir === 'right';
+        for (const c of ctx.spreadCands) {
+            const e2 = c.e, aH = c.aH, bH = c.bH, aO = c.aO, bO = c.bO;
             if (horiz ? !(aH && bH) : (aH || bH)) continue;
-            const aO = this._orthoOut(a), bO = this._orthoOut(b);
             const d2 = horiz ? (aO.x + bO.x) / 2 : (aO.y + bO.y) / 2;
             if (Math.abs(d2 - def) > 2) continue;
             const lo = horiz ? Math.min(aO.y, bO.y) : Math.min(aO.x, bO.x);
@@ -5213,17 +5611,19 @@ window.NodeManager = {
         return def + (idx - (group.length - 1) / 2) * 16;
     },
 
-     calculateBezierPath(start, end, offsetIndex = 0, edge) {
+     calculateBezierPath(start, end, offsetIndex = 0, edge, ctx, geoPts) {
+         // ★v1.55.0: geoPts は描画時に計算済みの頂点列 (同じ start/end から作ったもの)。
+         // 渡されたら幾何を計算し直さない。ベジェは従来計算で、ファン兄弟の座標だけ ctx を引く。
          // ★v1.5.0: ウェイポイント (中継点) がある線は折れ線で結ぶ
         if (edge && edge.points && edge.points.length) {
-            const pts = [start, ...edge.points, end];
+            const pts = geoPts || [start, ...edge.points, end];
             return 'M ' + pts.map(pt => `${pt.x} ${pt.y}`).join(' L ');
         }
         if (edge && edge.lineType === 'straight') return `M ${start.x} ${start.y} L ${end.x} ${end.y}`;
          if (edge && edge.lineType === 'orthogonal') {
              // ★v1.3.1: クランク (直角) — 両端のアンカー方向に少し出てから直角に曲がる。
              // 片端がフリー (ドラッグ中) の場合は中点で曲がる。
-             const pts = this._orthoPoints(edge, start, end);
+             const pts = geoPts || this._orthoPoints(edge, start, end, ctx);
              return this._pointsToPath(pts, edge.rounded ? 8 : 0);
          }
          // ★v1.6.2 (まさき指摘): 制御点距離を線の長さに比例させる。
@@ -5235,26 +5635,26 @@ window.NodeManager = {
          // 順序 (スロット位置) は getCoordinate 側で相手オブジェクト中心順に決定。
          const _cardinal = (p) => Math.abs(p.vx || 0) < 0.001 || Math.abs(p.vy || 0) < 0.001;
          if (edge && _cardinal(start) && _cardinal(end) && ((start.dir === 'left' || start.dir === 'right') && (end.dir === 'left' || end.dir === 'right'))) {
-             const fanE = edge.targetId ? Store.edges.filter(e2 => e2.targetId === edge.targetId && e2.targetAnchor === edge.targetAnchor) : [];
-             const fanS = edge.sourceId ? Store.edges.filter(e2 => e2.sourceId === edge.sourceId && e2.sourceAnchor === edge.sourceAnchor) : [];
+             const fanE = edge.targetId ? (ctx ? this._ctxList(ctx.targetAnchors, edge.targetId, edge.targetAnchor) : Store.edges.filter(e2 => e2.targetId === edge.targetId && e2.targetAnchor === edge.targetAnchor)) : [];
+             const fanS = edge.sourceId ? (ctx ? this._ctxList(ctx.sourceAnchors, edge.sourceId, edge.sourceAnchor) : Store.edges.filter(e2 => e2.sourceId === edge.sourceId && e2.sourceAnchor === edge.sourceAnchor)) : [];
              const fan = fanE.length > 1 ? fanE : (fanS.length > 1 ? fanS : null);
              if (fan) {
                  // 曲げ位置は兄弟全員で共通にする (最短の線に合わせる)。
                  // 線ごとに違うと、早く曲がる線がまだ平らな線を追い越して交差する。
                  let minD = Infinity;
-                 fan.forEach(e2 => { const s2 = this.getCoordinate(e2, 'source'), t2 = this.getCoordinate(e2, 'target'); minD = Math.min(minD, Math.abs(t2.x - s2.x)); });
+                 fan.forEach(e2 => { const s2 = this.getCoordinate(e2, 'source', ctx), t2 = this.getCoordinate(e2, 'target', ctx); minD = Math.min(minD, Math.abs(t2.x - s2.x)); });
                  const reach = Math.max(50, Math.min(180, (isFinite(minD) ? minD : Math.abs(end.x - start.x)) * 0.3));
                  const bendX = fanE.length > 1 ? end.x - Math.sign(end.x - start.x || 1) * reach : start.x + Math.sign(end.x - start.x || 1) * reach;
                  return `M ${start.x} ${start.y} C ${bendX} ${start.y}, ${bendX} ${end.y}, ${end.x} ${end.y}`;
              }
          }
          if (edge && _cardinal(start) && _cardinal(end) && ((start.dir === 'top' || start.dir === 'bottom') && (end.dir === 'top' || end.dir === 'bottom'))) {
-             const fanE = edge.targetId ? Store.edges.filter(e2 => e2.targetId === edge.targetId && e2.targetAnchor === edge.targetAnchor) : [];
-             const fanS = edge.sourceId ? Store.edges.filter(e2 => e2.sourceId === edge.sourceId && e2.sourceAnchor === edge.sourceAnchor) : [];
+             const fanE = edge.targetId ? (ctx ? this._ctxList(ctx.targetAnchors, edge.targetId, edge.targetAnchor) : Store.edges.filter(e2 => e2.targetId === edge.targetId && e2.targetAnchor === edge.targetAnchor)) : [];
+             const fanS = edge.sourceId ? (ctx ? this._ctxList(ctx.sourceAnchors, edge.sourceId, edge.sourceAnchor) : Store.edges.filter(e2 => e2.sourceId === edge.sourceId && e2.sourceAnchor === edge.sourceAnchor)) : [];
              const fan = fanE.length > 1 ? fanE : (fanS.length > 1 ? fanS : null);
              if (fan) {
                  let minD = Infinity;
-                 fan.forEach(e2 => { const s2 = this.getCoordinate(e2, 'source'), t2 = this.getCoordinate(e2, 'target'); minD = Math.min(minD, Math.abs(t2.y - s2.y)); });
+                 fan.forEach(e2 => { const s2 = this.getCoordinate(e2, 'source', ctx), t2 = this.getCoordinate(e2, 'target', ctx); minD = Math.min(minD, Math.abs(t2.y - s2.y)); });
                  const reach = Math.max(50, Math.min(180, (isFinite(minD) ? minD : Math.abs(end.y - start.y)) * 0.3));
                  const bendY = fanE.length > 1 ? end.y - Math.sign(end.y - start.y || 1) * reach : start.y + Math.sign(end.y - start.y || 1) * reach;
                  return `M ${start.x} ${start.y} C ${start.x} ${bendY}, ${end.x} ${bendY}, ${end.x} ${end.y}`;
@@ -5284,13 +5684,19 @@ window.NodeManager = {
      },
  
      renderAll() {
+         // ★v1.55.0: 予約済みの束ね描画はこの描画で置き換える
+         if (this._renderRaf) { cancelAnimationFrame(this._renderRaf); this._renderRaf = null; }
+         this._appliedScale = Store.view.scale;
+         const ctx = this._renderCtx();
          // ★v1.3.0: 親 (子を持つノード) の塗りより線を上に出す
          const parentIds = new Set(Store.nodes.map(n => n.parentId).filter(Boolean));
          // ★v1.5.2 (まさき要望): parentId が無くても、幾何的に他のノードを
          // 包んでいる「枠」も同じ扱いにする。枠の塗りが線より上にあると、
          // 枠の内側のノードへ引いた線が塗りに隠れて「外向きにしか線が
          // 引けない」ように見えたため、枠より線を上に出す。
-         Store.nodes.forEach(n => {
+         // ★v1.55.0: 判定式は同じで候補だけ空間ハッシュで絞る (NodeManager._containingIds)
+         if (window.NodeManager && NodeManager._containingIds) NodeManager._containingIds(Store.nodes).forEach(id => parentIds.add(id));
+         else Store.nodes.forEach(n => {
              if (parentIds.has(n.id)) return;
              const contains = Store.nodes.some(m => m.id !== n.id &&
                  m.x >= n.x - 1 && m.y >= n.y - 1 &&
@@ -5298,7 +5704,8 @@ window.NodeManager = {
              if (contains) parentIds.add(n.id);
          });
          if (parentIds.size) {
-             const mz = Math.max(...Store.nodes.filter(n => parentIds.has(n.id)).map(n => n.z || 0));
+             let mz = -Infinity;
+            Store.nodes.forEach(n => { if (parentIds.has(n.id)) mz = Math.max(mz, n.z || 0); });
              const svgEl = document.getElementById('svg-layer');
              if (svgEl) svgEl.style.zIndex = mz + 1;
          } else {
@@ -5315,21 +5722,27 @@ window.NodeManager = {
          // ★v1.26.0: この文脈でのゴーストポート集合 (線の減光用)
         if (window.LayerNav) { LayerNav._ghostIds = new Set(Store.nodes.filter(n => n.type === 'port' && LayerNav.isGhostPort(n)).map(n => n.id)); }
         const geoMap = new Map();
+         // ★v1.55.0: 本描画は線オブジェクト単位の幾何を再利用する (ID重複でも取り違えない)。
+         // ジャンプ用の geoMap は従来どおり ID 単位のまま。
+         const geoByEdge = new Map();
          Store.edges.forEach(e2 => {
-             const s2 = this.getCoordinate(e2, 'source'), t2 = this.getCoordinate(e2, 'target');
-             geoMap.set(e2.id, { s: s2, t: t2, pts: this._edgePoints(e2, s2, t2) });
+             const s2 = this.getCoordinate(e2, 'source', ctx), t2 = this.getCoordinate(e2, 'target', ctx);
+             const geo = { s: s2, t: t2, pts: this._edgePoints(e2, s2, t2, ctx) };
+             geoMap.set(e2.id, geo);
+             geoByEdge.set(e2, geo);
          });
          const jumpMap = this._computeJumps(geoMap);
  
          Store.edges.forEach(edge => {
-             if (!Store.edgeVisible(edge)) return;
-             const startPos = this.getCoordinate(edge, 'source');
-             const endPos = this.getCoordinate(edge, 'target');
+             if (!this._visibleIn(edge, ctx)) return;
+             const myGeo = geoByEdge.get(edge);
+             const startPos = myGeo ? myGeo.s : this.getCoordinate(edge, 'source', ctx);
+             const endPos = myGeo ? myGeo.t : this.getCoordinate(edge, 'target', ctx);
  
              if(startPos.x === 0 && endPos.x === 0 && startPos.dir !== 'none') return;
  
              // ★v1.4.5: 複数選択 (selectedEdgeIds) も選択表示にする
-             const isSelected = Store.selectedEdgeId === edge.id || (Store.selectedEdgeIds || []).includes(edge.id);
+             const isSelected = Store.selectedEdgeId === edge.id || ctx.selectedIds.has(edge.id);
  
              if (Store.selectedEdgeId === edge.id) {
                  // ★v1.2.0: 選択中は接続済みの端点にもハンドルを出す。
@@ -5360,7 +5773,7 @@ window.NodeManager = {
              const offsetIndex = pairCounts[pairId];
              if(edge.sourceId && edge.targetId) pairCounts[pairId]++;
  
-             const pathStr = this.calculateBezierPath(startPos, endPos, offsetIndex, edge);
+             const pathStr = this.calculateBezierPath(startPos, endPos, offsetIndex, edge, ctx, myGeo ? myGeo.pts : null);
  
              // ★v1.3.0: 太い透明ヒットパスで当たり判定を広げる (画面上 約16px)
              const hit = document.createElementNS('http://www.w3.org/2000/svg', 'path');
@@ -5387,8 +5800,8 @@ window.NodeManager = {
              if (arrows === 'both' || arrows === 'start') path.setAttribute('marker-start', isSelected ? 'url(#arrow-start-selected)' : 'url(#' + (edge.color ? this._markerFor(edge.color, true) : 'arrow-start') + ')');
              // ★v1.39.0: 接続先表示ポート側の矢印は延長線の先 (コピー側) へ移す
              if (window.LayerNav && LayerNav.extFor) {
-                 if ((arrows === 'end' || arrows === 'both') && LayerNav.extFor(edge, 'target')) path.setAttribute('marker-end', 'none');
-                 if ((arrows === 'both' || arrows === 'start') && LayerNav.extFor(edge, 'source')) path.setAttribute('marker-start', 'none');
+                 if ((arrows === 'end' || arrows === 'both') && LayerNav.extFor(edge, 'target', this._refsIn(ctx))) path.setAttribute('marker-end', 'none');
+                 if ((arrows === 'both' || arrows === 'start') && LayerNav.extFor(edge, 'source', this._refsIn(ctx))) path.setAttribute('marker-start', 'none');
              }
              if (edge.dash === 'dash') path.setAttribute('stroke-dasharray', '7 5');
              else if (edge.dash === 'dot') { path.setAttribute('stroke-dasharray', '0.1 5'); path.setAttribute('stroke-linecap', 'round'); }
@@ -5401,18 +5814,35 @@ window.NodeManager = {
              // ★v1.54.0 (まさき要望): 往復ラベルは線の両側へ分け、既定で線の向きに沿わせる。
              // 通常ラベルも「線に沿う / 水平 / 手動角度」を選べる。
              let labelLastY = null, labelPt = null;
+             // ★v1.55.0: ラベル/電文/監視チップで同じパス長・同じ位置の点を共用する
+             let _pathLen = null, _pathMid = null, _probe = null;
+             // 測定は文書から切り離した同じ d の path で行う。描画済み要素の
+             // getTotalLength/getPointAtLength は巨大DOMのスタイル/レイアウトを
+             // 線ごとに強制し、700線で秒単位になっていた (幾何の値は同一)。
+             const probe = () => {
+                 if (!_probe) {
+                     _probe = ctx._probe || (ctx._probe = document.createElementNS('http://www.w3.org/2000/svg', 'path'));
+                     _probe.setAttribute('d', path.getAttribute('d'));
+                 }
+                 return _probe;
+             };
+             const pathLen = () => { if (_pathLen === null) _pathLen = probe().getTotalLength ? probe().getTotalLength() : 0; return _pathLen; };
+             const pathMid = () => {
+                 if (!_pathMid) { const L = pathLen(); _pathMid = L ? probe().getPointAtLength(L * (typeof edge.labelPos === 'number' ? edge.labelPos : 0.5)) : { x: (startPos.x + endPos.x) / 2, y: (startPos.y + endPos.y) / 2 }; }
+                 return _pathMid;
+             };
              const displayLabel = this._displayLabel(edge);
             const roundTrip = displayLabel.roundTrip;
             const labelEntry = displayLabel.entry;
             const plainText = (labelEntry && !roundTrip) ? (labelEntry.sequence ? Store.sequenceEntryText(labelEntry) : labelEntry.label) : '';
             const labelLines = plainText ? String(plainText).split('\n') : [];
             if ((labelEntry || displayLabel.count > 1) && !Store.hideLabels && !edge.labelHidden) { // ★v1.38.0: 線ごとのラベル非表示
-                const len = path.getTotalLength ? path.getTotalLength() : 0;
+                const len = pathLen();
                 const pos = typeof edge.labelPos === 'number' ? edge.labelPos : 0.5;
-                const mid = len ? path.getPointAtLength(len * pos) : { x: (startPos.x + endPos.x) / 2, y: (startPos.y + endPos.y) / 2 };
+                const mid = pathMid();
                 let tx2 = endPos.x - startPos.x, ty2 = endPos.y - startPos.y;
                 if (len) {
-                    const pA = path.getPointAtLength(Math.max(0, len * pos - 2)), pB = path.getPointAtLength(Math.min(len, len * pos + 2));
+                    const pA = probe().getPointAtLength(Math.max(0, len * pos - 2)), pB = probe().getPointAtLength(Math.min(len, len * pos + 2));
                     tx2 = pB.x - pA.x; ty2 = pB.y - pA.y;
                 }
                 const tl2 = Math.hypot(tx2, ty2) || 1; tx2 /= tl2; ty2 /= tl2;
@@ -5479,8 +5909,7 @@ window.NodeManager = {
             // ★v1.16.0: 割り当てられた電文IDをラベルの下 (ラベル無しなら線上) に表示する
              const msgList = (edge.msgRefs && edge.msgRefs.length) ? Store.edgeMsgList(edge, Store.nodes) : [];
              if (msgList.length && !Store.hideMsgs) {
-                 const len2 = path.getTotalLength ? path.getTotalLength() : 0;
-                 const mid2 = len2 ? path.getPointAtLength(len2 * (typeof edge.labelPos === 'number' ? edge.labelPos : 0.5)) : { x: (startPos.x + endPos.x) / 2, y: (startPos.y + endPos.y) / 2 };
+                 const mid2 = pathMid();
                  const mt = document.createElementNS('http://www.w3.org/2000/svg', 'text');
                  mt.setAttribute('x', labelPt ? labelPt.x : mid2.x); mt.setAttribute('y', labelLastY !== null ? labelLastY + 19 : mid2.y - 6);
                  mt.setAttribute('class', 'edge-label edge-msgs');
@@ -5491,10 +5920,9 @@ window.NodeManager = {
 
              // ★v1.40.0: 監視リンクのチップ (線の真ん中あたり、ラベル/電文の下)
              // ★v1.43.0: 論理接続の監視リンクを優先 (一元化)。チップは編集モードでもクリックで開く
-             const effMon = (window.LayerNav && LayerNav.effMonLinks) ? LayerNav.effMonLinks(edge) : (edge.monLinks || []);
+             const effMon = (window.LayerNav && LayerNav.effMonLinks) ? LayerNav.effMonLinks(edge, this._docIndexIn(ctx), ctx.nodesById) : (edge.monLinks || []);
              if (effMon.length && !Store.hideMon) { // ★v1.48.0: 監視リンク一括非表示
-                 const len3 = path.getTotalLength ? path.getTotalLength() : 0;
-                 const mid3 = len3 ? path.getPointAtLength(len3 * (typeof edge.labelPos === 'number' ? edge.labelPos : 0.5)) : { x: (startPos.x + endPos.x) / 2, y: (startPos.y + endPos.y) / 2 };
+                 const mid3 = pathMid();
                  let monBase = labelLastY !== null ? labelLastY : mid3.y - 6;
                  if (msgList.length && !Store.hideMsgs) monBase += 19;
                  const monY = monBase + 19;
@@ -5544,7 +5972,7 @@ window.NodeManager = {
 
             // ★v1.9.0: 選択中の直角線に「曲がる位置」ハンドルを出す (ドラッグで調整)
             if (Store.selectedEdgeId === edge.id && edge.lineType === 'orthogonal' && !(edge.points && edge.points.length)) {
-                const ob2 = this._orthoBend(edge, startPos, endPos);
+                const ob2 = this._orthoBend(edge, startPos, endPos, ctx);
                 if (ob2) {
                     const sO2 = this._orthoOut(startPos), eO2 = this._orthoOut(endPos);
                     const hx = ob2.axis === 'x' ? ob2.value : (sO2.x + eO2.x) / 2;
@@ -5559,7 +5987,7 @@ window.NodeManager = {
                     this.layer.appendChild(r);
                 }
                 // ★v1.11.0: 混合方向の線には「二回目の折り返し」ハンドルも出す
-                const ob3 = this._orthoBend2(edge, startPos, endPos);
+                const ob3 = this._orthoBend2(edge, startPos, endPos, ctx);
                 if (ob3) {
                     const sO3 = this._orthoOut(startPos), eO3 = this._orthoOut(endPos);
                     const sH3 = startPos.dir === 'left' || startPos.dir === 'right';
@@ -5580,12 +6008,16 @@ window.NodeManager = {
          // ★v1.6.3: ノード移動にバッジを追従させる
          if (window.NodeManager && NodeManager.syncBadges) NodeManager.syncBadges();
          if (window.LayerNav && LayerNav.syncAllPorts) LayerNav.syncAllPorts();
+         // ★v1.55.0: syncAllPorts はポートの追加/削除と論理接続の掃除をし得るため、
+         // 延長線と境界外コピーは同期後の構造で作り直す (従来もここで取り直していた)。
+         // ただし延長線と renderExtRefs の間では同じ結果を共用する。
+         ctx.refs = undefined; ctx.docIndex = null;
          // ★v1.39.0: 接続先表示ポートから境界外コピーへの延長線
          if (window.LayerNav && LayerNav.refPorts) {
-             const refs = LayerNav.refPorts();
+             const refs = this._refsIn(ctx);
              if (refs.length) {
                  Store.edges.forEach(e2 => {
-                     if (!Store.edgeVisible(e2)) return;
+                     if (!this._visibleIn(e2, ctx)) return;
                      [['source', e2.sourceId], ['target', e2.targetId]].forEach(([end, pid]) => {
                          const r = pid ? refs.find(v => v.port.id === pid && (v.edgeId === e2.id || (v.edgeId === null && v.fallback))) : null;
                          if (!r) return;
@@ -5616,7 +6048,7 @@ window.NodeManager = {
                  });
              }
          }
-         if (window.LayerNav && LayerNav.renderExtRefs) LayerNav.renderExtRefs();
+         if (window.LayerNav && LayerNav.renderExtRefs) LayerNav.renderExtRefs(window.LayerNav.refPorts ? this._refsIn(ctx) : undefined);
      },
  
      // ★v1.31.0: 線の色に合わせた矢印マーカーを色ごとに生成して使い回す
@@ -5789,13 +6221,15 @@ window.NodeManager = {
     }
 };
 =====FILE: js/file.js=====
-// version: 1.54.2
+// version: 1.55.0
 window.FileManager = {
     init() {
         document.getElementById('btn-save').addEventListener('click', async () => {
             const saveDoc = JSON.parse(Store.serialize());
             if (window.ImageStore) await ImageStore.inlineDoc(saveDoc); // ★v1.37.0: ファイルは自己完結 (画像同梱)
-            const dataStr = JSON.stringify(saveDoc, null, 2);
+            // .infra はコンパクト JSON で保存する (大図面で約37%削減。形式版は不変で、
+            // 旧い整形ファイルも新しいファイルも同じ parseDoc で読める)
+            const dataStr = JSON.stringify(saveDoc);
             const blob = new Blob([dataStr], { type: 'application/json' });
             const url = URL.createObjectURL(blob);
             
@@ -5815,14 +6249,17 @@ window.FileManager = {
             const file = e.target.files[0];
             if (!file) return;
             const reader = new FileReader();
-            reader.onload = (event) => {
+            reader.onload = async (event) => {
                 // ★v1.7.0: 開いたファイルは新規タブで開く (既存タブはそのまま)
                 const parsed = Store.parseDoc(event.target.result);
+                // 同梱画像 (data URL) はタブ作成前に IndexedDB 参照へ移行する。
+                // 後追いだと初期 Undo 履歴と自動保存に base64 全文が入ってしまう。
+                if (parsed && window.ImageStore) await ImageStore.migrateDoc(parsed).catch(() => 0);
                 if (parsed && window.TabManager) {
                     const base = file.name.replace(/\.infra$/i, '');
                     TabManager.addTab(base || '無題', parsed);
                 } else if (parsed) {
-                    Store.deserialize(event.target.result);
+                    Store.deserialize(parsed);
                     if (window.LayerNav) LayerNav.reset();
                     window.CanvasManager.updateTransform();
                     window.NodeManager.renderAll();
@@ -5880,10 +6317,10 @@ window.FileManager = {
         const aiClose = () => { if (aiModal) aiModal.classList.add('hidden'); };
         document.getElementById('ai-close')?.addEventListener('click', aiClose);
         if (aiModal) aiModal.addEventListener('click', (ev) => { if (ev.target.id === 'ai-modal') aiClose(); });
-        document.getElementById('ai-open')?.addEventListener('click', () => {
+        document.getElementById('ai-open')?.addEventListener('click', async () => {
             const ta = document.getElementById('ai-json-text');
             const err = document.getElementById('ai-err');
-            if (window.FileManager.importAIJson(ta ? ta.value : '')) { if (err) err.textContent = ''; aiClose(); }
+            if (await window.FileManager.importAIJson(ta ? ta.value : '')) { if (err) err.textContent = ''; aiClose(); }
             else if (err) err.textContent = '読み込めませんでした。JSONの形式を確認してください。';
         });
         document.getElementById('ai-file')?.addEventListener('change', (ev) => {
@@ -5964,21 +6401,26 @@ window.FileManager = {
 
     async export(format) {
         const originalView = { ...Store.view };
+        // 書き出し用の一時カメラは文書の変更ではない。カメラ変更検知 (canvas.js) を
+        // 止めておき、終わったら元のカメラと検知キーをそろえて戻す。
+        const prevViewKey = window.CanvasManager._lastViewKey;
+        window.CanvasManager._viewSuspended = true;
+        let header = null, aside = null;
+        try {
         Store.view = { x: 0, y: 0, scale: 1 };
         (document.getElementById('world') || window.CanvasManager.container).classList.add('no-transition');
         window.CanvasManager.updateTransform();
         window.NodeManager.deselectAll();
         window.LineManager.deselectAll();
 
-        const header = document.querySelector('header');
-        const aside = document.querySelector('aside');
+        header = document.querySelector('header');
+        aside = document.querySelector('aside');
         header.classList.add('hide-for-export');
         aside.classList.add('hide-for-export');
 
         const isDark = document.body.getAttribute('data-theme') === 'dark';
         const bgColor = isDark ? '#0d1117' : '#f3f4f6';
 
-        try {
             // ★修正(1.1.0): 出力範囲をビューポート表示中ではなく図全体に合わせる。
             // 全ノードが収まるよう view を一時的にフィットさせてから撮影する
             // (従来は原点リセットのみで、画面外の図形が切り取られていた)。
@@ -6027,10 +6469,15 @@ window.FileManager = {
             console.error("出力エラー:", err);
             alert("出力に失敗しました。");
         } finally {
-            header.classList.remove('hide-for-export');
-            aside.classList.remove('hide-for-export');
+            if (header) header.classList.remove('hide-for-export');
+            if (aside) aside.classList.remove('hide-for-export');
             Store.view = originalView;
             window.CanvasManager.updateTransform();
+            // 検知キーを差し替え前の値へ再同期する (キー形式は canvas.js 側の持ち物なので、
+            // ここで組み立て直さない。書き出し前に未検知のカメラ移動があれば次の
+            // updateTransform で正しく拾われる)
+            window.CanvasManager._lastViewKey = prevViewKey;
+            window.CanvasManager._viewSuspended = false;
             (document.getElementById('world') || window.CanvasManager.container).classList.remove('no-transition');
         }
     }
@@ -6178,14 +6625,16 @@ window.FileManager.cleanAIJson = function(text) {
     if (i < 0 || j <= i) return null;
     return t.slice(i, j + 1);
 };
-window.FileManager.importAIJson = function(text) {
+window.FileManager.importAIJson = async function(text) {
     const cleaned = window.FileManager.cleanAIJson(text);
     if (!cleaned) return false;
     const parsed = Store.parseDoc(cleaned);
     if (!parsed || !parsed.nodes.length) return false;
+    // ファイル読込と同じく、同梱画像はタブ作成前に参照へ移行する
+    if (window.ImageStore) await ImageStore.migrateDoc(parsed).catch(() => 0);
     if (window.TabManager) TabManager.addTab('AI取込', parsed);
+    else { Store.deserialize(parsed); if (window.LayerNav) LayerNav.reset(); window.NodeManager.renderAll(); window.LineManager.renderAll(); }
     if (window.Toast) Toast.show('AIの図を取り込みました'); // ★v1.34.0
-    else { Store.deserialize(cleaned); if (window.LayerNav) LayerNav.reset(); window.NodeManager.renderAll(); window.LineManager.renderAll(); }
     return true;
 };
 
@@ -6231,7 +6680,7 @@ window.FileManager.exportConnections = function(format) {
 // ★v1.12.0: 「AIに渡す」— 現在の図の JSON を修正依頼の前文つきでコピーする
 window.FileManager.sendToAI = function() {
     const header = '【既存の構成図の修正依頼】\n以下は既存の構成図データ (JSON) です。私の指示に従って修正し、図全体のJSONだけを返してください。変更しないノードの id は維持し、削除するノードは含めないでください。出力はJSONのみです。\n\n--- 図のJSON ---\n';
-    const text = header + Store.serialize();
+    const text = header + Store.serialize(true); // AI に渡すテキストだけは整形して読みやすく保つ
     const done = () => alert('現在の図のJSONをコピーしました。\nAI用ナレッジと、やりたい修正の指示と一緒にAIへ貼ってください。\n戻ってきたJSONは「AI出力のJSONをロード」で取り込めます。');
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, () => window.FileManager._fallbackCopy(text, done));
     else window.FileManager._fallbackCopy(text, done);
@@ -6245,7 +6694,7 @@ window.FileManager._fallbackCopy = function(text, done) {
     ta.remove(); if (done) done();
 };
 =====FILE: js/context.js=====
-// version: 1.54.2
+// version: 1.55.0
 window.ContextMenu = {
     el: null,
     init() {
@@ -6326,7 +6775,7 @@ window.ContextMenu = {
     }
 };
 =====FILE: js/panel.js=====
-// version: 1.54.2
+// version: 1.55.0
 // ★v1.41.0: 監視アイコン (波形パルス)。絵文字は使わず SVG で描く (まさき指示)。
 window.MON_PULSE_D = 'M2 12h5l3-7 4 14 3-7h5';
 window.monIconSvg = function(px) { return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="width:' + px + 'px;height:' + px + 'px;vertical-align:-1px"><path d="' + window.MON_PULSE_D + '"/></svg>'; };
@@ -6811,16 +7260,16 @@ window.StylePanel = {
         $('pe-flow-manage')?.addEventListener('click', () => this.openFlowManager());
         $('flow-close')?.addEventListener('click', () => this.closeFlowManager());
         $('flow-modal')?.addEventListener('click', (ev) => { if (ev.target.id === 'flow-modal') this.closeFlowManager(); });
-        $('flow-add')?.addEventListener('click', () => { Store.legendGroups.push(this.newGroup()); this._flowDirty = true; this.renderFlowManager(); this.renderFlowLegend(); });
+        $('flow-add')?.addEventListener('click', () => { Store.legendGroups.push(this.newGroup()); this._flowDirty = true; Store.markChanged(); this.renderFlowManager(); this.renderFlowLegend(); });
         // ★v1.54.0: シーケンス (線は残し、テキストだけ切り替える)
         $('pe-sequence-manage')?.addEventListener('click', () => this.openSequenceManager());
         $('sequence-close')?.addEventListener('click', () => this.closeSequenceManager());
         $('sequence-modal')?.addEventListener('click', (ev) => { if (ev.target.id === 'sequence-modal') this.closeSequenceManager(); });
-        $('sequence-add')?.addEventListener('click', () => { Store.sequences.push(this.newSequence()); this._sequenceDirty = true; this.renderSequenceManager(); this.renderSequencePanel(); });
+        $('sequence-add')?.addEventListener('click', () => { Store.sequences.push(this.newSequence()); this._sequenceDirty = true; Store.markChanged(); this.renderSequenceManager(); this.renderSequencePanel(); });
         $('cat-close')?.addEventListener('click', () => this.closeCatManager());
         $('cat-modal')?.addEventListener('click', (ev) => { if (ev.target.id === 'cat-modal') this.closeCatManager(); });
-        $('cat-global-add')?.addEventListener('click', () => { Store.edgeCategories.push(this.newCategory()); this._catDirty = true; this.renderCatManager(); this.renderLegend(); });
-        $('cat-local-add')?.addEventListener('click', () => { const l = Store.localCategories(); if (l) { l.push(this.newCategory()); this._catDirty = true; this.renderCatManager(); this.renderLegend(); } });
+        $('cat-global-add')?.addEventListener('click', () => { Store.edgeCategories.push(this.newCategory()); this._catDirty = true; Store.markChanged(); this.renderCatManager(); this.renderLegend(); });
+        $('cat-local-add')?.addEventListener('click', () => { const l = Store.localCategories(); if (l) { l.push(this.newCategory()); this._catDirty = true; Store.markChanged(); this.renderCatManager(); this.renderLegend(); } });
         $('cat-presets')?.addEventListener('click', () => {
             const presets = [
                 { name: '同期リクエスト', color: '#3b82f6', dash: 'solid', width: 2 },
@@ -6829,7 +7278,7 @@ window.StylePanel = {
                 { name: '依存関係', color: '#94a3b8', dash: 'dot', width: 2 }
             ];
             presets.forEach(pr => { if (!Store.edgeCategories.some(c => c.name === pr.name)) Store.edgeCategories.push({ id: this.newCategory().id, ...pr }); });
-            this._catDirty = true; this.renderCatManager(); this.renderLegend();
+            this._catDirty = true; Store.markChanged(); this.renderCatManager(); this.renderLegend();
         });
 
         $('template-select')?.addEventListener('change', (e) => { if (e.target.value) { window.Templates.apply(e.target.value); e.target.value = ''; } });
@@ -7033,13 +7482,23 @@ window.StylePanel = {
             if (window.History) History.push();
         }));
     },
-    renderFlowLegend() {
+    // ★v1.55.0: 凡例グループとシーケンスの件数を文書1回走査で数える (refresh 用)。
+    // 単独呼び出しは従来どおり各々で数える。
+    _edgeCounts() {
+        const tags = {}, seqs = {};
+        this.walkAllEdges(e => {
+            (e.tagIds || []).forEach(id => { tags[id] = (tags[id] || 0) + 1; });
+            Store.sequenceEntries(e, false).forEach(v => { seqs[v.sequence.id] = (seqs[v.sequence.id] || 0) + 1; });
+        });
+        return { tags, seqs };
+    },
+    renderFlowLegend(countsIn) {
         const el = document.getElementById('flow-legend'); if (!el) return;
         const esc = window.NodeManager.escapeHtml;
         const groups = (Store.legendGroups || []).filter(g => (g.items || []).length);
         if (!groups.length) { el.classList.add('hidden'); el.innerHTML = ''; return; }
-        const counts = {};
-        this.walkAllEdges(e => (e.tagIds || []).forEach(id => { counts[id] = (counts[id] || 0) + 1; }));
+        const counts = countsIn || {};
+        if (!countsIn) this.walkAllEdges(e => (e.tagIds || []).forEach(id => { counts[id] = (counts[id] || 0) + 1; }));
         // ★v1.52.0: グループごとに見出し付きで出す
         el.innerHTML = `<div class="flex items-center justify-between mb-0.5"><span class="font-bold">凡例グループ</span><button id="flow-edit" class="px-1.5 py-0.5 bg-panelBorder hover:bg-slate-600 rounded text-[10px]">編集</button></div>`
             + groups.map(g => `<div class="text-[11px] text-textMuted mt-1">${esc(g.name)}</div>` + (g.items || []).map(f => {
@@ -7078,29 +7537,29 @@ window.StylePanel = {
             || '<div class="text-[11px] text-textMuted">グループがありません。「＋ グループを追加」から作ってください</div>';
         list.querySelectorAll('[data-group-row]').forEach(row => {
             const g = (Store.legendGroups || []).find(v => v.id === row.dataset.groupRow); if (!g) return;
-            row.querySelector('.group-name').addEventListener('input', (ev) => { g.name = ev.target.value; this._flowDirty = true; this.renderFlowLegend(); });
-            row.querySelector('.item-add').addEventListener('click', () => { g.items.push(this.newFlow()); this._flowDirty = true; this.renderFlowManager(); this.renderFlowLegend(); });
+            row.querySelector('.group-name').addEventListener('input', (ev) => { g.name = ev.target.value; this._flowDirty = true; Store.markChanged(); this.renderFlowLegend(); });
+            row.querySelector('.item-add').addEventListener('click', () => { g.items.push(this.newFlow()); this._flowDirty = true; Store.markChanged(); this.renderFlowManager(); this.renderFlowLegend(); });
             row.querySelector('.group-del').addEventListener('click', () => {
                 if (!confirm('グループ「' + g.name + '」を削除しますか？ (項目と線への所属も消えます)')) return;
                 const ids = new Set((g.items || []).map(v => v.id));
                 const gix = Store.legendGroups.indexOf(g); if (gix >= 0) Store.legendGroups.splice(gix, 1);
                 ids.forEach(id => Store.hiddenTags.delete(id));
                 this.walkAllEdges(e => { if (e.tagIds) { e.tagIds = e.tagIds.filter(id => !ids.has(id)); if (!e.tagIds.length) delete e.tagIds; } });
-                this._flowDirty = true; this.renderFlowManager(); this.renderFlowLegend();
+                this._flowDirty = true; Store.markChanged(); this.renderFlowManager(); this.renderFlowLegend();
                 window.LineManager.renderAll();
             });
         });
         list.querySelectorAll('[data-flow-row]').forEach(row => {
             const hit = Store.findTag(row.dataset.flowRow); if (!hit) return;
             const f = hit.item;
-            row.querySelector('.flow-name').addEventListener('input', (ev) => { f.name = ev.target.value; this._flowDirty = true; this.renderFlowLegend(); });
-            row.querySelector('.flow-color').addEventListener('input', (ev) => { f.color = ev.target.value; this._flowDirty = true; this.renderFlowLegend(); });
+            row.querySelector('.flow-name').addEventListener('input', (ev) => { f.name = ev.target.value; this._flowDirty = true; Store.markChanged(); this.renderFlowLegend(); });
+            row.querySelector('.flow-color').addEventListener('input', (ev) => { f.color = ev.target.value; this._flowDirty = true; Store.markChanged(); this.renderFlowLegend(); });
             row.querySelector('.flow-del').addEventListener('click', () => {
                 if (!confirm('項目「' + f.name + '」を削除しますか？ (線への所属も消えます)')) return;
                 const fix = hit.group.items.indexOf(f); if (fix >= 0) hit.group.items.splice(fix, 1);
                 Store.hiddenTags.delete(f.id);
                 this.walkAllEdges(e => { if (e.tagIds) { e.tagIds = e.tagIds.filter(id => id !== f.id); if (!e.tagIds.length) delete e.tagIds; } });
-                this._flowDirty = true; this.renderFlowManager(); this.renderFlowLegend();
+                this._flowDirty = true; Store.markChanged(); this.renderFlowManager(); this.renderFlowLegend();
                 window.LineManager.renderAll();
             });
         });
@@ -7111,13 +7570,13 @@ window.StylePanel = {
         const colors = ['#8b5cf6', '#06b6d4', '#f59e0b', '#22c55e', '#ec4899', '#64748b'];
         return { id: 'seq_' + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36), name: '新しいシーケンス', color: colors[(Store.sequences || []).length % colors.length] };
     },
-    renderSequencePanel() {
+    renderSequencePanel(countsIn) {
         const el = document.getElementById('sequence-panel'); if (!el) return;
         const sequences = Store.sequences || [];
         if (!sequences.length) { el.classList.add('hidden'); el.innerHTML = ''; return; }
         const esc = window.NodeManager.escapeHtml;
-        const counts = {};
-        this.walkAllEdges(e => Store.sequenceEntries(e, false).forEach(v => { counts[v.sequence.id] = (counts[v.sequence.id] || 0) + 1; }));
+        const counts = countsIn || {};
+        if (!countsIn) this.walkAllEdges(e => Store.sequenceEntries(e, false).forEach(v => { counts[v.sequence.id] = (counts[v.sequence.id] || 0) + 1; }));
         el.innerHTML = `<div class="flex items-center justify-between mb-0.5"><span class="font-bold">シーケンス</span><span class="flex gap-1"><button id="sequence-all" class="px-1.5 py-0.5 bg-panelBorder hover:bg-slate-600 rounded text-[10px]">すべて</button><button id="sequence-edit" class="px-1.5 py-0.5 bg-panelBorder hover:bg-slate-600 rounded text-[10px]">編集</button></span></div>`
             + `<div class="text-[10px] text-textMuted mb-1">線は残し、テキストだけ切り替えます</div>`
             + sequences.map(seq => {
@@ -7152,8 +7611,8 @@ window.StylePanel = {
             || '<div class="text-[11px] text-textMuted">シーケンスがありません。「＋ シーケンスを追加」から作ってください</div>';
         list.querySelectorAll('[data-sequence-row]').forEach(row => {
             const seq = (Store.sequences || []).find(v => v.id === row.dataset.sequenceRow); if (!seq) return;
-            row.querySelector('.sequence-name').addEventListener('input', (ev) => { seq.name = ev.target.value; this._sequenceDirty = true; this.renderSequencePanel(); });
-            row.querySelector('.sequence-color').addEventListener('input', (ev) => { seq.color = ev.target.value; this._sequenceDirty = true; this.renderSequencePanel(); window.LineManager.renderAll(); });
+            row.querySelector('.sequence-name').addEventListener('input', (ev) => { seq.name = ev.target.value; this._sequenceDirty = true; Store.markChanged(); this.renderSequencePanel(); });
+            row.querySelector('.sequence-color').addEventListener('input', (ev) => { seq.color = ev.target.value; this._sequenceDirty = true; Store.markChanged(); this.renderSequencePanel(); window.LineManager.renderAll(); });
             row.querySelector('.sequence-del').addEventListener('click', () => {
                 if (!confirm('シーケンス「' + seq.name + '」を削除しますか？ (全階層の該当ラベルと代表指定も消えます)')) return;
                 const ix = Store.sequences.indexOf(seq); if (ix >= 0) Store.sequences.splice(ix, 1);
@@ -7163,7 +7622,7 @@ window.StylePanel = {
                     if (e.sequenceDefaultId === seq.id || !e.sequenceLabels) delete e.sequenceDefaultId;
                     if (!e.sequenceLabels) delete e.sequenceShowDefault;
                 });
-                this._sequenceDirty = true; this.renderSequenceManager(); this.renderSequencePanel(); window.LineManager.renderAll();
+                this._sequenceDirty = true; Store.markChanged(); this.renderSequenceManager(); this.renderSequencePanel(); window.LineManager.renderAll();
             });
         });
     },
@@ -7239,14 +7698,14 @@ window.StylePanel = {
             if (!cat) return;
             row.querySelector('.cat-dash').value = cat.dash;
             row.querySelector('.cat-width').value = String(cat.width);
-            const upd = () => { this._catDirty = true; this.applyCategoryStyle(cat, scope); this.renderLegend(); };
+            const upd = () => { this._catDirty = true; Store.markChanged(); this.applyCategoryStyle(cat, scope); this.renderLegend(); };
             row.querySelector('.cat-color').addEventListener('input', (ev) => { cat.color = ev.target.value; upd(); });
-            row.querySelector('.cat-name').addEventListener('input', (ev) => { cat.name = ev.target.value; this._catDirty = true; this.renderLegend(); });
+            row.querySelector('.cat-name').addEventListener('input', (ev) => { cat.name = ev.target.value; this._catDirty = true; Store.markChanged(); this.renderLegend(); });
             row.querySelector('.cat-dash').addEventListener('change', (ev) => { cat.dash = ev.target.value; upd(); });
             row.querySelector('.cat-width').addEventListener('change', (ev) => { cat.width = parseFloat(ev.target.value); upd(); });
             row.querySelector('.cat-del').addEventListener('click', () => {
                 const ix = list.indexOf(cat); if (ix >= 0) list.splice(ix, 1);
-                this.detachCategory(cat.id, scope); this._catDirty = true;
+                this.detachCategory(cat.id, scope); this._catDirty = true; Store.markChanged();
                 window.LineManager.renderAll(); this.renderCatManager(); this.renderLegend();
             });
         });
@@ -7651,15 +8110,16 @@ window.StylePanel = {
             this.buildSequenceFields(edge);
         }
         this.renderLegend();
-        this.renderFlowLegend();
-        this.renderSequencePanel();
+        { const counts = this._edgeCounts(); this.renderFlowLegend(counts.tags); this.renderSequencePanel(counts.seqs); } // ★v1.55.0
         // レイヤー一覧
         const list = $('layer-list');
         if (list) {
             list.innerHTML = '';
+            const _selIds = new Set(Store.selectedNodes); // ★v1.55.0
+            const _frag = document.createDocumentFragment();
             [...Store.nodes].sort((a, b) => (b.z || 0) - (a.z || 0)).forEach(n => {
                 const row = document.createElement('div');
-                row.className = 'layer-row' + (Store.selectedNodes.includes(n.id) ? ' sel' : '');
+                row.className = 'layer-row' + (_selIds.has(n.id) ? ' sel' : '');
                 row.innerHTML = `<span class="layer-eye">${n.hidden ? '🙈' : '👁'}</span><span class="flex-1 truncate">${window.NodeManager.escapeHtml((n.text || n.type).slice(0, 18))}</span>`;
                 row.querySelector('.layer-eye').addEventListener('click', (ev) => { ev.stopPropagation(); n.hidden = !n.hidden; window.NodeManager.renderAll(); this.refresh(); });
                 const up = document.createElement('span'); up.textContent = '▲'; up.title = '前面へ'; up.style.cursor = 'pointer';
@@ -7689,8 +8149,9 @@ window.StylePanel = {
                     if (window.History) History.push();
                 });
                 row.addEventListener('click', () => { const el = document.getElementById(n.id); if (el) window.NodeManager.selectNode(el, false); });
-                list.appendChild(row);
+                _frag.appendChild(row);
             });
+            list.appendChild(_frag);
         }
         if (window.Minimap) Minimap.draw();
     }
@@ -7742,9 +8203,13 @@ window.Minimap = {
         if (!Store.nodes.length) { cv._mm = null; return; }
         const _vp = n => (window.NodeManager && NodeManager.visPos) ? NodeManager.visPos(n) : n;
         const _vs = n => (window.NodeManager && NodeManager.visSize) ? NodeManager.visSize(n) : { w: n.width, h: n.height };
-        const _bounds = Store.nodes.map(n => window.NodeManager ? NodeManager.visualBounds(n) : { x: _vp(n).x, y: _vp(n).y, right: _vp(n).x + _vs(n).w, bottom: _vp(n).y + _vs(n).h }); // ★v1.54.0
-        let minX = Math.min(..._bounds.map(b => b.x)), minY = Math.min(..._bounds.map(b => b.y));
-        let maxX = Math.max(..._bounds.map(b => b.right)), maxY = Math.max(..._bounds.map(b => b.bottom));
+        // ★v1.55.0: spread は数万件で引数上限に当たるため1回走査で求める
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        Store.nodes.forEach(n => {
+            const b = window.NodeManager ? NodeManager.visualBounds(n) : { x: _vp(n).x, y: _vp(n).y, right: _vp(n).x + _vs(n).w, bottom: _vp(n).y + _vs(n).h }; // ★v1.54.0
+            if (b.x < minX) minX = b.x; if (b.y < minY) minY = b.y;
+            if (b.right > maxX) maxX = b.right; if (b.bottom > maxY) maxY = b.bottom;
+        });
         // ★v1.16.2 (まさき指摘): 表示中エリアも範囲に含める。含めないとパンで
         // コンテンツの外を見たとき現在地の枠がマップ外に消え、追随しなくなる。
         const vpEl = window.CanvasManager.viewport;
@@ -7760,8 +8225,9 @@ window.Minimap = {
         // ★v1.4.3: 「他のノードを包む枠」はレイヤーを問わず輪郭のみで描く。
         // ★v1.4.4: 枠は先に描き、通常ノードは全てに「目地」状の濃い輪郭を付ける。
         // ★v1.16.2: isFrame 判定をメモ化 (従来は1回の描画で同じ判定を3回繰り返していた)。
-        const frameSet = new Set();
-        Store.nodes.forEach(n => { if (Store.nodes.some(m => m.id !== n.id && m.x >= n.x - 1 && m.y >= n.y - 1 && m.x + m.width <= n.x + n.width + 1 && m.y + m.height <= n.y + n.height + 1)) frameSet.add(n.id); });
+        // ★v1.55.0: 枠判定は判定式そのままで候補だけ空間ハッシュで絞る (従来は全ペア)
+        const frameSet = (window.NodeManager && NodeManager._containingIds) ? NodeManager._containingIds(Store.nodes) : new Set();
+        if (!(window.NodeManager && NodeManager._containingIds)) Store.nodes.forEach(n => { if (Store.nodes.some(m => m.id !== n.id && m.x >= n.x - 1 && m.y >= n.y - 1 && m.x + m.width <= n.x + n.width + 1 && m.y + m.height <= n.y + n.height + 1)) frameSet.add(n.id); });
         const isFrame = (n) => frameSet.has(n.id);
         const ordered = [...Store.nodes].sort((a, b) => (a.z || 0) - (b.z || 0));
         ordered.filter(isFrame).concat(ordered.filter(n => !isFrame(n))).forEach(n => {
@@ -7815,7 +8281,7 @@ window.Minimap = {
     }
 };
 =====FILE: js/layer.js=====
-// version: 1.54.2
+// version: 1.55.0
 // 内部レイヤ編集 (ドリルイン)・境界ポート・展開ビュー (表示変換のみ) を担う。
 window.LayerNav = {
     stack: [],   // [{ id, label }] ルートから現在のコンテナまでの経路
@@ -8053,12 +8519,12 @@ window.LayerNav = {
     // ★v1.39.0 (まさき要望): ポートの接続先オブジェクトを境界の外に疑似描画する。
     // 実データは持たず表示専用。どのポートも個別に ON/OFF でき、同じ環境への
     // ポートが複数ある場合はそれぞれの近くに描ける。
-    refTargetFor(port) {
+    refTargetFor(port, idx) {
         if (!port || port.type !== 'port') return null;
         let target = null;
         if (port.manual) {
             if (!port.linkTo) return null;
-            target = this._findNodeDeep(port.linkTo);
+            target = this._findNodeDeep(port.linkTo, idx);
         } else {
             if (!this.isDeep() || !this._ctx.length) return null;
             const parent = this._ctx[this._ctx.length - 1];
@@ -8066,11 +8532,12 @@ window.LayerNav = {
             const edge = parent.edges.find(e => e.id === parts[0]);
             if (!edge) return null;
             const otherId = parts[1] === 'source' ? edge.targetId : edge.sourceId;
-            target = otherId ? (parent.nodes.find(n => n.id === otherId) || this._findNodeDeep(otherId)) : null;
+            target = otherId ? (parent.nodes.find(n => n.id === otherId) || this._findNodeDeep(otherId, idx)) : null;
         }
         if (!target) return null;
         let env = '';
-        if (window.StylePanel && StylePanel.linkPathText) {
+        if (idx) env = this.envOfNode(target.id, idx);
+        else if (window.StylePanel && StylePanel.linkPathText) {
             const p = StylePanel.linkPathText(target.id);
             if (p) env = p.split(' / ').slice(0, -1).join('/');
         }
@@ -8078,7 +8545,64 @@ window.LayerNav = {
     },
     // ===== ★v1.43.0: 論理接続 (内部線同士の1対1対応付け) =====
     docLinks() { const d = Store._doc || (Store._doc = { nodes: Store.nodes, edges: Store.edges }); if (!Array.isArray(d.links)) d.links = []; return d.links; },
-    edgeDeep(edgeId) {
+    // ★v1.55.0: 描画1回分だけ使う文書インデックス。常駐させない (無効化の取りこぼしで
+    // 古い構造を引く事故を避ける)。探索順は元の3関数とそれぞれ厳密に合わせる:
+    //  - edgeLoc: edgeDeep 順 (各階層で「全コンテナの内部線」を先に走査してから再帰)
+    //  - nodeDeep: _findNodeDeep 順 (ノード→その内部→兄弟 の深さ優先)
+    //  - levels: levelOfNode 順 (階層の全ノードを先に確認してから再帰)
+    // ID重複はいずれも元の探索で最初に当たるものを保持する (先勝ち)。
+    // 共通化された inner (同一オブジェクト) は2回目以降を飛ばすが、先勝ちのため結果は同じ。
+    _docIndex() {
+        const dn = Store._doc ? Store._doc.nodes : Store.nodes, de = Store._doc ? Store._doc.edges : Store.edges;
+        const idx = { edgeLoc: new Map(), nodeDeep: new Map(), levels: new Map(), paths: null };
+        {
+            const seen = new Set();
+            const walk = (nodes, edges) => {
+                for (const n of (nodes || [])) {
+                    if (!n.inner) continue;
+                    (n.inner.edges || []).forEach(e => { if (!idx.edgeLoc.has(e.id)) idx.edgeLoc.set(e.id, { edge: e, container: n, levelNodes: nodes, levelEdges: edges }); });
+                }
+                for (const n of (nodes || [])) { if (n.inner && !seen.has(n.inner)) { seen.add(n.inner); walk(n.inner.nodes, n.inner.edges); } }
+            };
+            walk(dn, de);
+        }
+        {
+            const seen = new Set();
+            const walk = (nodes) => {
+                for (const n of (nodes || [])) {
+                    if (!idx.nodeDeep.has(n.id)) idx.nodeDeep.set(n.id, n);
+                    if (n.inner && !seen.has(n.inner)) { seen.add(n.inner); walk(n.inner.nodes); }
+                }
+            };
+            walk(dn);
+        }
+        {
+            const seen = new Set();
+            const walk = (list, container) => {
+                (list || []).forEach(n => { if (!idx.levels.has(n.id)) idx.levels.set(n.id, { list, container }); });
+                (list || []).forEach(n => { if (n.inner && !seen.has(n.inner)) { seen.add(n.inner); walk(n.inner.nodes, n); } });
+            };
+            walk(dn, null);
+        }
+        return idx;
+    },
+    // ★v1.55.0: StylePanel.linkPathText と同じ深さ優先・先勝ちのパス表 (必要になった時だけ作る)
+    _docPaths(idx) {
+        if (idx.paths) return idx.paths;
+        idx.paths = new Map();
+        const seen = new Set();
+        const walk = (nodes, path) => {
+            for (const nd of (nodes || [])) {
+                const p2 = [...path, nd.text || nd.type];
+                if (!idx.paths.has(nd.id)) idx.paths.set(nd.id, p2.join(' / '));
+                if (nd.inner && !seen.has(nd.inner)) { seen.add(nd.inner); walk(nd.inner.nodes, p2); }
+            }
+        };
+        walk(Store._doc ? Store._doc.nodes : Store.nodes, []);
+        return idx.paths;
+    },
+    edgeDeep(edgeId, idx) {
+        if (idx) return idx.edgeLoc.get(edgeId) || null;
         let found = null;
         const dn = Store._doc ? Store._doc.nodes : Store.nodes, de = Store._doc ? Store._doc.edges : Store.edges;
         const walk = (nodes, edges) => {
@@ -8100,21 +8624,21 @@ window.LayerNav = {
         return null;
     },
     // ★v1.47.0: 対応付けの文脈。自動ポートは親の線、手動ポートは相互登録の相手ポートが文脈になる
-    pairCtxOf(edge, container) {
+    pairCtxOf(edge, container, idx) {
         if (!container || !container.inner) return null;
         for (const pid of [edge.sourceId, edge.targetId]) {
             const p = (container.inner.nodes || []).find(n => n.id === pid);
             if (!p || p.type !== 'port') continue;
             if (!p.manual && p.portKey) { const parts = p.portKey.split(':'); return { type: 'auto', port: p, parentEdgeId: parts[0], end: parts[1] }; }
-            if (p.manual) { const other = this.manualPairPort(p); if (other) return { type: 'manual', port: p, otherPort: other }; }
+            if (p.manual) { const other = this.manualPairPort(p, idx); if (other) return { type: 'manual', port: p, otherPort: other }; }
         }
         return null;
     },
-    pairOf(edge) {
-        const loc = this.edgeDeep(edge.id); if (!loc) return null;
-        const ctx = this.pairCtxOf(edge, loc.container); if (!ctx) return null;
+    pairOf(edge, idx) {
+        const loc = this.edgeDeep(edge.id, idx); if (!loc) return null;
+        const ctx = this.pairCtxOf(edge, loc.container, idx); if (!ctx) return null;
         if (ctx.type === 'manual') {
-            const link = this.manualLinkOf(ctx.port, false);
+            const link = this.manualLinkOf(ctx.port, false, idx);
             if (!link || !link.edgeLinks || link.edgeLinks[ctx.port.id] !== edge.id) return null;
             const otherEdgeId = link.edgeLinks[ctx.otherPort.id];
             if (!otherEdgeId) return null;
@@ -8131,7 +8655,8 @@ window.LayerNav = {
         for (const pid of [edge.sourceId, edge.targetId]) { const nd = (container.inner.nodes || []).find(n => n.id === pid); if (nd && nd.type !== 'port') return nd; }
         return null;
     },
-    levelOfNode(id) {
+    levelOfNode(id, idx) {
+        if (idx) return idx.levels.get(id) || null;
         let found = null;
         const walk = (list, container) => {
             if ((list || []).some(n => n.id === id)) { found = { list, container }; return true; }
@@ -8142,16 +8667,16 @@ window.LayerNav = {
         return found;
     },
     // ★v1.44.0: そのポートの相手側にあるオブジェクト一覧 (外部表示の選択候補)
-    refCounterpart(port) {
+    refCounterpart(port, idx) {
         if (!port || port.type !== 'port') return null;
         if (port.manual) {
             if (!port.linkTo) return null;
-            const tgt = this._findNodeDeep(port.linkTo);
+            const tgt = this._findNodeDeep(port.linkTo, idx);
             if (!tgt) return null;
             // ★v1.47.0: リンク先が内部レイヤーを持つオブジェクトなら、候補はその中身にする
             // (まさき報告: 親レイヤーの候補が出てしまっていた)
             if (tgt.inner) return { objects: (tgt.inner.nodes || []).filter(n => n.type !== 'port'), target: tgt };
-            const lv = this.levelOfNode(port.linkTo);
+            const lv = this.levelOfNode(port.linkTo, idx);
             if (!lv) return null;
             return { objects: lv.list.filter(n => n.type !== 'port'), target: tgt };
         }
@@ -8161,7 +8686,7 @@ window.LayerNav = {
         const edge = parent.edges.find(e => e.id === parts[0]);
         if (!edge) return null;
         const otherId = parts[1] === 'source' ? edge.targetId : edge.sourceId;
-        const other = otherId ? (parent.nodes.find(n => n.id === otherId) || this._findNodeDeep(otherId)) : null;
+        const other = otherId ? (parent.nodes.find(n => n.id === otherId) || this._findNodeDeep(otherId, idx)) : null;
         if (!other || !other.inner) return null;
         return { objects: (other.inner.nodes || []).filter(n => n.type !== 'port'), target: other };
     },
@@ -8317,18 +8842,18 @@ window.LayerNav = {
         walk(Store._doc ? Store._doc.nodes : Store.nodes);
     },
     // ★v1.46.0 (まさき決定): 手動ポート同士も対応付けできるようにする (名前・監視リンク)
-    manualPairPort(port) {
+    manualPairPort(port, idx) {
         if (!port || !port.manual || !port.linkTo) return null;
-        const myLevel = this.levelOfNode(port.id); if (!myLevel) return null;
-        const tgt = this._findNodeDeep(port.linkTo); if (!tgt) return null;
+        const myLevel = this.levelOfNode(port.id, idx); if (!myLevel) return null;
+        const tgt = this._findNodeDeep(port.linkTo, idx); if (!tgt) return null;
         // ★v1.47.0: リンク先が入れ物 (内部レイヤー持ち) の場合は、その中身の階層が相手側になる
-        const otherList = tgt.inner ? (tgt.inner.nodes || []) : (this.levelOfNode(tgt.id) || {}).list;
+        const otherList = tgt.inner ? (tgt.inner.nodes || []) : (this.levelOfNode(tgt.id, idx) || {}).list;
         if (!otherList || otherList === myLevel.list) return null;
         const myContId = myLevel.container ? myLevel.container.id : null;
         return otherList.find(q => q.type === 'port' && q.manual && q.linkTo && (q.linkTo === port.id || q.linkTo === myContId || myLevel.list.some(n => n.id === q.linkTo))) || null;
     },
-    manualLinkOf(port, create) {
-        const q = this.manualPairPort(port); if (!q) return null;
+    manualLinkOf(port, create, idx) {
+        const q = this.manualPairPort(port, idx); if (!q) return null;
         const links = this.docLinks();
         let l = links.find(v => v.kind === 'manual' && v.ports && v.ports.includes(port.id) && v.ports.includes(q.id));
         if (!l && create) { l = { id: 'link-' + Date.now().toString(36) + Math.floor(Math.random() * 1e4), kind: 'manual', ports: [port.id, q.id], name: '', monLinks: [] }; links.push(l); }
@@ -8340,15 +8865,16 @@ window.LayerNav = {
         if (!a || !b || !a.manual || !b.manual) return false;
         return this.manualPairPort(a) === b || this.manualPairPort(b) === a;
     },
-    effMonLinks(edge) {
-        const p = this.pairOf(edge);
+    effMonLinks(edge, idx, nodesById) {
+        const p = this.pairOf(edge, idx);
         if (p && p.link.monLinks && p.link.monLinks.length) return p.link.monLinks;
         // ★v1.46.0: 手動ポートの対応付けの監視リンクも、そのポートにつながる線のチップで優先表示
-        const port = [edge.sourceId, edge.targetId].map(id => Store.nodes.find(n => n.id === id)).find(n => n && n.type === 'port' && n.manual);
-        if (port) { const l = this.manualLinkOf(port, false); if (l && l.monLinks && l.monLinks.length) return l.monLinks; }
+        const port = [edge.sourceId, edge.targetId].map(id => nodesById ? nodesById.get(id) : Store.nodes.find(n => n.id === id)).find(n => n && n.type === 'port' && n.manual);
+        if (port) { const l = this.manualLinkOf(port, false, idx); if (l && l.monLinks && l.monLinks.length) return l.monLinks; }
         return edge.monLinks || [];
     },
-    envOfNode(id) {
+    envOfNode(id, idx) {
+        if (idx) { const p = this._docPaths(idx).get(id); if (p) return p.split(' / ').slice(0, -1).join('/'); return ''; }
         if (window.StylePanel && StylePanel.linkPathText) { const p = StylePanel.linkPathText(id); if (p) return p.split(' / ').slice(0, -1).join('/'); }
         return '';
     },
@@ -8367,9 +8893,21 @@ window.LayerNav = {
     },
     // ★v1.43.0: ポートごとに表示エントリを返す。ペア済みの内部線があれば相手側
     // オブジェクトのコピーを線ごとに出し、無ければ従来の接続先コピー (フォールバック)。
-    refPorts() {
+    refPorts(idx) {
         if (!this.isDeep()) return [];
         const out = [];
+        // ★v1.55.0: この呼び出しの中だけで、ノード→接触線の表と pairOf の結果を使い回す
+        // (ポートごと・対象ごとに全線走査と文書探索を繰り返さない。並び順は Store.edges のまま)
+        const touchingBy = new Map();
+        Store.edges.forEach(e => {
+            [e.sourceId, e.targetId].forEach((id, k) => {
+                if (k === 1 && e.targetId === e.sourceId) return;
+                if (!touchingBy.has(id)) touchingBy.set(id, []);
+                touchingBy.get(id).push(e);
+            });
+        });
+        const pairCache = new Map();
+        const pairOf = (e) => { if (!pairCache.has(e)) pairCache.set(e, this.pairOf(e, idx)); return pairCache.get(e); };
         Store.nodes.forEach(n => {
             if (n.type !== 'port' || !n.showRef) return;
             const off = n.refOff || { dx: 0, dy: 0 };
@@ -8382,41 +8920,43 @@ window.LayerNav = {
                 return { x: base.x + (off.dx || 0) + (rp.dx || 0), y: base.y + (off.dy || 0) + (rp.dy || 0), w: rp.w || base.w, h: rp.h || base.h };
             };
             // ★v1.44.0: 表示選択 (refSel) があるポートは、選ばれた相手側オブジェクトだけを出す
-            const cp = this.refCounterpart(n);
-            const selIds = (Array.isArray(n.refSel) ? n.refSel : []).filter(id => cp && cp.objects.some(o => o.id === id));
+            const cp = this.refCounterpart(n, idx);
+            const cpById = new Map();
+            if (cp) cp.objects.forEach(o => { if (!cpById.has(o.id)) cpById.set(o.id, o); });
+            const selIds = (Array.isArray(n.refSel) ? n.refSel : []).filter(id => cp && cpById.has(id));
             if (cp && selIds.length) {
-                let targets = selIds.map(id => cp.objects.find(o => o.id === id));
+                let targets = selIds.map(id => cpById.get(id));
                 // ★v1.44.2: 手動ポートのリンク先は選択と無関係に常時表示し、延長線も引く
                 const linkTargetId = (n.manual && cp.target && !cp.target.inner && !targets.some(t => t && t.id === cp.target.id)) ? cp.target.id : null;
                 if (linkTargetId) targets = [cp.target, ...targets];
                 const rects = this._refRects(n, targets);
-                const touching = Store.edges.filter(e => e.sourceId === n.id || e.targetId === n.id);
+                const touching = touchingBy.get(n.id) || [];
                 targets.forEach((t, i) => {
                     if (!t || !rects[i]) return;
                     let edgeId = null;
                     for (const e of touching) {
-                        const p = this.pairOf(e);
+                        const p = pairOf(e);
                         if (!p) continue;
-                        const oloc = this.edgeDeep(p.otherEdgeId);
+                        const oloc = this.edgeDeep(p.otherEdgeId, idx);
                         if (!oloc) continue;
                         const far = this.farNodeOf(oloc.edge, oloc.container);
                         if (far && far.id === t.id) { edgeId = e.id; break; }
                     }
-                    const ent = { port: n, edgeId, target: t, env: this.envOfNode(t.id), rect: finalRect(t, rects[i]) };
+                    const ent = { port: n, edgeId, target: t, env: this.envOfNode(t.id, idx), rect: finalRect(t, rects[i]) };
                     if (linkTargetId && t.id === linkTargetId) ent.fallback = true;
                     out.push(ent);
                 });
                 return;
             }
-            const touching = Store.edges.filter(e => e.sourceId === n.id || e.targetId === n.id);
+            const touching = touchingBy.get(n.id) || [];
             const paired = [];
             touching.forEach(e => {
-                const p = this.pairOf(e);
+                const p = pairOf(e);
                 if (!p) return;
-                const oloc = this.edgeDeep(p.otherEdgeId);
+                const oloc = this.edgeDeep(p.otherEdgeId, idx);
                 if (!oloc) return;
                 const far = this.farNodeOf(oloc.edge, oloc.container);
-                if (far) paired.push({ edgeId: e.id, target: far, env: this.envOfNode(far.id) });
+                if (far) paired.push({ edgeId: e.id, target: far, env: this.envOfNode(far.id, idx) });
             });
             if (paired.length) {
                 const rects = this._refRects(n, paired.map(v => v.target));
@@ -8424,7 +8964,7 @@ window.LayerNav = {
             } else if (n.manual) {
                 // ★v1.44.1: 自動ポートでは「相手の入れ物」のコピーを出さない (まさき指示: ポートの先は常時、相手の内部レイヤーのオブジェクトだけ)。
                 // 手動ポートは利用者が明示的にリンクしたオブジェクト自身が対象なので従来どおり出す
-                const rt = this.refTargetFor(n);
+                const rt = this.refTargetFor(n, idx);
                 // ★v1.47.0: リンク先が入れ物 (内部レイヤー持ち) のときは入れ物自体は出さず、中身の選択に委ねる
                 if (rt && !rt.node.inner) { const rect = this.refRectFor(n, rt.node); if (rect) out.push({ port: n, edgeId: null, fallback: true, target: rt.node, env: rt.env, rect: finalRect(rt.node, rect) }); }
             }
@@ -8549,11 +9089,11 @@ window.LayerNav = {
         });
     },
     // その線のその端が境界外コピーへ延長されるなら、そのエントリを返す
-    extFor(edge, end) {
+    extFor(edge, end, refs) {
         if (!edge || !this.isDeep()) return null;
         const pid = end === 'source' ? edge.sourceId : edge.targetId;
         if (!pid) return null;
-        const refs = this.refPorts();
+        if (!refs) refs = this.refPorts();
         for (const r of refs) { if (r.port.id === pid && (r.edgeId === edge.id || (r.edgeId === null && r.fallback))) return r; }
         return null;
     },
@@ -8621,13 +9161,13 @@ window.LayerNav = {
         if (target.rich && target.rich.length && NM.applyRich) { const te = div.querySelector('.node-text'); if (te) NM.applyRich(te, target.rich); }
         if (target.type === 'image' && window.ImageStore) { const im = div.querySelector('img'); if (im) ImageStore.applyTo(im, target.imgSrc); }
     },
-    renderExtRefs() {
+    renderExtRefs(refs) {
         const layer = document.getElementById('ext-ref-layer');
         if (!layer) return;
         layer.innerHTML = '';
         if (!this.isDeep() || Store.flatMode) return;
         const NM = window.NodeManager;
-        this.refPorts().forEach(({ port, target, env, rect, ghost }) => {
+        (refs || this.refPorts()).forEach(({ port, target, env, rect, ghost }) => {
             const div = document.createElement('div');
             div.className = 'ext-ref-node';
             div.dataset.refPort = port.id;
@@ -8768,7 +9308,8 @@ window.LayerNav = {
         return other && other.inner ? other : null;
     },
 
-    _findNodeDeep(id) {
+    _findNodeDeep(id, idx) {
+        if (idx) return idx.nodeDeep.get(id) || null;
         const root = (window.Store && Store._doc) ? Store._doc.nodes : Store.nodes;
         const walk = (nodes) => {
             for (const n of nodes) {
@@ -9153,12 +9694,16 @@ window.LayerNav = {
 if (document.readyState !== 'loading') LayerNav.init();
 else document.addEventListener('DOMContentLoaded', () => LayerNav.init());
 =====FILE: js/app.js=====
- // version: 1.54.2
+ // version: 1.55.0
 // ===== v1.7.0: タブ (複数ファイルの並行編集) =====
 // 各タブは自分の文書 (nodes/edges)・ビュー・分類・Undo履歴を持つ。
 // ライブ状態 (Store._doc 等) は常にアクティブタブのもので、切替時に退避・復元する。
 window.TabManager = {
     tabs: [], activeId: null, _seq: 0,
+    // 自動保存の状態。起動完了までは _booting で保存を抑止し、復元途中の状態で
+    // 保存済みデータを上書きしない。_autosaveBackend は起動時に 'idb' / 'local' へ確定する。
+    _booting: true, _autosaveBackend: null, _savedRev: 0,
+    _autosaveTimer: null, _savePromise: null, _savingRev: null, _saveQueued: null, _saveQueuedForce: false,
     activeTab() { return this.tabs.find(t => t.id === this.activeId) || null; },
     _newId() { return 'tab-' + (++this._seq) + '-' + Date.now().toString(36); },
     makeTab(name, parsed) {
@@ -9181,6 +9726,14 @@ window.TabManager = {
         } else if (window.LayerNav && LayerNav.isDeep()) {
             const rv = LayerNav.rootView();
             if (rv) t.view = { x: rv.x, y: rv.y, scale: rv.scale };
+            // 編集中レイヤーのカメラと配列も文書へ書き戻す (従来はレイヤーを出るまで
+            // inner.view が古いままで、自動保存・タブ切替で内部の表示位置が戻っていた)
+            const cont = LayerNav._container && LayerNav._container();
+            if (cont && cont.inner) {
+                cont.inner.view = { x: Store.view.x, y: Store.view.y, scale: Store.view.scale };
+                cont.inner.nodes = Store.nodes;
+                cont.inner.edges = Store.edges;
+            }
         } else {
             t.view = { x: Store.view.x, y: Store.view.y, scale: Store.view.scale };
             if (Store._doc) Store._doc = { nodes: Store.nodes, edges: Store.edges, links: Store._doc.links || [] };
@@ -9212,7 +9765,7 @@ window.TabManager = {
         window.NodeManager.renderAll(); window.LineManager.renderAll(); window.CanvasManager.updateTransform();
         if (window.StylePanel) StylePanel.refresh();
         this.renderTabs();
-        this.saveAutosave();
+        Store.markChanged(); // アクティブタブの変更自体が保存対象 (即時シリアライズはしない)
     },
     switchTo(id) {
         if (Store.flatMode && window.FlatView) FlatView.exit(); // ★v1.35.0
@@ -9242,11 +9795,11 @@ window.TabManager = {
         const wasActive = id === this.activeId;
         this.tabs = this.tabs.filter(v => v.id !== id);
         if (wasActive) this.activate(this.tabs[this.tabs.length - 1]);
-        else { this.renderTabs(); this.saveAutosave(); }
+        else { this.renderTabs(); Store.markChanged(); }
     },
     renameTab(id, name) {
         const t = this.tabs.find(v => v.id === id); if (!t || !name) return;
-        t.name = name; this.renderTabs(); this.saveAutosave();
+        t.name = name; this.renderTabs(); Store.markChanged();
     },
     bootstrap() {
         if (this.tabs.length) return;
@@ -9255,31 +9808,96 @@ window.TabManager = {
         this.tabs = [t]; this.activeId = t.id;
         this.renderTabs();
     },
+    // v3 形式 (文書は文字列、組み込み favicon 入り)。IndexedDB 不可用セッションの
+    // localStorage 経路と、形式を前提にする既存検証のためにこの形のまま残す。
     serializeAll() {
         this.captureCurrent();
         return JSON.stringify({ savedAt: Date.now(),
             tabs: this.tabs.map(t => ({ name: t.name, data: JSON.stringify({ format: 'infra-editor', version: Store.FORMAT_VERSION, nodes: t.doc.nodes, edges: t.doc.edges, view: t.view, edgeCategories: t.categories || [], legendGroups: t.legendGroups || [], sequences: t.sequences || [], links: t.doc.links || [], favicon: t.favicon || Store.BUILTIN_FAVICON }) })),
             active: Math.max(0, this.tabs.findIndex(t => t.id === this.activeId)) });
     },
-    restoreFromAutosave(raw) {
+    // IndexedDB 用 schema 4: 文書をオブジェクトのまま持ち、二重 JSON のエスケープ膨張を
+    // なくす。favicon は組み込み定数なので保存しない (読込時は定数が使われる)。
+    _autosavePayload() {
+        this.captureCurrent();
+        return { schema: 4, savedAt: Date.now(),
+            tabs: this.tabs.map(t => ({ name: t.name, data: { format: 'infra-editor', version: Store.FORMAT_VERSION, nodes: t.doc.nodes, edges: t.doc.edges, view: t.view, edgeCategories: t.categories || [], legendGroups: t.legendGroups || [], sequences: t.sequences || [], links: t.doc.links || [] } })),
+            active: Math.max(0, this.tabs.findIndex(t => t.id === this.activeId)) };
+    },
+    _tabsFromAutosave(raw) {
         try {
             const env = typeof raw === 'string' ? JSON.parse(raw) : raw;
-            if (!env || !Array.isArray(env.tabs) || !env.tabs.length) return false;
+            if (!env || !Array.isArray(env.tabs) || !env.tabs.length) return null;
             const tabs = [];
             for (const item of env.tabs) {
-                const parsed = Store.parseDoc(item.data);
+                const parsed = item && Store.parseDoc(item.data); // v3 の文字列 / schema 4 のオブジェクト両対応
                 if (!parsed) continue;
                 tabs.push(this.makeTab(item.name || '無題', parsed));
             }
-            if (!tabs.length) return false;
-            this.tabs = tabs;
-            this.activate(tabs[Math.min(env.active || 0, tabs.length - 1)]);
-            return true;
-        } catch (e) { return false; }
+            if (!tabs.length) return null;
+            return { tabs, active: Math.min(Math.max(0, env.active || 0), tabs.length - 1) };
+        } catch (e) { return null; }
     },
-    saveAutosave() {
-        try { localStorage.setItem('infra-autosave.3', this.serializeAll()); }
-        catch (e) { const w = document.getElementById('autosave-warn'); if (w) w.classList.remove('hidden'); }
+    restoreFromAutosave(raw) {
+        const r = this._tabsFromAutosave(raw);
+        if (!r) return false;
+        this.tabs = r.tabs;
+        this.activate(r.tabs[r.active]);
+        return true;
+    },
+    // 起動用: 旧形式 (data URL) 画像の移行を表示前に終える。通常は移行対象が無く速い。
+    // これをしないと初期 Undo 履歴に base64 全文が残り続ける。移行件数を返す (失敗時 -1)。
+    async _restoreFromAutosaveMigrated(raw) {
+        const r = this._tabsFromAutosave(raw);
+        if (!r) return -1;
+        let migrated = 0;
+        if (window.ImageStore) {
+            const counts = await Promise.all(r.tabs.map(t => ImageStore.migrateDoc(t.doc).catch(() => 0)));
+            migrated = counts.reduce((a, b) => a + (b || 0), 0);
+        }
+        this.tabs = r.tabs;
+        this.activate(r.tabs[r.active]);
+        return migrated;
+    },
+    _scheduleAutosave() {
+        if (this._booting || !this.tabs.length) return;
+        if (this._autosaveTimer) clearTimeout(this._autosaveTimer);
+        this._autosaveTimer = setTimeout(() => { this._autosaveTimer = null; this.saveAutosave(false); }, 1000);
+    },
+    // 自動保存。force=false ではリビジョン未変更ならシリアライズ自体をしない。
+    // 保存中の再呼び出しは完了後1回に連結する。成功で警告を隠し、失敗は警告を出して
+    // dirty のまま残す (5秒間隔の保険が再試行する)。IndexedDB 失敗時に localStorage へ
+    // 書くことはしない (次回起動で古い方を正と誤認する巻き戻りを防ぐ)。
+    saveAutosave(force = true) {
+        if (this._booting || !this.tabs.length) return Promise.resolve(false);
+        if (!force && Store._rev === this._savedRev) return this._savePromise || Promise.resolve(true);
+        if (this._savePromise) {
+            if (!force && Store._rev === this._savingRev) return this._savePromise; // 同じ内容を保存中
+            this._saveQueuedForce = this._saveQueuedForce || force;
+            if (!this._saveQueued) {
+                this._saveQueued = this._savePromise.then(() => {
+                    const f = this._saveQueuedForce;
+                    this._saveQueued = null; this._saveQueuedForce = false;
+                    return this.saveAutosave(f);
+                });
+            }
+            return this._saveQueued;
+        }
+        if (this._autosaveTimer) { clearTimeout(this._autosaveTimer); this._autosaveTimer = null; }
+        const rev = Store._rev;
+        this._savingRev = rev;
+        let op;
+        try {
+            // IndexedDB の場合はここで同期的にトランザクションを開始する (pagehide 対応)
+            op = (this._autosaveBackend === 'idb' && window.AutosaveStore)
+                ? AutosaveStore.put(JSON.stringify(this._autosavePayload()))
+                : (localStorage.setItem('infra-autosave.3', this.serializeAll()), Promise.resolve(true));
+        } catch (e) { op = Promise.reject(e); }
+        this._savePromise = Promise.resolve(op).then(
+            () => { this._savedRev = rev; const w = document.getElementById('autosave-warn'); if (w) w.classList.add('hidden'); return true; },
+            () => { if (this._savedRev >= rev) this._savedRev = rev - 1; const w = document.getElementById('autosave-warn'); if (w) w.classList.remove('hidden'); return false; }
+        ).then(result => { this._savePromise = null; this._savingRev = null; return result; });
+        return this._savePromise;
     },
     renderTabs() {
         const bar = document.getElementById('tab-bar'); if (!bar) return;
@@ -9314,6 +9932,9 @@ window.TabManager = {
         input.addEventListener('blur', () => finish(true));
     }
 };
+// 起動 (IndexedDB からの復元を含む) の完了を待てるようにする。復元が非同期になったため、
+// 「読み込み直後 = 編集可能」ではなくなった。失敗時も必ず解決する。
+window.__infraReady = new Promise(resolve => { window.TabManager._readyResolve = resolve; });
 
 // ★v1.12.0: 検索 (内部レイヤーの中まで)。現在のタブのドキュメント全体が対象。
 window.DiagramSearch = {
@@ -9779,7 +10400,7 @@ window.SideBars = {
     }
 };
 
- (function startApp() { if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', startApp); return; } (() => {
+ (function startApp() { if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', startApp); return; } (async () => {
      // window配下のオブジェクトとして初期化
      window.CanvasManager.init();
      window.FileManager.init();
@@ -9789,62 +10410,7 @@ window.SideBars = {
     if (window.StylePanel) window.StylePanel.init();
     if (window.SideBars) SideBars.init(); if (window.RichText) RichText.init();
     if (window.Minimap) window.Minimap.init();
-    // ★v1.3.0: 自動保存からの復元 (★v1.17.0: 共有URLは廃止)
-    // ★v1.4.3: 自動保存はバージョン付きキー + メタ情報つきで保存する。
-    // 旧バージョンのタブを開いたままにしていると、旧タブの自動保存が同じキーを
-    // 上書きし続けて「古い図が読み込まれる・保存が効かない」状態になっていた。
-    // キーを分けることで旧タブと干渉しない。旧キーは初回だけ移行読み込みする。
-    const AUTO_KEY = 'infra-autosave.2';
-    const saveAuto = () => {
-        // ★v1.7.0: タブがある場合は全タブを v3 形式で保存する
-        if (window.TabManager && TabManager.tabs.length) { TabManager.saveAutosave(); return; }
-        try { localStorage.setItem(AUTO_KEY, JSON.stringify({ savedAt: Date.now(), data: Store.serialize() })); }
-        catch (e) { const w = document.getElementById('autosave-warn'); if (w) w.classList.remove('hidden'); }
-    };
-    const loadAuto = () => {
-        try {
-            const raw = localStorage.getItem(AUTO_KEY);
-            if (raw) { const env = JSON.parse(raw); if (env && env.data) return env.data; }
-            return localStorage.getItem('infra-autosave');
-        } catch (e) { return null; }
-    };
-    let tabsRestored = false;
-    {
-        try {
-            // ★v1.7.0: まず v3 (全タブ) からの復元を試みる
-            const raw3 = localStorage.getItem('infra-autosave.3');
-            if (raw3 && window.TabManager) tabsRestored = TabManager.restoreFromAutosave(raw3);
-            if (!tabsRestored) {
-                const auto = loadAuto();
-                if (auto && Store.deserialize(auto)) {
-                    window.NodeManager.renderAll();
-                    window.LineManager.renderAll();
-                    if (window.History) History.reset();
-                }
-            }
-        } catch (e) { /* ignore */ }
-    }
-    // ★v1.7.0: タブがまだ無ければ現在の文書を最初のタブにする
-    if (window.TabManager) TabManager.bootstrap();
-    // ★v1.37.0: 起動時に全タブの旧形式画像を移行し、未参照の画像を掃除する
-    if (window.ImageStore && window.TabManager) {
-        const docs = TabManager.tabs.map(t => t.doc);
-        Promise.all(docs.map(d => ImageStore.migrateDoc(d).catch(() => 0))).then(() => {
-            ImageStore.gc(docs).catch(() => {});
-            if (window.NodeManager) NodeManager.renderAll();
-            if (window.LineManager) LineManager.renderAll();
-        });
-    }
-    if (navigator.storage && navigator.storage.persist) { try { const _pp = navigator.storage.persist(); if (_pp && _pp.catch) _pp.catch(() => {}); } catch (e) {} }
-    setInterval(saveAuto, 5000);
-    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveAuto(); });
-    window.addEventListener('beforeunload', saveAuto);
-    if (!tabsRestored && window.History) History.reset();
-    if (window.buildColorPopup) window.buildColorPopup();
-    document.getElementById('btn-autolayout')?.addEventListener('click', () => { if (window.AutoLayout) AutoLayout.run(); });
-    document.getElementById('btn-flatview')?.addEventListener('click', () => { if (window.FlatView) FlatView.toggle(); });
-    if (window.DiagramSearch) DiagramSearch.init();
- 
+    // テーマは自動保存の await より前に適用する (復元待ちの間に色が跳ねないように)
      // テーマ切替
      // ★v1.19.0: テーマ (ダーク/ライト) をブラウザに保持し、開くたびにリセットされないようにする
      // ★v1.33.0: 切替UIは昼夜トグルスイッチ (Bタイプ)。ノブ右 (checked) = ダーク
@@ -9858,6 +10424,102 @@ window.SideBars = {
              try { localStorage.setItem('infra-theme', t); } catch (e) {}
          });
      }
+ 
+    // ★v1.3.0: 自動保存からの復元 (★v1.17.0: 共有URLは廃止)
+    // ★v1.4.3: 自動保存はバージョン付きキー + メタ情報つきで保存する。
+    // 旧バージョンのタブを開いたままにしていると、旧タブの自動保存が同じキーを
+    // 上書きし続けて「古い図が読み込まれる・保存が効かない」状態になっていた。
+    // キーを分けることで旧タブと干渉しない。旧キーは初回だけ移行読み込みする。
+    // 大容量対策: 正は IndexedDB (schema 4)。localStorage は容量上限で大図面が
+    // 丸ごと保存できなかった。IndexedDB に値があればそれだけを正とし、時刻比較や
+    // localStorage へのフォールバックはしない (古い方への巻き戻りを防ぐ)。
+    // 空のときだけ .3 → .2 → 旧キーの順に移行して IndexedDB へ書き、.3 は消さない
+    // (旧バージョンで開き直しても直前の状態が残る)。IndexedDB 不可用のセッションは
+    // 従来どおり localStorage 経路で動く。
+    const AUTO_KEY = 'infra-autosave.2';
+    const loadAuto = () => {
+        try {
+            const raw = localStorage.getItem(AUTO_KEY);
+            if (raw) { const env = JSON.parse(raw); if (env && env.data) return env.data; }
+            return localStorage.getItem('infra-autosave');
+        } catch (e) { return null; }
+    };
+    let tabsRestored = false;
+    {
+        // 復元が非同期になったので、完了までの編集をゲートする (空の図への操作が
+        // 復元で消える・復元途中の保存が正を上書きする、の両方を防ぐ)
+        const prevPointerEvents = document.body.style.pointerEvents;
+        document.body.style.pointerEvents = 'none';
+        document.body.setAttribute('aria-busy', 'true');
+        const gateKeys = (e) => { e.preventDefault(); e.stopPropagation(); };
+        document.addEventListener('keydown', gateKeys, true);
+        let bootNeedsSave = false, bootGcSafe = false;
+        try {
+            const initial = window.AutosaveStore ? await AutosaveStore.initial : { available: false, value: null };
+            TabManager._autosaveBackend = initial.available ? 'idb' : 'local';
+            if (initial.available && initial.value !== null && initial.value !== undefined) {
+                const migrated = await TabManager._restoreFromAutosaveMigrated(initial.value);
+                tabsRestored = migrated >= 0;
+                // 壊れたレコードでも localStorage へは戻らない。GC もしない
+                // (参照元が読めないだけで現役の画像を消さないため)
+                bootGcSafe = tabsRestored;
+                bootNeedsSave = migrated > 0; // 画像参照への置換を永続化する
+            } else {
+                let raw3 = null;
+                try { raw3 = localStorage.getItem('infra-autosave.3'); } catch (e) {}
+                const migrated3 = raw3 ? await TabManager._restoreFromAutosaveMigrated(raw3) : -1;
+                tabsRestored = migrated3 >= 0;
+                if (tabsRestored) {
+                    bootGcSafe = initial.available;
+                    bootNeedsSave = initial.available || migrated3 > 0; // IndexedDB へ移行 / 画像置換の永続化
+                } else {
+                    const auto = loadAuto();
+                    const parsed = auto ? Store.parseDoc(auto) : null;
+                    if (parsed) {
+                        if (window.ImageStore) await ImageStore.migrateDoc(parsed).catch(() => 0);
+                        if (Store.deserialize(parsed)) {
+                            window.NodeManager.renderAll();
+                            window.LineManager.renderAll();
+                            bootNeedsSave = true; // .2 / 旧キーからの移行を現在の正へ書く
+                            bootGcSafe = initial.available;
+                        }
+                    } else if (!raw3 && !auto) {
+                        bootGcSafe = initial.available; // 保存が何も無いと確定したときだけ掃除してよい
+                    }
+                }
+            }
+        } catch (e) {
+            if (!TabManager._autosaveBackend) TabManager._autosaveBackend = 'local';
+            console.error('自動保存の復元に失敗しました', e);
+        }
+        try {
+            // ★v1.7.0: タブがまだ無ければ現在の文書を最初のタブにする
+            TabManager.bootstrap();
+            if (!tabsRestored && window.History) History.reset();
+            TabManager._booting = false;
+            TabManager._savedRev = Store._rev; // 復元そのものは「変更」ではない
+            if (bootNeedsSave) await TabManager.saveAutosave(true);
+        } finally {
+            TabManager._booting = false;
+            document.body.style.pointerEvents = prevPointerEvents;
+            document.body.removeAttribute('aria-busy');
+            document.removeEventListener('keydown', gateKeys, true);
+        }
+        // ★v1.37.0: 未参照画像の掃除は表示後の非同期 (7日の猶予つきなので、
+        // 起動直後に貼った画像や Undo 履歴上の画像は対象にならない)
+        if (bootGcSafe && window.ImageStore) ImageStore.gc(TabManager.tabs.map(t => t.doc)).catch(() => {});
+    }
+    if (navigator.storage && navigator.storage.persist) { try { const _pp = navigator.storage.persist(); if (_pp && _pp.catch) _pp.catch(() => {}); } catch (e) {} }
+    // 変更後1秒のデバウンスが主経路で、5秒間隔は拾い漏れ・失敗再試行の保険。
+    // どちらもリビジョン未変更ならシリアライズ自体をしない。
+    setInterval(() => { if (window.TabManager) TabManager.saveAutosave(false); }, 5000);
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && window.TabManager) TabManager.saveAutosave(false); });
+    window.addEventListener('pagehide', () => { if (window.TabManager) TabManager.saveAutosave(false); });
+    window.addEventListener('beforeunload', () => { if (window.TabManager) TabManager.saveAutosave(false); });
+    if (window.buildColorPopup) window.buildColorPopup();
+    document.getElementById('btn-autolayout')?.addEventListener('click', () => { if (window.AutoLayout) AutoLayout.run(); });
+    document.getElementById('btn-flatview')?.addEventListener('click', () => { if (window.FlatView) FlatView.toggle(); });
+    if (window.DiagramSearch) DiagramSearch.init();
  
      // ★v1.15.0: ビューモード (閲覧のみ)
      window.ViewMode = {
@@ -9952,7 +10614,7 @@ window.SideBars = {
      }
  
      console.log("Infra Editor v1.3.0 Initialized.");
-  })(); })();
+  })().catch(e => console.error("起動処理に失敗しました", e)).finally(() => { if (window.TabManager) { TabManager._booting = false; if (TabManager._readyResolve) TabManager._readyResolve(); } }); })();
 
 
 // ===== v1.4.1: モダンカラーパレット (原色でない、くすみ系+パステル) =====
