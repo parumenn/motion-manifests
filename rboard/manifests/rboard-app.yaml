@@ -39,7 +39,7 @@ metadata:
   labels:
     app: rboard-app
 spec:
-  replicas: 1
+  replicas: 0  # 2026-12-11 クローズに伴い停止 (メモリ対策)。DB(rboard_db)とデータは保持、再開は replicas を戻すだけ
   strategy:
     type: RollingUpdate
     rollingUpdate:
