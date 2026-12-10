@@ -1,0 +1,21 @@
+# ぱるめん部ログ専用 ArgoCD Application
+# motion-app（path=.）がこのマニフェストを適用して blog-site アプリを登録する（app-of-apps、books と同方式）。
+# blog-site は blog/manifests/ 配下だけを管理する。実ファイルは blog/app/ と blog/server/（git-sync が配信）。
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: blog-site
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/parumenn/motion-manifests
+    targetRevision: HEAD
+    path: blog/manifests
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: default
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true

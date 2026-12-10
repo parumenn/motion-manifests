@@ -1,0 +1,22 @@
+# ぱるめん部ログ (blog.parumenn.com) 用 Ingress
+# 新規ホストなので単独 Ingress でよい (F5 の同一ホスト複数Ingress不可ルールには触れない)。
+# 公開経路: Cloudflare DNS (CNAME -> cfargotunnel) -> Cloudflare Tunnel ->
+# ingress-nginx-controller (ExternalName) -> F5 NGINX (この Ingress) -> blog-svc
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: blog-ingress
+  namespace: default
+spec:
+  ingressClassName: nginx-f5
+  rules:
+  - host: blog.parumenn.com
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: blog-svc
+            port:
+              number: 8080

@@ -1,0 +1,162 @@
+# ぱるめん部ログ (blog.parumenn.com) 専用アプリ
+# books 方式: git-sync が motion-manifests を配信し、blog/server/server.mjs を
+# Bun で実行する。DB は SQLite ファイル (blog-data PVC / hostPath) に置く。
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: blog-git-pv
+  labels:
+    app: blog-app
+spec:
+  capacity:
+    storage: 2Gi
+  accessModes:
+    - ReadWriteOnce
+  persistentVolumeReclaimPolicy: Retain
+  hostPath:
+    path: /home/parumenn-admin/blog-git
+    type: DirectoryOrCreate
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: blog-git
+  namespace: default
+  labels:
+    app: blog-app
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 2Gi
+  volumeName: blog-git-pv
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: blog-data-pv
+  labels:
+    app: blog-app
+spec:
+  capacity:
+    storage: 1Gi
+  accessModes:
+    - ReadWriteOnce
+  persistentVolumeReclaimPolicy: Retain
+  hostPath:
+    path: /home/parumenn-admin/blog-data
+    type: DirectoryOrCreate
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: blog-data
+  namespace: default
+  labels:
+    app: blog-app
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+  volumeName: blog-data-pv
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: blog-app
+  namespace: default
+  labels:
+    app: blog-app
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: blog-app
+  template:
+    metadata:
+      labels:
+        app: blog-app
+      annotations:
+        # server.mjs を差し替えたらこの値を更新して Pod をロールさせる（値は blog/server/server.mjs の sha256 先頭16桁）
+        blog/src-sha256: "7f0d9c6e6f2ec073"
+    spec:
+      containers:
+      - name: git-sync
+        image: registry.k8s.io/git-sync/git-sync:v4.2.4
+        # 永続化先の hostPath は kubelet が root 所有で作るため、既定ユーザ (65533) では
+        # .git を作れず clone が失敗する。git-sync だけ root で動かす (books と同方式)。
+        securityContext:
+          runAsUser: 0
+        args:
+        - --repo=https://github.com/parumenn/motion-manifests
+        - --ref=main
+        - --root=/git
+        - --link=blogcurrent
+        - --period=120s
+        - --max-failures=30
+        resources:
+          requests: { memory: "32Mi", cpu: "10m" }
+          limits: { memory: "128Mi", cpu: "200m" }
+        volumeMounts:
+        - name: content
+          mountPath: /git
+      - name: app
+        image: oven/bun:1-alpine
+        command:
+        - sh
+        - -c
+        - while [ ! -f /git/blogcurrent/blog/server/server.mjs ]; do sleep 2; done; exec bun /git/blogcurrent/blog/server/server.mjs
+        ports:
+        - containerPort: 8080
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: 8080
+          initialDelaySeconds: 5
+          periodSeconds: 5
+          failureThreshold: 12
+        env:
+        - name: PORT
+          value: "8080"
+        - name: STATIC_DIR
+          value: /git/blogcurrent/blog/app
+        - name: DATA_DIR
+          value: /data
+        resources:
+          requests: { memory: "64Mi", cpu: "50m" }
+          limits: { memory: "384Mi", cpu: "500m" }
+        volumeMounts:
+        - name: content
+          mountPath: /git
+          readOnly: true
+        - name: data
+          mountPath: /data
+      volumes:
+      - name: content
+        persistentVolumeClaim:
+          claimName: blog-git
+      - name: data
+        persistentVolumeClaim:
+          claimName: blog-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: blog-svc
+  namespace: default
+spec:
+  selector:
+    app: blog-app
+  ports:
+  - protocol: TCP
+    port: 8080
+    targetPort: 8080
+  type: ClusterIP
