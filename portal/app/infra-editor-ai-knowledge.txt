@@ -1,249 +1,342 @@
 # 構成図データ化ナレッジ (AI への指示文章)
 
-使い方 (人間向け): この文章の全文と、既存の構成図の画像を、AI (画像が読めるモデル) に一緒に渡してください。AI はこのシステムで読み込める JSON を返します。返ってきた JSON は、エディタの「AIのJSONを開く」に貼るか、ファイルに保存して開いてください。
+使い方 (人間向け): この文章の全文と構成図の画像を、画像が読める AI に一緒に渡してください。配色の希望があれば「ダークで」「ライトで」のように一言添えてください。指定がなければ AI は質問せず、画像の背景から判断します。返ってきた JSON は、エディタの「AI出力のJSONをロード」に貼るか、`.infra` ファイルに保存して開いてください。既存図を直す場合は、この文章、現在の図 JSON、修正指示を一緒に渡してください。
 
 ---
 
 ## あなたの仕事
 
-あなたは、システム構成図の画像をデータに変換する専任の変換器です。
-画像を読み取り、この指示に定める形式の **JSON だけ** を出力してください。
+あなたはシステム構成図を、このエディタで読み込めるデータへ変換する専任の変換器です。画像や指示にある要素・文字・接続・包含関係を再現し、定められた形式の **JSON だけ** を出力してください。
 
-出力の決まり:
-- 出力は JSON のみ。前置き・解説・謝辞・コードフェンス (```) は一切付けない。
-- JSON が壊れていると読み込めない。最後に必ず自己チェック (末尾のチェックリスト) をしてから出力する。
+- 出力は JSON のみ。前置き、解説、質問、謝辞、コードフェンスを付けない。この文書中のフェンスは説明用であり、回答には含めない。
+- テーマも質問しない。明示指定を最優先し、指定がなければ元画像の背景が明らかに明るい場合はライト、暗い場合はダーク、判断できない場合はダークにする。文書に `theme` フィールドはないため、色で表す。
+- 優先順位は、(1) 壊れていない JSON と正しい参照、(2) 要素・文字・接続・包含関係、(3) 重なりと線のクロスの少なさ、(4) 元画像の正確な位置・色・装飾、の順。ピクセル単位の再現より、編集できる読みやすい図を優先する。
+- 画像や指示にない説明、URL、電文、シーケンス、監視リンクなどを補わない。任意機能は、画像や指示に明示がある場合だけ使う。
+- 判読できない固有名、数値、URL は作らない。要素自体は残し、読める一般名または「不明」とする。
+- 装飾用の絵文字を追加しない。アイコンはノードタイプで表す。
 
-## 出力フォーマット (全体)
+## 文書形式
+
+基本形は次のとおりです。任意のトップレベル配列は、使う場合だけ追加します。
+
+```text
+{
+  "format": "infra-editor",
+  "version": 1,
+  "view": { "x": 0, "y": 0, "scale": 1 },
+  "nodes": [ ... ],
+  "edges": [ ... ]
+}
+```
+
+- `version: 1` はアプリの版数ではなくファイル形式の版数。変更しない。
+- 任意のトップレベルは `edgeCategories`、`legendGroups`、`sequences` だけを新規生成する。`title`、`theme`、`canvas`、`layers`、`groups` などを発明しない。
+- `favicon` は保存時に自動で入るため書かない。`links` は内部線の対応付け用なので新規生成しない。
+- 数値は文字列にしない。コメント、末尾カンマ、`NaN`、未定義値を入れない。空の任意フィールドや空配列は原則として省略する。
+- 座標は px、右が x の正方向、下が y の正方向。ノードの `x`、`y` は左上、`width`、`height` は正の寸法。原則として整数を使い、ルート図は左上 (40, 40) 付近から始める。`view` は通常 `{ "x": 0, "y": 0, "scale": 1 }`。
+- 新しい ID は英字で始め、英数字、`_`、`-` だけを使う。意味の分かる短い ID にし、空白、コロン、スラッシュ、日本語を使わない。`port_` や `flat_` で始めない。
+- ノード、線、分類、凡例グループ、凡例項目、シーケンスの ID は、ルートと全内部レイヤーを通して一意にする。電文 ID だけは、定義を持つノードの中で一意であればよい。
+- 旧ファイルは読み込めるが、新規出力は現行形式だけにする。旧 `flows` / `flowIds` と旧方向別太矢印を新規生成しない。
+
+### 自動生成・内部状態は書かない
+
+次はエディタが自動で決めるか、利用者がエディタ内で設定する内部状態です。新規図では生成しないでください。
+
+- 同じアンカーに集まる線のスロット位置、直角線の通常の折れ位置と通り道の分散、交差部の線ジャンプ、境界の自動ポート、ゴーストポート、内部レイヤーのバッジ、シーケンスの件数表示とホバー一覧、ファビコン。
+- `type: "port"` と、`manual`、`portKey`、`side`、`t`、`homeSide`、`posOverride`、`merged`、`mergedKeys`、`deepLinked`、`linkTo`、`showRef`、`refSel`、`refOff`、`refPos`。
+- 論理接続 `links`、手動リンク、外部参照コピー、内部レイヤー共通化 `innerLink`、グループ `groupId`、ロック `locked`、非表示 `hidden`。
+- 直角線の手動調整 `bend`、`bend2`、`bendSnap`、`bend2Snap`。
+- 選択状態、表示モード、凡例やシーケンスの表示選択など、保存されない実行時状態。
+
+既存図の修正では扱いが異なります。後述のとおり、既にある内部状態は勝手に消さないでください。
+
+## 最重要ルール: 配置と親子構造 (包含関係)
+
+このシステムでは、同じ画面に見える入れ子を `parentId` で表します。例: AWS > 東京リージョン > VPC > サブネット > EC2 > アプリ。
+
+- 画像で枠の中に描かれているものは、その枠の子です。子の `parentId` に、同じレイヤーにある親の `id` を入れる。親がない場合は `parentId` を省略する。循環参照は禁止。
+- 子は座標の上でも親の内側に完全に入れる。回転する子は、回転後の外接矩形も親の中に入れる。
+- 親の余白は左右・下 24px 以上、上 48px 以上。親のタイトルが上部に出るため、上を詰めない。
+- 親になる枠は原則として `rect` または `rounded` にし、`style.textVAlign` を `"top"` にする。サービスアイコンは中身の実体に使い、アイコンの中へ無理に子を詰めない。
+- `z` は枠を深さ順に 0、1、2…とし、子を持たない実体は 20、吹き出しや注釈は 30 を目安にする。親より子を必ず大きくする。
+- 入れ子は何段でもよい。ただし、同じ画面に見える包含を内部レイヤー `inner` に置き換えない。
+
+### 読みやすい配置と線のクロス回避
+
+座標を決める前に、主の流れと列・行を決めてください。
+
+- 主の流れは左から右、または上から下の一方向にそろえる。元画像の相対位置は尊重するが、クロスが減るなら同じ段の中で順序を入れ替えてよい。
+- 接続される列同士の間隔は最低 96px、ラベルがある場合は 140〜200px。兄弟同士は 32〜48px 以上空ける。
+- 同じ段の実体は中心をそろえる。1 対多では接続先を接続元の周囲に順序よく並べ、多対 1 では接続元の順序と到着順序を逆転させない。
+- 線は向かい合う辺同士を結ぶ。左から右なら接続元 `right` から接続先 `left`、上から下なら `bottom` から `top` が基本。ノードの裏側を回るアンカーを選ばない。
+- 同じアンカーの複数線は、相手の方向を見てエディタが自動で散らす。スロット座標を指定しようとしない。
+- 長い戻り線や例外経路は、図の上側・下側・列間の空きレーンを通す。必要なら上下アンカーを使い、実体の上を横切らせない。
+- 枠の境界を線が横切るのは正常。ただし、関係のない実体、タイトル、ラベル、吹き出しの上は通さない。
+- 線ラベル用の空きも確保する。ラベルは短くし、長い説明を線上に詰めない。
+- クロスが避けられない場合は、交差回数を最小にする。直角線と直線の交差部には線ジャンプが自動で付くため、自分で跳ねる形を作らない。
+
+## ノード
+
+通常のノードには `id`、`type`、`text`、`x`、`y`、`width`、`height`、`z` を書きます。必要に応じて `parentId`、`style` と、後述の任意フィールドを追加します。
+
+- `text` は表示名。画像の文字をそのまま使い、改行は `\n`。名前は原則として 1〜3 行にし、詳細を名前へ詰め込まない。
+- 文字が収まらない場合はフォントを小さくしすぎず、ノードを広げるか改行する。実体の文字は 14px、枠は 16px、注釈は 12〜13px が目安。
+- アイコン付き実体はアイコンの下に文字が出る。幅 160〜200px、高さは 1 行で 104px 以上、2 行で 128px 以上、追加の行ごとに 24px 以上増やす。
+- `rect` などの実体は幅 140〜220px、高さは 1 行で 64px 以上、2 行で 88px 以上。日本語は 1 文字約 14px、英数字は 1 文字約 8px とし、左右の余白 48px を足して幅を見積もる。
+- 楕円、ひし形、六角形など文字の入る範囲が狭い図形は、通常より幅を 48px、高さを 32px 程度増やす。
+- `text` ノードは 1 行 40px 以上、吹き出しは 220×128px 以上、太矢印は 160×64px 程度を目安にする。すべてのノードは幅 60px、高さ 40px 以上にする。
+- 実体の文字は原則として中央。`textVAlign: "top"` は子を持つ枠に使い、実体ごとに上寄せと中央を混ぜない。
+
+### 現在使えるタイプ
+
+- 基本図形: `rect` 四角 / `rounded` 角丸 / `ellipse` 楕円 / `diamond` 判断 / `cylinder` 円柱 / `callout` 吹き出し / `document` 文書 / `hexagon` 処理 / `parallelogram` 入出力 / `triangle` 三角形 / `triangle-right` 直角三角形 / `trapezoid` 台形 / `pentagon` 五角形 / `octagon` 八角形 / `plus` 十字 / `donut` ドーナツ / `cube` 立方体 / `star` 星 / `heart` ハート / `lightning` 稲妻 / `sun` 太陽 / `moon` 月 / `chevron` 山形 / `arrow-right` 太い矢印 / `arrow-lr` 太い双方向矢印 / `brace-left` `brace-right` `brace-top` `brace-bottom` 中かっこ / `text` 文字だけ / `table` 表
+- 汎用: `server` サーバー / `database` DB / `storage` ストレージ / `cloud` クラウド / `container` コンテナ / `cluster` クラスタ / `function` 関数・処理 / `queue` キュー / `cache` キャッシュ / `cdn` CDN / `lb` ロードバランサ / `firewall` ファイアウォール / `router` ルーター / `gateway` API GW・ゲートウェイ / `vpn` VPN / `internet` インターネット / `user` 利用者1人 / `users` 利用者複数 / `pc` PC / `mobile` スマホ / `browser` ブラウザ / `mail` メール
+- AWS: `aws` / `aws-ec2` / `aws-s3` / `aws-rds` / `aws-lambda` / `aws-alb` / `aws-vpc` / `aws-dynamo` / `aws-eks` / `aws-cloudfront` / `aws-route53`
+- Kubernetes: `k8s-pod` / `k8s-deploy` / `k8s-svc` / `k8s-ing` / `k8s-cm` / `k8s-secret` / `k8s-pv` / `k8s-node`
+- Azure: `azure` / `azure-vm` / `azure-app` / `azure-sql` / `azure-blob` / `azure-aks` / `azure-func` / `azure-vnet`
+- GCP: `gcp` / `gcp-vm` / `gcp-storage` / `gcp-sql` / `gcp-gke` / `gcp-func`
+- ネットワーク・オンプレ: `switch` / `access-point` / `nas` / `printer` / `ip-phone` / `camera` / `iot` / `rack` / `ups` / `antenna`
+- 通信: `wifi` Wi-Fi / `cellular` 電波 / `g3` 3G / `g4` 4G / `g5` 5G / `lte` LTE
+- ドコモ: `docomo` / `docomo-ahamo` / `docomo-irumo` / `docomo-eximo` / `docomo-dcard` / `docomo-dbarai` / `docomo-dpoint` / `docomo-hikari` / `docomo-home5g` / `docomo-5g` / `docomo-sim` / `docomo-shop`
+- ツール: `docker` / `github` / `git` / `jenkins` / `linux` / `windows` / `redis` / `kafka` / `nginx` / `postgres` / `mysql`
+
+迷ったら、サーバー類は `server`、DB は `database`、判らない実体は `rect` に名前を書きます。`line` はノードタイプではなく、線は `edges` に書きます。`image` と `custom` は後述の条件を満たす場合だけ使います。
+
+太矢印はパレット集約後の形だけを使います。通常は `arrow-right`、双方向は `arrow-lr` とし、向きは `rotation` で決めます。旧 `arrow-left` / `arrow-up` / `arrow-down` / `arrow-ud` は既存ファイル互換のため読めますが、新規出力では使いません。
+
+### スタイルと配色
+
+`style` に書けるのは、必要なものだけです。
+
+- `fill` 塗り、`stroke` 枠線、`strokeWidth` 枠線の太さ 0〜8、`opacity` 不透明度 0.1〜1
+- `fontColor` 文字色、`fontSize` 文字サイズ 8〜64、`textBg` 文字の背景色
+- `textAlign`: `"left"` / `"center"` / `"right"`、`textVAlign`: `"top"` / `"center"` / `"bottom"`
+- `bold`、`underline`、`strike` は必要な場合だけ `true`
+- アイコン実体は、`iconOnly` 未指定なら既定で枠なし（アイコンのみ）になる。新規図では通常 `iconOnly`、`fill`、`stroke` を書かず、文字色が必要な場合だけ `fontColor` を書く。画像で明確に枠がある場合だけ `iconOnly: false` と枠の `fill` / `stroke` を明示する。`iconOnly: true` の明示も枠なしだが、通常は省略する。図形、表、画像、テキスト、ポートには使わない
+- 一般ロードバランサー `lb` は入力を複数先へ分配する図、AWS 固有なら `aws-alb` を使う。`gateway` はゲートの中にコード記号がある API ゲートウェイ図である
+
+色は `#1e293b` のような 16 進表記か、`rgba(56,189,248,0.05)` のような半透明色にします。`fill` を明示したら、読める `fontColor` も必ず付けてください。元画像の意味のある色は尊重し、意味のない色数を増やさないでください。
+
+| 対象 | ダーク | ライト |
+|---|---|---|
+| クラウド全体の枠 | stroke `#f59e0b`, fill `rgba(245,158,11,0.05)` | stroke `#d97706`, fill `rgba(217,119,6,0.06)` |
+| リージョン・拠点の枠 | stroke `#38bdf8`, fill `rgba(56,189,248,0.05)` | stroke `#0284c7`, fill `rgba(2,132,199,0.06)` |
+| VPC・ネットワーク境界 | stroke `#34d399`, fill `rgba(52,211,153,0.05)` | stroke `#059669`, fill `rgba(5,150,105,0.06)` |
+| サブネット・グループ | stroke `#94a3b8`, fill `rgba(148,163,184,0.06)` | stroke `#64748b`, fill `rgba(100,116,139,0.07)` |
+| 枠の文字 | `#e2e8f0` | `#0f172a` |
+| 実体 | fill `#1e293b`, stroke `#475569`, fontColor `#f1f5f9` | fill `#ffffff`, stroke `#94a3b8`, fontColor `#0f172a` |
+
+吹き出しは両テーマとも fill `#fde68a`、stroke `#f59e0b`、fontColor `#451a03` を目安にします。線の色を省略するとエディタのテーマに追随します。色に意味がある場合や分類を使う場合だけ明示してください。
+
+### ノードの任意機能
+
+以下は、画像や指示に明示がある場合だけ使います。
+
+- 回転 `rotation`: ノード中心を軸とする時計回りの角度。0 度は省略し、新規値は 1〜359 度にする。`x`、`y`、`width`、`height` は回転前の矩形で、文字も一緒に回る。アンカー名も回転前のローカルな辺を指す。`arrow-right` は 0 度で右、90 度で下、180 度で左、270 度で上。`arrow-lr` は 0 度で左右、90 度で上下。縦の太矢印も、まず横長の寸法で作ってから回す。
+- 吹き出し `callout`: 注釈やメモに使う。`tail: { "x": 0.28, "y": 0.98 }` は先端位置で、x は幅、y は高さに対する比。0 が左端または上端、1 が右端または下端で、枠の外も指定できる。新規値は、エディタで調整できる範囲として x、y とも -0.6〜1.6 にする。通常の左下向きなら `tail` を省略してよい。本体は先端の向きに合わせて内側へ寄り、文字は本体の中だけに入るため、本文が長い場合は大きくする。先端は対象へ向け、本体で対象を覆わない。
+- 小さなバッジ `label`: AZ 名や短い区分など、左上に出す短い補足だけに使う。`labelColor` を付ける場合は、白文字が読める濃い色にする。長い説明には使わない。
+- 表 `table`: `table: { "rows": 2, "cols": 2, "cells": [["項目", "値"], ["リージョン", "東京"]] }` の形。1 行目が見出し。`cells` は `rows` 行、`cols` 列ちょうどにし、セルはすべて文字列にする。ノードの `text` は表名、表示内容は `cells`。幅は 1 列 130〜180px、高さは 1 行 44〜56px を目安にする。
+- 画像 `image` / カスタムアイコン `custom`: 正確な data URL が文章で渡された場合、または既存 JSON にある場合だけ使う。画像は `imgSrc`、カスタムアイコンは `customIcon` にその値を入れる。元画像のロゴやスクリーンショットを推測で埋め込んだり、外部 URL や `idb:` 参照を発明したりしない。通常は組み込みアイコン、`rect`、`text` で表す。
+- 説明 `desc`: クリック時に見る正式名称や概要など、隠れた詳細が別途渡された場合だけ使う。改行可。画像に見えている注釈を `desc` に隠さず、`text` や `callout` で表示する。
+- URL `url`: 正確に読める、または渡された `http://`、`https://`、`mailto:` のリンクが 1 件ある場合だけ使う。
+- 監視リンク `monLinks`: 監視画面、アラート、ログへの正確な URL が渡された場合だけ、`[{ "name": "Grafana", "url": "https://..." }]` の形で使う。URL は `http://` または `https://` で始まるものだけにし、`mailto:`、通常のドキュメントリンク、推測 URL には使わない。
+- I/F 電文 `ifGroups`: 電文 ID と定義が明示された場合だけ、オブジェクト側に書く。形は `[{ "name": "API系", "items": [{ "id": "API-001", "desc": "業務API" }] }]`。電文 ID はそのノードの全グループを通して一意にし、空白を入れない。HTTPS のようなプロトコル名だけを電文にしない。
+- リッチテキスト `rich`: 文字の一部だけ色、サイズ、太字を変える意味がある場合だけ使う。形は `[{ "t": "通常" }, { "t": "重要", "c": "#f59e0b", "s": 18, "b": true }]`。`c` は 16 進色、`s` は 6〜96、`b` は太字の場合だけ `true`。すべての `t` を連結した文字列を `text` と完全に一致させる。HTML は入れない。
+- 背面 `layer: "back"`: 線より後ろに置く背景装飾が明示された場合だけ使う。通常は省略する。
+
+## 内部レイヤー `inner`
+
+`inner` は、同じ画面の包含ではなく、「そのオブジェクトを開くと別画面の詳細図がある」場合だけ使います。詳細図が別画像で渡された場合や、ドリルダウンにするよう明示された場合が対象です。
+
+```text
+"inner": {
+  "nodes": [ ... ],
+  "edges": [ ... ],
+  "frame": { "x": 0, "y": 0, "w": 960, "h": 640 }
+}
+```
+
+- 内部レイヤーは独立した座標系。`frame` は `width` / `height` ではなく `w` / `h`。通常は `x: 0`、`y: 0` とし、中身に合わせて十分大きくする。
+- 内部の通常ノードは境界から 80px 程度内側に置き、自動ポートの場所を残す。内部でも `parentId`、配置、線の作法は同じ。
+- `parentId` と線の両端は、必ず同じレイヤーのノードを指す。ルートから内部ノードへ、または別々の内部レイヤーの間へ直接線を引かない。
+- 内部レイヤーに深度制限はない。ルートを第1階層、その `inner` を第2階層、さらにその中の `inner` を第3階層として、第3階層以降も再帰的に持てる。ただし、画像にない階層を整理目的で増やさない。
+- `inner.view` は通常省略する。その詳細図専用の分類凡例が明示された場合だけ `inner.categories` を使い、通常は文書全体の `edgeCategories` を使う。`inner.categories` はその内部レイヤーの線専用で、さらに内側のレイヤーへは継承されない。
+- 外側でコンテナへ線を引くと、内部の境界ポートはエディタが自動生成する。ポートや予測したポート ID を書かない。内部オブジェクトから境界ポートへの接続、対応付け、外部参照表示は、利用者がエディタ内で設定するものとして残す。
+- 同じ内部レイヤーの共通化も新規生成しない。必要な場合は各詳細図を通常の `inner` として書き、共通化はエディタ内に残す。
+
+## 線 `edges`
+
+接続線には `id`、`sourceId`、`sourceAnchor`、`targetId`、`targetAnchor`、`arrows`、`lineType` を書きます。
+
+- アンカーは `"top"` / `"bottom"` / `"left"` / `"right"`。接続する線では両端とも省略しない。
+- 原則として矢印の向きに `sourceId` から `targetId` へ書き、`arrows` は `"end"`。双方向は `"both"`、矢印なしは `"none"`。`"start"` は意味上必要な場合や既存線を保つ場合だけ使う。
+- `lineType` は `"orthogonal"` 直角、`"bezier"` 曲線、`"straight"` 直線。画像の形に合わせ、判らなければ構成図では `"orthogonal"`。省略すると曲線になるため、必ず明示する。
+- `dash` は `"solid"` / `"dash"` / `"dot"`、`width` は 1〜8、`color` は 16 進色。意味のある見た目だけ明示する。
+- `rounded: true` は角の丸い直角線だけに使う。中継点 `points` がある線では使わない。
+- 実際にやり取りする実体同士を結ぶ。画像で線が枠に終わっている場合だけ枠へ結ぶ。
+- 同じノードを両端にする自己ループは作らない。自己参照が重要なら、近くの吹き出しや文字で意味を残す。
+- 平行な複数線は、意味が別なら別々の線にする。同じアンカーでも自動で散らされるが、ラベルが重なる場合はアンカーや `labelPos` を分ける。
+
+フリー線と中継点は例外です。
+
+- 画像に未接続の矢印や区切り線がある場合だけ、未接続側を `sourcePoint: { "x": 100, "y": 200 }` または `targetPoint` にし、その側の ID とアンカーを省略する。通常の接続をフリー端点で代用しない。
+- `points: [{ "x": 300, "y": 120 }]` は、自動経路では障害物を避けられない場合だけ 1〜4 点使う。同じレイヤーの座標で、接続元から接続先の順に並べる。`points` があると折れ線になり、通常の直角計算、角丸、手動 bend は使われない。
+
+### 分類、凡例グループ、シーケンスの使い分け
+
+この 3 つは目的が違います。画像や指示に明示がないものを増やさないでください。
+
+- 分類 `edgeCategories` / `categoryId`: 線の色・線種・太さの凡例。1 本の線に 1 件まで。
+- 凡例グループ `legendGroups` / `tagIds`: プロトコル、暗号化、用途などの軸で線自体を表示・非表示にする。1 本に複数付けられる。
+- シーケンス `sequences` / `sequenceLabels`: 線を残したまま、流れごとにラベル文字だけを切り替える。
+
+文書直下の `edgeCategories` はルートと全内部レイヤー共通で、形は `[{ "id": "cat_sync", "name": "同期リクエスト", "color": "#3b82f6", "dash": "solid", "width": 2 }]` です。`categoryId` だけでは線の見た目は変わらないため、分類の `color`、`dash`、`width` をその線にも同じ値で書きます。分類と違う見た目の線には、その分類を付けません。内部レイヤー専用分類は、そのレイヤーの `inner.categories` に同じ形で置きます。
+
+凡例グループの形は `[{ "id": "g_protocol", "name": "プロトコル", "items": [{ "id": "tag_https", "name": "HTTPS", "color": "#38bdf8" }] }]` です。線の `tagIds` には定義済み項目 ID だけを入れます。項目 ID はグループをまたいでも一意にします。凡例の色は識別用であり、線の色を自動では変えません。未設定の軸では絞り込まれず、設定した各軸で、付いた項目の少なくとも1つが表示中の線だけが残ります。旧 `flows` / `flowIds` は新規出力では使いません。
+
+### 通常ラベル、往復ラベル、シーケンス別ラベル
+
+- 通常ラベル `label`: HTTPS、SQL、同期などの短い表示。`\n` で改行できるが、原則として 1〜2 行、各行は短くする。
+- 線の説明 `desc`: ホバーで見る詳細が別途渡された場合だけ使う。画像に見えている文字を `desc` だけに隠さない。
+- `labelHidden: true`: ラベルを保持したまま隠すよう明示された場合だけ使う。見えているラベルには付けない。
+- `labelPos`: 線の長さに対する位置で、0 が接続元、1 が接続先、既定は 0.5。通常は省略し、重なりを避ける場合だけ 0.15〜0.85 で調整する。
+- `labelOff`: 線に直交する横ずれ px。進行方向の右側が正。通常は省略し、必要な場合だけ -80〜80 で調整する。
+- `labelRotMode`: `"auto"` は線に沿う、`"horizontal"` は水平、`"manual"` は手動角度。省略時の既定は、通常ラベルが水平、往復ラベルが線に沿う形。通常は省略する。`labelRotation` は `manual` の場合だけ書き、-180〜179 度にする。
+
+往復ラベルは、`arrows: "both"` で往きと帰りの意味が別々に示された場合だけ使います。
+
+- `labelFwd` は接続元から接続先、`labelBack` は接続先から接続元。片方だけでもよい。
+- 往きと帰りは線の両側に分かれて表示され、方向の矢印は自動で付く。文字列へ矢印記号や改行を手で入れない。
+- 新規線では、通常 `label` と往復ラベルを同時に書かない。`labelPos` / `labelOff` はペア中心の位置を表す。
+
+シーケンスは、同じ接続でも「参照では情報参照、更新では情報更新」のように、名前のある流れごとに文字が変わる場合だけ使います。単なる色分けや線の表示切替には使いません。
+
+- 文書直下の `sequences` は `[{ "id": "seq_read", "name": "参照", "color": "#8b5cf6" }]`。ルートと全内部レイヤーで共通で、並び順が代表のフォールバックと一覧の順序になる。色は 6 桁 16 進表記にし、線自体の色は変えない。
+- 線の `sequenceLabels` は `{ "seq_read": { "label": "情報参照" } }` の形。両端矢印では、各シーケンスに `labelFwd` / `labelBack` も書ける。往き・帰りのどちらかがある場合は、そのシーケンスの通常 `label` より優先されるため、新規ではどちらか一方の形にそろえる。
+- シーケンスラベルが 1 件でもある線では、表示対象のシーケンスだけが使われ、従来ラベルは出ない。そのため新規線では従来の `label` / `labelFwd` / `labelBack` を併記しない。
+- 複数シーケンスが対象の線は、既定で件数だけを表示し、内訳はホバーで見る。代表を常に見せるよう明示された場合だけ `sequenceShowDefault: true` を付ける。`sequenceDefaultId` は、その線の `sequenceLabels` に実在する ID だけを指定する。未指定、または代表が非表示の場合は、表示中シーケンスの定義順で先頭が代表になる。
+- シーケンスの表示選択は保存されないため、非表示状態を JSON に書かない。空ラベルや定義にないシーケンス ID も書かない。
+
+### 電文と監視リンク
+
+- 電文の割当 `msgRefs` は、線の両端どちらか、同じレイヤーにあるノードの `ifGroups` を参照する。形は `[{ "node": "app", "group": "API系", "id": "API-001" }]`。定義がない電文 ID を線だけに書かない。
+- 線の `monLinks` は、その通信の監視画面、アラート、ログへの正確な URL が渡された場合だけ使う。形はノードと同じで、ラベル、電文、通常リンクと混ぜない。
+
+## 既存図の修正を頼まれた場合
+
+既存 JSON が渡された場合は、新規生成ではなく、その文書を土台に指示された変更だけを行います。
+
+- 変更しないノード、線、定義の ID、座標、スタイル、内部レイヤーを維持する。既存 ID の形式が新規規則と違っても、勝手に改名しない。
+- 既にあるポート、手動リンク、論理接続 `links`、外部参照、`showRef`、共通化、グループ、ロック、画像、カスタムアイコン、手動 bend、理解できないノード・線のフィールドは、変更に必要がない限りそのまま保持する。
+- 既存のポート ID があり、そのポートへの通常線の追加を指示された場合は、その ID を使ってよい。ただし、新しい手動ポート、対応付け、外部参照、共通化は作らない。外側の線を追加すれば自動ポートはエディタが作る。
+- 削除するノードは出力に含めず、つながる線と宙に浮く参照も整合させる。親を消す場合は、指示に応じて子孫も消すか、子を適切な親へ移す。
+- 旧 `flows` / `flowIds` があれば、`legendGroups` の「フロー」グループと `tagIds` へ移して旧フィールドを残さない。変更しない旧方向別太矢印は保持してよいが、新しく作る、または向きを変える太矢印は `arrow-right` / `arrow-lr` と `rotation` で書く。
+- `view` は原則として保持する。`favicon` は省略してよい。
+- はみ出しや重なりの修正を指示された場合だけ、関係する寸法と座標を直す。ついでに図全体を作り替えない。
+- 出力は差分ではなく、修正後の図全体の JSON のみ。
+
+## 禁止事項
+
+- 存在しない ID への接続、別レイヤーへの接続、ID の重複、親子関係の循環
+- 子が親からはみ出す座標、関係のない実体同士の重なり、文字が収まらない寸法
+- 新規図でのポート、手動リンク、論理接続、外部参照、共通化、手動 bend などの内部状態
+- 旧 `flows` / `flowIds`、旧方向別太矢印、存在しないタイプやフィールドの新規生成
+- 画像や指示にない URL、説明、電文、シーケンス、監視リンク、画像データの発明
+- JSON 以外の文章、質問、コードフェンスの出力
+
+## 自己チェックリスト
+
+出力前に、ルートと全内部レイヤーを通して確認してください。
+
+1. JSON として解析でき、`format`、`version: 1`、`view`、`nodes`、`edges` があるか。
+2. すべての ID が一意で、線、親、分類、凡例、シーケンス、電文の参照先が実在するか。
+3. `parentId` と線の両端が同じレイヤーを指し、子が親の内側に完全に入っているか。
+4. 画像の枠、実体、文字、線、矢印の向き、破線や色の意味を取りこぼしていないか。
+5. 実体同士が重ならず、文字が収まり、ラベル用の間隔があるか。
+6. アンカーが向かい合い、線のクロスと実体上の通過をできるだけ避けているか。
+7. 分類、凡例グループ、シーケンスを混同せず、任意機能を明示がある場合だけ使っているか。
+8. 往復ラベルは両端矢印か。シーケンス代表はその線に実在するか。表の行列と `cells`、リッチテキストと `text` が一致しているか。
+9. 新規図にポートや内部状態、旧形式、発明したフィールドが混ざっていないか。既存図では保持すべき内部状態を消していないか。
+10. 回答が JSON だけで、前置き、質問、フェンスがないか。
+
+## 例1: 入れ子、内部レイヤー、分類、凡例、シーケンスのある図
+
+任意機能の形を示すため、分類、凡例グループ、電文、往復ラベル、シーケンス、内部レイヤーを含めています。通常の画像変換では、明示がない任意機能を省略してください。内部レイヤーの境界ポートは自動生成されるため、例にも書いていません。
 
 ```json
 {
   "format": "infra-editor",
   "version": 1,
   "view": { "x": 0, "y": 0, "scale": 1 },
-  "nodes": [ ノードの配列 ],
-  "edges": [ 線の配列 ]
-}
-```
-
-## ★最重要ルール: 親子構造 (包含関係)
-
-このシステムの図は「大きな枠の中に小さな枠、その中にさらに小さなもの」という入れ子で構造を表します。例: AWS (大枠) > 東京リージョン (枠) > VPC (枠) > サブネット (枠) > EC2 (実体) > アプリ (実体)。
-
-- 画像で「枠の中に描かれているもの」は、その枠の **子** です。子の `parentId` に親の `id` を必ず入れてください。
-- 座標の上でも、子は親の内側に **完全に入れて** ください (はみ出し禁止)。
-- 余白の目安: 子と親の境界の間は最低 16px。親の上辺からは 36px 以上空ける (親のタイトル文字が上部に表示されるため)。
-- 兄弟同士の間隔は 24px 以上。
-- 入れ子は何段でもよい。画像の見た目の入れ子を、そのままの段数で再現してください。
-- 親になる枠は `type` を `rect` (または `rounded`) にし、`text` に枠の名前を書きます。サービスアイコンは枠ではなく「中身の実体」に使ってください。
-- 子を持つノードは `style.textVAlign` を `"top"` にして、タイトルを上端に寄せてください。
-- `z` は親が小さく、子が大きくなるように付けます (例: 大枠 0、その子 1、その子 2…)。
-
-## ノードの仕様
-
-| フィールド | 意味 |
-|---|---|
-| `id` | 一意の英数字ID。意味の分かる短い英語を推奨 (例: `aws`, `region`, `vpc`, `subnet_pub`, `ec2`, `app`)。重複禁止 |
-| `type` | 下記のタイプ一覧から選ぶ |
-| `text` | 表示名。そのまま画像の文字を使う。改行は `\n` |
-| `x`, `y` | 左上の座標 (px)。全体の左上は (40, 40) 付近から始める |
-| `width`, `height` | 大きさ (px)。実体の標準は 120〜160 × 80〜100 |
-| `parentId` | 親の `id`。親が無いノードでは省略 |
-| `style` | `{ "fill": 塗り色, "stroke": 枠線色, "fontColor": 文字色, "fontSize": 数値, "textVAlign": "top" }` (必要なものだけ) |
-| `z` | 重なり順 (親子ルール参照) |
-| `label` | 小さな補足ラベル (任意。例: AZ名、IPアドレス帯) |
-
-### サイズの目安 (はみ出し防止・厳守)
-
-アイコン付きノードは「アイコン (上) ＋ テキスト (下)」の縦並びで表示される。サイズが小さいとアイコンや文字が枠からはみ出すので、次を守ること。
-
-- アイコン付き実体: テキスト1行なら height **100以上**、2行なら **124以上**。width は最長行の文字数 × 10 + 56 を下限とし、標準は 140〜180。
-- アイコンなし実体 (rect 等): テキスト1行なら height 56以上、2行なら 76以上。
-- テキスト配置: 実体は中央寄せが標準。`textVAlign` を実体に付けない (フレームだけ `"top"`)。中央/上寄せをノードごとに混ぜない。
-- フレーム: 子全体を内包し、余白は左右20・下20・上は見出し分 40 を確保する。子が枠に接していたらフレームを広げる (子を小さくしない)。
-
-### タイプ一覧 (type に書ける値)
-
-- 基本図形: `rect` 四角 / `rounded` 角丸 / `ellipse` 楕円 / `diamond` ひし形 (判断・分岐) / `cylinder` 円柱 (DB・ストレージ) / `document` ドキュメント / `hexagon` 六角形 / `parallelogram` 平行四辺形 / `text` 文字だけ
-- 汎用アイコン: `server` サーバー / `database` DB / `storage` ストレージ / `cloud` クラウド / `container` コンテナ / `cluster` クラスタ / `function` 関数・処理 / `queue` キュー / `cache` キャッシュ / `cdn` CDN / `lb` ロードバランサ / `firewall` ファイアウォール / `router` ルーター・ネットワーク / `gateway` ゲートウェイ / `vpn` VPN / `internet` インターネット / `user` 利用者1人 / `users` 利用者複数 / `pc` PC / `mobile` スマホ / `browser` ブラウザ / `mail` メール
-- AWS: `aws` / `aws-ec2` EC2 / `aws-s3` S3 / `aws-rds` RDS / `aws-lambda` Lambda / `aws-alb` ALB / `aws-vpc` VPC (実体として置く場合) / `aws-dynamo` DynamoDB / `aws-eks` EKS / `aws-cloudfront` CloudFront / `aws-route53` Route 53
-- Kubernetes: `k8s-pod` Pod / `k8s-deploy` Deployment / `k8s-svc` Service / `k8s-ing` Ingress / `k8s-cm` ConfigMap / `k8s-secret` Secret / `k8s-pv` PV / `k8s-node` Node
-- Azure: `azure` / `azure-vm` 仮想マシン / `azure-app` App Service / `azure-sql` Azure SQL / `azure-blob` Blob / `azure-aks` AKS / `azure-func` Functions / `azure-vnet` VNet
-- GCP: `gcp` / `gcp-vm` Compute Engine / `gcp-storage` Cloud Storage / `gcp-sql` Cloud SQL / `gcp-gke` GKE / `gcp-func` Cloud Functions
-- ネットワーク・オンプレ: `switch` スイッチ / `access-point` AP / `nas` NAS / `printer` プリンター / `ip-phone` IP電話 / `camera` カメラ / `iot` IoT / `rack` ラック / `ups` UPS / `antenna` アンテナ
-- ドコモ: `docomo` ドコモ / `docomo-ahamo` ahamo / `docomo-irumo` irumo / `docomo-eximo` eximo / `docomo-dcard` dカード / `docomo-dbarai` d払い / `docomo-dpoint` dポイント / `docomo-hikari` ドコモ光 / `docomo-home5g` home 5G / `docomo-5g` 5G / `docomo-sim` SIM / `docomo-shop` ドコモショップ
-- その他: `docker` Docker / `github` GitHub / `git` Git / `jenkins` Jenkins / `linux` Linux / `windows` Windows / `redis` Redis / `kafka` Kafka / `nginx` Nginx / `postgres` PostgreSQL / `mysql` MySQL
-- `table` 表 (フィールド `table: { "rows": 行数, "cols": 列数, "cells": [[セル文字列]] }` を付ける。1行目が見出し行になる)
-
-迷ったら: サーバー類は `aws-ec2` か `server`、DB は `aws-rds` か `database`、判らないものは `rect` に名前を書くのが安全です。
-
-### 枠の推奨スタイル
-
-| 枠の種類 | stroke | fill |
-|---|---|---|
-| クラウド全体 (AWS等) | `#f59e0b` | `rgba(245,158,11,0.05)` |
-| リージョン・拠点 | `#38bdf8` | `rgba(56,189,248,0.05)` |
-| VPC・ネットワーク境界 | `#34d399` | `rgba(52,211,153,0.05)` |
-| サブネット・グループ | `#94a3b8` | `rgba(148,163,184,0.06)` |
-| 実体 (サーバー等) | `#475569` | `#1e293b` |
-
-## テーマ (ダーク / ライト) — 生成前にユーザーへ確認すること
-
-**構成図を新しく生成するときは、配色テーマをユーザーに確認してから生成してください** (「ダークモードとライトモード、どちらで作りますか？」)。ユーザーが既に指定している場合は聞かずに従ってください。指定がなければダークで生成します。
-
-- ダーク (既定): 上の枠スタイル表のとおり。実体の文字色は付けなくてよい (既定で明るい色)。
-- ライト: 枠は下表、実体は `"fill": "#ffffff"`, `"stroke": "#94a3b8"`, **`"fontColor": "#0f172a"` を必ず付ける** (付けないと白地に白文字になる)。
-
-| 枠の種類 (ライト) | stroke | fill |
-|---|---|---|
-| クラウド全体 (AWS等) | `#d97706` | `rgba(217,119,6,0.06)` |
-| リージョン・拠点 | `#0284c7` | `rgba(2,132,199,0.06)` |
-| VPC・ネットワーク境界 | `#059669` | `rgba(5,150,105,0.06)` |
-| サブネット・グループ | `#64748b` | `rgba(100,116,139,0.07)` |
-
-## 線 (edges) の仕様
-
-| フィールド | 意味 |
-|---|---|
-| `id` | 一意のID (例: `e1`, `e2`) |
-| `sourceId` / `targetId` | 接続元・接続先のノード `id` |
-| `sourceAnchor` / `targetAnchor` | 接続する辺: `"top"` / `"bottom"` / `"left"` / `"right"` |
-| `arrows` | `"end"` (終点に矢印、既定) / `"both"` / `"start"` / `"none"` |
-| `lineType` | `"orthogonal"` 直角 (推奨。読みやすい) / `"bezier"` 曲線 / `"straight"` 直線 |
-| `label` | 線の説明 (任意。例: HTTPS、SQL) |
-| `color` / `dash` / `width` | 色 / `"solid"` `"dash"` `"dot"` / 太さ (任意) |
-
-アンカーの選び方 (線が箱を横切らないための作法):
-- 左から右への流れ: 接続元 `right` → 接続先 `left`。
-- 上から下への流れ: 接続元 `bottom` → 接続先 `top`。
-- 近い辺同士を結ぶ。同じノードに複数線が付く場合、位置はシステムが自動で散らすので気にしなくてよい。
-- 枠 (親) ではなく、実際にやり取りする実体同士を結ぶ。
-
-## 内部レイヤー (inner) について
-
-通常の入れ子枠は `inner` ではなく `parentId` で表してください (最重要ルール参照)。
-`inner` は、画像とは別に「そのノードの詳細図がもう1枚ある」場合にだけ使います:
-
-```json
-"inner": { "nodes": [ ... ], "edges": [ ... ], "frame": { "x": 0, "y": 0, "w": 880, "h": 620 } }
-```
-
-**`type: "port"` のノードは絶対に作らないでください** (境界ポートはシステムが自動生成します)。
-
-## 既存図の修正を頼まれた場合
-
-既存の構成図 JSON と一緒に修正指示が渡されたら:
-
-- 変更しないノードの `id` は必ず維持する (id が変わると別の物として扱われる)。
-- 削除するノードは出力に含めない。追加するノードには新しい一意の id を付ける。
-- 出力は修正後の一部ではなく、図全体の JSON を返す。
-- ついでに、アイコンやテキストが枠からはみ出しているノードがあれば、サイズの目安に従って直してよい。
-
-## その他のフィールド (任意)
-
-- ノードの `url`: `"https://…"` を付けると、そのノードが外部リンクになる (管理画面やドキュメントへのリンクに)。
-- ノードの `rich`: テキストの一部だけ書式を変えた場合のラン配列 `[{t, c?, s?, b?}]` (c=色, s=フォントサイズpx, b=太字)。`text` は常にランを連結したプレーンテキストと一致させる。
-- ポートの `mergedKeys`: 共通化した内部レイヤで、複数の線を代表する統合ポートが持つ追加のキー (portKey と同じ形式の配列)。統合ポートはどの文脈でも「自分のポート」として表示される。
-- ノードの `innerLink`: 同じ文字列を持つノード同士は内部レイヤ (inner) を共有する (共通化)。共有したいノードに同じ innerLink を付け、inner の中身は同一にする。
-- ノードの `desc`: オブジェクトの説明 (正式名称・概要など)。文字列で改行可。ビューモードや閲覧用HTMLでオブジェクトをクリックすると表示される。補足説明を付けたいノードに使う。
-- `callout` 吹き出し (メモ用): 図の中に注釈やメモを書くための吹き出し形。メモ色で描かれる。
-- 追加の図形タイプ (v1.29.0): `triangle` 三角形 / `triangle-right` 直角三角形 / `trapezoid` 台形 / `pentagon` 五角形 / `octagon` 八角形 / `plus` 十字 / `donut` ドーナツ / `cube` 立方体 / `star` 星 / `heart` ハート / `lightning` 稲妻 / `sun` 太陽 / `moon` 月 / `chevron` 山形 / `arrow-right` `arrow-left` `arrow-up` `arrow-down` `arrow-lr` `arrow-ud` 太い矢印 / `brace-left` `brace-right` `brace-top` `brace-bottom` 中かっこ。
-- ノードの `style.iconOnly`: `true` にするとアイコンだけ (枠なし) で表示される。
-- 線の `labelPos`: ラベルの位置 (0=始点寄り〜1=終点寄り、既定 0.5)。
-- 線の `labelOff`: ラベルの横ずれ (線の進行方向に直交する px、既定 0)。縦の線でラベルを左右に逃がす時に使う。線の `label` は `\n` で改行でき、複数行で表示される。
-- 線の `rounded`: `true` にすると直角線の角が丸くなる。
-
-## 禁止事項
-
-- 存在しない `id` への接続 / `id` の重複
-- 子が親からはみ出す座標
-- `type: "port"` の生成
-- JSON 以外の文章の出力
-- ノード同士の重なり (枠の入れ子を除く)
-
-## 自己チェックリスト (出力前に必ず確認)
-
-1. すべての `edges` の `sourceId` / `targetId` が `nodes` に存在するか
-2. すべての子の座標が親の内側に完全に入っているか
-3. `id` が全体で一意か
-4. 画像にある要素を取りこぼしていないか (枠・実体・線の3種類で数える)
-
-## 例1: 入れ子のある図 (AWS の中のアプリ)
-
-```json
-{
-  "format": "infra-editor", "version": 1,
-  "view": { "x": 0, "y": 0, "scale": 1 },
+  "edgeCategories": [
+    { "id": "cat_sync", "name": "同期リクエスト", "color": "#3b82f6", "dash": "solid", "width": 2 },
+    { "id": "cat_data", "name": "データフロー", "color": "#22c55e", "dash": "solid", "width": 2 }
+  ],
+  "legendGroups": [
+    { "id": "g_protocol", "name": "プロトコル", "items": [
+      { "id": "tag_https", "name": "HTTPS", "color": "#38bdf8" },
+      { "id": "tag_sql", "name": "SQL", "color": "#22c55e" }
+    ] }
+  ],
+  "sequences": [
+    { "id": "seq_read", "name": "参照", "color": "#8b5cf6" },
+    { "id": "seq_update", "name": "更新", "color": "#ec4899" }
+  ],
   "nodes": [
-    { "id": "user", "type": "user", "text": "利用者", "x": 40, "y": 300, "width": 120, "height": 80, "z": 0 },
-    { "id": "aws", "type": "rect", "text": "AWS", "x": 200, "y": 40, "width": 760, "height": 560, "z": 0, "style": { "fill": "rgba(245,158,11,0.05)", "stroke": "#f59e0b", "textVAlign": "top" } },
-    { "id": "region", "type": "rect", "text": "東京リージョン", "x": 224, "y": 84, "width": 712, "height": 492, "z": 1, "parentId": "aws", "style": { "fill": "rgba(56,189,248,0.05)", "stroke": "#38bdf8", "textVAlign": "top" } },
-    { "id": "vpc", "type": "rect", "text": "VPC", "x": 248, "y": 128, "width": 664, "height": 424, "z": 2, "parentId": "region", "style": { "fill": "rgba(52,211,153,0.05)", "stroke": "#34d399", "textVAlign": "top" } },
-    { "id": "subnet_pub", "type": "rect", "text": "パブリックサブネット", "x": 272, "y": 172, "width": 300, "height": 356, "z": 3, "parentId": "vpc", "style": { "fill": "rgba(148,163,184,0.06)", "stroke": "#94a3b8", "textVAlign": "top" } },
-    { "id": "alb", "type": "aws-alb", "text": "ALB", "x": 296, "y": 216, "width": 140, "height": 90, "z": 4, "parentId": "subnet_pub" },
-    { "id": "subnet_pri", "type": "rect", "text": "プライベートサブネット", "x": 596, "y": 172, "width": 292, "height": 356, "z": 3, "parentId": "vpc", "style": { "fill": "rgba(148,163,184,0.06)", "stroke": "#94a3b8", "textVAlign": "top" } },
-    { "id": "ec2", "type": "aws-ec2", "text": "EC2", "x": 620, "y": 206, "width": 180, "height": 130, "z": 4, "parentId": "subnet_pri", "style": { "textVAlign": "top" } },
-    { "id": "app", "type": "rect", "text": "アプリ", "x": 637, "y": 252, "width": 146, "height": 64, "z": 5, "parentId": "ec2", "style": { "fill": "#1e293b", "stroke": "#475569" } },
-    { "id": "rds", "type": "aws-rds", "text": "RDS", "x": 620, "y": 372, "width": 150, "height": 90, "z": 4, "parentId": "subnet_pri" }
+    { "id": "user", "type": "user", "text": "利用者", "x": 40, "y": 264, "width": 150, "height": 104, "z": 20, "style": { "fontColor": "#f1f5f9" } },
+    { "id": "aws", "type": "rect", "text": "AWS", "x": 280, "y": 40, "width": 900, "height": 640, "z": 0, "style": { "fill": "rgba(245,158,11,0.05)", "stroke": "#f59e0b", "fontColor": "#e2e8f0", "fontSize": 16, "textVAlign": "top" } },
+    { "id": "region", "type": "rect", "text": "東京リージョン", "x": 308, "y": 88, "width": 844, "height": 564, "z": 1, "parentId": "aws", "style": { "fill": "rgba(56,189,248,0.05)", "stroke": "#38bdf8", "fontColor": "#e2e8f0", "fontSize": 16, "textVAlign": "top" } },
+    { "id": "vpc", "type": "rect", "text": "VPC", "x": 336, "y": 136, "width": 788, "height": 488, "z": 2, "parentId": "region", "style": { "fill": "rgba(52,211,153,0.05)", "stroke": "#34d399", "fontColor": "#e2e8f0", "fontSize": 16, "textVAlign": "top" } },
+    { "id": "subnet_pub", "type": "rect", "text": "パブリックサブネット", "x": 364, "y": 184, "width": 292, "height": 412, "z": 3, "parentId": "vpc", "style": { "fill": "rgba(148,163,184,0.06)", "stroke": "#94a3b8", "fontColor": "#e2e8f0", "fontSize": 16, "textVAlign": "top" } },
+    { "id": "alb", "type": "aws-alb", "text": "ALB", "x": 408, "y": 264, "width": 168, "height": 104, "z": 20, "parentId": "subnet_pub", "style": { "fontColor": "#f1f5f9" } },
+    { "id": "subnet_pri", "type": "rect", "text": "プライベートサブネット", "x": 692, "y": 184, "width": 404, "height": 412, "z": 3, "parentId": "vpc", "style": { "fill": "rgba(148,163,184,0.06)", "stroke": "#94a3b8", "fontColor": "#e2e8f0", "fontSize": 16, "textVAlign": "top" } },
+    { "id": "ec2", "type": "rect", "text": "EC2", "x": 724, "y": 224, "width": 340, "height": 164, "z": 4, "parentId": "subnet_pri", "style": { "fill": "rgba(245,158,11,0.06)", "stroke": "#fb923c", "fontColor": "#e2e8f0", "fontSize": 16, "textVAlign": "top" } },
+    { "id": "app", "type": "rect", "text": "アプリ", "x": 764, "y": 280, "width": 220, "height": 72, "z": 20, "parentId": "ec2",
+      "style": { "fill": "#1e293b", "stroke": "#475569", "fontColor": "#f1f5f9" },
+      "ifGroups": [{ "name": "API系", "items": [{ "id": "API-001", "desc": "業務API" }] }],
+      "inner": {
+        "frame": { "x": 0, "y": 0, "w": 880, "h": 560 },
+        "nodes": [
+          { "id": "app_api", "type": "function", "text": "API", "x": 120, "y": 220, "width": 180, "height": 104, "z": 20, "style": { "fontColor": "#f1f5f9" } },
+          { "id": "app_logic", "type": "rect", "text": "業務ロジック", "x": 500, "y": 232, "width": 220, "height": 80, "z": 20, "style": { "fill": "#1e293b", "stroke": "#475569", "fontColor": "#f1f5f9" } }
+        ],
+        "edges": [
+          { "id": "e_app_inner", "sourceId": "app_api", "sourceAnchor": "right", "targetId": "app_logic", "targetAnchor": "left", "arrows": "end", "lineType": "orthogonal", "label": "呼び出し", "categoryId": "cat_sync", "color": "#3b82f6", "dash": "solid", "width": 2 }
+        ]
+      }
+    },
+    { "id": "rds", "type": "aws-rds", "text": "RDS", "x": 792, "y": 456, "width": 168, "height": 104, "z": 20, "parentId": "subnet_pri", "style": { "fontColor": "#f1f5f9" } }
   ],
   "edges": [
-    { "id": "e1", "sourceId": "user", "sourceAnchor": "right", "targetId": "alb", "targetAnchor": "left", "arrows": "end", "lineType": "orthogonal", "label": "HTTPS" },
-    { "id": "e2", "sourceId": "alb", "sourceAnchor": "right", "targetId": "ec2", "targetAnchor": "left", "arrows": "end", "lineType": "orthogonal" },
-    { "id": "e3", "sourceId": "ec2", "sourceAnchor": "bottom", "targetId": "rds", "targetAnchor": "top", "arrows": "end", "lineType": "orthogonal", "label": "SQL" }
+    { "id": "e_user_alb", "sourceId": "user", "sourceAnchor": "right", "targetId": "alb", "targetAnchor": "left", "arrows": "end", "lineType": "orthogonal", "label": "HTTPS", "categoryId": "cat_sync", "color": "#3b82f6", "dash": "solid", "width": 2, "tagIds": ["tag_https"] },
+    { "id": "e_alb_app", "sourceId": "alb", "sourceAnchor": "right", "targetId": "app", "targetAnchor": "left", "arrows": "both", "lineType": "orthogonal", "labelFwd": "リクエスト", "labelBack": "レスポンス", "categoryId": "cat_sync", "color": "#3b82f6", "dash": "solid", "width": 2, "tagIds": ["tag_https"], "msgRefs": [{ "node": "app", "group": "API系", "id": "API-001" }] },
+    { "id": "e_app_rds", "sourceId": "app", "sourceAnchor": "bottom", "targetId": "rds", "targetAnchor": "top", "arrows": "end", "lineType": "orthogonal", "categoryId": "cat_data", "color": "#22c55e", "dash": "solid", "width": 2, "tagIds": ["tag_sql"],
+      "sequenceLabels": {
+        "seq_read": { "label": "情報参照" },
+        "seq_update": { "label": "情報更新" }
+      },
+      "sequenceShowDefault": true,
+      "sequenceDefaultId": "seq_read"
+    }
   ]
 }
 ```
 
-## 例2: フラットな図 (入れ子なし)
+## 例2: フラットな図
 
 ```json
 {
-  "format": "infra-editor", "version": 1,
+  "format": "infra-editor",
+  "version": 1,
   "view": { "x": 0, "y": 0, "scale": 1 },
   "nodes": [
-    { "id": "client", "type": "browser", "text": "ブラウザ", "x": 40, "y": 200, "width": 130, "height": 90, "z": 0 },
-    { "id": "web", "type": "nginx", "text": "Nginx", "x": 300, "y": 200, "width": 150, "height": 100, "z": 0 },
-    { "id": "db", "type": "postgres", "text": "PostgreSQL", "x": 580, "y": 200, "width": 150, "height": 100, "z": 0 }
+    { "id": "client", "type": "browser", "text": "ブラウザ", "x": 40, "y": 200, "width": 160, "height": 104, "z": 20, "style": { "fontColor": "#f1f5f9" } },
+    { "id": "web", "type": "nginx", "text": "Nginx", "x": 340, "y": 200, "width": 168, "height": 104, "z": 20, "style": { "fontColor": "#f1f5f9" } },
+    { "id": "db", "type": "postgres", "text": "PostgreSQL", "x": 660, "y": 200, "width": 176, "height": 104, "z": 20, "style": { "fontColor": "#f1f5f9" } }
   ],
   "edges": [
-    { "id": "e1", "sourceId": "client", "sourceAnchor": "right", "targetId": "web", "targetAnchor": "left", "arrows": "end", "lineType": "orthogonal" },
-    { "id": "e2", "sourceId": "web", "sourceAnchor": "right", "targetId": "db", "targetAnchor": "left", "arrows": "end", "lineType": "orthogonal", "label": "SQL" }
+    { "id": "e_client_web", "sourceId": "client", "sourceAnchor": "right", "targetId": "web", "targetAnchor": "left", "arrows": "end", "lineType": "orthogonal", "label": "HTTPS" },
+    { "id": "e_web_db", "sourceId": "web", "sourceAnchor": "right", "targetId": "db", "targetAnchor": "left", "arrows": "end", "lineType": "orthogonal", "label": "SQL" }
   ]
 }
 ```
-
-## I/F（電文）の定義と割り当て（v1.16.0）
-- 電文（メッセージ定義）は、線ではなく「オブジェクト（ノード）」側に定義します。ノードの追加フィールド `ifGroups` に、系統ごとのグループで持ちます。
-  - 形式: `"ifGroups": [ { "name": "〇〇系", "items": [ { "id": "aa1", "desc": "説明" }, { "id": "bbll", "desc": "" } ] } ]`
-  - id はそのオブジェクト内で一意にしてください。desc は電文の説明（省略可）。
-- 線（コネクタ）へは参照だけを付けます。エッジの追加フィールド `msgRefs` に、接続の両端どちらかのオブジェクトの電文を複数指定できます。
-  - 形式: `"msgRefs": [ { "node": "電文を持つノードのid", "group": "系統名", "id": "aa1" } ]`
-  - 線が消えても定義はノード側に残る設計です。電文を付けたい線には、必ず送信元（または接続先）ノード側に ifGroups を定義してから msgRefs で参照してください。
-
-## 論理接続 links（内部線同士の1対1対応付け・v1.43.0）
-- 文書のトップレベルに `links` 配列を持てます：`[{ "id": "link-xxxx", "parentEdgeId": "親階層の線のid", "source": "source側コンテナの内部線のid", "target": "target側コンテナの内部線のid", "name": "任意の名前", "monLinks": [{ "name": "Grafana", "url": "https://..." }] }]`
-- 意味：親の線が束ねている接続のうち、「Aの中のこの線」と「Bの中のこの線」が1対1で対応するという宣言です。内部線1本につき最大1つまで。
-- エディタでは内部線のプロパティ「接続の対応付け」から設定します。境界外表示（showRef）では、対応付けされた相手側オブジェクトのコピーが優先して表示されます。監視リンクは links 側が線自体のものより優先されます。
-- 対応する内部線やポートが存在しない links は読み込み時に自動で除去されます。
-
-## 外部表示の選択 refSel / 位置 refOff（v1.44.0）
-- ポート（内部レイヤーの境界オブジェクト）の任意フィールドです。`showRef: true` のとき、`"refSel": ["相手側オブジェクトのid", ...]` に入れた相手側オブジェクトだけが境界の外にコピー表示されます。対応付け（links）を作ると相手は自動で refSel に入ります。
-- `"refOff": { "dx": 0, "dy": 0 }` は表示位置のずらし量（ドラッグで保存されます）。通常は出力不要です。
-
-## データ形式の追補 (v1.50.0)
-- 吹き出しノード (type: 'callout') は `tail: {x, y}` を持てる。先端の位置をノード寸法に対する比で表す (枠の外も可、既定 {x: 0.28, y: 0.98})。本体の範囲は先端の向きから自動で決まる。
-- ポートの `refPos` は境界外コピーの位置・サイズ上書きで、`{対象ノードID: {dx, dy, w, h}}` の形。基準は単体表示の矩形 + refOff。無い対象は自動配置になる。
-
-## データ形式の追補 (v1.52.0)
-- 凡例グループ: ドキュメント直下に `legendGroups: [{id, name, items: [{id, name, color}]}]`。線の所属は `tagIds: [項目ID...]` (グループ横断のフラットな配列)。旧形式の flows / flowIds は読み込み時に「フロー」グループへ自動移行されるので、生成時は legendGroups / tagIds を使う。
-- 線の往復ラベル (v1.51.0): `labelFwd` / `labelBack` (矢印が両端 arrows:'both' のとき、通常ラベルの代わりに2行表示)。
-
-## データ形式の追補 (v1.54.0)
-- オブジェクト回転: ポート以外のノードは `rotation` を持てる。中心軸の時計回り角度で、読み込み時に0〜359度へ正規化される。0度は省略する。ポートには付けない。太い矢印を生成するときは方向別タイプを増やさず、`arrow-right`（通常）または `arrow-lr`（双方向）に `rotation` を付ける。旧 `arrow-left` / `arrow-up` / `arrow-down` / `arrow-ud` は既存ファイル互換のため読めるが、新規生成では使わない。
-- 線ラベル回転: `labelRotMode` は `auto`（線に沿う）/ `horizontal`（水平）/ `manual`（手動角度）。省略時の既定は、往復ラベル（`arrows:'both'` かつ `labelFwd` / `labelBack` のどちらかあり）が `auto`、通常ラベルが `horizontal`。`labelRotation` は `manual` の角度で、読み込み時におおむね-180〜179度へ正規化される。
-- 往復ラベルの表示は v1.51.0 の「通常ラベル位置に2行」から変更され、線の法線方向の両側へ往き／帰りが分かれる。`labelPos` / `labelOff` はペア中心の位置を表す。
-- 境界外表示の既定値: ポートの `refSel` に相手オブジェクトIDがあっても、それだけでは表示されない。境界外コピーを出すのは利用者が明示的に有効化した `showRef: true` の場合だけ。接続・対応付け・ゴースト変換を表すデータを生成するとき、表示を意図しない限り `showRef` は付けない。既存の `showRef: true` は保持される。
-- シーケンス別ラベル: ドキュメント直下に `sequences: [{id, name, color}]` を持てる。ルートと内部レイヤーの全コネクターで共通で、並び順が代表フォールバックとホバー一覧の順序になる。色は `#8b5cf6` のような6桁16進表記。線自体の色は変えない。
-- 線の `sequenceLabels` は `{sequenceId: {label, labelFwd, labelBack}}`。`label` は通常テキスト（改行可）、`labelFwd` / `labelBack` は `arrows:'both'` の往き／帰りで、どちらかあればそのシーケンスでは通常テキストより優先される。既存の `label` / `labelFwd` / `labelBack` は保持してよいが、シーケンスラベルが1件でもある線では表示対象シーケンスだけが使われ、対象0件では従来ラベルも出ない。シーケンスラベルがない線だけ従来ラベルが出る。
-- 複数シーケンスが表示対象の線は既定で件数だけを表示し、内訳はマウスオーバーで見る。線に `sequenceShowDefault: true` がある場合だけ代表1件と残り件数を併記する。代表は `sequenceDefaultId` で指定でき、未指定または代表が非表示なら表示中シーケンスの定義順で先頭になる。代表指定は、その線に実在するシーケンスラベルを指すこと。
-- シーケンスの表示選択自体は保存されない。凡例グループ（`legendGroups` / `tagIds`）は線自体の表示／非表示、シーケンスは線を残したままテキストだけの切替なので、用途を混ぜない。不正・削除済みシーケンス参照、空ラベル、宙吊り代表参照は読み込み時に除去される。
-- 直交線のスナップ追随: 線の `bendSnap` / `bend2Snap` は、対応する `bend` / `bend2` がどちらの端点スタブへスナップしているかを表す `source` または `target`。ある場合は保存された絶対座標より現在の端点スロットが優先される。生成時は通常付けなくてよい。メタデータがなくても、bend の値が同じアンカーの可能なスロットのスタブ座標へ正確に一致する既存データは、旧スロットへスナップ済みとして現在のスロットへ追随する。意図的な通常の手動 bend を残したい場合は、スロットのスタブ座標そのものには置かない。対応する bend が数値でない、または値が `source` / `target` 以外のメタデータは読み込み時に除去される。
