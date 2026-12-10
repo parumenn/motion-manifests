@@ -141,6 +141,34 @@ const TENANT_META = {
     ogTitle: 'ねむ｜アイテム検索はこちら',
     description: '白に生きる（Instagram @soruto_0011）のアイテム検索ページ。白だけのアイテム（ホワイトで統一する、静かで清潔感のある暮らしの商品）を商品IDで検索できます。気になる商品を♡すると、値下がりしたときに通知でお知らせします。',
   },
+  // Fleet tenants onboarded after the migration (2026-12-11): established
+  // operator-run pages, made indexable like the nine above. Their theme
+  // is the platform default palette, identical to the no-meta rendering,
+  // so the head meta is the only visible change.
+  yoi: {
+    theme: { bg: '#FFF9F2', ink: '#3D2C29', accent: '#E8836B', pink: '#C4572E', line: '#F0E0D2' },
+    themeColor: '#FFF9F2',
+    ogTitle: 'よい｜アイテム検索はこちら',
+    description: 'よい（Instagram @kotoko.999）のアイテム検索ページ。晩酌のある暮らしを格上げするグラス・酒器・器などのアイテムを商品IDで検索できます。気になる商品を♡すると、値下がりしたときに通知でお知らせします。',
+  },
+  yusakura: {
+    theme: { bg: '#FFF9F2', ink: '#3D2C29', accent: '#E8836B', pink: '#C4572E', line: '#F0E0D2' },
+    themeColor: '#FFF9F2',
+    ogTitle: 'ゆさくら｜アイテム検索はこちら',
+    description: 'ゆさくら（Instagram @yusakura.101010）のアイテム検索ページ。アートのある暮らしを彩る絵画・ポスター・額装・オブジェなどのアイテムを商品IDで検索できます。気になる商品を♡すると、値下がりしたときに通知でお知らせします。',
+  },
+  nico: {
+    theme: { bg: '#FFF9F2', ink: '#3D2C29', accent: '#E8836B', pink: '#C4572E', line: '#F0E0D2' },
+    themeColor: '#FFF9F2',
+    ogTitle: 'にこ｜アイテム検索はこちら',
+    description: 'にこ（Instagram @nicospace.111111）のアイテム検索ページ。腕時計を美しく飾り、大切に保管するための時計ケースやウォッチワインダーなどのアイテムを商品IDで検索できます。気になる商品を♡すると、値下がりしたときに通知でお知らせします。',
+  },
+  biyori: {
+    theme: { bg: '#FFF9F2', ink: '#3D2C29', accent: '#E8836B', pink: '#C4572E', line: '#F0E0D2' },
+    themeColor: '#FFF9F2',
+    ogTitle: 'びより｜アイテム検索はこちら',
+    description: 'びより（Instagram @takespace.121212）のアイテム検索ページ。コーヒーのある暮らしを上質にする豆・器具・カップなどのアイテムを商品IDで検索できます。気になる商品を♡すると、値下がりしたときに通知でお知らせします。',
+  },
 };
 
 const PAGE_CSS = `
