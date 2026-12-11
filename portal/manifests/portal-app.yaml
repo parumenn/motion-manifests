@@ -85,7 +85,7 @@ spec:
         app: portal-app
       annotations:
         # ConfigMap(default.conf) の sha256。conf 変更時は必ず更新し Pod をロールさせる。
-        checksum/portal-nginx-conf: "3c4f5a26ffbbc59d82256c880cf3bbe0087ca00517446702fcc1292e5b25a226"
+        checksum/portal-nginx-conf: "0888f6b9cc78e5c6283cc600e0dff12f577c93feda5d99bcb559636f06d40393"
     spec:
       containers:
       - name: git-sync
