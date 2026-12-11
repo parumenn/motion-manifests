@@ -91,31 +91,16 @@ spec:
         blog/client-sha256: "959927bf25eead49"
     spec:
       containers:
-      - name: git-sync
-        image: registry.k8s.io/git-sync/git-sync:v4.2.4
-        # 永続化先の hostPath は kubelet が root 所有で作るため、既定ユーザ (65533) では
-        # .git を作れず clone が失敗する。git-sync だけ root で動かす (books と同方式)。
-        securityContext:
-          runAsUser: 0
-        args:
-        - --repo=https://github.com/parumenn/motion-manifests
-        - --ref=main
-        - --root=/git
-        - --link=blogcurrent
-        - --period=120s
-        - --max-failures=30
-        resources:
-          requests: { memory: "32Mi", cpu: "10m" }
-          limits: { memory: "128Mi", cpu: "200m" }
-        volumeMounts:
-        - name: content
-          mountPath: /git
+      # git-sync は blog-gitsync Deployment に分離した (blog-gitsync.yaml)。
+      # ここにサイドカーを戻してはいけない: ローリング更新時に新旧 Pod の
+      # git-sync が同じ PVC を同時書きすると blogcurrent の切替先が不完全に
+      # なりトップが 500 になる (2026-12-11 に実際に発生)。
       - name: app
         image: oven/bun:1-alpine
         command:
         - sh
         - -c
-        - while [ ! -f /git/blogcurrent/blog/server/server.mjs ]; do sleep 2; done; exec bun /git/blogcurrent/blog/server/server.mjs
+        - while [ ! -f /git/blogcurrent/blog/server/server.mjs ] || [ ! -f /git/blogcurrent/blog/app/index.html ]; do sleep 2; done; exec bun /git/blogcurrent/blog/server/server.mjs
         ports:
         - containerPort: 8080
         readinessProbe:
