@@ -8868,6 +8868,10 @@ function priceLabel(item, live, messages) {
 var defineAction = createDefineAction();
 var savedProductsAction = savedProductsActionFor();
 
+// src/actions.ts
+import { AsyncLocalStorage } from "async_hooks";
+import { randomBytes, scrypt, timingSafeEqual } from "crypto";
+
 // src/schema.ts
 var articles = sqliteTable("articles", {
   id: integer("id").primaryKey({ autoIncrement: true }),
@@ -8976,6 +8980,128 @@ var redirects = sqliteTable("redirects", {
 });
 
 // src/actions.ts
+var requestIpStorage = new AsyncLocalStorage;
+function sourceIp() {
+  return requestIpStorage.getStore() ?? "unknown";
+}
+function httpError(status, message) {
+  return Object.assign(new Error(message), { status });
+}
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+var RATE_LIMIT_MESSAGE = "\u8A66\u884C\u56DE\u6570\u304C\u591A\u3059\u304E\u307E\u3059\u3002\u3057\u3070\u3089\u304F\u6642\u9593\u3092\u304A\u3044\u3066\u304B\u3089\u3082\u3046\u4E00\u5EA6\u304A\u8A66\u3057\u304F\u3060\u3055\u3044\u3002";
+var authFailures = new Map;
+var globalAuthFailureTimes = [];
+var globalAuthLockedUntil = 0;
+function assertAuthNotLocked() {
+  const now = Date.now();
+  if (now < globalAuthLockedUntil)
+    throw httpError(429, RATE_LIMIT_MESSAGE);
+  const rec = authFailures.get(sourceIp());
+  if (rec && now < rec.lockedUntil)
+    throw httpError(429, RATE_LIMIT_MESSAGE);
+}
+async function noteAuthFailure(kind) {
+  const ip = sourceIp();
+  const now = Date.now();
+  let rec = authFailures.get(ip);
+  if (!rec || now - rec.windowStart > 15 * 60000) {
+    rec = { count: 0, windowStart: now, lockedUntil: 0 };
+    authFailures.set(ip, rec);
+  }
+  rec.count += 1;
+  while (globalAuthFailureTimes.length > 0 && now - (globalAuthFailureTimes[0] ?? 0) > 10 * 60000) {
+    globalAuthFailureTimes.shift();
+  }
+  globalAuthFailureTimes.push(now);
+  if (globalAuthFailureTimes.length >= 100 && now >= globalAuthLockedUntil) {
+    globalAuthLockedUntil = now + 5 * 60000;
+    console.log(`[auth] global lockout engaged (${globalAuthFailureTimes.length} failures/10min)`);
+  }
+  console.log(`[auth] ${kind} failure ip=${ip} count=${rec.count}`);
+  if (rec.count >= 10) {
+    rec.lockedUntil = now + 15 * 60000;
+    console.log(`[auth] ip lockout engaged ip=${ip} until=${new Date(rec.lockedUntil).toISOString()}`);
+  } else if (rec.count >= 5) {
+    await sleep(Math.min(1000 * 2 ** (rec.count - 5), 16000));
+  }
+}
+function noteAuthSuccess() {
+  authFailures.delete(sourceIp());
+}
+var rateBuckets = new Map;
+var viewDedup = new Map;
+function checkRateLimit(key, limit, windowMs) {
+  const now = Date.now();
+  const hits = (rateBuckets.get(key) ?? []).filter((t) => now - t < windowMs);
+  if (hits.length >= limit) {
+    rateBuckets.set(key, hits);
+    throw httpError(429, RATE_LIMIT_MESSAGE);
+  }
+  hits.push(now);
+  rateBuckets.set(key, hits);
+}
+var SCRYPT_PARAMS = { N: 16384, r: 8, p: 1 };
+var SCRYPT_KEYLEN = 32;
+function scryptAsync(password, salt, keylen, params) {
+  return new Promise((resolve, reject) => {
+    scrypt(password, salt, keylen, params, (err, key) => err ? reject(err) : resolve(key));
+  });
+}
+async function hashPasscode(passcode) {
+  const salt = randomBytes(16);
+  const key = await scryptAsync(passcode, salt, SCRYPT_KEYLEN, SCRYPT_PARAMS);
+  return [
+    "scrypt",
+    "v1",
+    `N=${SCRYPT_PARAMS.N},r=${SCRYPT_PARAMS.r},p=${SCRYPT_PARAMS.p}`,
+    salt.toString("base64"),
+    key.toString("base64")
+  ].join("$");
+}
+async function verifyPasscode(stored, passcode) {
+  if (stored.startsWith("scrypt$")) {
+    const parts = stored.split("$");
+    if (parts.length !== 5)
+      return { ok: false, legacy: false };
+    const paramMap = new Map((parts[2] ?? "").split(",").map((kv) => {
+      const [k, v] = kv.split("=");
+      return [k, Number(v)];
+    }));
+    const params = {
+      N: paramMap.get("N") ?? SCRYPT_PARAMS.N,
+      r: paramMap.get("r") ?? SCRYPT_PARAMS.r,
+      p: paramMap.get("p") ?? SCRYPT_PARAMS.p
+    };
+    const salt = Buffer.from(parts[3] ?? "", "base64");
+    const expected = Buffer.from(parts[4] ?? "", "base64");
+    if (expected.length === 0)
+      return { ok: false, legacy: false };
+    const candidate = await scryptAsync(passcode, salt, expected.length, params);
+    return {
+      ok: candidate.length === expected.length && timingSafeEqual(candidate, expected),
+      legacy: false
+    };
+  }
+  const [salt, hash] = stored.split(":");
+  if (!salt || !hash)
+    return { ok: false, legacy: false };
+  const candidate = Buffer.from(await sha256Hex(`${salt}:${passcode}`), "utf8");
+  const expected = Buffer.from(hash, "utf8");
+  return {
+    ok: candidate.length === expected.length && timingSafeEqual(candidate, expected),
+    legacy: true
+  };
+}
+async function createAdminSession(ctx) {
+  const token = randomToken();
+  await ctx.db().insert(adminSessions).values({
+    token: await sha256Hex(token),
+    expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)
+  });
+  return token;
+}
 async function sha256Hex(text) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -8996,12 +9122,12 @@ async function setRawSetting(ctx, key, value) {
 }
 async function requireAdmin(ctx, token) {
   if (!token)
-    throw new Error("\u7BA1\u7406\u753B\u9762\u306E\u30ED\u30C3\u30AF\u3092\u89E3\u9664\u3057\u3066\u304F\u3060\u3055\u3044\u3002");
+    throw httpError(401, "\u7BA1\u7406\u753B\u9762\u306E\u30ED\u30C3\u30AF\u3092\u89E3\u9664\u3057\u3066\u304F\u3060\u3055\u3044\u3002");
   const db = ctx.db();
-  const rows = await db.select().from(adminSessions).where(eq(adminSessions.token, token));
+  const rows = await db.select().from(adminSessions).where(eq(adminSessions.token, await sha256Hex(token)));
   const session = rows[0];
   if (!session || session.expiresAt.getTime() <= Date.now()) {
-    throw new Error("\u7BA1\u7406\u30BB\u30C3\u30B7\u30E7\u30F3\u306E\u6709\u52B9\u671F\u9650\u304C\u5207\u308C\u3066\u3044\u307E\u3059\u3002\u3082\u3046\u4E00\u5EA6\u30ED\u30C3\u30AF\u3092\u89E3\u9664\u3057\u3066\u304F\u3060\u3055\u3044\u3002");
+    throw httpError(401, "\u7BA1\u7406\u30BB\u30C3\u30B7\u30E7\u30F3\u306E\u6709\u52B9\u671F\u9650\u304C\u5207\u308C\u3066\u3044\u307E\u3059\u3002\u3082\u3046\u4E00\u5EA6\u30ED\u30C3\u30AF\u3092\u89E3\u9664\u3057\u3066\u304F\u3060\u3055\u3044\u3002");
   }
 }
 async function isAdmin(ctx, token) {
@@ -9308,6 +9434,19 @@ var Actions = {
     response: object({ views: number2() }),
     async handler(ctx, args) {
       const db = ctx.db();
+      const dedupKey = `view:${sourceIp()}:${args.id}`;
+      const last = viewDedup.get(dedupKey);
+      if (last !== undefined && Date.now() - last < 60000) {
+        const current = await db.select().from(articles).where(eq(articles.id, args.id));
+        return { views: current[0]?.views ?? 0 };
+      }
+      viewDedup.set(dedupKey, Date.now());
+      if (viewDedup.size > 5000) {
+        const cutoff = Date.now() - 60000;
+        for (const [k, t] of viewDedup)
+          if (t < cutoff)
+            viewDedup.delete(k);
+      }
       await db.update(articles).set({ views: sql`${articles.views} + 1` }).where(eq(articles.id, args.id));
       await db.insert(viewEvents).values({ articleId: args.id });
       const rows = await db.select().from(articles).where(eq(articles.id, args.id));
@@ -9687,6 +9826,7 @@ Sitemap: ${base}/sitemap.xml`;
     }),
     response: object({ ok: literal(true) }),
     async handler(ctx, args) {
+      checkRateLimit(`contact:${sourceIp()}`, 5, 60000);
       const db = ctx.db();
       await db.insert(contactMessages).values({
         name: args.name,
@@ -9728,9 +9868,10 @@ Sitemap: ${base}/sitemap.xml`;
   }),
   seedInitialContent: defineAction({
     description: "Seeds the three real articles the user wrote for Hatena (X automation, Muse orchestration, stock-trading agent) plus default site settings, only when the blog is empty.",
-    request: object({}),
+    request: object({ token: string2().min(1).max(200) }),
     response: object({ seeded: boolean2(), count: number2() }),
-    async handler(ctx) {
+    async handler(ctx, args) {
+      await requireAdmin(ctx, args.token);
       const db = ctx.db();
       for (const [key, value] of Object.entries(DEFAULT_SETTINGS)) {
         await db.insert(settings).values({ key, value }).onConflictDoNothing();
@@ -9833,23 +9974,22 @@ Sitemap: ${base}/sitemap.xml`;
   setAdminPasscode: defineAction({
     description: "Sets the admin passcode the first time, or changes it when called with a live admin token. Returns a fresh admin session token.",
     request: object({
-      passcode: string2().min(6).max(100),
+      passcode: string2().min(12).max(100),
       token: string2().max(200).default("")
     }),
     response: object({ token: string2() }),
     async handler(ctx, args) {
+      assertAuthNotLocked();
       const stored = await getRawSetting(ctx, "admin_pass");
       if (stored && !await isAdmin(ctx, args.token)) {
-        throw new Error("\u30D1\u30B9\u30B3\u30FC\u30C9\u306E\u5909\u66F4\u306B\u306F\u7BA1\u7406\u30BB\u30C3\u30B7\u30E7\u30F3\u304C\u5FC5\u8981\u3067\u3059\u3002");
+        await noteAuthFailure("setAdminPasscode");
+        throw httpError(403, "\u30D1\u30B9\u30B3\u30FC\u30C9\u306E\u5909\u66F4\u306B\u306F\u7BA1\u7406\u30BB\u30C3\u30B7\u30E7\u30F3\u304C\u5FC5\u8981\u3067\u3059\u3002");
       }
-      const salt = randomToken(8);
-      const hash = await sha256Hex(`${salt}:${args.passcode}`);
-      await setRawSetting(ctx, "admin_pass", `${salt}:${hash}`);
-      const token = randomToken();
-      await ctx.db().insert(adminSessions).values({
-        token,
-        expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)
-      });
+      await setRawSetting(ctx, "admin_pass", await hashPasscode(args.passcode));
+      const db = ctx.db();
+      await db.delete(adminSessions);
+      const token = await createAdminSession(ctx);
+      noteAuthSuccess();
       return { token };
     }
   }),
@@ -9858,18 +9998,20 @@ Sitemap: ${base}/sitemap.xml`;
     request: object({ passcode: string2().min(1).max(100) }),
     response: object({ token: string2() }),
     async handler(ctx, args) {
+      assertAuthNotLocked();
       const stored = await getRawSetting(ctx, "admin_pass");
-      const [salt, hash] = stored.split(":");
-      if (!salt || !hash)
+      if (!stored)
         throw new Error("\u7BA1\u7406\u30D1\u30B9\u30B3\u30FC\u30C9\u304C\u307E\u3060\u8A2D\u5B9A\u3055\u308C\u3066\u3044\u307E\u305B\u3093\u3002");
-      const candidate = await sha256Hex(`${salt}:${args.passcode}`);
-      if (candidate !== hash)
-        throw new Error("\u30D1\u30B9\u30B3\u30FC\u30C9\u304C\u9055\u3044\u307E\u3059\u3002");
-      const token = randomToken();
-      await ctx.db().insert(adminSessions).values({
-        token,
-        expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)
-      });
+      const { ok, legacy } = await verifyPasscode(stored, args.passcode);
+      if (!ok) {
+        await noteAuthFailure("adminLogin");
+        throw httpError(401, "\u30D1\u30B9\u30B3\u30FC\u30C9\u304C\u9055\u3044\u307E\u3059\u3002");
+      }
+      noteAuthSuccess();
+      if (legacy) {
+        await setRawSetting(ctx, "admin_pass", await hashPasscode(args.passcode));
+      }
+      const token = await createAdminSession(ctx);
       return { token };
     }
   }),
@@ -9879,6 +10021,7 @@ Sitemap: ${base}/sitemap.xml`;
     response: object({ ok: literal(true) }),
     async handler(ctx, args) {
       const db = ctx.db();
+      await db.delete(adminSessions).where(eq(adminSessions.token, await sha256Hex(args.token)));
       await db.delete(adminSessions).where(eq(adminSessions.token, args.token));
       return { ok: true };
     }
@@ -10121,6 +10264,7 @@ Sitemap: ${base}/sitemap.xml`;
     }),
     response: object({ ok: literal(true) }),
     async handler(ctx, args) {
+      checkRateLimit(`comment:${sourceIp()}`, 5, 60000);
       const db = ctx.db();
       const rows = await db.select().from(articles).where(eq(articles.id, args.articleId));
       if (!rows[0] || rows[0].status !== "published")
@@ -10231,14 +10375,15 @@ Sitemap: ${base}/sitemap.xml`;
     request: object({ email: string2().trim().min(3).max(200) }),
     response: object({ ok: literal(true), already: boolean2() }),
     async handler(ctx, args) {
+      checkRateLimit(`subscribe:${sourceIp()}`, 5, 60000);
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(args.email)) {
         throw new Error("\u30E1\u30FC\u30EB\u30A2\u30C9\u30EC\u30B9\u306E\u5F62\u5F0F\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093\u3002");
       }
       const db = ctx.db();
       const existing = await db.select().from(subscribers).where(eq(subscribers.email, args.email));
-      if (existing.length > 0)
-        return { ok: true, already: true };
-      await db.insert(subscribers).values({ email: args.email });
+      if (existing.length === 0) {
+        await db.insert(subscribers).values({ email: args.email });
+      }
       return { ok: true, already: false };
     }
   }),
@@ -10639,7 +10784,7 @@ Sitemap: ${base}/sitemap.xml`;
     async handler(ctx, args) {
       const account = await accountByApiKey(ctx, args.apiKey);
       if (!account)
-        throw new Error("API\u30AD\u30FC\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093\u3002");
+        throw httpError(401, "API\u30AD\u30FC\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093\u3002");
       const db = ctx.db();
       const now = new Date;
       const slug = args.slug?.trim() || `post-${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}-${Date.now().toString(36)}`;
@@ -10684,7 +10829,7 @@ Sitemap: ${base}/sitemap.xml`;
     async handler(ctx, args) {
       const account = await accountByApiKey(ctx, args.apiKey);
       if (!account)
-        throw new Error("API\u30AD\u30FC\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093\u3002");
+        throw httpError(401, "API\u30AD\u30FC\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093\u3002");
       const db = ctx.db();
       const rows = await db.select().from(xPosts).where(and(eq(xPosts.accountId, account.id), eq(xPosts.status, "pending"))).orderBy(xPosts.id);
       const articles2 = await db.select().from(articles);
@@ -10713,12 +10858,12 @@ Sitemap: ${base}/sitemap.xml`;
     async handler(ctx, args) {
       const account = await accountByApiKey(ctx, args.apiKey);
       if (!account)
-        throw new Error("API\u30AD\u30FC\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093\u3002");
+        throw httpError(401, "API\u30AD\u30FC\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093\u3002");
       const db = ctx.db();
       const rows = await db.select().from(xPosts).where(eq(xPosts.id, args.postId));
       const row = rows[0];
       if (!row || row.accountId !== account.id)
-        throw new Error("\u5BFE\u8C61\u306E\u6295\u7A3F\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+        throw httpError(403, "\u5BFE\u8C61\u306E\u6295\u7A3F\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
       await db.update(xPosts).set({
         status: args.status,
         postUrl: args.postUrl,
@@ -10933,6 +11078,9 @@ var DB_PATH = join(DATA_DIR, "app.db");
 var sqlite = new Database2(DB_PATH, { create: true });
 sqlite.exec("PRAGMA journal_mode=WAL;");
 var db = drizzle(sqlite, { schema: exports_schema });
+try {
+  sqlite.exec("DELETE FROM admin_sessions WHERE length(token) <> 64");
+} catch {}
 function blobPath(key) {
   const safe = normalize(key).replace(/^(\.\.[/\\])+/, "");
   return join(DATA_DIR, "blobs", safe);
@@ -11014,6 +11162,15 @@ var ctx = {
   },
   tool: {}
 };
+function sourceIpOf(req) {
+  const cf = req.headers.get("cf-connecting-ip");
+  if (cf)
+    return cf.trim();
+  const xff = req.headers.get("x-forwarded-for");
+  if (xff)
+    return (xff.split(",")[0] ?? "").trim() || "unknown";
+  return "unknown";
+}
 async function callAction(name, args) {
   const def = Actions[name];
   if (!def || typeof def.handler !== "function") {
@@ -11267,157 +11424,180 @@ function staticPages(pathname) {
   }
   return null;
 }
-var server = Bun.serve({
-  port: PORT,
-  hostname: "0.0.0.0",
-  async fetch(req) {
-    const url = new URL(req.url);
-    const path = decodeURIComponent(url.pathname);
-    if (path === "/healthz")
-      return new Response("ok", { status: 200 });
-    if (req.method === "POST" && (path === "/actions" || path.endsWith("/actions"))) {
-      try {
-        const body = await req.json();
-        if (!body.action) {
-          return Response.json({ error: "missing action" }, { status: 400 });
-        }
-        const data = await callAction(body.action, body.args ?? {});
-        return Response.json({ data });
-      } catch (e) {
-        const status = e.status ?? 200;
-        return Response.json({ error: e.message }, { status });
+function withSecurityHeaders(res) {
+  try {
+    res.headers.set("X-Content-Type-Options", "nosniff");
+    res.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
+    res.headers.set("X-Frame-Options", "SAMEORIGIN");
+    res.headers.set("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+    res.headers.set("Content-Security-Policy", "object-src 'none'; base-uri 'self'; frame-ancestors 'self'");
+  } catch {}
+  return res;
+}
+function isSensitivePath(path) {
+  const lower = path.toLowerCase();
+  if (lower.split("/").some((seg) => seg.startsWith(".")))
+    return true;
+  return /\.(map|sql|zip|db|sqlite|bak|env|pem|key)$/.test(lower);
+}
+async function handleRequest(req) {
+  const url = new URL(req.url);
+  const path = decodeURIComponent(url.pathname);
+  if (path === "/healthz")
+    return new Response("ok", { status: 200 });
+  if (req.method === "POST" && (path === "/actions" || path.endsWith("/actions"))) {
+    try {
+      const body = await req.json();
+      if (!body.action) {
+        return Response.json({ error: "missing action" }, { status: 400 });
       }
+      const data = await requestIpStorage.run(sourceIpOf(req), () => callAction(body.action, body.args ?? {}));
+      return Response.json({ data });
+    } catch (e) {
+      const status = e.status ?? 200;
+      return Response.json({ error: e.message }, { status });
     }
-    if (req.method !== "GET" && req.method !== "HEAD") {
-      return new Response("method not allowed", { status: 405 });
-    }
-    if (path === "/ads.txt") {
-      const f = Bun.file(join(APP_DIR, "ads.txt"));
-      if (await f.exists()) {
-        return new Response(f, {
-          headers: { "content-type": "text/plain; charset=utf-8" }
-        });
-      }
-      return new Response(`google.com, pub-8961158026153736, DIRECT, f08c47fec0942fa0
-`, {
+  }
+  if (req.method !== "GET" && req.method !== "HEAD") {
+    return new Response("method not allowed", { status: 405 });
+  }
+  if (isSensitivePath(path)) {
+    return new Response("not found", { status: 404 });
+  }
+  if (path === "/ads.txt") {
+    const f = Bun.file(join(APP_DIR, "ads.txt"));
+    if (await f.exists()) {
+      return new Response(f, {
         headers: { "content-type": "text/plain; charset=utf-8" }
       });
     }
-    if (path === "/sitemap.xml" || path === "/feed.xml" || path === "/rss.xml" || path === "/robots.txt") {
-      try {
-        const files = await seoFiles();
-        if (path === "/sitemap.xml") {
-          return new Response(files.sitemap, {
-            headers: { "content-type": "application/xml; charset=utf-8" }
-          });
-        }
-        if (path === "/robots.txt") {
-          return new Response(files.robots, {
-            headers: { "content-type": "text/plain; charset=utf-8" }
-          });
-        }
-        return new Response(files.rss, {
-          headers: { "content-type": "application/rss+xml; charset=utf-8" }
+    return new Response(`google.com, pub-8961158026153736, DIRECT, f08c47fec0942fa0
+`, {
+      headers: { "content-type": "text/plain; charset=utf-8" }
+    });
+  }
+  if (path === "/sitemap.xml" || path === "/feed.xml" || path === "/rss.xml" || path === "/robots.txt") {
+    try {
+      const files = await seoFiles();
+      if (path === "/sitemap.xml") {
+        return new Response(files.sitemap, {
+          headers: { "content-type": "application/xml; charset=utf-8" }
         });
-      } catch (e) {
-        return new Response(`seo files unavailable: ${e.message}`, { status: 500 });
       }
-    }
-    if (path.startsWith("/blobs/")) {
-      const key = path.slice("/blobs/".length);
-      const f = Bun.file(blobPath(key));
-      if (!await f.exists())
-        return new Response("not found", { status: 404 });
-      const rows = await db.select().from(media).where(eq(media.blobKey, key));
-      const mime = rows[0]?.mime ?? f.type ?? "application/octet-stream";
-      return new Response(f, {
-        headers: { "content-type": mime, "cache-control": "public, max-age=604800" }
+      if (path === "/robots.txt") {
+        return new Response(files.robots, {
+          headers: { "content-type": "text/plain; charset=utf-8" }
+        });
+      }
+      return new Response(files.rss, {
+        headers: { "content-type": "application/rss+xml; charset=utf-8" }
       });
+    } catch (e) {
+      return new Response(`seo files unavailable: ${e.message}`, { status: 500 });
     }
-    if (path.startsWith("/article/")) {
-      const slug = path.slice("/article/".length);
-      const rows = await db.select().from(articles).where(eq(articles.slug, slug));
-      const a = rows[0];
-      if (a && a.status === "published" && !a.noindex) {
-        const mediaRows = await db.select().from(media);
-        const mediaUrls = {};
-        for (const m of mediaRows)
-          mediaUrls[String(m.id)] = `/blobs/${m.blobKey}`;
-        const jsonLd = {
-          "@context": "https://schema.org",
-          "@type": "BlogPosting",
-          headline: a.title,
-          description: a.excerpt,
-          datePublished: (a.publishedAt ?? a.createdAt).toISOString(),
-          dateModified: (a.updatedAt ?? a.createdAt).toISOString(),
-          author: { "@type": "Person", name: "\u3053\u3053\u306B\u3083\u3059" },
-          mainEntityOfPage: `${SITE_URL}/article/${a.slug}`
-        };
-        return new Response(pageHtml({
-          title: `${a.title} | ${SITE_TITLE}`,
-          description: a.excerpt || a.subtitle,
-          canonical: `${SITE_URL}/article/${a.slug}`,
-          ogType: "article",
-          redirectHash: `#/article/${a.slug}`,
-          body: `      <article>
+  }
+  if (path.startsWith("/blobs/")) {
+    const key = path.slice("/blobs/".length);
+    const f = Bun.file(blobPath(key));
+    if (!await f.exists())
+      return new Response("not found", { status: 404 });
+    const rows = await db.select().from(media).where(eq(media.blobKey, key));
+    const mime = rows[0]?.mime ?? f.type ?? "application/octet-stream";
+    return new Response(f, {
+      headers: { "content-type": mime, "cache-control": "public, max-age=604800" }
+    });
+  }
+  if (path.startsWith("/article/")) {
+    const slug = path.slice("/article/".length);
+    const rows = await db.select().from(articles).where(eq(articles.slug, slug));
+    const a = rows[0];
+    if (a && a.status === "published" && !a.noindex) {
+      const mediaRows = await db.select().from(media);
+      const mediaUrls = {};
+      for (const m of mediaRows)
+        mediaUrls[String(m.id)] = `/blobs/${m.blobKey}`;
+      const jsonLd = {
+        "@context": "https://schema.org",
+        "@type": "BlogPosting",
+        headline: a.title,
+        description: a.excerpt,
+        datePublished: (a.publishedAt ?? a.createdAt).toISOString(),
+        dateModified: (a.updatedAt ?? a.createdAt).toISOString(),
+        author: { "@type": "Person", name: "\u3053\u3053\u306B\u3083\u3059" },
+        mainEntityOfPage: `${SITE_URL}/article/${a.slug}`
+      };
+      const jsonLdText = JSON.stringify(jsonLd).replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/&/g, "\\u0026").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
+      return new Response(pageHtml({
+        title: `${a.title} | ${SITE_TITLE}`,
+        description: a.excerpt || a.subtitle,
+        canonical: `${SITE_URL}/article/${a.slug}`,
+        ogType: "article",
+        redirectHash: `#/article/${a.slug}`,
+        body: `      <article>
         <h1>${escapeHtml(a.title)}</h1>
         <p>${escapeHtml(a.subtitle)}</p>
 ${renderArticleBody(a.body, mediaUrls)}
         <p><a href="/#/article/${a.slug}">\u3053\u306E\u8A18\u4E8B\u3092\u30D6\u30ED\u30B0\u3067\u8AAD\u3080</a></p>
       </article>
-      <script type="application/ld+json">${JSON.stringify(jsonLd)}</script>`
-        }), { headers: { "content-type": "text/html; charset=utf-8" } });
-      }
-      if (a && a.status === "published" && a.noindex) {
-        return new Response("not found", { status: 404 });
-      }
-      const redir = await db.select().from(redirects).where(eq(redirects.fromSlug, slug));
-      if (redir[0]) {
-        return new Response(null, {
-          status: 301,
-          headers: { location: `/article/${redir[0].toSlug}` }
-        });
-      }
+      <script type="application/ld+json">${jsonLdText}</script>`
+      }), { headers: { "content-type": "text/html; charset=utf-8" } });
+    }
+    if (a && a.status === "published" && a.noindex) {
       return new Response("not found", { status: 404 });
     }
-    if (path.startsWith("/category/") || path.startsWith("/tag/")) {
-      const isCat = path.startsWith("/category/");
-      const name = path.slice(isCat ? "/category/".length : "/tag/".length);
-      const rows = await db.select().from(articles).where(eq(articles.status, "published"));
-      const items = rows.filter((a) => isCat ? a.category === name : JSON.parse(a.tags || "[]").includes(name));
-      const list = items.map((a) => `        <li><a href="/article/${a.slug}">${escapeHtml(a.title)}</a> \u2014 ${escapeHtml(a.excerpt)}</li>`).join(`
+    const redir = await db.select().from(redirects).where(eq(redirects.fromSlug, slug));
+    if (redir[0]) {
+      return new Response(null, {
+        status: 301,
+        headers: { location: `/article/${redir[0].toSlug}` }
+      });
+    }
+    return new Response("not found", { status: 404 });
+  }
+  if (path.startsWith("/category/") || path.startsWith("/tag/")) {
+    const isCat = path.startsWith("/category/");
+    const name = path.slice(isCat ? "/category/".length : "/tag/".length);
+    const rows = await db.select().from(articles).where(eq(articles.status, "published"));
+    const items = rows.filter((a) => isCat ? a.category === name : JSON.parse(a.tags || "[]").includes(name));
+    const list = items.map((a) => `        <li><a href="/article/${a.slug}">${escapeHtml(a.title)}</a> \u2014 ${escapeHtml(a.excerpt)}</li>`).join(`
 `);
-      return new Response(pageHtml({
-        title: `${isCat ? "\u30AB\u30C6\u30B4\u30EA" : "\u30BF\u30B0"}\uFF1A${name} | ${SITE_TITLE}`,
-        description: `\u300C${name}\u300D\u306E\u8A18\u4E8B\u4E00\u89A7\u3067\u3059\u3002`,
-        canonical: `${SITE_URL}${path}`,
-        body: `      <h1>${isCat ? "\u30AB\u30C6\u30B4\u30EA" : "\u30BF\u30B0"}\uFF1A${escapeHtml(name)}</h1>
+    return new Response(pageHtml({
+      title: `${isCat ? "\u30AB\u30C6\u30B4\u30EA" : "\u30BF\u30B0"}\uFF1A${name} | ${SITE_TITLE}`,
+      description: `\u300C${name}\u300D\u306E\u8A18\u4E8B\u4E00\u89A7\u3067\u3059\u3002`,
+      canonical: `${SITE_URL}${path}`,
+      body: `      <h1>${isCat ? "\u30AB\u30C6\u30B4\u30EA" : "\u30BF\u30B0"}\uFF1A${escapeHtml(name)}</h1>
       <ul>
 ${list}
       </ul>`
-      }), { headers: { "content-type": "text/html; charset=utf-8" } });
-    }
-    const staticPage = staticPages(path);
-    if (staticPage) {
-      return new Response(staticPage, {
-        headers: { "content-type": "text/html; charset=utf-8" }
-      });
-    }
-    if (path !== "/") {
-      const rel = normalize(path).replace(/^[/\\]+/, "");
-      const filePath = join(STATIC_DIR, rel);
-      if (filePath.startsWith(STATIC_DIR) && existsSync(filePath)) {
-        const f = Bun.file(filePath);
-        if (f.size > 0 || await f.exists()) {
-          return new Response(f, {
-            headers: path.startsWith("/assets/") ? { "cache-control": "public, max-age=604800" } : {}
-          });
-        }
-      }
-    }
-    return new Response(getSpaHtml(), {
+    }), { headers: { "content-type": "text/html; charset=utf-8" } });
+  }
+  const staticPage = staticPages(path);
+  if (staticPage) {
+    return new Response(staticPage, {
       headers: { "content-type": "text/html; charset=utf-8" }
     });
+  }
+  if (path !== "/") {
+    const rel = normalize(path).replace(/^[/\\]+/, "");
+    const filePath = join(STATIC_DIR, rel);
+    if (filePath.startsWith(STATIC_DIR) && existsSync(filePath)) {
+      const f = Bun.file(filePath);
+      if (f.size > 0 || await f.exists()) {
+        return new Response(f, {
+          headers: path.startsWith("/assets/") ? { "cache-control": "public, max-age=604800" } : {}
+        });
+      }
+    }
+  }
+  return new Response(getSpaHtml(), {
+    headers: { "content-type": "text/html; charset=utf-8" }
+  });
+}
+var server = Bun.serve({
+  port: PORT,
+  hostname: "0.0.0.0",
+  async fetch(req) {
+    return withSecurityHeaders(await handleRequest(req));
   }
 });
 console.log(`blog server listening on :${server.port} (static=${STATIC_DIR} data=${DATA_DIR})`);
