@@ -30,8 +30,8 @@ check() { # name url marker(optional)
 }
 check top     https://blog.parumenn.com/                              "ぱるめん部ログ"
 check article https://coconyas.parumenn.com/article/muse-orchestration "MuseでMuseを操作した話"
-redir=301 https://coconyas.parumenn.com/article/muse-orchestration
-if [ "" = "301 https://coconyas.parumenn.com/article/muse-orchestration" ]; then echo "OK   apex-redirect"; else echo "FAIL apex-redirect: "; fail=1; fi
+redir=$(curl -s -o /dev/null --max-time 15 -w "%{http_code} %{redirect_url}" https://blog.parumenn.com/article/muse-orchestration)
+if [ "$redir" = "301 https://coconyas.parumenn.com/article/muse-orchestration" ]; then echo "OK   apex-redirect"; else echo "FAIL apex-redirect: $redir"; fail=1; fi
 check about   https://blog.parumenn.com/about
 check sitemap https://blog.parumenn.com/sitemap.xml                   "<urlset"
 check robots  https://blog.parumenn.com/robots.txt                    "User-agent"
