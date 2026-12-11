@@ -796,7 +796,7 @@ spec:
         app: link-app
       annotations:
         # ConfigMap(default.conf) の sha256。conf 変更時は必ず更新し Pod をロールさせる。
-        checksum/link-nginx-conf: "e4b8ac6be23b0741b97c14706250d577cc187a1e5feb57903a5b3f0681978b16"
+        checksum/link-nginx-conf: "0608d39b8c5e9633bdc823d27da753c4cb069b06ddb06247cfbb8cf4c10ac164"
     spec:
       containers:
       - name: git-sync
