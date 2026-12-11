@@ -20,6 +20,11 @@ data:
       server_name _;
       root /git/portalcurrent/portal/app;
       index index.html;
+      add_header X-Content-Type-Options "nosniff" always;
+      add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+      add_header X-Frame-Options "DENY" always;
+      add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+      add_header Content-Security-Policy "object-src 'none'; base-uri 'self'; frame-ancestors 'none'" always;
       error_page 404 /404.html;
       location / {
         try_files $uri $uri/ =404;
@@ -30,6 +35,11 @@ data:
       }
       location /assets/ {
         add_header Cache-Control $asset_cache_control always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+        add_header X-Frame-Options "DENY" always;
+        add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+        add_header Content-Security-Policy "object-src 'none'; base-uri 'self'; frame-ancestors 'none'" always;
         try_files $uri =404;
       }
     }
@@ -75,7 +85,7 @@ spec:
         app: portal-app
       annotations:
         # ConfigMap(default.conf) の sha256。conf 変更時は必ず更新し Pod をロールさせる。
-        checksum/portal-nginx-conf: "b31ab671a63f501296e19345b80e44da46eea2cea2dce95ff221e70f94a80a9d"
+        checksum/portal-nginx-conf: "3c4f5a26ffbbc59d82256c880cf3bbe0087ca00517446702fcc1292e5b25a226"
     spec:
       containers:
       - name: git-sync
