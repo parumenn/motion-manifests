@@ -3951,7 +3951,7 @@ function drizzle(...params) {
 })(drizzle || (drizzle = {}));
 
 // server.ts
-import { existsSync, mkdirSync, readFileSync } from "fs";
+import { existsSync, mkdirSync, readFileSync, statSync } from "fs";
 import { join, normalize } from "path";
 
 // ../ts-spaces/burogusaito-2/node_modules/zod/v4/core/core.js
@@ -12355,11 +12355,22 @@ function isSensitivePath(path) {
     return true;
   return /\.(map|sql|zip|db|sqlite|bak|env|pem|key)$/.test(lower);
 }
+function contentComplete() {
+  try {
+    const idx = statSync(join(STATIC_DIR, "index.html"));
+    if (!idx.isFile() || idx.size === 0)
+      return false;
+    return statSync(join(STATIC_DIR, "assets")).isDirectory();
+  } catch {
+    return false;
+  }
+}
 async function handleRequest(req) {
   const url = new URL(req.url);
   const path = decodeURIComponent(url.pathname);
-  if (path === "/healthz")
-    return new Response("ok", { status: 200 });
+  if (path === "/healthz") {
+    return contentComplete() ? new Response("ok", { status: 200 }) : new Response("content incomplete", { status: 503 });
+  }
   const resolution = await resolveHost(url.hostname);
   if (resolution.kind === "unknown") {
     if (path === "/") {
