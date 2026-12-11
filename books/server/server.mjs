@@ -58,7 +58,7 @@ const PASSWORD_HASH = process.env.BOOKS_ADMIN_PASSWORD_HASH || '';
 const VAULT_KEY_B64 = process.env.BOOKS_VAULT_KEY || '';
 const COOKIE_NAME = '__Host-booksadmin';
 const SESSION_ABS_MS = 30 * 24 * 60 * 60 * 1000;
-const SESSION_IDLE_MS = 7 * 24 * 60 * 60 * 1000;
+const SESSION_IDLE_MS = 24 * 60 * 60 * 1000; // F10: sessions guard third-party credentials; idle window shortened from 7d to 24h (absolute cap stays 30d)
 const STATE_FILE = path.join(DATA_DIR, 'state.json');
 
 fs.mkdirSync(DATA_DIR, { recursive: true});
@@ -2229,10 +2229,12 @@ function clientIp(req) {
   // 上書き設定する値なので最優先で使う。x-forwarded-for は Ingress が追記するが
   // クライアント申告の先行ホップが残り得るため、CF ヘッダが無い場合の
   // フォールバックに留める (残余リスク: CF を経由しない到達経路が将来できた
-  // 場合、XFF 先頭は詐称可能。その場合は Ingress 側で XFF を初期化すること)。
+  // 場合に備え、フォールバックでは Ingress が追記する最終ホップを採用する
+  // (先頭ホップはクライアント申告で詐称可能。link/blog と同一方式に統一)。
   const cf = String(req.headers['cf-connecting-ip'] || '').trim();
   if (cf) return cf;
-  const xff = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+  const xffHops = String(req.headers['x-forwarded-for'] || '').split(',').map((h) => h.trim()).filter(Boolean);
+  const xff = xffHops[xffHops.length - 1] || '';
   if (xff) return xff;
   return String(req.socket && req.socket.remoteAddress || 'unknown');
 }
