@@ -60,3 +60,15 @@
   人への通知は次の Muse cron が担う)。
 - Muse cron「公開サイト可用性ウォッチャー」が Pi のアラート状態と
   公開 URL を直接確認し、異常時のみメインチャットへ報告する。
+
+## 注意: annotation ロールが git-sync のフリップに先行した場合
+
+annotation 変更による Pod ロールが git-sync の新リビジョンへの
+blogcurrent フリップより先に起きると、新 Pod は旧リビジョンの
+server.mjs を読み込んで起動し、フリップ後も旧コードを配信し続ける
+(server.mjs は起動時に読み切り、SPA シェルもメモリにキャッシュ
+されるため)。2026-12-12 のいいね機能デプロイで実際に発生した。
+見分け方: 公開シェルが参照する JS バンドル名や新機能の有無が
+期待と食い違う。対処: blogcurrent が新リビジョンを指していること
+を確認してから deployment.apps/blog-app restarted を
+行い、再起動後に verify-deploy.sh と新機能の疎通まで確認する。
