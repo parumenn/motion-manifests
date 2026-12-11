@@ -28870,7 +28870,8 @@ var articles = sqliteTable("articles", {
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date),
   blogId: integer("blog_id").notNull().default(1),
-  deletedAt: integer("deleted_at", { mode: "timestamp_ms" })
+  deletedAt: integer("deleted_at", { mode: "timestamp_ms" }),
+  preTrashStatus: text("pre_trash_status")
 }, (t) => [uniqueIndex("articles_blog_slug").on(t.blogId, t.slug)]);
 var settings = sqliteTable("settings", {
   key: text("key").primaryKey(),
@@ -29523,7 +29524,8 @@ var articleSummarySchema = object({
   likes: number2(),
   readingMin: number2(),
   createdAt: string2(),
-  updatedAt: string2()
+  updatedAt: string2(),
+  deletedAt: string2().nullable()
 });
 var articleFullSchema = articleSummarySchema.extend({
   body: string2(),
@@ -29570,7 +29572,8 @@ function toSummary(row) {
     likes: row.likes ?? 0,
     readingMin: readingMin(row.body),
     createdAt: row.createdAt.toISOString(),
-    updatedAt: row.updatedAt.toISOString()
+    updatedAt: row.updatedAt.toISOString(),
+    deletedAt: row.deletedAt ? row.deletedAt.toISOString() : null
   };
 }
 async function publishDue(ctx) {
@@ -30044,6 +30047,7 @@ var Actions = {
       limit: number2().int().positive().max(100).default(50),
       offset: number2().int().min(0).default(0),
       blogId: number2().int().positive().optional(),
+      trashed: boolean2().default(false),
       token: string2().max(200).default("")
     }),
     response: object({
@@ -30061,7 +30065,7 @@ var Actions = {
       if (!admin && scopedBlogId !== undefined) {
         admin = await sessionBlogAccess(ctx, scopedBlogId) !== null;
       }
-      const allRows = (await db.select().from(articles)).filter((a) => scopedBlogId === undefined || (a.blogId ?? 1) === scopedBlogId);
+      const allRows = (await db.select().from(articles)).filter((a) => (scopedBlogId === undefined || (a.blogId ?? 1) === scopedBlogId) && (args.trashed ? admin && a.deletedAt !== null : a.deletedAt === null));
       const all = admin ? allRows : allRows.filter((a) => a.status === "published");
       const published = all.filter((a) => a.status === "published");
       const catCount = new Map;
@@ -30252,9 +30256,10 @@ var Actions = {
       paidUrl: string2().max(500).default(""),
       noindex: boolean2().default(false),
       scheduledAt: string2().nullable().default(null),
-      blogId: number2().int().positive().optional()
+      blogId: number2().int().positive().optional(),
+      baseUpdatedAt: string2().max(40).optional()
     }),
-    response: object({ id: number2(), slug: string2() }),
+    response: object({ id: number2(), slug: string2(), updatedAt: string2() }),
     async handler(ctx, args) {
       const authBlogId = args.id ? await articleBlogId(ctx, args.id) : await resolveBlogId(ctx, { blogId: args.blogId });
       const access = await requireAdminOrBlog(ctx, args.token, authBlogId, "poster");
@@ -30297,6 +30302,9 @@ var Actions = {
         if (!existing[0])
           throw new Error("\u8A18\u4E8B\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
         const prev = existing[0];
+        if (args.baseUpdatedAt && prev.updatedAt.getTime() !== new Date(args.baseUpdatedAt).getTime()) {
+          throw httpError(409, `\u4ED6\u306E\u5834\u6240\u3067\u66F4\u65B0\u3055\u308C\u3066\u3044\u307E\u3059\uFF08\u4FDD\u5B58\u6642\u523B: ${prev.updatedAt.toISOString()}\uFF09\u3002\u5185\u5BB9\u3092\u78BA\u8A8D\u3057\u3066\u304B\u3089\u4FDD\u5B58\u3057\u3066\u304F\u3060\u3055\u3044\u3002`);
+        }
         const clash = (await db.select().from(articles).where(eq(articles.slug, slug))).filter((c) => (c.blogId ?? 1) === (prev.blogId ?? 1));
         if (clash.some((c) => c.id !== args.id))
           throw new Error("\u305D\u306E\u30B9\u30E9\u30C3\u30B0\u306F\u5225\u306E\u8A18\u4E8B\u3067\u4F7F\u308F\u308C\u3066\u3044\u307E\u3059\u3002");
@@ -30326,7 +30334,7 @@ var Actions = {
           }
         }
         ctx.invalidateQueries();
-        return { id: args.id, slug };
+        return { id: args.id, slug, updatedAt: now.toISOString() };
       }
       const targetBlogId = await resolveBlogId(ctx, { blogId: args.blogId });
       const clash = (await db.select().from(articles).where(eq(articles.slug, slug))).filter((c) => (c.blogId ?? 1) === targetBlogId);
@@ -30340,7 +30348,7 @@ var Actions = {
         await queueSubscriberNotifications(ctx, inserted);
       }
       ctx.invalidateQueries();
-      return { id: inserted.id, slug };
+      return { id: inserted.id, slug, updatedAt: inserted.updatedAt.toISOString() };
     }
   }),
   setArticleStatus: defineAction({
@@ -32931,6 +32939,155 @@ Sitemap: ${base}/sitemap.xml`;
         media: media2,
         totalBytes: rows.reduce((sum, r) => sum + r.size, 0)
       };
+    }
+  }),
+  getArticleForEdit: defineAction({
+    description: "Loads one article (any status, incl. trash) for the editor, by id, with blog-access authorization. The public getArticle is slug/host scoped and cannot serve the dashboard editor.",
+    request: object({
+      token: string2().max(200).default(""),
+      id: number2().int().positive()
+    }),
+    response: object({ article: articleFullSchema }),
+    async handler(ctx, args) {
+      await requireAdminOrArticle(ctx, args.token, args.id, "poster");
+      const db = ctx.db();
+      const rows = await db.select().from(articles).where(eq(articles.id, args.id));
+      const row = rows[0];
+      if (!row)
+        throw httpError(404, "\u8A18\u4E8B\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+      return { article: { ...toSummary(row), body: row.body, likedByMe: false } };
+    }
+  }),
+  trashArticle: defineAction({
+    description: "Moves an article to the trash (spec \xA74.5): deleted_at is set and the status is forced to draft (the previous status is remembered for restore), so every public read path excludes it immediately.",
+    request: object({
+      token: string2().max(200).default(""),
+      id: number2().int().positive()
+    }),
+    response: object({ ok: literal(true) }),
+    async handler(ctx, args) {
+      await requireAdminOrArticle(ctx, args.token, args.id, "poster");
+      const db = ctx.db();
+      const rows = await db.select().from(articles).where(eq(articles.id, args.id));
+      const row = rows[0];
+      if (!row)
+        throw httpError(404, "\u8A18\u4E8B\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+      if (!row.deletedAt) {
+        await db.update(articles).set({
+          deletedAt: new Date,
+          preTrashStatus: row.status,
+          status: "draft",
+          updatedAt: new Date
+        }).where(eq(articles.id, args.id));
+      }
+      ctx.invalidateQueries();
+      return { ok: true };
+    }
+  }),
+  restoreFromTrash: defineAction({
+    description: "Restores a trashed article to its pre-trash status.",
+    request: object({
+      token: string2().max(200).default(""),
+      id: number2().int().positive()
+    }),
+    response: object({ ok: literal(true) }),
+    async handler(ctx, args) {
+      await requireAdminOrArticle(ctx, args.token, args.id, "poster");
+      const db = ctx.db();
+      const rows = await db.select().from(articles).where(eq(articles.id, args.id));
+      const row = rows[0];
+      if (!row || !row.deletedAt) {
+        throw httpError(404, "\u30B4\u30DF\u7BB1\u306B\u305D\u306E\u8A18\u4E8B\u306F\u3042\u308A\u307E\u305B\u3093\u3002");
+      }
+      const restoreStatus = row.preTrashStatus === "published" || row.preTrashStatus === "scheduled" ? row.preTrashStatus : "draft";
+      await db.update(articles).set({
+        deletedAt: null,
+        preTrashStatus: null,
+        status: restoreStatus,
+        updatedAt: new Date
+      }).where(eq(articles.id, args.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    }
+  }),
+  purgeArticle: defineAction({
+    description: "Permanently deletes a TRASHED article (2-step confirmation happens in the UI). Refuses articles that are not in the trash.",
+    request: object({
+      token: string2().max(200).default(""),
+      id: number2().int().positive()
+    }),
+    response: object({ ok: literal(true) }),
+    async handler(ctx, args) {
+      await requireAdminOrArticle(ctx, args.token, args.id, "poster");
+      const db = ctx.db();
+      const rows = await db.select().from(articles).where(eq(articles.id, args.id));
+      const row = rows[0];
+      if (!row || !row.deletedAt) {
+        throw httpError(400, "\u30B4\u30DF\u7BB1\u306B\u3042\u308B\u8A18\u4E8B\u3060\u3051\u3092\u5B8C\u5168\u306B\u524A\u9664\u3067\u304D\u307E\u3059\u3002");
+      }
+      await db.delete(articleRevisions).where(eq(articleRevisions.articleId, args.id));
+      await db.delete(comments).where(eq(comments.articleId, args.id));
+      await db.delete(articleLikes).where(eq(articleLikes.articleId, args.id));
+      await db.delete(viewEvents).where(eq(viewEvents.articleId, args.id));
+      await db.delete(articles).where(eq(articles.id, args.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    }
+  }),
+  getRevision: defineAction({
+    description: "Full body of one revision, for the editor's history diff view (E-13).",
+    request: object({
+      token: string2().max(200).default(""),
+      revisionId: number2().int().positive()
+    }),
+    response: object({
+      id: number2(),
+      articleId: number2(),
+      title: string2(),
+      body: string2(),
+      savedAt: string2()
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db();
+      const rows = await db.select().from(articleRevisions).where(eq(articleRevisions.id, args.revisionId));
+      const rev = rows[0];
+      if (!rev)
+        throw httpError(404, "\u30EA\u30D3\u30B8\u30E7\u30F3\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+      await requireAdminOrArticle(ctx, args.token, rev.articleId, "poster");
+      return {
+        id: rev.id,
+        articleId: rev.articleId,
+        title: rev.title,
+        body: rev.body,
+        savedAt: rev.savedAt.toISOString()
+      };
+    }
+  }),
+  checkArticleSlug: defineAction({
+    description: "Availability check for an article slug within one blog (editor URL panel).",
+    request: object({
+      token: string2().max(200).default(""),
+      blogId: number2().int().positive(),
+      slug: string2().max(200),
+      excludeId: number2().int().positive().optional()
+    }),
+    response: object({ available: boolean2(), reason: string2() }),
+    async handler(ctx, args) {
+      await requireAdminOrBlog(ctx, args.token, args.blogId, "poster");
+      const slug = args.slug.trim();
+      if (!slug) {
+        return { available: true, reason: "\u7A7A\u6B04\u306E\u5834\u5408\u306F\u81EA\u52D5\u3067\u751F\u6210\u3055\u308C\u307E\u3059\u3002" };
+      }
+      if (!/^[a-z0-9][a-z0-9-_]*$/.test(slug)) {
+        return {
+          available: false,
+          reason: "\u534A\u89D2\u5C0F\u6587\u5B57\u30FB\u6570\u5B57\u30FB\u30CF\u30A4\u30D5\u30F3\u30FB\u30A2\u30F3\u30C0\u30FC\u30B9\u30B3\u30A2\u3067\u5165\u529B\u3057\u3066\u304F\u3060\u3055\u3044\u3002"
+        };
+      }
+      const db = ctx.db();
+      const rows = await db.select({ id: articles.id }).from(articles).where(and(eq(articles.blogId, args.blogId), eq(articles.slug, slug)));
+      const clash = rows.some((r) => r.id !== args.excludeId);
+      return clash ? { available: false, reason: "\u305D\u306E URL \u306F\u540C\u3058\u30D6\u30ED\u30B0\u3067\u4F7F\u308F\u308C\u3066\u3044\u307E\u3059\u3002" } : { available: true, reason: "\u4F7F\u7528\u3067\u304D\u307E\u3059\u3002" };
     }
   }),
   getSession: defineAction({
