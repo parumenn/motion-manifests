@@ -29000,6 +29000,7 @@ var blogs = sqliteTable("blogs", {
   fontHeading: text("font_heading").notNull().default(""),
   fontBody: text("font_body").notNull().default(""),
   indexable: integer("indexable", { mode: "boolean" }).notNull().default(false),
+  linkTrusted: integer("link_trusted", { mode: "boolean" }).notNull().default(false),
   status: text("status", { enum: ["active", "suspended"] }).notNull().default("active"),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date)
@@ -30046,6 +30047,7 @@ var blogInfoSchema = object({
   fontBody: string2(),
   baseUrl: string2(),
   indexable: boolean2(),
+  linkTrusted: boolean2(),
   isLegacy: boolean2()
 });
 async function purgeUserCascade(ctx, user) {
@@ -30115,6 +30117,124 @@ async function isExtraReservedSlug(ctx, slug) {
   if (!raw)
     return false;
   return raw.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean).includes(slug.toLowerCase());
+}
+function sniffImage(bytes) {
+  const b = bytes;
+  const u16be = (o) => (b[o] ?? 0) << 8 | (b[o + 1] ?? 0);
+  const u16le = (o) => (b[o] ?? 0) | (b[o + 1] ?? 0) << 8;
+  const u32be = (o) => (b[o] ?? 0) * 16777216 + ((b[o + 1] ?? 0) << 16) + ((b[o + 2] ?? 0) << 8) + (b[o + 3] ?? 0) >>> 0;
+  const u32le = (o) => (b[o] ?? 0) + ((b[o + 1] ?? 0) << 8) + ((b[o + 2] ?? 0) << 16) + (b[o + 3] ?? 0) * 16777216 >>> 0;
+  if (b.length >= 24 && b[0] === 137 && b[1] === 80 && b[2] === 78 && b[3] === 71) {
+    return { mime: "image/png", width: u32be(16), height: u32be(20) };
+  }
+  if (b.length >= 4 && b[0] === 255 && b[1] === 216 && b[2] === 255) {
+    let o = 2;
+    while (o + 4 <= b.length) {
+      if (b[o] !== 255)
+        break;
+      const marker = b[o + 1] ?? 0;
+      const len = u16be(o + 2);
+      if (len < 2)
+        break;
+      if (marker >= 192 && marker <= 195 || marker >= 197 && marker <= 199 || marker >= 201 && marker <= 203 || marker >= 205 && marker <= 207) {
+        return { mime: "image/jpeg", width: u16be(o + 7), height: u16be(o + 5) };
+      }
+      if (marker === 218)
+        break;
+      o += 2 + len;
+    }
+    return { mime: "image/jpeg", width: 0, height: 0 };
+  }
+  if (b.length >= 10 && b[0] === 71 && b[1] === 73 && b[2] === 70 && b[3] === 56 && (b[4] === 55 || b[4] === 57) && b[5] === 97) {
+    return { mime: "image/gif", width: u16le(6), height: u16le(8) };
+  }
+  if (b.length >= 30 && b[0] === 82 && b[1] === 73 && b[2] === 70 && b[3] === 70 && b[8] === 87 && b[9] === 69 && b[10] === 66 && b[11] === 80) {
+    const fourcc = String.fromCharCode(b[12] ?? 0, b[13] ?? 0, b[14] ?? 0, b[15] ?? 0);
+    if (fourcc === "VP8X") {
+      const w = 1 + ((b[24] ?? 0) | (b[25] ?? 0) << 8 | (b[26] ?? 0) << 16);
+      const h = 1 + ((b[27] ?? 0) | (b[28] ?? 0) << 8 | (b[29] ?? 0) << 16);
+      return { mime: "image/webp", width: w, height: h };
+    }
+    if (fourcc === "VP8L" && b.length >= 25) {
+      const bits = u32le(21);
+      return { mime: "image/webp", width: 1 + (bits & 16383), height: 1 + (bits >> 14 & 16383) };
+    }
+    if (fourcc === "VP8 " && b.length >= 30) {
+      return { mime: "image/webp", width: u16le(26) & 16383, height: u16le(28) & 16383 };
+    }
+    return { mime: "image/webp", width: 0, height: 0 };
+  }
+  return null;
+}
+function stripImageMetadata(bytes, mime) {
+  try {
+    if (mime === "image/jpeg") {
+      const out = [255, 216];
+      let o = 2;
+      while (o + 4 <= bytes.length) {
+        if (bytes[o] !== 255)
+          return bytes;
+        const marker = bytes[o + 1] ?? 0;
+        if (marker === 218) {
+          for (let k = o;k < bytes.length; k += 1)
+            out.push(bytes[k] ?? 0);
+          return new Uint8Array(out);
+        }
+        const len = (bytes[o + 2] ?? 0) << 8 | (bytes[o + 3] ?? 0);
+        if (len < 2 || o + 2 + len > bytes.length)
+          return bytes;
+        const drop = marker === 225 || marker >= 236 && marker <= 239 || marker === 254;
+        if (!drop)
+          for (let k = o;k < o + 2 + len; k += 1)
+            out.push(bytes[k] ?? 0);
+        o += 2 + len;
+      }
+      return new Uint8Array(out);
+    }
+    if (mime === "image/png") {
+      const out = Array.from(bytes.slice(0, 8));
+      let o = 8;
+      while (o + 8 <= bytes.length) {
+        const len = (bytes[o] ?? 0) * 16777216 + ((bytes[o + 1] ?? 0) << 16) + ((bytes[o + 2] ?? 0) << 8) + (bytes[o + 3] ?? 0) >>> 0;
+        const type = String.fromCharCode(bytes[o + 4] ?? 0, bytes[o + 5] ?? 0, bytes[o + 6] ?? 0, bytes[o + 7] ?? 0);
+        if (o + 12 + len > bytes.length)
+          return bytes;
+        const drop = ["tEXt", "iTXt", "zTXt", "eXIf", "tIME"].includes(type);
+        if (!drop)
+          for (let k = o;k < o + 12 + len; k += 1)
+            out.push(bytes[k] ?? 0);
+        o += 12 + len;
+        if (type === "IEND")
+          break;
+      }
+      return new Uint8Array(out);
+    }
+    if (mime === "image/webp") {
+      const out = Array.from(bytes.slice(0, 12));
+      let o = 12;
+      while (o + 8 <= bytes.length) {
+        const type = String.fromCharCode(bytes[o] ?? 0, bytes[o + 1] ?? 0, bytes[o + 2] ?? 0, bytes[o + 3] ?? 0);
+        const len = (bytes[o + 4] ?? 0) | (bytes[o + 5] ?? 0) << 8 | (bytes[o + 6] ?? 0) << 16 | (bytes[o + 7] ?? 0) * 16777216;
+        const padded = len + len % 2;
+        if (o + 8 + padded > bytes.length)
+          return bytes;
+        const drop = type === "EXIF" || type === "XMP ";
+        if (!drop)
+          for (let k = o;k < o + 8 + padded; k += 1)
+            out.push(bytes[k] ?? 0);
+        o += 8 + padded;
+      }
+      const total = out.length - 8;
+      out[4] = total & 255;
+      out[5] = total >> 8 & 255;
+      out[6] = total >> 16 & 255;
+      out[7] = total >> 24 & 255;
+      return new Uint8Array(out);
+    }
+  } catch {
+    return bytes;
+  }
+  return bytes;
 }
 var Actions = {
   listArticles: defineAction({
@@ -30420,6 +30540,7 @@ var Actions = {
         ctx.invalidateQueries();
         return { id: args.id, slug, updatedAt: now.toISOString() };
       }
+      checkRateLimit(`artcreate:${access.user ? `u${access.user.id}` : sourceIp()}`, 30, 60 * 60000);
       const targetBlogId = await resolveBlogId(ctx, { blogId: args.blogId });
       const clash = (await db.select().from(articles).where(eq(articles.slug, slug))).filter((c) => (c.blogId ?? 1) === targetBlogId);
       if (clash.length > 0)
@@ -30488,25 +30609,28 @@ var Actions = {
       hostMode: _enum(["blog", "portal"]),
       blog: blogInfoSchema.nullable(),
       portalName: string2(),
-      portalDescription: string2()
+      portalDescription: string2(),
+      turnstileSiteKey: string2()
     }),
     async handler(ctx) {
       const settings2 = await loadSettings(ctx);
       const portalName = (await getRawSetting(ctx, "portal_name")).trim() || "\u3071\u308B\u3081\u3093\u30D6\u30ED\u30B0";
       const portalDescription = (await getRawSetting(ctx, "portal_description")).trim();
+      const turnstileSiteKey = (await getRawSetting(ctx, "turnstile_site_key")).trim();
       const hostBlogId = ctxBlogId();
       if (ctxHostKind() === "portal") {
-        return { ...settings2, hostMode: "portal", blog: null, portalName, portalDescription };
+        return { ...settings2, hostMode: "portal", blog: null, portalName, portalDescription, turnstileSiteKey };
       }
       const blog = hostBlogId ? await getBlogById(ctx, hostBlogId) : await legacyBlog(ctx);
       if (!blog)
-        return { ...settings2, hostMode: "blog", blog: null, portalName, portalDescription };
+        return { ...settings2, hostMode: "blog", blog: null, portalName, portalDescription, turnstileSiteKey };
       const isLegacy = blog.slug === LEGACY_BLOG_SLUG;
       return {
         ...settings2,
         hostMode: "blog",
         portalName,
         portalDescription,
+        turnstileSiteKey,
         blog: {
           id: blog.id,
           slug: blog.slug,
@@ -30518,6 +30642,7 @@ var Actions = {
           fontBody: blog.fontBody,
           baseUrl: blogBaseUrl(blog, settings2),
           indexable: isLegacy ? true : blog.indexable,
+          linkTrusted: isLegacy ? true : blog.linkTrusted,
           isLegacy
         }
       };
@@ -30837,11 +30962,15 @@ Sitemap: ${base}/sitemap.xml`;
     request: object({
       name: string2().trim().min(1).max(100),
       email: string2().trim().min(1).max(200),
-      message: string2().trim().min(1).max(5000)
+      message: string2().trim().min(1).max(5000),
+      turnstileToken: string2().max(4096).default("")
     }),
     response: object({ ok: literal(true) }),
     async handler(ctx, args) {
       checkRateLimit(`contact:${sourceIp()}`, 5, 60000);
+      if (!await verifyTurnstileIfConfigured(ctx, args.turnstileToken)) {
+        throw httpError(400, "\u30DC\u30C3\u30C8\u78BA\u8A8D\u306B\u5931\u6557\u3057\u307E\u3057\u305F\u3002\u3082\u3046\u4E00\u5EA6\u304A\u8A66\u3057\u304F\u3060\u3055\u3044\u3002");
+      }
       const db = ctx.db();
       const hostBlog = ctxBlogId();
       await db.insert(contactMessages).values({
@@ -31432,10 +31561,21 @@ Sitemap: ${base}/sitemap.xml`;
         const { user } = await requireUser(ctx);
         mediaOwnerUserId = user.id;
       }
+      checkRateLimit(`upload:${mediaOwnerUserId ?? "admin"}`, 60, 60 * 60000);
+      checkRateLimit(`uploadip:${sourceIp()}`, 120, 60 * 60000);
       const binary = atob(args.dataBase64);
-      const bytes = new Uint8Array(binary.length);
+      const raw = new Uint8Array(binary.length);
       for (let i = 0;i < binary.length; i += 1)
-        bytes[i] = binary.charCodeAt(i);
+        raw[i] = binary.charCodeAt(i);
+      const sniffed = sniffImage(raw);
+      if (!sniffed) {
+        throw httpError(400, "\u753B\u50CF\u30D5\u30A1\u30A4\u30EB\uFF08PNG / JPEG / GIF / WebP\uFF09\u3068\u3057\u3066\u8AAD\u307F\u53D6\u308C\u307E\u305B\u3093\u3067\u3057\u305F\u3002");
+      }
+      if (sniffed.width > 8192 || sniffed.height > 8192 || sniffed.width > 0 && sniffed.height > 0 && sniffed.width * sniffed.height > 50000000) {
+        throw httpError(400, "\u753B\u50CF\u306E\u5BF8\u6CD5\u304C\u5927\u304D\u3059\u304E\u307E\u3059\uFF08\u5404\u8FBA 8192px \u4EE5\u4E0B\uFF09\u3002");
+      }
+      const bytes = stripImageMetadata(raw, sniffed.mime);
+      const verifiedMime = sniffed.mime;
       if (mediaOwnerUserId !== null) {
         const quotaMb = Number.parseInt(await getRawSetting(ctx, "media_quota_mb") || "0", 10) || 0;
         if (quotaMb > 0) {
@@ -31448,12 +31588,12 @@ Sitemap: ${base}/sitemap.xml`;
         }
       }
       const blobKey = `media/${Date.now().toString(36)}-${randomToken(6)}`;
-      await ctx.blobs.put(blobKey, bytes, { contentType: args.mime });
+      await ctx.blobs.put(blobKey, bytes, { contentType: verifiedMime });
       const db = ctx.db();
       const [inserted] = await db.insert(media).values({
         name: args.name,
         blobKey,
-        mime: args.mime,
+        mime: verifiedMime,
         size: bytes.length,
         alt: args.alt,
         blogId: ctxBlogId(),
@@ -31467,8 +31607,8 @@ Sitemap: ${base}/sitemap.xml`;
     }
   }),
   listMedia: defineAction({
-    description: "Lists media-library images with their display URLs, newest first.",
-    request: object({}),
+    description: "Lists media-library images with their display URLs, newest first. SEC-09: the legacy passcode admin sees everything; a signed-in user sees only their own media; anonymous callers are refused (the old all-public listing is abolished).",
+    request: object({ token: string2().max(200).default("") }),
     response: object({
       media: array(object({
         id: number2(),
@@ -31480,9 +31620,15 @@ Sitemap: ${base}/sitemap.xml`;
         createdAt: string2()
       }))
     }),
-    async handler(ctx) {
+    async handler(ctx, args) {
       const db = ctx.db();
-      const rows = await db.select().from(media).orderBy(desc(media.id));
+      let rows;
+      if (await isAdmin(ctx, args.token ?? "")) {
+        rows = await db.select().from(media).orderBy(desc(media.id));
+      } else {
+        const { user } = await requireUser(ctx);
+        rows = await db.select().from(media).where(eq(media.ownerUserId, user.id)).orderBy(desc(media.id));
+      }
       const media2 = await Promise.all(rows.map(async (r) => ({
         id: r.id,
         name: r.name,
@@ -31551,11 +31697,15 @@ Sitemap: ${base}/sitemap.xml`;
     request: object({
       articleId: number2().int().positive(),
       name: string2().trim().min(1).max(50),
-      body: string2().trim().min(1).max(2000)
+      body: string2().trim().min(1).max(2000),
+      turnstileToken: string2().max(4096).default("")
     }),
     response: object({ ok: literal(true) }),
     async handler(ctx, args) {
       checkRateLimit(`comment:${sourceIp()}`, 5, 60000);
+      if (!await verifyTurnstileIfConfigured(ctx, args.turnstileToken)) {
+        throw httpError(400, "\u30DC\u30C3\u30C8\u78BA\u8A8D\u306B\u5931\u6557\u3057\u307E\u3057\u305F\u3002\u3082\u3046\u4E00\u5EA6\u304A\u8A66\u3057\u304F\u3060\u3055\u3044\u3002");
+      }
       const db = ctx.db();
       const rows = await db.select().from(articles).where(eq(articles.id, args.articleId));
       if (!rows[0] || rows[0].status !== "published")
@@ -31734,10 +31884,16 @@ Sitemap: ${base}/sitemap.xml`;
   }),
   subscribe: defineAction({
     description: "Registers a reader's email for new-article notifications.",
-    request: object({ email: string2().trim().min(3).max(200) }),
+    request: object({
+      email: string2().trim().min(3).max(200),
+      turnstileToken: string2().max(4096).default("")
+    }),
     response: object({ ok: literal(true), already: boolean2() }),
     async handler(ctx, args) {
       checkRateLimit(`subscribe:${sourceIp()}`, 5, 60000);
+      if (!await verifyTurnstileIfConfigured(ctx, args.turnstileToken)) {
+        throw httpError(400, "\u30DC\u30C3\u30C8\u78BA\u8A8D\u306B\u5931\u6557\u3057\u307E\u3057\u305F\u3002\u3082\u3046\u4E00\u5EA6\u304A\u8A66\u3057\u304F\u3060\u3055\u3044\u3002");
+      }
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(args.email)) {
         throw new Error("\u30E1\u30FC\u30EB\u30A2\u30C9\u30EC\u30B9\u306E\u5F62\u5F0F\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093\u3002");
       }
@@ -34403,6 +34559,7 @@ Sitemap: ${base}/sitemap.xml`;
         status: string2(),
         indexable: boolean2(),
         adsEnabled: boolean2(),
+        linkTrusted: boolean2(),
         articleCount: number2(),
         createdAt: string2(),
         dormant: boolean2()
@@ -34431,6 +34588,7 @@ Sitemap: ${base}/sitemap.xml`;
           status: b.status,
           indexable: b.indexable,
           adsEnabled: b.adsEnabled,
+          linkTrusted: b.linkTrusted,
           articleCount: count,
           createdAt: b.createdAt.toISOString(),
           dormant: count === 0 && b.createdAt.getTime() < dormantBefore
@@ -34448,6 +34606,7 @@ Sitemap: ${base}/sitemap.xml`;
       blogId: number2().int().positive(),
       indexable: boolean2().optional(),
       adsEnabled: boolean2().optional(),
+      linkTrusted: boolean2().optional(),
       status: _enum(["active", "suspended"]).optional(),
       slug: string2().min(1).max(100).optional()
     }),
@@ -34467,6 +34626,10 @@ Sitemap: ${base}/sitemap.xml`;
       if (args.adsEnabled !== undefined) {
         patch.adsEnabled = args.adsEnabled;
         detail.adsEnabled = args.adsEnabled;
+      }
+      if (args.linkTrusted !== undefined) {
+        patch.linkTrusted = args.linkTrusted;
+        detail.linkTrusted = args.linkTrusted;
       }
       if (args.status !== undefined) {
         patch.status = args.status;
@@ -34834,7 +34997,9 @@ Sitemap: ${base}/sitemap.xml`;
       mediaQuotaMb: number2(),
       reservedSlugsExtra: array(string2()),
       maintenanceRegisterOff: boolean2(),
-      maintenancePostOff: boolean2()
+      maintenancePostOff: boolean2(),
+      turnstileSiteKey: string2(),
+      turnstileSecretSet: boolean2()
     }),
     async handler(ctx, args) {
       await requirePlatformAdmin(ctx, args.token || undefined);
@@ -34846,7 +35011,9 @@ Sitemap: ${base}/sitemap.xml`;
         mediaQuotaMb: Number.parseInt(await getRawSetting(ctx, "media_quota_mb") || "0", 10) || 0,
         reservedSlugsExtra: extra.split(",").map((s) => s.trim()).filter(Boolean),
         maintenanceRegisterOff: await getRawSetting(ctx, "maintenance_register_off") === "1",
-        maintenancePostOff: await getRawSetting(ctx, "maintenance_post_off") === "1"
+        maintenancePostOff: await getRawSetting(ctx, "maintenance_post_off") === "1",
+        turnstileSiteKey: (await getRawSetting(ctx, "turnstile_site_key")).trim(),
+        turnstileSecretSet: (await getRawSetting(ctx, "turnstile_secret_key")).trim().length > 0
       };
     }
   }),
@@ -34860,7 +35027,10 @@ Sitemap: ${base}/sitemap.xml`;
       mediaQuotaMb: number2().int().min(0).max(1e5).optional(),
       reservedSlugsExtra: array(string2().max(100)).max(200).optional(),
       maintenanceRegisterOff: boolean2().optional(),
-      maintenancePostOff: boolean2().optional()
+      maintenancePostOff: boolean2().optional(),
+      turnstileSiteKey: string2().max(200).optional(),
+      turnstileSecretKey: string2().max(200).optional(),
+      clearTurnstileSecret: boolean2().optional()
     }),
     response: object({ ok: literal(true) }),
     async handler(ctx, args) {
@@ -34879,6 +35049,12 @@ Sitemap: ${base}/sitemap.xml`;
       await put("reserved_slugs_extra", args.reservedSlugsExtra === undefined ? undefined : args.reservedSlugsExtra.map((s) => s.trim().toLowerCase()).filter(Boolean).join(","));
       await put("maintenance_register_off", args.maintenanceRegisterOff === undefined ? undefined : args.maintenanceRegisterOff ? "1" : "0");
       await put("maintenance_post_off", args.maintenancePostOff === undefined ? undefined : args.maintenancePostOff ? "1" : "0");
+      await put("turnstile_site_key", args.turnstileSiteKey?.trim());
+      if (args.clearTurnstileSecret) {
+        await put("turnstile_secret_key", "");
+      } else if (args.turnstileSecretKey?.trim()) {
+        await put("turnstile_secret_key", args.turnstileSecretKey.trim());
+      }
       await writeAudit(ctx, {
         actorUserId: actor.id,
         actorKind: "admin",
@@ -35713,14 +35889,28 @@ function ssrSafeLink(url) {
     return false;
   return true;
 }
-function ssrLinkHtml(text, url, title) {
+function ssrLinkHtml(text, url, title, linkTrusted = true) {
   if (!ssrSafeLink(url))
     return escapeHtml(text);
   const sponsored = (title ?? "").toLowerCase().includes("sponsored");
-  const rel = sponsored ? "sponsored nofollow noopener" : "noreferrer";
+  const external = /^https?:\/\//i.test(url.trim());
+  const ugc = external && !linkTrusted ? " nofollow ugc" : "";
+  const rel = sponsored ? `sponsored nofollow ugc noopener` : `noreferrer${ugc}`;
   return `<a href="${escapeHtml(url)}" target="_blank" rel="${rel}">${escapeHtml(text)}</a>`;
 }
-function renderArticleBody(md, mediaUrls) {
+function ssrEmbedHtml(url) {
+  const t = url.trim();
+  const yt = /^https:\/\/(?:www\.)?youtube\.com\/watch\?v=([A-Za-z0-9_-]{6,20})(?:[&#].*)?$/.exec(t) ?? /^https:\/\/youtu\.be\/([A-Za-z0-9_-]{6,20})(?:[?#].*)?$/.exec(t) ?? /^https:\/\/(?:www\.)?youtube\.com\/shorts\/([A-Za-z0-9_-]{6,20})(?:[?#].*)?$/.exec(t);
+  if (yt?.[1]) {
+    return `<div class="md-embed"><iframe src="https://www.youtube-nocookie.com/embed/${yt[1]}" loading="lazy" sandbox="allow-scripts allow-same-origin allow-presentation" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen title="YouTube embed"></iframe></div>`;
+  }
+  if (/^https:\/\/(?:x\.com|twitter\.com)\/[A-Za-z0-9_]+\/status\/\d+(?:[?#].*)?$/.test(t)) {
+    return `<p class="md-embed-card"><a href="${escapeHtml(t)}" target="_blank" rel="noreferrer">${escapeHtml(t)}</a></p>`;
+  }
+  return `<p>${ssrLinkHtml(t, t)}</p>`;
+}
+var SSR_BOX_VARIANTS = new Set(["info", "warn", "point"]);
+function renderArticleBody(md, mediaUrls, linkTrusted = true, topLevel = true) {
   const lines = md.split(`
 `);
   const blocks = [];
@@ -35738,7 +35928,7 @@ function renderArticleBody(md, mediaUrls) {
       frags.push(html);
       return `\x01${frags.length - 1}\x02`;
     };
-    const protectedText = chunk.replace(/!\[([^\]]*)\]\(([^)\s]+)(?:\s+"([^"]*)")?\)/g, (_m, alt, src, title) => protect(ssrImgHtml(alt, src, title, mediaUrls))).replace(/\[([^\]]+)\]\(([^)\s]+)(?:\s+"([^"]*)")?\)/g, (_m, text, url, title) => protect(ssrLinkHtml(text, url, title))).replace(/https?:\/\/[^\s<>"']+/g, (u) => protect(ssrLinkHtml(u, u)));
+    const protectedText = chunk.replace(/!\[([^\]]*)\]\(([^)\s]+)(?:\s+"([^"]*)")?\)/g, (_m, alt, src, title) => protect(ssrImgHtml(alt, src, title, mediaUrls))).replace(/\[([^\]]+)\]\(([^)\s]+)(?:\s+"([^"]*)")?\)/g, (_m, text, url, title) => protect(ssrLinkHtml(text, url, title, linkTrusted))).replace(/https?:\/\/[^\s<>"']+/g, (u) => protect(ssrLinkHtml(u, u, undefined, linkTrusted)));
     const text = protectedText.replace(/[*`>]/g, "").replace(/^-\s+/gm, "\u30FB");
     const html = escapeHtml(text).replace(/\n/g, "<br />").replace(/\u0001(\d+)\u0002/g, (_m, n) => frags[Number(n)] ?? "");
     blocks.push(`      <p>${html}</p>`);
@@ -35757,6 +35947,27 @@ function renderArticleBody(md, mediaUrls) {
       }
       blocks.push(`      <pre><code>${escapeHtml(code.join(`
 `))}</code></pre>`);
+      i += 1;
+      continue;
+    }
+    const boxOpen = /^:::box\s+([a-z]+)\s*$/.exec(trimmed);
+    if (boxOpen && SSR_BOX_VARIANTS.has(boxOpen[1] ?? "")) {
+      flushPara();
+      const inner = [];
+      i += 1;
+      while (i < lines.length && (lines[i] ?? "").trim() !== ":::") {
+        inner.push(lines[i] ?? "");
+        i += 1;
+      }
+      i += 1;
+      blocks.push(`      <div class="md-box md-box-${boxOpen[1]}">${renderArticleBody(inner.join(`
+`), mediaUrls, linkTrusted, false)}</div>`);
+      continue;
+    }
+    const embedLine = /^:::embed\s+(\S+)\s*$/.exec(trimmed);
+    if (embedLine) {
+      flushPara();
+      blocks.push(`      ${ssrEmbedHtml(embedLine[1] ?? "")}`);
       i += 1;
       continue;
     }
@@ -35796,7 +36007,7 @@ function renderArticleBody(md, mediaUrls) {
     i += 1;
   }
   flushPara();
-  if (headings.length > 1) {
+  if (topLevel && headings.length > 1) {
     const items = headings.map((h) => `        <li${h.level === 3 ? ' style="margin-left:1em"' : ""}><a href="#${h.id}">${escapeHtml(h.text)}</a></li>`).join(`
 `);
     blocks.unshift(`      <nav aria-label="\u76EE\u6B21">
@@ -36172,12 +36383,12 @@ function staticPages(pathname, site, logoSrc) {
 }
 var BLOG_CSP = [
   "default-src 'self'",
-  "script-src 'self' 'unsafe-inline' https://pagead2.googlesyndication.com https://www.googletagmanager.com https://www.google-analytics.com https://googleads.g.doubleclick.net https://tpc.googlesyndication.com https://adservice.google.com https://partner.googleadservices.com https://www.google.com https://www.gstatic.com",
+  "script-src 'self' 'unsafe-inline' https://pagead2.googlesyndication.com https://www.googletagmanager.com https://www.google-analytics.com https://googleads.g.doubleclick.net https://tpc.googlesyndication.com https://adservice.google.com https://partner.googleadservices.com https://www.google.com https://www.gstatic.com https://challenges.cloudflare.com",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https:",
   "font-src 'self' data:",
   "connect-src 'self' https://www.google-analytics.com https://analytics.google.com https://www.googletagmanager.com https://pagead2.googlesyndication.com https://googleads.g.doubleclick.net https://stats.g.doubleclick.net",
-  "frame-src https://googleads.g.doubleclick.net https://tpc.googlesyndication.com https://www.google.com https://pagead2.googlesyndication.com",
+  "frame-src https://googleads.g.doubleclick.net https://tpc.googlesyndication.com https://www.google.com https://pagead2.googlesyndication.com https://challenges.cloudflare.com https://www.youtube-nocookie.com",
   "object-src 'none'",
   "base-uri 'self'",
   "frame-ancestors 'self'",
@@ -36427,7 +36638,7 @@ ${nextA ? `          <p>\u6B21\u306E\u8A18\u4E8B\uFF1A<a href="/article/${nextA.
         <h1>${escapeHtml(a.title)}</h1>
         <p>${escapeHtml(a.subtitle)}</p>
 ${bylineHtml}
-${renderArticleBody(a.body, mediaUrls)}
+${renderArticleBody(a.body, mediaUrls, !site.blog || site.blog.slug === LEGACY_BLOG_SLUG || site.blog.linkTrusted)}
 ${likeHtml}
 ${prevNextHtml}
         <p><a href="/#/article/${a.slug}">\u3053\u306E\u8A18\u4E8B\u3092\u30D6\u30ED\u30B0\u3067\u8AAD\u3080</a></p>
