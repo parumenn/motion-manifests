@@ -87,7 +87,7 @@ spec:
         app: books-app
       annotations:
         # server.mjs を差し替えたらこの値を更新して Pod をロールさせる（値は books/server/server.mjs の sha256 先頭16桁）
-        books/src-sha256: "9cebd6eb9318f076"
+        books/src-sha256: "b87ec2377220a419"
     spec:
       imagePullSecrets:
       - name: ghcr-pull
@@ -151,6 +151,12 @@ spec:
           value: "2"
         - name: BOOKS_SYNC_DISABLED
           value: "1"
+        # B-08: オーナーメールはソース既定値を廃止し Secret から注入する (envFrom と重複するが明示)
+        - name: BOOKS_OWNER_EMAIL
+          valueFrom:
+            secretKeyRef:
+              name: books-secret
+              key: BOOKS_OWNER_EMAIL
         envFrom:
         - secretRef:
             name: books-secret

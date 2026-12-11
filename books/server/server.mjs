@@ -236,6 +236,28 @@ const key = await scryptAsync(password, salt, 64, { N: 2 ** 14, r: 8, p: 1, maxm
 return `$scrypt$ln=14,r=8,p=1$${salt.toString('base64')}$${key.toString('base64')}`;
 }
 
+// ---------- パスワードポリシー (B-02, 2026-12-11) ----------
+// 新規設定・リセット・変更時のみ適用する (既存パスワードでのログインは不変)。
+// 最低12文字 + 頻出パスワードリスト照合 (末尾の数字・記号を剥がした形でも照合)
+// + 明白なパターン (同一文字のみ・連番・キーボード列) の拒否。
+const COMMON_PASSWORDS = new Set(('123456 123456789 12345 12345678 qwerty password 1234567 123123 1234567890 1234 111111 1234567 123456 654321 555555 7777777 88888888 123321 qwertyuiop 666666 987654321 123qwe qwerty123 1q2w3e4r 1qaz2wsx zxcvbnm asdfgh asdfghjkl qazwsx iloveyou football baseball dragon monkey shadow superman trustno1 sunshine master michael ashley bailey passw0rd starwars computer michelle jessica pepper 1111 zxcvbn 121212 qwert pass 11111111 1234 qwertyuiop mynoob 12345 123456 abc123 password1 admin123 admin welcome login123 admin1234 root1234 changeme letmein123 letmein pass1234 p@ssw0rd p@ssword default 123456a 123abc a123456 aa123456 abc1234 qwe123 qweasd 123qweasd 159357 123456q 987654 123654 456789 147258 123698745 159753 qaz123 123qwe123 qwe123456 12345a 123456abc 123456789a 1q2w3e qwerty1 password123 pass123 123pass test1234 test123 guest123 user1234 demo1234 secret123 secret love123 god123 sex123 1234567891 12345678910 1111111111 222222 333333 444444 555555555 777777 999999 000000 101010 12121212 12345678901 qwerty1234 qwerty12 asdf1234 asdfgh123 zxcv1234 iloveyou1 princess rockyou nicole anthony justin andrew joshua daniel matrix hello123 freedom whatever nicole1 jordan michael1 hunter charlie thomas soccer hockey killer george crazy pepper1 ginger marlboro diamond golden silver bronze copper happy1 summer winter spring autumn hello1234 welcome1 welcome123 login1234 sun123 flower power123 dragon1 dragon123 ninja mustang access charlie1 aa1234567 passw0rd1 password12 password1234 pass12345 admin2023 admin2024 qwerty2023 qwerty2024 toor rootme guest user pass test qwert qwertyu qwertyui qwertyuiop1 123456789q qazwsxedc zaq12wsx 1qazxsw2 12344321 112233 11223344 123443211234 111222 111222333 123123123 123456654321 qweasdzxc zxcvbn123 zxcvbnm123 asdfghjkl1 asdfghjk qwert12345 qwerty12345 147852369 123456789qwerty qwerty123456789 qaz123456 12345qwert qwertyuiop123 asd123 asd1234 asd12345 asdf123 asdf12345 fubar123 soccer1 soccer123 baseball1 baseball123 football1 football123 monkey1 monkey123 shadow1 shadow123 superman1 batman batman1 batman123 spiderman spiderman1 superman123 michael1 michael123 jessica1 jessica123 ashley1 ashley123 daniel1 daniel123 andrew1 andrew123 joshua1 joshua123 matthew matthew1 nicholas samantha elizabeth margaret jennifer michelle1 kimberly amanda stephanie rebecca christin nicole1 heather heather1 debbie pamela julie julie1 karen karen1 crystal crystal1 shannon shannon1 virginia virginia1 deborah carolyn christine marie catherine catherine1 diana diana1 theresa janice janice1 joyce joyce1 doris doris1 mildred mildred1 pamela1 amber amber1 evelyn evelyn1 robin robin1 kelly kelly1 christina christina1 ruth ruth1 katherine katherine1').split(/\s+/).filter(Boolean));
+function passwordPolicyOk(pw) {
+  const s = String(pw == null ? '' : pw);
+  if (s.length < 12 || s.length > 256) return false;
+  const low = s.toLowerCase();
+  if (COMMON_PASSWORDS.has(low)) return false;
+  const stripped = low.replace(/[0-9!@#$%^&*._\-+]+$/g, '');
+  if (stripped && stripped !== low && COMMON_PASSWORDS.has(stripped)) return false;
+  if (/^(.)\1+$/.test(s)) return false;
+  const seqRows = ['0123456789', 'abcdefghijklmnopqrstuvwxyz', 'qwertyuiop', 'asdfghjkl', 'zxcvbnm'];
+  for (const row of seqRows) for (const dir of [row, row.split('').reverse().join('')]) { let run = 1; for (let i = 1; i < low.length; i++) { const a = dir.indexOf(low[i - 1]), b = dir.indexOf(low[i]); run = (a >= 0 && b === a + 1) ? run + 1 : 1; if (run >= 8) return false; } }
+  return true;
+}
+// B-05: 未登録メールでも scrypt 検証相当の時間を消費し、タイミング差で
+// アカウント存在を推測できないようにするための固定ダミー PHC 文字列。
+const DUMMY_PHC = '$scrypt$ln=14,r=8,p=1$AAECAwQFBgcICQoLDA0ODw==$AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0A=';
+
+
 // ---------- sessions ----------
 const tokenHash = t => crypto.createHash('sha256').update(String(t)).digest('hex');
 function createSession(userId, meta) {
@@ -2189,13 +2211,25 @@ return sendJson(res, 404, { error: 'cover_unavailable' });
 const AUTH_MAX_FAILS_BEFORE_LOCK = 5;
 const AUTH_LOCK_BASE_MS = 30 * 1000;
 const AUTH_LOCK_MAX_MS = 15 * 60 * 1000;
-const AUTH_GLOBAL_WINDOW_MS = 10 * 60 * 1000;
-const AUTH_GLOBAL_FAIL_THRESHOLD = 40;
-const AUTH_GLOBAL_LOCK_MS = 60 * 1000;
+// B-01 (2026-12-11): 従来の「全体で40回/10分の失敗で全員を60秒ロック」する
+// グローバルカウンタは廃止した。ジャンクな失敗だけで正規ユーザーを締め出す
+// DoS レバーになっていたため。置換として (a) アカウント別 (メールアドレスの
+// SHA-256 をキー、送信元IPに依存しない) の失敗カウンタ＋漸進ロックを主制御とし、
+// (b) エンドポイント別の上限 (300回/10分で当該エンドポイントのみ30秒停止) を
+// 濫用の最終防壁として残す。IP別カウンタは従来どおり併用する。
+const AUTH_EP_WINDOW_MS = 10 * 60 * 1000;
+const AUTH_EP_FAIL_THRESHOLD = 300;
+const AUTH_EP_LOCK_MS = 30 * 1000;
 const authAttempts = new Map(); // `${endpoint}|${ip}` -> { fails, lockedUntil, lastFail }
-let authGlobalFails = []; // timestamps
-let authGlobalLockedUntil = 0;
+const authAccountAttempts = new Map(); // `${endpoint}|acct|${sha256(email)}` -> { fails, lockedUntil, lastFail }
+const authEndpointState = new Map(); // endpoint -> { fails: [ts], lockedUntil }
 function clientIp(req) {
+  // B-10: 転送ヘッダの信頼前提。本アプリへの外部到達経路は Cloudflare Tunnel →
+  // クラスタ内 F5 Ingress のみであり、cf-connecting-ip は Cloudflare エッジが
+  // 上書き設定する値なので最優先で使う。x-forwarded-for は Ingress が追記するが
+  // クライアント申告の先行ホップが残り得るため、CF ヘッダが無い場合の
+  // フォールバックに留める (残余リスク: CF を経由しない到達経路が将来できた
+  // 場合、XFF 先頭は詐称可能。その場合は Ingress 側で XFF を初期化すること)。
   const cf = String(req.headers['cf-connecting-ip'] || '').trim();
   if (cf) return cf;
   const xff = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
@@ -2205,36 +2239,54 @@ function clientIp(req) {
 function authLog(event, info) {
   try { console.log('[auth]', JSON.stringify({ event, ...info })); } catch {}
 }
-function authCheck(req, endpoint) {
+function authLockMs(fails) { return Math.min(AUTH_LOCK_MAX_MS, AUTH_LOCK_BASE_MS * 2 ** (fails - AUTH_MAX_FAILS_BEFORE_LOCK)); }
+function authAccountKey(endpoint, email) { return endpoint + '|acct|' + crypto.createHash('sha256').update(String(email || '').trim().toLowerCase()).digest('hex'); }
+// email を渡すとアカウント別ロックも判定する (B-01)。ログイン等は本文パース後に
+// メール付きで再チェックすること。
+function authCheck(req, endpoint, email) {
   const now = Date.now();
-  if (now < authGlobalLockedUntil) return { blocked: true, retryAfterSec: Math.ceil((authGlobalLockedUntil - now) / 1000) };
+  const ep = authEndpointState.get(endpoint);
+  if (ep && now < ep.lockedUntil) return { blocked: true, retryAfterSec: Math.ceil((ep.lockedUntil - now) / 1000) };
   const rec = authAttempts.get(endpoint + '|' + clientIp(req));
   if (rec && now < rec.lockedUntil) return { blocked: true, retryAfterSec: Math.ceil((rec.lockedUntil - now) / 1000) };
+  if (email) {
+    const arec = authAccountAttempts.get(authAccountKey(endpoint, email));
+    if (arec && now < arec.lockedUntil) return { blocked: true, retryAfterSec: Math.ceil((arec.lockedUntil - now) / 1000) };
+  }
   return { blocked: false };
 }
 // 失敗を記録し、応答前に入れるべき遅延msを返す
-function authRegisterFailure(req, endpoint) {
+function authRegisterFailure(req, endpoint, email) {
   const now = Date.now();
   const ip = clientIp(req);
   const key = endpoint + '|' + ip;
   const rec = authAttempts.get(key) || { fails: 0, lockedUntil: 0, lastFail: 0 };
   rec.fails++; rec.lastFail = now;
-  if (rec.fails >= AUTH_MAX_FAILS_BEFORE_LOCK) {
-    rec.lockedUntil = now + Math.min(AUTH_LOCK_MAX_MS, AUTH_LOCK_BASE_MS * 2 ** (rec.fails - AUTH_MAX_FAILS_BEFORE_LOCK));
-  }
+  if (rec.fails >= AUTH_MAX_FAILS_BEFORE_LOCK) rec.lockedUntil = now + authLockMs(rec.fails);
   if (authAttempts.size > 10000) { const k = authAttempts.keys().next().value; authAttempts.delete(k); }
   authAttempts.set(key, rec);
-  authGlobalFails = authGlobalFails.filter(t => now - t < AUTH_GLOBAL_WINDOW_MS);
-  authGlobalFails.push(now);
-  let globalLocked = false;
-  if (authGlobalFails.length >= AUTH_GLOBAL_FAIL_THRESHOLD && now >= authGlobalLockedUntil) {
-    authGlobalLockedUntil = now + AUTH_GLOBAL_LOCK_MS; globalLocked = true;
+  let acctFails = 0, acctLockedUntil = 0;
+  if (email) {
+    const akey = authAccountKey(endpoint, email);
+    const arec = authAccountAttempts.get(akey) || { fails: 0, lockedUntil: 0, lastFail: 0 };
+    arec.fails++; arec.lastFail = now;
+    if (arec.fails >= AUTH_MAX_FAILS_BEFORE_LOCK) arec.lockedUntil = now + authLockMs(arec.fails);
+    if (authAccountAttempts.size > 10000) { const k = authAccountAttempts.keys().next().value; authAccountAttempts.delete(k); }
+    authAccountAttempts.set(akey, arec);
+    acctFails = arec.fails; acctLockedUntil = arec.lockedUntil;
   }
-  authLog('auth_failure', { endpoint, ip, fails: rec.fails, lockedUntil: rec.lockedUntil ? new Date(rec.lockedUntil).toISOString() : null, globalLocked });
-  return Math.min(2000, 100 * 2 ** Math.min(rec.fails, 5));
+  const ep = authEndpointState.get(endpoint) || { fails: [], lockedUntil: 0 };
+  ep.fails = ep.fails.filter(t => now - t < AUTH_EP_WINDOW_MS);
+  ep.fails.push(now);
+  let epLocked = false;
+  if (ep.fails.length >= AUTH_EP_FAIL_THRESHOLD && now >= ep.lockedUntil) { ep.lockedUntil = now + AUTH_EP_LOCK_MS; epLocked = true; }
+  authEndpointState.set(endpoint, ep);
+  authLog('auth_failure', { endpoint, ip, fails: rec.fails, lockedUntil: rec.lockedUntil ? new Date(rec.lockedUntil).toISOString() : null, acctFails, acctLockedUntil: acctLockedUntil ? new Date(acctLockedUntil).toISOString() : null, epLocked });
+  return Math.min(2000, 100 * 2 ** Math.min(Math.max(rec.fails, acctFails), 5));
 }
-function authRegisterSuccess(req, endpoint) {
+function authRegisterSuccess(req, endpoint, email) {
   authAttempts.delete(endpoint + '|' + clientIp(req));
+  if (email) authAccountAttempts.delete(authAccountKey(endpoint, email));
   authLog('auth_success', { endpoint, ip: clientIp(req) });
 }
 const authDelay = ms => ms > 0 ? new Promise(r => setTimeout(r, ms)) : Promise.resolve();
@@ -2267,7 +2319,10 @@ function originOk(req) {
 // - メールは SMTP (暗黙TLS 465 / STARTTLS) を net/tls で最小実装。認証情報は env (k8s Secret) のみ。
 const PG_CFG = { host: process.env.BOOKS_PG_HOST || '', port: Number(process.env.BOOKS_PG_PORT || 5432), user: process.env.BOOKS_PG_USER || 'books', db: process.env.BOOKS_PG_DB || 'books_db', password: process.env.BOOKS_PG_PASSWORD || ''};
 const PUBLIC_URL = process.env.BOOKS_PUBLIC_URL || 'https://books.parumenn.com';
-const OWNER_EMAIL = String(process.env.BOOKS_OWNER_EMAIL || 'thonglo02cocoa@gmail.com').toLowerCase();
+// B-08: 個人メールアドレスをソースに既定値として埋め込まない。未設定時は空文字にし、
+// オーナーのブートストラップを行わない (fail closed)。値は k8s Secret books-secret の
+// BOOKS_OWNER_EMAIL から注入する。
+const OWNER_EMAIL = String(process.env.BOOKS_OWNER_EMAIL || '').toLowerCase();
 const TERMS_VERSION = 'v1-2026-12-06';
 let pgReady = false;
 let OWNER_ID = null;
@@ -2658,8 +2713,8 @@ console.error('[db] PostgreSQL unavailable, falling back to file storage:', e.me
 console.log('[db] PostgreSQL not configured, file storage mode');
 }
 // owner bootstrap (既存の管理パスワードハッシュを引き継ぐ)
-let owner = await userByEmail(OWNER_EMAIL).catch(() => null);
-if (!owner && PASSWORD_HASH) {
+let owner = OWNER_EMAIL ? await userByEmail(OWNER_EMAIL).catch(() => null) : null;
+if (!owner && OWNER_EMAIL && PASSWORD_HASH) {
 owner = { id: newId('u'), email: OWNER_EMAIL, password_hash: PASSWORD_HASH, role: 'owner', email_verified_at: new Date().toISOString(), terms_version: TERMS_VERSION, terms_agreed_at: new Date().toISOString()};
 await userCreate(owner);
 await audit(owner.id, 'owner_bootstrapped', null);
@@ -2987,11 +3042,13 @@ const guard = authCheck(req, 'register');
 if (guard.blocked) { res.setHeader('Retry-After', String(guard.retryAfterSec)); return sendJson(res, 429, { error: 'too_many_attempts', retryAfterSec: guard.retryAfterSec }); }
 const b = await readBody(req).catch(() => ({}));
 const email = String(b.email || '').trim().toLowerCase();
+const guardAcct = authCheck(req, 'register', email);
+if (guardAcct.blocked) { res.setHeader('Retry-After', String(guardAcct.retryAfterSec)); return sendJson(res, 429, { error: 'too_many_attempts', retryAfterSec: guardAcct.retryAfterSec }); }
 if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 200) return sendJson(res, 400, { error: 'invalid_email', message: msgFor(currentLang(), 'srv.010') });
-if (!b.password || String(b.password).length < 8) return sendJson(res, 400, { error: 'weak_password', message: msgFor(currentLang(), 'srv.011') });
+if (!passwordPolicyOk(b.password)) return sendJson(res, 400, { error: 'weak_password', message: msgFor(currentLang(), 'srv.011') });
 if (b.agreeTerms !== true) return sendJson(res, 400, { error: 'terms_required', message: msgFor(currentLang(), 'srv.012') });
 const existing = await userByEmail(email);
-if (existing) { await authDelay(authRegisterFailure(req, 'register')); return sendJson(res, 200, { ok: true, message: msgFor(currentLang(), 'srv.013') }); }
+if (existing) { await authDelay(authRegisterFailure(req, 'register', email)); return sendJson(res, 200, { ok: true, message: msgFor(currentLang(), 'srv.013') }); }
 const user = { id: newId('u'), email, password_hash: await hashPassword(String(b.password)), role: 'member', email_verified_at: null, terms_version: TERMS_VERSION, terms_agreed_at: new Date().toISOString() };
 await userCreate(user);
 const mail = await sendAuthMail(user, 'verify');
@@ -3013,14 +3070,15 @@ if (user && !user.email_verified_at) await sendAuthMail(user, 'verify');
 return sendJson(res, 200, { ok: true });
 }
 if (p === '/auth-api/login' && req.method === 'POST') {
-const guard = authCheck(req, 'login');
-if (guard.blocked) { res.setHeader('Retry-After', String(guard.retryAfterSec)); return sendJson(res, 429, { error: 'too_many_attempts', retryAfterSec: guard.retryAfterSec }); }
 const b = await readBody(req).catch(() => ({}));
 const email = String(b.email || '').trim().toLowerCase();
+const guard = authCheck(req, 'login', email);
+if (guard.blocked) { res.setHeader('Retry-After', String(guard.retryAfterSec)); return sendJson(res, 429, { error: 'too_many_attempts', retryAfterSec: guard.retryAfterSec }); }
 const user = email ? await userByEmail(email) : null;
-if (!user || !b.password || !(await verifyPasswordHash(String(b.password), user.password_hash))) { await authDelay(authRegisterFailure(req, 'login')); await audit(user ? user.id : null, 'login_failed', { emailHash: crypto.createHash('sha256').update(email).digest('hex').slice(0, 16) }); return sendJson(res, 401, { error: 'invalid_credentials', message: msgFor(currentLang(), 'srv.016') }); }
+if (!user && b.password) { try { await verifyPasswordHash(String(b.password), DUMMY_PHC); } catch {} }
+if (!user || !b.password || !(await verifyPasswordHash(String(b.password), user.password_hash))) { await authDelay(authRegisterFailure(req, 'login', email)); await audit(user ? user.id : null, 'login_failed', { emailHash: crypto.createHash('sha256').update(email).digest('hex').slice(0, 16) }); return sendJson(res, 401, { error: 'invalid_credentials', message: msgFor(currentLang(), 'srv.016') }); }
 if (!user.email_verified_at) return sendJson(res, 403, { error: 'email_not_verified', message: msgFor(currentLang(), 'srv.017') });
-authRegisterSuccess(req, 'login');
+authRegisterSuccess(req, 'login', email);
 if (totpEnabled(user.id)) {
 const mfaToken = crypto.randomBytes(24).toString('base64url');
 mfaPending.set(mfaToken, { userId: user.id, expires: Date.now() + 10 * 60 * 1000 });
@@ -3035,13 +3093,16 @@ if (p === '/auth-api/forgot' && req.method === 'POST') {
 const guard = authCheck(req, 'forgot');
 if (guard.blocked) { res.setHeader('Retry-After', String(guard.retryAfterSec)); return sendJson(res, 429, { error: 'too_many_attempts', retryAfterSec: guard.retryAfterSec }); }
 const b = await readBody(req).catch(() => ({}));
-const user = await userByEmail(String(b.email || '').trim().toLowerCase());
+const fEmail = String(b.email || '').trim().toLowerCase();
+const guardAcctF = authCheck(req, 'forgot', fEmail);
+if (guardAcctF.blocked) { res.setHeader('Retry-After', String(guardAcctF.retryAfterSec)); return sendJson(res, 429, { error: 'too_many_attempts', retryAfterSec: guardAcctF.retryAfterSec }); }
+const user = await userByEmail(fEmail);
 if (user && user.email_verified_at) { const mail = await sendAuthMail(user, 'reset'); await audit(user.id, 'password_reset_requested', { mailSent: mail.ok }); }
 return sendJson(res, 200, { ok: true, message: msgFor(currentLang(), 'srv.018') });
 }
 if (p === '/auth-api/reset' && req.method === 'POST') {
 const b = await readBody(req).catch(() => ({}));
-if (!b.password || String(b.password).length < 8) return sendJson(res, 400, { error: 'weak_password', message: msgFor(currentLang(), 'srv.019') });
+if (!passwordPolicyOk(b.password)) return sendJson(res, 400, { error: 'weak_password', message: msgFor(currentLang(), 'srv.019') });
 const t = await tokenConsume(tokenHash(String(b.token || '')), 'reset');
 if (!t) return sendJson(res, 400, { error: 'invalid_token', message: msgFor(currentLang(), 'srv.020') });
 await userUpdate(t.user_id, { password_hash: await hashPassword(String(b.password)) });
@@ -3054,7 +3115,7 @@ const user = await curUser(req);
 if (!user) return sendJson(res, 401, { error: 'unauthorized' });
 const b = await readBody(req).catch(() => ({}));
 if (!b.currentPassword || !(await verifyPasswordHash(String(b.currentPassword), user.password_hash))) return sendJson(res, 403, { error: 'invalid_password', message: msgFor(currentLang(), 'srv.021') });
-if (!b.newPassword || String(b.newPassword).length < 8) return sendJson(res, 400, { error: 'weak_password', message: msgFor(currentLang(), 'srv.022') });
+if (!passwordPolicyOk(b.newPassword)) return sendJson(res, 400, { error: 'weak_password', message: msgFor(currentLang(), 'srv.022') });
 await userUpdate(user.id, { password_hash: await hashPassword(String(b.newPassword)) });
 revokeUserSessions(user.id, null);
 clearSessionCookie(res);
@@ -3283,10 +3344,11 @@ const guard = authCheck(req, 'secret_unlock');
 if (guard.blocked) { res.setHeader('Retry-After', String(guard.retryAfterSec)); return sendJson(res, 429, { error: 'too_many_attempts', retryAfterSec: guard.retryAfterSec }); }
 const b = await readBody(req).catch(() => ({}));
 const unlockUser = await curUser(req);
+if (unlockUser) { const guardAcctU = authCheck(req, 'secret_unlock', unlockUser.email); if (guardAcctU.blocked) { res.setHeader('Retry-After', String(guardAcctU.retryAfterSec)); return sendJson(res, 429, { error: 'too_many_attempts', retryAfterSec: guardAcctU.retryAfterSec }); } }
 if (!unlockUser) return sendJson(res, 401, { error: 'unauthorized' });
 // 間違いは 401 ではなく 403 (フロントの api() がログイン切れと誤認しないため)
-if (!b.password || !(await verifyPasswordHash(String(b.password), unlockUser.password_hash))) { await authDelay(authRegisterFailure(req, 'secret_unlock')); return sendJson(res, 403, { error: 'invalid_password' }); }
-authRegisterSuccess(req, 'secret_unlock');
+if (!b.password || !(await verifyPasswordHash(String(b.password), unlockUser.password_hash))) { await authDelay(authRegisterFailure(req, 'secret_unlock', unlockUser ? unlockUser.email : '')); return sendJson(res, 403, { error: 'invalid_password' }); }
+authRegisterSuccess(req, 'secret_unlock', unlockUser ? unlockUser.email : '');
 const s = getSession(req);
 s.session.secretUnlocked = true;
 saveNow();
@@ -3491,6 +3553,7 @@ return sendJson(res, 200, setSyncFailure(acc, 'sync_error', 'twofa_network_error
 } finally { syncRelease(acc.id); }
 }
 const accBlogin = /^\/api\/accounts\/([A-Za-z0-9_]+)\/browser-login\/(start|status|finish|end)$/.exec(p);
+if (SYNC_DISABLED) return sendJson(res, 503, { error: 'browser_login_suspended', message: MSG.browserLoginSuspended });
 if (accBlogin && (req.method === 'POST' || req.method === 'GET')) {
 const acc = ownAccount(req, accBlogin[1]);
 if (!acc) return sendJson(res, 404, { error: 'not_found'});
@@ -3612,10 +3675,21 @@ saveNow();
 return sendJson(res, 200, { ok: true});
 }
 if (p === '/api/platforms' && req.method === 'PUT') {
-const b = await readBody(req);
-if (b.platforms && typeof b.platforms === 'object') state.platforms = b.platforms;
+const meP = await curUser(req);
+if (!meP || meP.role !== 'owner') return sendJson(res, 404, { error: 'not_found' });
+const b = await readBody(req).catch(() => ({}));
+if (!b.platforms || typeof b.platforms !== 'object' || Array.isArray(b.platforms)) return sendJson(res, 400, { error: 'bad_platforms' });
+const cleanPf = {};
+for (const [k, v] of Object.entries(b.platforms).slice(0, 100)) {
+if (typeof k !== 'string' || !k || k.length > 100) continue;
+if (!v || typeof v !== 'object' || Array.isArray(v)) continue;
+const ent = {};
+for (const [fk, fv] of Object.entries(v)) { if (typeof fv === 'string') ent[String(fk).slice(0, 50)] = fv.slice(0, 500); else if (typeof fv === 'boolean' || typeof fv === 'number') ent[String(fk).slice(0, 50)] = fv; }
+cleanPf[k] = ent;
+}
+state.platforms = cleanPf;
 saveNow();
-return sendJson(res, 200, { ok: true});
+return sendJson(res, 200, { ok: true });
 }
 if (p === '/api/contact' && req.method === 'POST') {
 const cUser = await curUser(req);
@@ -3755,6 +3829,7 @@ server.on('upgrade', (req, socket, head) => {
 try {
 const u = new URL(req.url, 'http://internal');
 if (u.pathname !== '/api/browser-login/ws') { socket.destroy(); return; }
+if (SYNC_DISABLED) { socket.write('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n'); socket.destroy(); return; }
 if (!getSession(req)) { socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n'); socket.destroy(); return; }
 const s = ilogins.get(u.searchParams.get('sid')) || null;
 if (!s || u.searchParams.get('sid') !== s.id || !ownAccount(req, s.accountId)) { socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n'); socket.destroy(); return; }
