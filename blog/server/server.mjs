@@ -9109,6 +9109,10 @@ var requestIpStorage = new AsyncLocalStorage;
 function sourceIp() {
   return requestIpStorage.getStore() ?? "unknown";
 }
+var requestAdminTokenStorage = new AsyncLocalStorage;
+function cookieAdminToken() {
+  return requestAdminTokenStorage.getStore() ?? "";
+}
 function httpError(status, message) {
   return Object.assign(new Error(message), { status });
 }
@@ -9246,20 +9250,19 @@ async function setRawSetting(ctx, key, value) {
   await db.insert(settings).values({ key, value }).onConflictDoUpdate({ target: settings.key, set: { value } });
 }
 async function requireAdmin(ctx, token) {
-  if (!token)
+  const presented = token || cookieAdminToken();
+  if (!presented)
     throw httpError(401, "\u7BA1\u7406\u753B\u9762\u306E\u30ED\u30C3\u30AF\u3092\u89E3\u9664\u3057\u3066\u304F\u3060\u3055\u3044\u3002");
   const db = ctx.db();
-  const rows = await db.select().from(adminSessions).where(eq(adminSessions.token, await sha256Hex(token)));
+  const rows = await db.select().from(adminSessions).where(eq(adminSessions.token, await sha256Hex(presented)));
   const session = rows[0];
   if (!session || session.expiresAt.getTime() <= Date.now()) {
     throw httpError(401, "\u7BA1\u7406\u30BB\u30C3\u30B7\u30E7\u30F3\u306E\u6709\u52B9\u671F\u9650\u304C\u5207\u308C\u3066\u3044\u307E\u3059\u3002\u3082\u3046\u4E00\u5EA6\u30ED\u30C3\u30AF\u3092\u89E3\u9664\u3057\u3066\u304F\u3060\u3055\u3044\u3002");
   }
 }
 async function isAdmin(ctx, token) {
-  if (!token)
-    return false;
   try {
-    await requireAdmin(ctx, token);
+    await requireAdmin(ctx, token ?? "");
     return true;
   } catch {
     return false;
@@ -9725,7 +9728,7 @@ var Actions = {
   saveArticle: defineAction({
     description: "Creates a new article or updates an existing one, as draft, published, or scheduled. Requires an admin token. Updates snapshot the previous version into the revision history, slug changes leave a redirect behind, and a first publish queues an X post for the article's account when that account has auto-posting on.",
     request: object({
-      token: string2().min(1).max(200),
+      token: string2().max(200).default(""),
       id: number2().int().positive().optional(),
       slug: string2().max(200).optional(),
       title: string2().trim().min(1).max(200),
@@ -9827,7 +9830,7 @@ var Actions = {
   setArticleStatus: defineAction({
     description: "Changes one article's status between draft and published without touching its body. Requires an admin token.",
     request: object({
-      token: string2().min(1).max(200),
+      token: string2().max(200).default(""),
       id: number2().int().positive(),
       status: _enum(["draft", "published"])
     }),
@@ -9856,7 +9859,7 @@ var Actions = {
   deleteArticle: defineAction({
     description: "Deletes one article permanently. Requires an admin token.",
     request: object({
-      token: string2().min(1).max(200),
+      token: string2().max(200).default(""),
       id: number2().int().positive()
     }),
     response: object({ ok: literal(true) }),
@@ -9904,7 +9907,7 @@ var Actions = {
   saveSettings: defineAction({
     description: "Saves the site, author, AdSense, custom-ad, and font settings in one place. Requires an admin token.",
     request: settingsSchema.extend({
-      token: string2().min(1).max(200),
+      token: string2().max(200).default(""),
       siteTitle: string2().trim().min(1).max(100),
       siteDescription: string2().max(500),
       siteUrl: string2().trim().min(1).max(200),
@@ -10031,7 +10034,7 @@ Sitemap: ${base}/sitemap.xml`;
   getStats: defineAction({
     description: "Returns impression totals (all-time, today, 7 days, 30 days), per-article views, per-category views, a per-account breakdown, and a per-blog breakdown for the admin dashboard. With blogId, every figure is scoped to that blog. Requires an admin token.",
     request: object({
-      token: string2().min(1).max(200),
+      token: string2().max(200).default(""),
       blogId: number2().int().positive().optional()
     }),
     response: object({
@@ -10189,7 +10192,7 @@ Sitemap: ${base}/sitemap.xml`;
   listContacts: defineAction({
     description: "Lists contact messages, newest first. Optionally scoped to one blog. Requires an admin token.",
     request: object({
-      token: string2().min(1).max(200),
+      token: string2().max(200).default(""),
       limit: number2().int().positive().max(100).default(50),
       blogId: number2().int().positive().optional()
     }),
@@ -10221,7 +10224,7 @@ Sitemap: ${base}/sitemap.xml`;
   }),
   seedInitialContent: defineAction({
     description: "Seeds the three real articles the user wrote for Hatena (X automation, Muse orchestration, stock-trading agent) plus default site settings, only when the blog is empty.",
-    request: object({ token: string2().min(1).max(200) }),
+    request: object({ token: string2().max(200).default("") }),
     response: object({ seeded: boolean2(), count: number2() }),
     async handler(ctx, args) {
       await requireAdmin(ctx, args.token);
@@ -10370,12 +10373,16 @@ Sitemap: ${base}/sitemap.xml`;
   }),
   adminLogout: defineAction({
     description: "Ends one admin session.",
-    request: object({ token: string2().min(1).max(200) }),
+    request: object({ token: string2().max(200).default("") }),
     response: object({ ok: literal(true) }),
     async handler(ctx, args) {
       const db = ctx.db();
-      await db.delete(adminSessions).where(eq(adminSessions.token, await sha256Hex(args.token)));
-      await db.delete(adminSessions).where(eq(adminSessions.token, args.token));
+      for (const candidate of [args.token, cookieAdminToken()]) {
+        if (!candidate)
+          continue;
+        await db.delete(adminSessions).where(eq(adminSessions.token, await sha256Hex(candidate)));
+        await db.delete(adminSessions).where(eq(adminSessions.token, candidate));
+      }
       return { ok: true };
     }
   }),
@@ -10407,7 +10414,7 @@ Sitemap: ${base}/sitemap.xml`;
   }),
   listAccountsAdmin: defineAction({
     description: "Lists posting accounts with admin-only fields (note, X template, whether an API key exists, blog-creation permission, default blog, owned blog count). Requires an admin token.",
-    request: object({ token: string2().min(1).max(200) }),
+    request: object({ token: string2().max(200).default("") }),
     response: object({
       accounts: array(object({
         id: number2(),
@@ -10448,7 +10455,7 @@ Sitemap: ${base}/sitemap.xml`;
   saveAccount: defineAction({
     description: "Creates or updates a posting account: display name, note, X handle, X auto-post flag and template, default flag, blog-creation permission, and default blog. A newly created account automatically becomes a poster on the legacy blog, exactly the access every account has today. Requires an admin token.",
     request: object({
-      token: string2().min(1).max(200),
+      token: string2().max(200).default(""),
       id: number2().int().positive().optional(),
       name: string2().trim().min(1).max(100),
       note: string2().max(500).default(""),
@@ -10499,7 +10506,7 @@ Sitemap: ${base}/sitemap.xml`;
   deleteAccount: defineAction({
     description: "Deletes a posting account. Its articles keep existing with no account attached. Requires an admin token.",
     request: object({
-      token: string2().min(1).max(200),
+      token: string2().max(200).default(""),
       id: number2().int().positive()
     }),
     response: object({ ok: literal(true) }),
@@ -10516,7 +10523,7 @@ Sitemap: ${base}/sitemap.xml`;
   regenerateApiKey: defineAction({
     description: "Issues a fresh posting-API key for one account and returns the raw key once; only its hash is stored. Requires an admin token.",
     request: object({
-      token: string2().min(1).max(200),
+      token: string2().max(200).default(""),
       accountId: number2().int().positive()
     }),
     response: object({ apiKey: string2() }),
@@ -10531,7 +10538,7 @@ Sitemap: ${base}/sitemap.xml`;
   uploadMedia: defineAction({
     description: "Uploads one image (PNG/JPEG/GIF/WebP, up to about 5 MB) into the media library. Requires an admin token.",
     request: object({
-      token: string2().min(1).max(200),
+      token: string2().max(200).default(""),
       name: string2().trim().min(1).max(200),
       mime: _enum(["image/png", "image/jpeg", "image/gif", "image/webp"]),
       dataBase64: string2().min(1).max(7000000),
@@ -10594,7 +10601,7 @@ Sitemap: ${base}/sitemap.xml`;
   updateMediaAlt: defineAction({
     description: "Updates one media item's name and alt text. Requires an admin token.",
     request: object({
-      token: string2().min(1).max(200),
+      token: string2().max(200).default(""),
       id: number2().int().positive(),
       name: string2().trim().min(1).max(200),
       alt: string2().max(300).default("")
@@ -10611,7 +10618,7 @@ Sitemap: ${base}/sitemap.xml`;
   deleteMedia: defineAction({
     description: "Deletes one media-library image and its stored bytes. Requires an admin token.",
     request: object({
-      token: string2().min(1).max(200),
+      token: string2().max(200).default(""),
       id: number2().int().positive()
     }),
     response: object({ ok: literal(true) }),
@@ -10678,7 +10685,7 @@ Sitemap: ${base}/sitemap.xml`;
   listCommentsAdmin: defineAction({
     description: "Lists comments for moderation (pending first), with their article titles. Optionally scoped to one blog. Requires an admin token.",
     request: object({
-      token: string2().min(1).max(200),
+      token: string2().max(200).default(""),
       status: _enum(["pending", "approved"]).optional(),
       limit: number2().int().positive().max(100).default(50),
       blogId: number2().int().positive().optional()
@@ -10718,7 +10725,7 @@ Sitemap: ${base}/sitemap.xml`;
   setCommentStatus: defineAction({
     description: "Approves a comment or sends it back to pending. Requires an admin token.",
     request: object({
-      token: string2().min(1).max(200),
+      token: string2().max(200).default(""),
       id: number2().int().positive(),
       status: _enum(["pending", "approved"])
     }),
@@ -10734,7 +10741,7 @@ Sitemap: ${base}/sitemap.xml`;
   deleteComment: defineAction({
     description: "Deletes one comment permanently. Requires an admin token.",
     request: object({
-      token: string2().min(1).max(200),
+      token: string2().max(200).default(""),
       id: number2().int().positive()
     }),
     response: object({ ok: literal(true) }),
@@ -10767,7 +10774,7 @@ Sitemap: ${base}/sitemap.xml`;
   listSubscribers: defineAction({
     description: "Lists subscriber emails for the operator. Optionally scoped to one blog. Requires an admin token.",
     request: object({
-      token: string2().min(1).max(200),
+      token: string2().max(200).default(""),
       blogId: number2().int().positive().optional()
     }),
     response: object({
@@ -10789,7 +10796,7 @@ Sitemap: ${base}/sitemap.xml`;
   deleteSubscriber: defineAction({
     description: "Removes one subscriber. Requires an admin token.",
     request: object({
-      token: string2().min(1).max(200),
+      token: string2().max(200).default(""),
       id: number2().int().positive()
     }),
     response: object({ ok: literal(true) }),
@@ -10804,7 +10811,7 @@ Sitemap: ${base}/sitemap.xml`;
   listRevisions: defineAction({
     description: "Lists saved previous versions of one article, newest first. Requires an admin token.",
     request: object({
-      token: string2().min(1).max(200),
+      token: string2().max(200).default(""),
       articleId: number2().int().positive()
     }),
     response: object({
@@ -10832,7 +10839,7 @@ Sitemap: ${base}/sitemap.xml`;
   restoreRevision: defineAction({
     description: "Restores an article's title/body/excerpt/category/tags from one saved revision; the current version is itself snapshotted first. Requires an admin token.",
     request: object({
-      token: string2().min(1).max(200),
+      token: string2().max(200).default(""),
       revisionId: number2().int().positive()
     }),
     response: object({ ok: literal(true), articleId: number2() }),
@@ -10872,7 +10879,7 @@ Sitemap: ${base}/sitemap.xml`;
   listXPosts: defineAction({
     description: "Lists the X post queue (pending first) with account and article info. Requires an admin token.",
     request: object({
-      token: string2().min(1).max(200),
+      token: string2().max(200).default(""),
       status: _enum(["pending", "posted", "skipped"]).optional(),
       limit: number2().int().positive().max(100).default(50)
     }),
@@ -10921,7 +10928,7 @@ Sitemap: ${base}/sitemap.xml`;
   queueXPost: defineAction({
     description: "Manually queues an X post for a published article under a chosen account, using that account's template. Requires an admin token.",
     request: object({
-      token: string2().min(1).max(200),
+      token: string2().max(200).default(""),
       articleId: number2().int().positive(),
       accountId: number2().int().positive()
     }),
@@ -10953,7 +10960,7 @@ Sitemap: ${base}/sitemap.xml`;
   setXPostStatus: defineAction({
     description: "Marks a queued X post as posted (with its URL) or skipped. Requires an admin token.",
     request: object({
-      token: string2().min(1).max(200),
+      token: string2().max(200).default(""),
       id: number2().int().positive(),
       status: _enum(["posted", "skipped", "pending"]),
       postUrl: string2().max(500).default("")
@@ -10974,7 +10981,7 @@ Sitemap: ${base}/sitemap.xml`;
   listRedirects: defineAction({
     description: "Lists slug redirects. Optionally scoped to one blog. Requires an admin token.",
     request: object({
-      token: string2().min(1).max(200),
+      token: string2().max(200).default(""),
       blogId: number2().int().positive().optional()
     }),
     response: object({
@@ -10992,7 +10999,7 @@ Sitemap: ${base}/sitemap.xml`;
   saveRedirect: defineAction({
     description: "Creates or updates a slug redirect within one blog. Requires an admin token.",
     request: object({
-      token: string2().min(1).max(200),
+      token: string2().max(200).default(""),
       fromSlug: string2().trim().min(1).max(200),
       toSlug: string2().trim().min(1).max(200),
       blogId: number2().int().positive().optional()
@@ -11015,7 +11022,7 @@ Sitemap: ${base}/sitemap.xml`;
   deleteRedirect: defineAction({
     description: "Deletes one slug redirect. Requires an admin token.",
     request: object({
-      token: string2().min(1).max(200),
+      token: string2().max(200).default(""),
       fromSlug: string2().min(1).max(200),
       blogId: number2().int().positive().optional()
     }),
@@ -11031,7 +11038,7 @@ Sitemap: ${base}/sitemap.xml`;
   }),
   exportBlog: defineAction({
     description: "Exports all articles and accounts as one JSON backup document. Requires an admin token.",
-    request: object({ token: string2().min(1).max(200) }),
+    request: object({ token: string2().max(200).default("") }),
     response: object({ json: string2(), articleCount: number2() }),
     async handler(ctx, args) {
       await requireAdmin(ctx, args.token);
@@ -11079,7 +11086,7 @@ Sitemap: ${base}/sitemap.xml`;
   importBlog: defineAction({
     description: "Imports articles from a parumen-blog-export-v1 JSON document (or a Hatena-style export with the same shape). Existing slugs are imported as drafts with a suffixed slug, never overwritten. Articles land in the given blog (default: the legacy blog); slug clashes are judged within that blog. Requires an admin token.",
     request: object({
-      token: string2().min(1).max(200),
+      token: string2().max(200).default(""),
       json: string2().min(2).max(5000000),
       blogId: number2().int().positive().optional()
     }),
@@ -11464,7 +11471,7 @@ Sitemap: ${base}/sitemap.xml`;
   }),
   listBlogs: defineAction({
     description: "Lists every blog with its owner, members, article counts, and the most recent blog lifecycle events. Requires an admin token.",
-    request: object({ token: string2().min(1).max(200) }),
+    request: object({ token: string2().max(200).default("") }),
     response: object({
       blogs: array(object({
         id: number2(),
@@ -11549,7 +11556,7 @@ Sitemap: ${base}/sitemap.xml`;
   createBlog: defineAction({
     description: "Creates a blog from the admin area, through the same slug validation and limits as the agent API. The owner defaults to the default posting account. Requires an admin token.",
     request: object({
-      token: string2().min(1).max(200),
+      token: string2().max(200).default(""),
       slug: string2().min(1).max(100),
       name: string2().trim().min(1).max(100),
       description: string2().max(500).default(""),
@@ -11605,7 +11612,7 @@ Sitemap: ${base}/sitemap.xml`;
   saveBlog: defineAction({
     description: "Updates a blog's settings from the admin area, including search visibility (indexable) and suspension. The slug itself never changes. Requires an admin token.",
     request: object({
-      token: string2().min(1).max(200),
+      token: string2().max(200).default(""),
       blogId: number2().int().positive(),
       name: string2().trim().min(1).max(100).optional(),
       description: string2().max(500).optional(),
@@ -11649,7 +11656,7 @@ Sitemap: ${base}/sitemap.xml`;
   addBlogMember: defineAction({
     description: "Adds an account to a blog as owner or poster. Requires an admin token.",
     request: object({
-      token: string2().min(1).max(200),
+      token: string2().max(200).default(""),
       blogId: number2().int().positive(),
       accountId: number2().int().positive(),
       role: _enum(["owner", "poster"]).default("poster")
@@ -11676,7 +11683,7 @@ Sitemap: ${base}/sitemap.xml`;
   removeBlogMember: defineAction({
     description: "Removes an account from a blog. The blog's owner membership cannot be removed. Requires an admin token.",
     request: object({
-      token: string2().min(1).max(200),
+      token: string2().max(200).default(""),
       blogId: number2().int().positive(),
       accountId: number2().int().positive()
     }),
@@ -11992,9 +11999,49 @@ function sourceIpOf(req) {
   if (cf)
     return cf.trim();
   const xff = req.headers.get("x-forwarded-for");
-  if (xff)
-    return (xff.split(",")[0] ?? "").trim() || "unknown";
+  if (xff) {
+    const hops = xff.split(",").map((h) => h.trim()).filter(Boolean);
+    return hops[hops.length - 1] || "unknown";
+  }
   return "unknown";
+}
+var ADMIN_COOKIE = "__Host-blogadmin";
+var ADMIN_COOKIE_ATTRS = "HttpOnly; Secure; SameSite=Lax; Path=/";
+function adminCookieToken(req) {
+  const header = req.headers.get("cookie");
+  if (!header)
+    return "";
+  for (const part of header.split(";")) {
+    const eqAt = part.indexOf("=");
+    if (eqAt < 0)
+      continue;
+    if (part.slice(0, eqAt).trim() === ADMIN_COOKIE) {
+      return decodeURIComponent(part.slice(eqAt + 1).trim());
+    }
+  }
+  return "";
+}
+function setAdminCookie(token) {
+  return `${ADMIN_COOKIE}=${encodeURIComponent(token)}; ${ADMIN_COOKIE_ATTRS}; Max-Age=${7 * 24 * 60 * 60}`;
+}
+function clearAdminCookie() {
+  return `${ADMIN_COOKIE}=; ${ADMIN_COOKIE_ATTRS}; Max-Age=0`;
+}
+function actionsOriginOk(req, url) {
+  const sfs = req.headers.get("sec-fetch-site");
+  if (sfs && sfs !== "same-origin" && sfs !== "same-site" && sfs !== "none") {
+    return false;
+  }
+  const origin = req.headers.get("origin");
+  if (origin) {
+    try {
+      if (new URL(origin).host !== url.host)
+        return false;
+    } catch {
+      return false;
+    }
+  }
+  return true;
 }
 async function callAction(name, args) {
   const def = Actions[name];
@@ -12261,8 +12308,8 @@ function getSpaHtml(noindex = false) {
   const raw = readFileSync(join(STATIC_DIR, "index.html"), "utf8");
   const extra = noindex ? `
     <meta name="robots" content="noindex, nofollow" />` : "";
-  const html = raw.replace("</head>", `    ${headExtras()}${extra}
-  </head>`);
+  const html = extra ? raw.replace("</head>", `${extra}
+  </head>`) : raw;
   spaHtmlCache.set(key, html);
   return html;
 }
@@ -12339,13 +12386,26 @@ function staticPages(pathname, site, logoSrc) {
   }
   return null;
 }
+var BLOG_CSP = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline' https://pagead2.googlesyndication.com https://www.googletagmanager.com https://www.google-analytics.com https://googleads.g.doubleclick.net https://tpc.googlesyndication.com https://adservice.google.com https://partner.googleadservices.com https://www.google.com https://www.gstatic.com",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob: https:",
+  "font-src 'self' data:",
+  "connect-src 'self' https://www.google-analytics.com https://analytics.google.com https://www.googletagmanager.com https://pagead2.googlesyndication.com https://googleads.g.doubleclick.net https://stats.g.doubleclick.net",
+  "frame-src https://googleads.g.doubleclick.net https://tpc.googlesyndication.com https://www.google.com https://pagead2.googlesyndication.com",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "frame-ancestors 'self'",
+  "form-action 'self'"
+].join("; ");
 function withSecurityHeaders(res) {
   try {
     res.headers.set("X-Content-Type-Options", "nosniff");
     res.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
     res.headers.set("X-Frame-Options", "SAMEORIGIN");
     res.headers.set("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
-    res.headers.set("Content-Security-Policy", "object-src 'none'; base-uri 'self'; frame-ancestors 'self'");
+    res.headers.set("Content-Security-Policy", BLOG_CSP);
   } catch {}
   return res;
 }
@@ -12388,13 +12448,24 @@ async function handleResolved(req, resolution, path) {
   const url = new URL(req.url);
   const site = siteOf(resolution);
   if (req.method === "POST" && (path === "/actions" || path.endsWith("/actions"))) {
+    if (!actionsOriginOk(req, url)) {
+      return Response.json({ error: "cross-site request rejected" }, { status: 403 });
+    }
     try {
       const body = await req.json();
       if (!body.action) {
         return Response.json({ error: "missing action" }, { status: 400 });
       }
-      const data = await requestIpStorage.run(sourceIpOf(req), () => callAction(body.action, body.args ?? {}));
-      return Response.json({ data });
+      const data = await requestIpStorage.run(sourceIpOf(req), () => requestAdminTokenStorage.run(adminCookieToken(req), () => callAction(body.action, body.args ?? {})));
+      const headers = { "content-type": "application/json" };
+      let outData = data;
+      if ((body.action === "adminLogin" || body.action === "setAdminPasscode") && data !== null && typeof data === "object" && typeof data.token === "string" && data.token) {
+        headers["set-cookie"] = setAdminCookie(data.token);
+        outData = { ...data, token: "" };
+      } else if (body.action === "adminLogout") {
+        headers["set-cookie"] = clearAdminCookie();
+      }
+      return new Response(JSON.stringify({ data: outData }), { headers });
     } catch (e) {
       const status = e.status ?? 200;
       return Response.json({ error: e.message }, { status });
