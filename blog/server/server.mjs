@@ -28893,6 +28893,7 @@ var accounts = sqliteTable("accounts", {
   autoX: integer("auto_x", { mode: "boolean" }).notNull().default(false),
   xTemplate: text("x_template").notNull().default(""),
   apiKeyHash: text("api_key_hash").notNull().default(""),
+  apiKeyLastUsedAt: integer("api_key_last_used_at", { mode: "timestamp_ms" }),
   isDefault: integer("is_default", { mode: "boolean" }).notNull().default(false),
   canCreateBlogs: integer("can_create_blogs", { mode: "boolean" }).notNull().default(false),
   defaultBlogId: integer("default_blog_id"),
@@ -28992,6 +28993,8 @@ var blogs = sqliteTable("blogs", {
   description: text("description").notNull().default(""),
   logoKey: text("logo_key").notNull().default(""),
   ownerAccountId: integer("owner_account_id").notNull(),
+  ownerUserId: integer("owner_user_id"),
+  deletedAt: integer("deleted_at", { mode: "timestamp_ms" }),
   adsEnabled: integer("ads_enabled", { mode: "boolean" }).notNull().default(true),
   fontHeading: text("font_heading").notNull().default(""),
   fontBody: text("font_body").notNull().default(""),
@@ -29031,6 +29034,8 @@ var users = sqliteTable("users", {
   emailVerifiedAt: integer("email_verified_at", { mode: "timestamp_ms" }),
   passwordLoginDisabled: integer("password_login_disabled", { mode: "boolean" }).notNull().default(false),
   tokenVersion: integer("token_version").notNull().default(1),
+  blogLimit: integer("blog_limit"),
+  notifyPrefs: text("notify_prefs").notNull().default("{}"),
   lastStepupAt: integer("last_stepup_at", { mode: "timestamp_ms" }),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date)
@@ -29317,7 +29322,11 @@ async function accountByApiKey(ctx, apiKey) {
   const hash = await sha256Hex(apiKey);
   const db = ctx.db();
   const rows = await db.select().from(accounts).where(eq(accounts.apiKeyHash, hash));
-  return rows[0] ?? null;
+  const account = rows[0] ?? null;
+  if (account && (!account.apiKeyLastUsedAt || Date.now() - account.apiKeyLastUsedAt.getTime() > 5 * 60000)) {
+    await db.update(accounts).set({ apiKeyLastUsedAt: new Date }).where(eq(accounts.id, account.id));
+  }
+  return account;
 }
 var requestBlogStorage = new AsyncLocalStorage;
 function ctxBlogId() {
@@ -29815,6 +29824,97 @@ async function stampStepUp(ctx, userId) {
   const db = ctx.db();
   await db.update(users).set({ lastStepupAt: new Date, updatedAt: new Date }).where(eq(users.id, userId));
 }
+async function myAuthorAccountIds(ctx, userId) {
+  const db = ctx.db();
+  const rows = await db.select({ id: accounts.id }).from(accounts).where(eq(accounts.ownerUserId, userId));
+  return rows.map((r) => r.id);
+}
+async function blogAccessRole(ctx, user, blogId) {
+  if (user.role === "admin")
+    return "owner";
+  const blog = await getBlogById(ctx, blogId);
+  if (!blog)
+    return null;
+  if (blog.ownerUserId === user.id)
+    return "owner";
+  const mine = await myAuthorAccountIds(ctx, user.id);
+  if (mine.includes(blog.ownerAccountId))
+    return "owner";
+  if (mine.length === 0)
+    return null;
+  const db = ctx.db();
+  const members = await db.select().from(blogMembers).where(eq(blogMembers.blogId, blogId));
+  let role = null;
+  for (const m of members) {
+    if (!mine.includes(m.accountId))
+      continue;
+    if (m.role === "owner")
+      return "owner";
+    role = "poster";
+  }
+  return role;
+}
+async function sessionBlogAccess(ctx, blogId) {
+  const resolved = await resolveUserSession(ctx);
+  if (!resolved)
+    return null;
+  const role = await blogAccessRole(ctx, resolved.user, blogId);
+  return role ? { user: resolved.user, role } : null;
+}
+async function requireAdminOrBlog(ctx, token, blogId, need) {
+  if (await isAdmin(ctx, token))
+    return { admin: true };
+  const access = await sessionBlogAccess(ctx, blogId);
+  if (!access)
+    throw httpError(403, "\u3053\u306E\u30D6\u30ED\u30B0\u3078\u306E\u30A2\u30AF\u30BB\u30B9\u6A29\u304C\u3042\u308A\u307E\u305B\u3093\u3002");
+  if (need === "owner" && access.role !== "owner") {
+    throw httpError(403, "\u3053\u306E\u64CD\u4F5C\u306B\u306F\u30D6\u30ED\u30B0\u306E\u6240\u6709\u8005\u6A29\u9650\u304C\u5FC5\u8981\u3067\u3059\u3002");
+  }
+  return { admin: false, user: access.user, role: access.role };
+}
+async function articleBlogId(ctx, articleId) {
+  const db = ctx.db();
+  const rows = await db.select({ blogId: articles.blogId }).from(articles).where(eq(articles.id, articleId));
+  if (!rows[0])
+    throw httpError(404, "\u8A18\u4E8B\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+  return rows[0].blogId ?? 1;
+}
+async function requireAdminOrArticle(ctx, token, articleId, need) {
+  return requireAdminOrBlog(ctx, token, await articleBlogId(ctx, articleId), need);
+}
+async function myBlogs(ctx, user) {
+  const db = ctx.db();
+  const all = await db.select().from(blogs);
+  const mine = await myAuthorAccountIds(ctx, user.id);
+  const members = await db.select().from(blogMembers);
+  const out = [];
+  for (const blog of all) {
+    let role = null;
+    if (user.role === "admin" || blog.ownerUserId === user.id || mine.includes(blog.ownerAccountId)) {
+      role = "owner";
+    } else {
+      for (const m of members) {
+        if (m.blogId !== blog.id || !mine.includes(m.accountId))
+          continue;
+        if (m.role === "owner")
+          role = "owner";
+        else
+          role = role ?? "poster";
+      }
+    }
+    if (role)
+      out.push({ blog, role });
+  }
+  return out.sort((a, b) => a.blog.id - b.blog.id);
+}
+function parseNotifyPrefs(user) {
+  try {
+    const parsed = JSON.parse(user.notifyPrefs || "{}");
+    return { commentNotify: parsed.commentNotify !== false };
+  } catch {
+    return { commentNotify: true };
+  }
+}
 var loginFailures = new Map;
 var loginGlobalTimes = [];
 var loginGlobalLockedUntil = 0;
@@ -29955,9 +30055,12 @@ var Actions = {
     }),
     async handler(ctx, args) {
       await publishDue(ctx);
-      const admin = await isAdmin(ctx, args.token);
+      let admin = await isAdmin(ctx, args.token);
       const db = ctx.db();
       const scopedBlogId = args.blogId ?? ctxBlogId() ?? undefined;
+      if (!admin && scopedBlogId !== undefined) {
+        admin = await sessionBlogAccess(ctx, scopedBlogId) !== null;
+      }
       const allRows = (await db.select().from(articles)).filter((a) => scopedBlogId === undefined || (a.blogId ?? 1) === scopedBlogId);
       const all = admin ? allRows : allRows.filter((a) => a.status === "published");
       const published = all.filter((a) => a.status === "published");
@@ -30030,7 +30133,7 @@ var Actions = {
           redirectTo: redir[0]?.toSlug ?? null
         };
       }
-      if (row.status !== "published" && !await isAdmin(ctx, args.token)) {
+      if (row.status !== "published" && !await isAdmin(ctx, args.token) && !await sessionBlogAccess(ctx, row.blogId ?? 1)) {
         return {
           article: null,
           related: [],
@@ -30153,7 +30256,15 @@ var Actions = {
     }),
     response: object({ id: number2(), slug: string2() }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.token);
+      const authBlogId = args.id ? await articleBlogId(ctx, args.id) : await resolveBlogId(ctx, { blogId: args.blogId });
+      const access = await requireAdminOrBlog(ctx, args.token, authBlogId, "poster");
+      if (!access.admin && access.user) {
+        const mine = await myAuthorAccountIds(ctx, access.user.id);
+        if (!args.accountId || !mine.includes(args.accountId)) {
+          const blogRow = await getBlogById(ctx, authBlogId);
+          args.accountId = blogRow && mine.includes(blogRow.ownerAccountId) ? blogRow.ownerAccountId : mine[0] ?? null;
+        }
+      }
       const db = ctx.db();
       const now = new Date;
       const slug = args.slug?.trim() || `post-${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}-${Date.now().toString(36)}`;
@@ -30241,7 +30352,7 @@ var Actions = {
     }),
     response: object({ ok: literal(true) }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.token);
+      await requireAdminOrArticle(ctx, args.token, args.id, "poster");
       const db = ctx.db();
       const now = new Date;
       const existing = await db.select().from(articles).where(eq(articles.id, args.id));
@@ -30271,7 +30382,7 @@ var Actions = {
     }),
     response: object({ ok: literal(true) }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.token);
+      await requireAdminOrArticle(ctx, args.token, args.id, "poster");
       const db = ctx.db();
       await db.delete(articles).where(eq(articles.id, args.id));
       ctx.invalidateQueries();
@@ -30513,7 +30624,11 @@ Sitemap: ${base}/sitemap.xml`;
       }))
     }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.token);
+      if (args.blogId !== undefined) {
+        await requireAdminOrBlog(ctx, args.token, args.blogId, "poster");
+      } else {
+        await requireAdmin(ctx, args.token);
+      }
       await publishDue(ctx);
       const db = ctx.db();
       const allEver = await db.select().from(articles).orderBy(desc(articles.views));
@@ -30956,7 +31071,17 @@ Sitemap: ${base}/sitemap.xml`;
     }),
     response: object({ id: number2() }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.token);
+      const accessAdmin = await isAdmin(ctx, args.token);
+      if (!accessAdmin) {
+        const { user } = await requireUser(ctx);
+        if (!args.id) {
+          throw httpError(403, "\u30A2\u30AB\u30A6\u30F3\u30C8\u306E\u65B0\u898F\u4F5C\u6210\u306F\u904B\u55B6\u8005\u306E\u307F\u53EF\u80FD\u3067\u3059\u3002");
+        }
+        const mine = await myAuthorAccountIds(ctx, user.id);
+        if (!mine.includes(args.id)) {
+          throw httpError(403, "\u81EA\u5206\u306E\u30D7\u30ED\u30D5\u30A3\u30FC\u30EB\u306E\u307F\u7DE8\u96C6\u3067\u304D\u307E\u3059\u3002");
+        }
+      }
       const db = ctx.db();
       const xHandle = args.xHandle.replace(/^@/, "");
       const values = {
@@ -30971,6 +31096,14 @@ Sitemap: ${base}/sitemap.xml`;
         bio: args.bio,
         avatarKey: args.avatarKey
       };
+      if (!accessAdmin && args.id) {
+        const [cur] = await db.select().from(accounts).where(eq(accounts.id, args.id));
+        if (cur) {
+          values.isDefault = cur.isDefault;
+          values.canCreateBlogs = cur.canCreateBlogs;
+          values.defaultBlogId = cur.defaultBlogId;
+        }
+      }
       if (args.isDefault) {
         await db.update(accounts).set({ isDefault: false });
       }
@@ -31032,7 +31165,13 @@ Sitemap: ${base}/sitemap.xml`;
     }),
     response: object({ apiKey: string2() }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.token);
+      if (!await isAdmin(ctx, args.token)) {
+        const { user } = await requireUser(ctx);
+        const mine = await myAuthorAccountIds(ctx, user.id);
+        if (!mine.includes(args.accountId)) {
+          throw httpError(403, "\u81EA\u5206\u306E\u30A2\u30AB\u30A6\u30F3\u30C8\u306E\u30AD\u30FC\u306E\u307F\u518D\u767A\u884C\u3067\u304D\u307E\u3059\u3002");
+        }
+      }
       const db = ctx.db();
       const apiKey = `blog_${randomToken(20)}`;
       await db.update(accounts).set({ apiKeyHash: await sha256Hex(apiKey) }).where(eq(accounts.id, args.accountId));
@@ -31050,7 +31189,11 @@ Sitemap: ${base}/sitemap.xml`;
     }),
     response: object({ id: number2(), url: string2() }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.token);
+      let mediaOwnerUserId = null;
+      if (!await isAdmin(ctx, args.token)) {
+        const { user } = await requireUser(ctx);
+        mediaOwnerUserId = user.id;
+      }
       const binary = atob(args.dataBase64);
       const bytes = new Uint8Array(binary.length);
       for (let i = 0;i < binary.length; i += 1)
@@ -31064,7 +31207,8 @@ Sitemap: ${base}/sitemap.xml`;
         mime: args.mime,
         size: bytes.length,
         alt: args.alt,
-        blogId: ctxBlogId()
+        blogId: ctxBlogId(),
+        ownerUserId: mediaOwnerUserId
       }).returning();
       if (!inserted)
         throw new Error("\u753B\u50CF\u306E\u4FDD\u5B58\u306B\u5931\u6557\u3057\u307E\u3057\u305F\u3002");
@@ -31112,7 +31256,14 @@ Sitemap: ${base}/sitemap.xml`;
     }),
     response: object({ ok: literal(true) }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.token);
+      if (!await isAdmin(ctx, args.token)) {
+        const { user } = await requireUser(ctx);
+        const dbx = ctx.db();
+        const mrows = await dbx.select().from(media).where(eq(media.id, args.id));
+        if (!mrows[0] || mrows[0].ownerUserId !== user.id) {
+          throw httpError(403, "\u81EA\u5206\u306E\u30E1\u30C7\u30A3\u30A2\u306E\u307F\u64CD\u4F5C\u3067\u304D\u307E\u3059\u3002");
+        }
+      }
       const db = ctx.db();
       await db.update(media).set({ name: args.name, alt: args.alt }).where(eq(media.id, args.id));
       ctx.invalidateQueries();
@@ -31127,7 +31278,14 @@ Sitemap: ${base}/sitemap.xml`;
     }),
     response: object({ ok: literal(true) }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.token);
+      if (!await isAdmin(ctx, args.token)) {
+        const { user } = await requireUser(ctx);
+        const dbx = ctx.db();
+        const mrows = await dbx.select().from(media).where(eq(media.id, args.id));
+        if (!mrows[0] || mrows[0].ownerUserId !== user.id) {
+          throw httpError(403, "\u81EA\u5206\u306E\u30E1\u30C7\u30A3\u30A2\u306E\u307F\u64CD\u4F5C\u3067\u304D\u307E\u3059\u3002");
+        }
+      }
       const db = ctx.db();
       const rows = await db.select().from(media).where(eq(media.id, args.id));
       const row = rows[0];
@@ -31163,6 +31321,27 @@ Sitemap: ${base}/sitemap.xml`;
         body: args.body,
         status: "pending"
       });
+      try {
+        const article = rows[0];
+        const blog = await getBlogById(ctx, article.blogId ?? 1);
+        let ownerUserId = blog?.ownerUserId ?? null;
+        if (ownerUserId === null && blog) {
+          const ownerAcc = await db.select().from(accounts).where(eq(accounts.id, blog.ownerAccountId));
+          ownerUserId = ownerAcc[0]?.ownerUserId ?? null;
+        }
+        if (ownerUserId !== null && blog) {
+          const ownerRows = await db.select().from(users).where(eq(users.id, ownerUserId));
+          const owner = ownerRows[0];
+          if (owner && owner.status === "active" && parseNotifyPrefs(owner).commentNotify) {
+            await enqueueMail(ctx, owner.email, "comment_notify", {
+              articleTitle: article.title,
+              articleUrl: `https://${blog.slug}.parumenn.com/article/${article.slug}`
+            });
+          }
+        }
+      } catch (e) {
+        console.error("comment notify failed", e);
+      }
       return { ok: true };
     }
   }),
@@ -31210,13 +31389,28 @@ Sitemap: ${base}/sitemap.xml`;
       }))
     }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.token);
+      const isAdm = await isAdmin(ctx, args.token);
+      let restrict = null;
+      if (!isAdm) {
+        const { user } = await requireUser(ctx);
+        const mineBlogs = await myBlogs(ctx, user);
+        restrict = {
+          blogs: new Set(mineBlogs.filter((m) => m.role === "owner").map((m) => m.blog.id)),
+          accounts: new Set(await myAuthorAccountIds(ctx, user.id))
+        };
+      }
       const db = ctx.db();
       const rows = args.status ? await db.select().from(comments).where(eq(comments.status, args.status)).orderBy(desc(comments.id)).limit(args.limit) : await db.select().from(comments).orderBy(desc(comments.id)).limit(args.limit);
       const articles2 = await db.select().from(articles);
       const titleOf = new Map(articles2.map((a) => [a.id, a.title]));
       const blogOf = new Map(articles2.map((a) => [a.id, a.blogId ?? 1]));
-      const scoped = args.blogId ? rows.filter((r) => blogOf.get(r.articleId) === args.blogId) : rows;
+      const authorOf = new Map(articles2.map((a) => [a.id, a.accountId]));
+      let scoped = args.blogId ? rows.filter((r) => blogOf.get(r.articleId) === args.blogId) : rows;
+      if (restrict) {
+        const allowedBlogs = restrict.blogs;
+        const allowedAccounts = restrict.accounts;
+        scoped = scoped.filter((r) => allowedBlogs.has(blogOf.get(r.articleId) ?? 1) || authorOf.get(r.articleId) != null && allowedAccounts.has(authorOf.get(r.articleId)));
+      }
       return {
         comments: scoped.map((r) => ({
           id: r.id,
@@ -31239,7 +31433,21 @@ Sitemap: ${base}/sitemap.xml`;
     }),
     response: object({ ok: literal(true) }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.token);
+      if (!await isAdmin(ctx, args.token)) {
+        const { user } = await requireUser(ctx);
+        const dbx = ctx.db();
+        const crows = await dbx.select().from(comments).where(eq(comments.id, args.id));
+        if (!crows[0])
+          throw httpError(404, "\u30B3\u30E1\u30F3\u30C8\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+        const arows = await dbx.select().from(articles).where(eq(articles.id, crows[0].articleId));
+        const art = arows[0];
+        const role = art ? await blogAccessRole(ctx, user, art.blogId ?? 1) : null;
+        const mine = await myAuthorAccountIds(ctx, user.id);
+        const isAuthor = !!art && art.accountId !== null && mine.includes(art.accountId);
+        if (role !== "owner" && !isAuthor) {
+          throw httpError(403, "\u3053\u306E\u30B3\u30E1\u30F3\u30C8\u3092\u64CD\u4F5C\u3059\u308B\u6A29\u9650\u304C\u3042\u308A\u307E\u305B\u3093\u3002");
+        }
+      }
       const db = ctx.db();
       await db.update(comments).set({ status: args.status }).where(eq(comments.id, args.id));
       ctx.invalidateQueries();
@@ -31254,7 +31462,21 @@ Sitemap: ${base}/sitemap.xml`;
     }),
     response: object({ ok: literal(true) }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.token);
+      if (!await isAdmin(ctx, args.token)) {
+        const { user } = await requireUser(ctx);
+        const dbx = ctx.db();
+        const crows = await dbx.select().from(comments).where(eq(comments.id, args.id));
+        if (!crows[0])
+          throw httpError(404, "\u30B3\u30E1\u30F3\u30C8\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+        const arows = await dbx.select().from(articles).where(eq(articles.id, crows[0].articleId));
+        const art = arows[0];
+        const role = art ? await blogAccessRole(ctx, user, art.blogId ?? 1) : null;
+        const mine = await myAuthorAccountIds(ctx, user.id);
+        const isAuthor = !!art && art.accountId !== null && mine.includes(art.accountId);
+        if (role !== "owner" && !isAuthor) {
+          throw httpError(403, "\u3053\u306E\u30B3\u30E1\u30F3\u30C8\u3092\u64CD\u4F5C\u3059\u308B\u6A29\u9650\u304C\u3042\u308A\u307E\u305B\u3093\u3002");
+        }
+      }
       const db = ctx.db();
       await db.delete(comments).where(eq(comments.id, args.id));
       ctx.invalidateQueries();
@@ -31306,7 +31528,12 @@ Sitemap: ${base}/sitemap.xml`;
       subscribers: array(object({ id: number2(), email: string2(), createdAt: string2() }))
     }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.token);
+      if (!await isAdmin(ctx, args.token)) {
+        if (args.blogId === undefined) {
+          throw httpError(403, "\u30D6\u30ED\u30B0\u3092\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044\u3002");
+        }
+        await requireAdminOrBlog(ctx, args.token, args.blogId, "owner");
+      }
       const db = ctx.db();
       const rows = (await db.select().from(subscribers).orderBy(desc(subscribers.id))).filter((r) => args.blogId === undefined || r.blogId === args.blogId);
       return {
@@ -31326,7 +31553,13 @@ Sitemap: ${base}/sitemap.xml`;
     }),
     response: object({ ok: literal(true) }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.token);
+      if (!await isAdmin(ctx, args.token)) {
+        const dbx = ctx.db();
+        const srows = await dbx.select().from(subscribers).where(eq(subscribers.id, args.id));
+        if (!srows[0])
+          throw httpError(404, "\u8CFC\u8AAD\u8005\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+        await requireAdminOrBlog(ctx, args.token, srows[0].blogId, "owner");
+      }
       const db = ctx.db();
       await db.delete(subscribers).where(eq(subscribers.id, args.id));
       ctx.invalidateQueries();
@@ -31348,7 +31581,7 @@ Sitemap: ${base}/sitemap.xml`;
       }))
     }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.token);
+      await requireAdminOrArticle(ctx, args.token, args.articleId, "poster");
       const db = ctx.db();
       const rows = await db.select().from(articleRevisions).where(eq(articleRevisions.articleId, args.articleId)).orderBy(desc(articleRevisions.id)).limit(30);
       return {
@@ -31369,7 +31602,10 @@ Sitemap: ${base}/sitemap.xml`;
     }),
     response: object({ ok: literal(true), articleId: number2() }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.token);
+      const revProbe = await ctx.db().select().from(articleRevisions).where(eq(articleRevisions.id, args.revisionId));
+      if (!revProbe[0])
+        throw httpError(404, "\u30EA\u30D3\u30B8\u30E7\u30F3\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+      await requireAdminOrArticle(ctx, args.token, revProbe[0].articleId, "poster");
       const db = ctx.db();
       const revRows = await db.select().from(articleRevisions).where(eq(articleRevisions.id, args.revisionId));
       const rev = revRows[0];
@@ -31425,15 +31661,21 @@ Sitemap: ${base}/sitemap.xml`;
       }))
     }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.token);
+      const isAdm = await isAdmin(ctx, args.token);
+      let myAccSet = null;
+      if (!isAdm) {
+        const { user } = await requireUser(ctx);
+        myAccSet = new Set(await myAuthorAccountIds(ctx, user.id));
+      }
       const db = ctx.db();
       const rows = args.status ? await db.select().from(xPosts).where(eq(xPosts.status, args.status)).orderBy(desc(xPosts.id)).limit(args.limit) : await db.select().from(xPosts).orderBy(desc(xPosts.id)).limit(args.limit);
+      const visibleRows = myAccSet ? rows.filter((r) => myAccSet.has(r.accountId)) : rows;
       const accounts2 = await db.select().from(accounts);
       const articles2 = await db.select().from(articles);
       const accOf = new Map(accounts2.map((a) => [a.id, a]));
       const artOf = new Map(articles2.map((a) => [a.id, a]));
       return {
-        posts: rows.map((r) => ({
+        posts: visibleRows.map((r) => ({
           id: r.id,
           accountId: r.accountId,
           accountName: accOf.get(r.accountId)?.name ?? "\uFF08\u524A\u9664\u3055\u308C\u305F\u30A2\u30AB\u30A6\u30F3\u30C8\uFF09",
@@ -31459,7 +31701,14 @@ Sitemap: ${base}/sitemap.xml`;
     }),
     response: object({ ok: literal(true), id: number2() }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.token);
+      if (!await isAdmin(ctx, args.token)) {
+        const { user } = await requireUser(ctx);
+        const mine = await myAuthorAccountIds(ctx, user.id);
+        if (!mine.includes(args.accountId)) {
+          throw httpError(403, "\u81EA\u5206\u306E\u6295\u7A3F\u30A2\u30AB\u30A6\u30F3\u30C8\u306E\u307F\u64CD\u4F5C\u3067\u304D\u307E\u3059\u3002");
+        }
+        await requireAdminOrArticle(ctx, args.token, args.articleId, "poster");
+      }
       const db = ctx.db();
       const [article] = await db.select().from(articles).where(eq(articles.id, args.articleId));
       if (!article)
@@ -31492,7 +31741,17 @@ Sitemap: ${base}/sitemap.xml`;
     }),
     response: object({ ok: literal(true) }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.token);
+      if (!await isAdmin(ctx, args.token)) {
+        const { user } = await requireUser(ctx);
+        const dbx = ctx.db();
+        const xrows = await dbx.select().from(xPosts).where(eq(xPosts.id, args.id));
+        if (!xrows[0])
+          throw httpError(404, "X\u6295\u7A3F\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+        const mine = await myAuthorAccountIds(ctx, user.id);
+        if (!mine.includes(xrows[0].accountId)) {
+          throw httpError(403, "\u81EA\u5206\u306E\u6295\u7A3F\u306E\u307F\u64CD\u4F5C\u3067\u304D\u307E\u3059\u3002");
+        }
+      }
       const db = ctx.db();
       await db.update(xPosts).set({
         status: args.status,
@@ -32152,7 +32411,10 @@ Sitemap: ${base}/sitemap.xml`;
     }),
     response: object({ ok: literal(true) }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.token);
+      const blogAccess = await requireAdminOrBlog(ctx, args.token, args.blogId, "owner");
+      if (!blogAccess.admin && (args.indexable !== undefined || args.status !== undefined)) {
+        throw httpError(403, "\u516C\u958B\u72B6\u614B\u306E\u5909\u66F4\u306F\u904B\u55B6\u8005\u306E\u307F\u53EF\u80FD\u3067\u3059\u3002");
+      }
       const blog = await getBlogById(ctx, args.blogId);
       if (!blog)
         throw httpError(404, "\u30D6\u30ED\u30B0\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
@@ -32190,7 +32452,7 @@ Sitemap: ${base}/sitemap.xml`;
     }),
     response: object({ ok: literal(true) }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.token);
+      await requireAdminOrBlog(ctx, args.token, args.blogId, "owner");
       const blog = await getBlogById(ctx, args.blogId);
       if (!blog)
         throw httpError(404, "\u30D6\u30ED\u30B0\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
@@ -32216,7 +32478,7 @@ Sitemap: ${base}/sitemap.xml`;
     }),
     response: object({ ok: literal(true) }),
     async handler(ctx, args) {
-      await requireAdmin(ctx, args.token);
+      await requireAdminOrBlog(ctx, args.token, args.blogId, "owner");
       const blog = await getBlogById(ctx, args.blogId);
       if (!blog)
         throw httpError(404, "\u30D6\u30ED\u30B0\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
@@ -32230,6 +32492,445 @@ Sitemap: ${base}/sitemap.xml`;
       });
       ctx.invalidateQueries();
       return { ok: true };
+    }
+  }),
+  checkSlugAvailability: defineAction({
+    description: "Live slug check for the blog creation flow (S-05): format, reserved words, and duplicates.",
+    request: object({ slug: string2().min(1).max(100) }),
+    response: object({
+      available: boolean2(),
+      reason: string2(),
+      url: string2()
+    }),
+    async handler(ctx, args) {
+      await requireUser(ctx);
+      const slugError = validateBlogSlug(args.slug);
+      if (slugError)
+        return { available: false, reason: slugError, url: "" };
+      if (await getBlogBySlug(ctx, args.slug)) {
+        return {
+          available: false,
+          reason: "\u305D\u306E\u30B9\u30E9\u30C3\u30B0\u306F\u65E2\u306B\u4F7F\u308F\u308C\u3066\u3044\u307E\u3059\u3002",
+          url: ""
+        };
+      }
+      return {
+        available: true,
+        reason: "\u4F7F\u7528\u3067\u304D\u307E\u3059\u3002",
+        url: `https://${args.slug}.parumenn.com`
+      };
+    }
+  }),
+  createUserBlog: defineAction({
+    description: "Creates a blog for the logged-in user (S-05). Starts indexable=false with ads off; limits come from \xA73.3 (per-user count, one per day, optional global cap).",
+    request: object({
+      name: string2().trim().min(1).max(100),
+      slug: string2().min(1).max(100),
+      description: string2().max(500).default("")
+    }),
+    response: object({
+      blogId: number2(),
+      slug: string2(),
+      url: string2()
+    }),
+    async handler(ctx, args) {
+      const { user } = await requireUser(ctx);
+      const slugError = validateBlogSlug(args.slug);
+      if (slugError)
+        throw httpError(400, slugError);
+      const db = ctx.db();
+      if (await getBlogBySlug(ctx, args.slug)) {
+        throw httpError(409, "\u305D\u306E\u30B9\u30E9\u30C3\u30B0\u306F\u65E2\u306B\u4F7F\u308F\u308C\u3066\u3044\u307E\u3059\u3002");
+      }
+      const mine = await myBlogs(ctx, user);
+      const owned = mine.filter((m) => m.role === "owner");
+      const defaultLimit = Number.parseInt(await getRawSetting(ctx, "blog_default_limit") || "3", 10);
+      const limit = user.blogLimit ?? (Number.isFinite(defaultLimit) ? defaultLimit : 3);
+      if (owned.filter((m) => !m.blog.deletedAt).length >= limit) {
+        throw httpError(403, `\u6240\u6709\u3067\u304D\u308B\u30D6\u30ED\u30B0\u306E\u4E0A\u9650\uFF08${limit}\u4EF6\uFF09\u306B\u9054\u3057\u3066\u3044\u307E\u3059\u3002`);
+      }
+      const startOfToday = new Date;
+      startOfToday.setHours(0, 0, 0, 0);
+      const createdToday = owned.filter((m) => m.blog.createdAt.getTime() >= startOfToday.getTime()).length;
+      if (createdToday >= 1) {
+        throw httpError(403, "\u30D6\u30ED\u30B0\u306E\u4F5C\u6210\u306F1\u65E51\u4EF6\u307E\u3067\u3067\u3059\u3002\u660E\u65E5\u4EE5\u964D\u306B\u518D\u5EA6\u304A\u8A66\u3057\u304F\u3060\u3055\u3044\u3002");
+      }
+      const globalCap = Number.parseInt(await getRawSetting(ctx, "blog_global_limit") || "0", 10);
+      if (Number.isFinite(globalCap) && globalCap > 0) {
+        const allBlogs = await db.select({ id: blogs.id }).from(blogs);
+        if (allBlogs.length >= globalCap) {
+          throw httpError(403, "\u30D6\u30ED\u30B0\u7DCF\u6570\u306E\u4E0A\u9650\u306B\u9054\u3057\u3066\u3044\u307E\u3059\u3002");
+        }
+      }
+      let accountIds = await myAuthorAccountIds(ctx, user.id);
+      if (accountIds.length === 0) {
+        const [created] = await db.insert(accounts).values({
+          name: user.displayName || user.email.split("@")[0] || "\u30E6\u30FC\u30B6\u30FC",
+          ownerUserId: user.id
+        }).returning();
+        if (!created)
+          throw new Error("\u6240\u6709\u8005\u30A2\u30AB\u30A6\u30F3\u30C8\u306E\u4F5C\u6210\u306B\u5931\u6557\u3057\u307E\u3057\u305F\u3002");
+        accountIds = [created.id];
+      }
+      const ownerAccountId = accountIds[0];
+      const [inserted] = await db.insert(blogs).values({
+        slug: args.slug,
+        name: args.name,
+        description: args.description,
+        logoKey: "",
+        ownerAccountId,
+        ownerUserId: user.id,
+        adsEnabled: false,
+        fontHeading: "",
+        fontBody: "",
+        indexable: false,
+        status: "active"
+      }).returning();
+      if (!inserted)
+        throw new Error("\u30D6\u30ED\u30B0\u306E\u4F5C\u6210\u306B\u5931\u6557\u3057\u307E\u3057\u305F\u3002");
+      await db.insert(blogMembers).values({
+        blogId: inserted.id,
+        accountId: ownerAccountId,
+        role: "owner"
+      });
+      await recordBlogEvent(ctx, inserted.id, ownerAccountId, "user", "create", {
+        slug: inserted.slug,
+        name: inserted.name,
+        ownerUserId: user.id
+      });
+      await writeAudit(ctx, {
+        actorUserId: user.id,
+        actorKind: "user",
+        action: "blog.create",
+        targetType: "blog",
+        targetId: inserted.id,
+        detail: { slug: inserted.slug }
+      });
+      ctx.invalidateQueries();
+      return {
+        blogId: inserted.id,
+        slug: inserted.slug,
+        url: `https://${inserted.slug}.parumenn.com`
+      };
+    }
+  }),
+  listMyBlogs: defineAction({
+    description: "Blogs the logged-in user owns or posts to, with counts for the dashboard (\xA75.1).",
+    request: object({}),
+    response: object({
+      blogs: array(object({
+        id: number2(),
+        slug: string2(),
+        name: string2(),
+        description: string2(),
+        logoKey: string2(),
+        role: _enum(["owner", "poster"]),
+        indexable: boolean2(),
+        adsEnabled: boolean2(),
+        status: string2(),
+        deletedAt: string2().nullable(),
+        url: string2(),
+        articleCount: number2(),
+        draftCount: number2(),
+        pendingComments: number2(),
+        subscriberCount: number2(),
+        views30d: number2(),
+        createdAt: string2()
+      })),
+      blogLimit: number2(),
+      createdToday: boolean2()
+    }),
+    async handler(ctx) {
+      const { user } = await requireUser(ctx);
+      const db = ctx.db();
+      const mine = await myBlogs(ctx, user);
+      const articles2 = await db.select().from(articles);
+      const comments2 = await db.select().from(comments).where(eq(comments.status, "pending"));
+      const subscribers2 = await db.select().from(subscribers);
+      const since = Date.now() - 30 * 24 * 60 * 60 * 1000;
+      const events = await db.select().from(viewEvents).where(gte(viewEvents.createdAt, new Date(since)));
+      const blogOfArticle = new Map(articles2.map((a) => [a.id, a.blogId ?? 1]));
+      const viewsByBlog = new Map;
+      for (const e of events) {
+        const b = blogOfArticle.get(e.articleId);
+        if (b !== undefined)
+          viewsByBlog.set(b, (viewsByBlog.get(b) ?? 0) + 1);
+      }
+      const startOfToday = new Date;
+      startOfToday.setHours(0, 0, 0, 0);
+      const defaultLimit = Number.parseInt(await getRawSetting(ctx, "blog_default_limit") || "3", 10);
+      return {
+        blogs: mine.map(({ blog, role }) => {
+          const blogArticles = articles2.filter((a) => (a.blogId ?? 1) === blog.id);
+          return {
+            id: blog.id,
+            slug: blog.slug,
+            name: blog.name,
+            description: blog.description,
+            logoKey: blog.logoKey,
+            role,
+            indexable: blog.indexable,
+            adsEnabled: blog.adsEnabled,
+            status: blog.status,
+            deletedAt: blog.deletedAt ? blog.deletedAt.toISOString() : null,
+            url: `https://${blog.slug}.parumenn.com`,
+            articleCount: blogArticles.filter((a) => a.status === "published").length,
+            draftCount: blogArticles.filter((a) => a.status === "draft").length,
+            pendingComments: comments2.filter((c) => blogOfArticle.get(c.articleId) === blog.id).length,
+            subscriberCount: subscribers2.filter((s) => s.blogId === blog.id).length,
+            views30d: viewsByBlog.get(blog.id) ?? 0,
+            createdAt: blog.createdAt.toISOString()
+          };
+        }),
+        blogLimit: user.blogLimit ?? (Number.isFinite(defaultLimit) ? defaultLimit : 3),
+        createdToday: mine.some((m) => m.role === "owner" && m.blog.createdAt.getTime() >= startOfToday.getTime())
+      };
+    }
+  }),
+  listMyAccounts: defineAction({
+    description: "The logged-in user's author profiles with API key state (\xA75.1 API\u30AD\u30FC).",
+    request: object({}),
+    response: object({
+      accounts: array(object({
+        id: number2(),
+        name: string2(),
+        note: string2(),
+        xHandle: string2(),
+        autoX: boolean2(),
+        xTemplate: string2(),
+        bio: string2(),
+        avatarKey: string2(),
+        isDefault: boolean2(),
+        canCreateBlogs: boolean2(),
+        defaultBlogId: number2().nullable(),
+        hasApiKey: boolean2(),
+        apiKeyLastUsedAt: string2().nullable()
+      }))
+    }),
+    async handler(ctx) {
+      const { user } = await requireUser(ctx);
+      const db = ctx.db();
+      const rows = await db.select().from(accounts).where(eq(accounts.ownerUserId, user.id));
+      return {
+        accounts: rows.map((a) => ({
+          id: a.id,
+          name: a.name,
+          note: a.note,
+          xHandle: a.xHandle,
+          autoX: a.autoX,
+          xTemplate: a.xTemplate,
+          bio: a.bio,
+          avatarKey: a.avatarKey,
+          isDefault: a.isDefault,
+          canCreateBlogs: a.canCreateBlogs,
+          defaultBlogId: a.defaultBlogId,
+          hasApiKey: a.apiKeyHash.length > 0,
+          apiKeyLastUsedAt: a.apiKeyLastUsedAt ? a.apiKeyLastUsedAt.toISOString() : null
+        }))
+      };
+    }
+  }),
+  revokeMyApiKey: defineAction({
+    description: "Revokes the API key of one of the user's own author accounts (\xA75.1 API\u30AD\u30FC\u5931\u52B9).",
+    request: object({ accountId: number2().int().positive() }),
+    response: object({ ok: literal(true) }),
+    async handler(ctx, args) {
+      const { user } = await requireUser(ctx);
+      const mine = await myAuthorAccountIds(ctx, user.id);
+      if (!mine.includes(args.accountId)) {
+        throw httpError(403, "\u81EA\u5206\u306E\u30A2\u30AB\u30A6\u30F3\u30C8\u306E\u30AD\u30FC\u306E\u307F\u5931\u52B9\u3067\u304D\u307E\u3059\u3002");
+      }
+      const db = ctx.db();
+      await db.update(accounts).set({ apiKeyHash: "" }).where(eq(accounts.id, args.accountId));
+      await writeAudit(ctx, {
+        actorUserId: user.id,
+        actorKind: "user",
+        action: "account.api_key_revoke",
+        targetType: "account",
+        targetId: args.accountId
+      });
+      return { ok: true };
+    }
+  }),
+  getDashboardHome: defineAction({
+    description: "Dashboard home aggregates (\xA75.1): recent drafts, pending comments on the user's content, and live announcements.",
+    request: object({}),
+    response: object({
+      recentDrafts: array(object({
+        id: number2(),
+        blogId: number2(),
+        title: string2(),
+        updatedAt: string2()
+      })),
+      pendingComments: array(object({
+        id: number2(),
+        articleId: number2(),
+        articleTitle: string2(),
+        blogId: number2(),
+        name: string2(),
+        body: string2(),
+        createdAt: string2()
+      })),
+      pendingCommentCount: number2(),
+      announcements: array(object({
+        id: number2(),
+        title: string2(),
+        body: string2(),
+        publishedAt: string2()
+      }))
+    }),
+    async handler(ctx) {
+      const { user } = await requireUser(ctx);
+      const db = ctx.db();
+      const mine = await myBlogs(ctx, user);
+      const myBlogIds = new Set(mine.map((m) => m.blog.id));
+      const ownedBlogIds = new Set(mine.filter((m) => m.role === "owner").map((m) => m.blog.id));
+      const myAcc = new Set(await myAuthorAccountIds(ctx, user.id));
+      const articles2 = await db.select().from(articles);
+      const articleById = new Map(articles2.map((a) => [a.id, a]));
+      const recentDrafts = articles2.filter((a) => a.status === "draft" && myBlogIds.has(a.blogId ?? 1)).sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime()).slice(0, 5).map((a) => ({
+        id: a.id,
+        blogId: a.blogId ?? 1,
+        title: a.title,
+        updatedAt: a.updatedAt.toISOString()
+      }));
+      const pending = (await db.select().from(comments).where(eq(comments.status, "pending")).orderBy(desc(comments.id))).filter((c) => {
+        const art = articleById.get(c.articleId);
+        if (!art)
+          return false;
+        return ownedBlogIds.has(art.blogId ?? 1) || art.accountId !== null && myAcc.has(art.accountId);
+      });
+      const now = new Date;
+      const anns = (await db.select().from(announcements).orderBy(desc(announcements.id))).filter((a) => a.publishedAt !== null && a.publishedAt.getTime() <= now.getTime() && (a.expiresAt === null || a.expiresAt.getTime() > now.getTime())).slice(0, 5).map((a) => ({
+        id: a.id,
+        title: a.title,
+        body: a.body,
+        publishedAt: a.publishedAt.toISOString()
+      }));
+      return {
+        recentDrafts,
+        pendingComments: pending.slice(0, 5).map((c) => ({
+          id: c.id,
+          articleId: c.articleId,
+          articleTitle: articleById.get(c.articleId)?.title ?? "\uFF08\u524A\u9664\u3055\u308C\u305F\u8A18\u4E8B\uFF09",
+          blogId: articleById.get(c.articleId)?.blogId ?? 1,
+          name: c.name,
+          body: c.body,
+          createdAt: c.createdAt.toISOString()
+        })),
+        pendingCommentCount: pending.length,
+        announcements: anns
+      };
+    }
+  }),
+  deleteMyBlog: defineAction({
+    description: "Owner-initiated blog deletion with a 30-day grace period (\xA75.1): the blog is suspended and hidden immediately, and can be restored within the grace period.",
+    request: object({ blogId: number2().int().positive() }),
+    response: object({ ok: literal(true) }),
+    async handler(ctx, args) {
+      const { user } = await requireUser(ctx);
+      const role = await blogAccessRole(ctx, user, args.blogId);
+      if (role !== "owner") {
+        throw httpError(403, "\u30D6\u30ED\u30B0\u306E\u6240\u6709\u8005\u306E\u307F\u524A\u9664\u3067\u304D\u307E\u3059\u3002");
+      }
+      const db = ctx.db();
+      await db.update(blogs).set({ deletedAt: new Date, status: "suspended", updatedAt: new Date }).where(eq(blogs.id, args.blogId));
+      await writeAudit(ctx, {
+        actorUserId: user.id,
+        actorKind: "user",
+        action: "blog.delete_request",
+        targetType: "blog",
+        targetId: args.blogId
+      });
+      ctx.invalidateQueries();
+      return { ok: true };
+    }
+  }),
+  restoreMyBlog: defineAction({
+    description: "Undoes deleteMyBlog within the 30-day grace period.",
+    request: object({ blogId: number2().int().positive() }),
+    response: object({ ok: literal(true) }),
+    async handler(ctx, args) {
+      const { user } = await requireUser(ctx);
+      const blog = await getBlogById(ctx, args.blogId);
+      if (!blog || !blog.deletedAt) {
+        throw httpError(404, "\u5FA9\u5143\u3067\u304D\u308B\u30D6\u30ED\u30B0\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+      }
+      if (Date.now() - blog.deletedAt.getTime() > 30 * 24 * 60 * 60 * 1000) {
+        throw httpError(403, "\u5FA9\u5143\u3067\u304D\u308B\u671F\u9593\uFF0830\u65E5\uFF09\u3092\u904E\u304E\u3066\u3044\u307E\u3059\u3002");
+      }
+      const role = await blogAccessRole(ctx, user, args.blogId);
+      if (role !== "owner") {
+        throw httpError(403, "\u30D6\u30ED\u30B0\u306E\u6240\u6709\u8005\u306E\u307F\u5FA9\u5143\u3067\u304D\u307E\u3059\u3002");
+      }
+      const db = ctx.db();
+      await db.update(blogs).set({ deletedAt: null, status: "active", updatedAt: new Date }).where(eq(blogs.id, args.blogId));
+      await writeAudit(ctx, {
+        actorUserId: user.id,
+        actorKind: "user",
+        action: "blog.restore",
+        targetType: "blog",
+        targetId: args.blogId
+      });
+      ctx.invalidateQueries();
+      return { ok: true };
+    }
+  }),
+  getMyNotificationPrefs: defineAction({
+    description: "Reads the user's mail notification preferences (\xA75.1 \u901A\u77E5\u8A2D\u5B9A).",
+    request: object({}),
+    response: object({ commentNotify: boolean2() }),
+    async handler(ctx) {
+      const { user } = await requireUser(ctx);
+      return parseNotifyPrefs(user);
+    }
+  }),
+  setMyNotificationPrefs: defineAction({
+    description: "Updates the user's mail notification preferences.",
+    request: object({ commentNotify: boolean2() }),
+    response: object({ ok: literal(true) }),
+    async handler(ctx, args) {
+      const { user } = await requireUser(ctx);
+      const db = ctx.db();
+      await db.update(users).set({
+        notifyPrefs: JSON.stringify({ commentNotify: args.commentNotify }),
+        updatedAt: new Date
+      }).where(eq(users.id, user.id));
+      return { ok: true };
+    }
+  }),
+  listMyMedia: defineAction({
+    description: "The logged-in user's own media library only (\xA75.1 \u30E1\u30C7\u30A3\u30A2). Other users' media is never listed here.",
+    request: object({}),
+    response: object({
+      media: array(object({
+        id: number2(),
+        name: string2(),
+        mime: string2(),
+        size: number2(),
+        alt: string2(),
+        url: string2(),
+        createdAt: string2()
+      })),
+      totalBytes: number2()
+    }),
+    async handler(ctx) {
+      const { user } = await requireUser(ctx);
+      const db = ctx.db();
+      const rows = await db.select().from(media).where(eq(media.ownerUserId, user.id)).orderBy(desc(media.id));
+      const media2 = await Promise.all(rows.map(async (r) => ({
+        id: r.id,
+        name: r.name,
+        mime: r.mime,
+        size: r.size,
+        alt: r.alt,
+        url: await ctx.blobs.getUrl(r.blobKey),
+        createdAt: r.createdAt.toISOString()
+      })));
+      return {
+        media: media2,
+        totalBytes: rows.reduce((sum, r) => sum + r.size, 0)
+      };
     }
   }),
   getSession: defineAction({
@@ -33520,8 +34221,8 @@ function headExtras(extra = "") {
 }
 var PORTAL_HOST = "blog.parumenn.com";
 var blogsCache = null;
-async function allBlogs() {
-  if (blogsCache && Date.now() - blogsCache.at < 5000)
+async function allBlogs(force = false) {
+  if (!force && blogsCache && Date.now() - blogsCache.at < 5000)
     return blogsCache.rows;
   try {
     const rows = await db.select().from(blogs);
@@ -33559,7 +34260,13 @@ async function resolveHost(hostname) {
     const label = host.slice(0, -".parumenn.com".length);
     if (!label.includes(".")) {
       if (await multiblogEnabled()) {
-        const blog = blogs2.find((b) => b.slug === label && b.status === "active");
+        let blog = blogs2.find((b) => b.slug === label && b.status === "active");
+        if (!blog) {
+          const fresh = await allBlogs(true);
+          if (fresh) {
+            blog = fresh.find((b) => b.slug === label && b.status === "active");
+          }
+        }
         return blog ? { kind: "blog", blog } : { kind: "unknown" };
       }
       return { kind: "blog", blog: legacy };
