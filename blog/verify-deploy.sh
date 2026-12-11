@@ -29,7 +29,8 @@ check() { # name url marker(optional)
   echo "OK   $name"
 }
 check top     https://blog.parumenn.com/                              "ぱるめん部ログ"
-check article https://blog.parumenn.com/article/muse-orchestration "MuseでMuseを操作した話"
+check article https://coconyas.parumenn.com/article/muse-orchestration "MuseでMuseを操作した話"
+check apex-redirect https://blog.parumenn.com/article/muse-orchestration "coconyas.parumenn.com/article/muse-orchestration"
 check about   https://blog.parumenn.com/about
 check sitemap https://blog.parumenn.com/sitemap.xml                   "<urlset"
 check robots  https://blog.parumenn.com/robots.txt                    "User-agent"
