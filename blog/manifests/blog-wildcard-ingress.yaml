@@ -1,0 +1,27 @@
+# マルチブログ用ワイルドカード Ingress（<slug>.parumenn.com → blog-svc）
+# 既存ホストはそれぞれ専用 Ingress が優先される（F5 は完全一致ホストを
+# ワイルドカードより優先する）。この Ingress は既存のどのホストとも
+# 重ならないため、F5 の同一ホスト複数Ingress不可ルールには触れない。
+# file.parumenn.com / research.parumenn.com は Cloudflare Tunnel 側で
+# 明示的に 404 を返すため、ここへは到達しない（多層防御）。
+# 公開経路: Cloudflare DNS (* CNAME -> cfargotunnel) -> Cloudflare Tunnel
+# (*.parumenn.com ルール) -> ingress-nginx-controller -> F5 NGINX (この
+# Ingress) -> blog-svc
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: blog-wildcard-ingress
+  namespace: default
+spec:
+  ingressClassName: nginx-f5
+  rules:
+  - host: "*.parumenn.com"
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: blog-svc
+            port:
+              number: 8080
