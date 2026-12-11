@@ -36,10 +36,19 @@
    キーごと差し替えること。**
 2. push する。ArgoCD (blog-site) が自動 sync し、Pod がロールする。
    複数アプリの一斉ローリングはしない。
-3. **直後に必ず検証する**: PostSync フック (blog-verify-hook) が自動で
-   公開 URL を検証する。加えて手元から `bash blog/verify-deploy.sh` を
-   実行し、全 OK を確認する。フック Job の失敗は ArgoCD で sync Failed
-   として見える。
+3. **直後に必ず検証する**: デプロイしたエージェントがロールアウトの
+   完了を見届け、即座に `bash blog/verify-deploy.sh` を実行して全 OK を
+   確認する (可用性ルール: 発見の遅れは不可)。検証が通るまではデプロイ
+   完了とみなさない。
+   - ArgoCD PostSync フックで自動化する案は不採用にした。理由: F5 の
+     Ingress は status.loadBalancer を返さないため、ArgoCD の Ingress
+     ヘルスチェックが永遠に Healthy にならず、PostSync フェーズが
+     発火しない (2026-12-11 実測)。恒久対策は argocd-cm の
+     resource.customizations で Ingress ヘルスを上書きすることだが、
+     ArgoCD 全体への変更なので別途プラットフォーム作業として行う。
+   - 裏側の自動検知 (pi-monitor の site-probe + cron ウォッチャー) は
+     下記「可用性監視」を参照。こちらは ArgoCD を経由しないので
+     上記の問題の影響を受けない。
 
 ## 可用性監視 (検知)
 

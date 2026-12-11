@@ -6,8 +6,13 @@
 # ステータスコードだけでなく内容のマーカーまで見る (200 でも中身が
 # 壊れているケースを拾うため)。1件でも失敗したら exit 1。
 #
-# 同じチェックは ArgoCD PostSync フック (manifests/blog-verify-hook.yaml)
-# でも自動実行される。このスクリプトは手元からの手動実行用。
+# 実行タイミングは運用ルールで固定している: デプロイしたエージェントが
+# sync 完了直後にこのスクリプトを実行し、全 OK を確認してから完了とする。
+# 自動の裏側検知として pi-monitor の site-probe (60秒間隔) + SiteDown
+# アラート + 1分間隔の Muse cron ウォッチャーが常時監視している。
+# (ArgoCD PostSync フック化は試したが、F5 Ingress が LB ステータスを
+#  返さず ArgoCD の Ingress ヘルスが永遠に Healthy にならないため
+#  PostSync が発火せず不採用。詳細は blog/DEPLOY.md。)
 # 使い方: bash verify-deploy.sh
 set -u
 fail=0
