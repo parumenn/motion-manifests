@@ -145,6 +145,7 @@ const buyUrl = p => p.affiliate_url || p.item_url;
 const productById = id => (DATA.products || []).find(p => p.id === id);
 const postById = id => (DATA.posts || []).find(p => p.post_id === id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const safeUrl = u => { const s = String(u == null ? '' : u); if (!s) return ''; try { const x = new URL(s, location.href); return (x.protocol === 'http:' || x.protocol === 'https:') ? x.href : '#'; } catch { return '#'; } };
 
 // ---------- いいね状態 ----------
 function guestLikes() { try { return JSON.parse(localStorage.getItem('iu_guest_likes_v1') || '[]'); } catch { return []; } }
@@ -268,7 +269,7 @@ function productRow(p) {
   const st = STOCK[p.id];
   const soldOut = !!(st && st.in_stock === false);
   return `<div class="product">
-    <img src="${ver(p.image)}" alt="${esc(p.name || '')}">
+    <img src="${esc(safeUrl(ver(p.image)))}" alt="${esc(p.name || '')}">
     <div class="info">
       <span class="badge">${esc(p.id)}</span>${soldOut ? '<span class="soldout">販売終了</span>' : ''}
       <div class="name">${esc(p.name)}</div>
@@ -277,8 +278,8 @@ function productRow(p) {
     </div>
     <div class="buys">
       ${likeBtnHtml(p)}
-      ${soldOut ? '<span class="buy soldoutbtn">販売終了</span>' : `<a class="buy" href="${buyUrl(p)}" target="_blank" rel="noopener sponsored">楽天で見る</a>`}
-      ${p.amazon_url ? `<a class="buy amazon" href="${p.amazon_url}" target="_blank" rel="noopener sponsored">Amazonで見る</a>` : ''}
+      ${soldOut ? '<span class="buy soldoutbtn">販売終了</span>' : `<a class="buy" href="${esc(safeUrl(buyUrl(p)))}" target="_blank" rel="noopener sponsored">楽天で見る</a>`}
+      ${p.amazon_url ? `<a class="buy amazon" href="${esc(safeUrl(p.amazon_url))}" target="_blank" rel="noopener sponsored">Amazonで見る</a>` : ''}
     </div>
   </div>`;
 }
@@ -311,8 +312,8 @@ function homeView() {
     <div class="home-bar"><a href="/"><img src="https://go.parumenn.com/logo.png?v=2" alt="テーマ on アイテム"></a></div>
     ${acctBarHtml()}
     <header class="profile">
-      <a href="/"><img src="${ver(prof.icon)}" alt=""></a>
-      <div><div class="pid"><a href="https://www.instagram.com/${prof.id}/" target="_blank" rel="noopener">@${esc(prof.id)}</a></div><div class="pname">${esc(prof.name)}</div></div>
+      <a href="/"><img src="${esc(safeUrl(ver(prof.icon)))}" alt=""></a>
+      <div><div class="pid"><a href="https://www.instagram.com/${esc(prof.id)}/" target="_blank" rel="noopener">@${esc(prof.id)}</a></div><div class="pname">${esc(prof.name)}</div></div>
     </header>
     <div class="pbio">${esc(prof.bio)}</div>
     <div class="followwrap" id="followArea"></div>
@@ -329,7 +330,7 @@ function homeView() {
     <div class="results" id="results"></div>
     <h2 class="section">投稿一覧</h2>
     <div class="grid">
-      ${DATA.posts.filter(p => p.status !== 'scheduled' && p.status !== 'idea').map(p => `<a href="#post/${p.post_id}"><img src="${ver((p.images || [])[0] || '')}" alt="${esc(p.theme || '')}"></a>`).join('')}
+      ${DATA.posts.filter(p => p.status !== 'scheduled' && p.status !== 'idea').map(p => `<a href="#post/${p.post_id}"><img src="${esc(safeUrl(ver((p.images || [])[0] || '')))}" alt="${esc(p.theme || '')}"></a>`).join('')}
     </div>
     <footer>リンク先は楽天市場などの販売ページです。<br>価格は投稿時点のものです。最新価格はリンク先でご確認ください。<br>商品リンクにはアフィリエイトリンクが含まれます。<br><a href="https://go.parumenn.com/terms.html" style="color:inherit">利用規約</a>　<a href="https://go.parumenn.com/privacy.html" style="color:inherit">プライバシーポリシー</a></footer>`;
   renderPrompt();
@@ -403,8 +404,8 @@ function initStreamDeck(stream) {
   const totalSlides = stream.filter(s => s.type === 'slide').length;
   let seenSlides = 0;
   function cardHtml(item) {
-    if (item.type === 'divider') return `<div class="dividercard" style="height:100%"><img src="${ver(item.src || '')}" alt=""><div class="dividercap">次の投稿：${esc(item.post.theme || '')}<div class="sub">スワイプで続ける</div></div></div>`;
-    return `<img src="${ver(item.src)}" alt="">`;
+    if (item.type === 'divider') return `<div class="dividercard" style="height:100%"><img src="${esc(safeUrl(ver(item.src || '')))}" alt=""><div class="dividercap">次の投稿：${esc(item.post.theme || '')}<div class="sub">スワイプで続ける</div></div></div>`;
+    return `<img src="${esc(safeUrl(ver(item.src)))}" alt="">`;
   }
   function render() {
     resetHints();
@@ -422,7 +423,7 @@ function initStreamDeck(stream) {
     deck.innerHTML =
       (next ? `<div class="dcard behind">${cardHtml(next)}</div>` : '') +
       `<div class="dcard front" id="frontCard">${cardHtml(item)}</div>`;
-    for (let k = 1; k <= 2; k++) { const n = stream[idx + k]; if (n && n.src) { const im = new Image(); im.src = ver(n.src); } }
+    for (let k = 1; k <= 2; k++) { const n = stream[idx + k]; if (n && n.src) { const im = new Image(); im.src = safeUrl(ver(n.src)); } }
     if (item.type === 'slide') {
       seenSlides++;
       const p = productById(item.product_id);
@@ -889,7 +890,7 @@ function route() {
   const mR = h.match(/^#r\/([A-Za-z][0-9]{2})$/);
   if (mR) {
     const p = productById(mR[1].toUpperCase());
-    if (p) { location.replace(buyUrl(p)); return; }
+    if (p) { location.replace('/' + TENANT + '/out/' + encodeURIComponent(mR[1].toUpperCase())); return; }
   }
   if (h === '#settings') { settingsView(); return; }
   if (h === '#likes') { likesView(); return; }

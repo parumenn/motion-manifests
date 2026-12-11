@@ -268,11 +268,16 @@ function optStr(v, max) {
 function optUrl(v) {
   const s = optStr(v, 2048);
   if (s === undefined || s === null) return s;
+  // F-01: reject characters that could break out of an HTML attribute when
+  // the stored value is rendered (double quote, whitespace, control chars
+  // are never legitimate in a URL we accept), and store the NORMALISED
+  // serialisation (u.toString()) instead of the raw input string.
+  if (/["\s\u0000-\u001F\u007F]/.test(s)) return undefined;
   try {
     const u = new URL(s);
     if (u.protocol !== 'http:' && u.protocol !== 'https:') return undefined;
+    return u.toString();
   } catch { return undefined; }
-  return s;
 }
 
 // Poster icons set from the console are uploaded images, whose stored URL
@@ -368,8 +373,18 @@ function createPlatformHandler({ pool, sha256, sendJson, readJsonBody }) {
   const imageFilePath = (posterId, imageId) => path.join(uploadDir(), posterId, `${imageId}.webp`);
 
   function clientIp(req) {
+    // F-07: never trust the client-supplied FIRST X-Forwarded-For value.
+    // Cloudflare and our ingress APPEND to XFF ($proxy_add_x_forwarded_for),
+    // so a client can prepend a fake hop and rotate it. Prefer
+    // CF-Connecting-IP (set by Cloudflare on our proxied hosts); otherwise
+    // use the LAST XFF element, the hop appended by our own ingress.
+    const cf = req.headers['cf-connecting-ip'];
+    if (typeof cf === 'string' && cf.trim()) return cf.trim();
     const xff = req.headers['x-forwarded-for'];
-    if (typeof xff === 'string' && xff.trim()) return xff.split(',')[0].trim();
+    if (typeof xff === 'string' && xff.trim()) {
+      const parts = xff.split(',').map((p) => p.trim()).filter(Boolean);
+      if (parts.length) return parts[parts.length - 1];
+    }
     return (req.socket && req.socket.remoteAddress) || 'unknown';
   }
 

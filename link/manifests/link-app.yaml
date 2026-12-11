@@ -20,6 +20,14 @@ data:
       server_name _;
       root /git/linkcurrent/link/app;
       index index.html;
+      # Security headers (F-06). Locations that define their own add_header
+      # (the admin pages below) repeat the set locally, because nginx drops
+      # inherited add_header directives once a location defines any.
+      add_header X-Content-Type-Options "nosniff" always;
+      add_header Referrer-Policy "no-referrer" always;
+      add_header X-Frame-Options "SAMEORIGIN" always;
+      add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+      add_header Content-Security-Policy "object-src 'none'; base-uri 'self'" always;
       location ~ "^/r/([A-Z][0-9]{2})$" {
         return 302 /kokonyasu/out/$1;
       }
@@ -29,6 +37,11 @@ data:
       }
       location = /mugi/admin.html {
         add_header Cache-Control "no-store" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Referrer-Policy "no-referrer" always;
+        add_header X-Frame-Options "DENY" always;
+        add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+        add_header Content-Security-Policy "object-src 'none'; base-uri 'self'" always;
         auth_request /__auth_mugi/check;
         error_page 401 = @mugi_admin_login_redirect;
         try_files $uri =404;
@@ -59,6 +72,11 @@ data:
       }
       location = /nemu/admin.html {
         add_header Cache-Control "no-store" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Referrer-Policy "no-referrer" always;
+        add_header X-Frame-Options "DENY" always;
+        add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+        add_header Content-Security-Policy "object-src 'none'; base-uri 'self'" always;
         auth_request /__auth_nemu/check;
         error_page 401 = @nemu_admin_login_redirect;
         try_files $uri =404;
@@ -89,6 +107,11 @@ data:
       }
       location = /soruto/admin.html {
         add_header Cache-Control "no-store" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Referrer-Policy "no-referrer" always;
+        add_header X-Frame-Options "DENY" always;
+        add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+        add_header Content-Security-Policy "object-src 'none'; base-uri 'self'" always;
         auth_request /__auth_soruto/check;
         error_page 401 = @soruto_admin_login_redirect;
         try_files $uri =404;
@@ -119,6 +142,11 @@ data:
       }
       location = /tsuku/admin.html {
         add_header Cache-Control "no-store" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Referrer-Policy "no-referrer" always;
+        add_header X-Frame-Options "DENY" always;
+        add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+        add_header Content-Security-Policy "object-src 'none'; base-uri 'self'" always;
         auth_request /__auth_tsuku/check;
         error_page 401 = @tsuku_admin_login_redirect;
         try_files $uri =404;
@@ -149,6 +177,11 @@ data:
       }
       location = /kokonyasu/admin.html {
         add_header Cache-Control "no-store" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Referrer-Policy "no-referrer" always;
+        add_header X-Frame-Options "DENY" always;
+        add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+        add_header Content-Security-Policy "object-src 'none'; base-uri 'self'" always;
         auth_request /__auth_kokonyasu/check;
         error_page 401 = @kokonyasu_admin_login_redirect;
         try_files $uri =404;
@@ -179,6 +212,11 @@ data:
       }
       location = /siromiya/admin.html {
         add_header Cache-Control "no-store" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Referrer-Policy "no-referrer" always;
+        add_header X-Frame-Options "DENY" always;
+        add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+        add_header Content-Security-Policy "object-src 'none'; base-uri 'self'" always;
         auth_request /__auth_siromiya/check;
         error_page 401 = @siromiya_admin_login_redirect;
         try_files $uri =404;
@@ -209,6 +247,11 @@ data:
       }
       location = /crache/admin.html {
         add_header Cache-Control "no-store" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Referrer-Policy "no-referrer" always;
+        add_header X-Frame-Options "DENY" always;
+        add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+        add_header Content-Security-Policy "object-src 'none'; base-uri 'self'" always;
         auth_request /__auth_crache/check;
         error_page 401 = @crache_admin_login_redirect;
         try_files $uri =404;
@@ -239,6 +282,11 @@ data:
       }
       location = /otel/admin.html {
         add_header Cache-Control "no-store" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Referrer-Policy "no-referrer" always;
+        add_header X-Frame-Options "DENY" always;
+        add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+        add_header Content-Security-Policy "object-src 'none'; base-uri 'self'" always;
         auth_request /__auth_otel/check;
         error_page 401 = @otel_admin_login_redirect;
         try_files $uri =404;
@@ -269,6 +317,11 @@ data:
       }
       location = /romu/admin.html {
         add_header Cache-Control "no-store" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Referrer-Policy "no-referrer" always;
+        add_header X-Frame-Options "DENY" always;
+        add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+        add_header Content-Security-Policy "object-src 'none'; base-uri 'self'" always;
         auth_request /__auth_romu/check;
         error_page 401 = @romu_admin_login_redirect;
         try_files $uri =404;
@@ -327,6 +380,11 @@ data:
       }
       location = /yusakura/admin.html {
         add_header Cache-Control "no-store" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Referrer-Policy "no-referrer" always;
+        add_header X-Frame-Options "DENY" always;
+        add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+        add_header Content-Security-Policy "object-src 'none'; base-uri 'self'" always;
         auth_request /__auth_yusakura/check;
         error_page 401 = @yusakura_admin_login_redirect;
         try_files $uri =404;
@@ -357,6 +415,11 @@ data:
       }
       location = /biyori/admin.html {
         add_header Cache-Control "no-store" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Referrer-Policy "no-referrer" always;
+        add_header X-Frame-Options "DENY" always;
+        add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+        add_header Content-Security-Policy "object-src 'none'; base-uri 'self'" always;
         auth_request /__auth_biyori/check;
         error_page 401 = @biyori_admin_login_redirect;
         try_files $uri =404;
@@ -387,6 +450,11 @@ data:
       }
       location = /yoi/admin.html {
         add_header Cache-Control "no-store" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Referrer-Policy "no-referrer" always;
+        add_header X-Frame-Options "DENY" always;
+        add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+        add_header Content-Security-Policy "object-src 'none'; base-uri 'self'" always;
         auth_request /__auth_yoi/check;
         error_page 401 = @yoi_admin_login_redirect;
         try_files $uri =404;
@@ -417,6 +485,11 @@ data:
       }
       location = /nico/admin.html {
         add_header Cache-Control "no-store" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Referrer-Policy "no-referrer" always;
+        add_header X-Frame-Options "DENY" always;
+        add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+        add_header Content-Security-Policy "object-src 'none'; base-uri 'self'" always;
         auth_request /__auth_nico/check;
         error_page 401 = @nico_admin_login_redirect;
         try_files $uri =404;
@@ -444,6 +517,11 @@ data:
       # 管理ページは認証必須 (link-auth の /check に auth_request)
       location = /admin.html {
         add_header Cache-Control "no-store" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Referrer-Policy "no-referrer" always;
+        add_header X-Frame-Options "DENY" always;
+        add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+        add_header Content-Security-Policy "object-src 'none'; base-uri 'self'" always;
         auth_request /__auth/check;
         error_page 401 = @admin_login_redirect;
         try_files $uri =404;
@@ -455,6 +533,11 @@ data:
       # Cloudflare が既定の max-age=14400 を付け、古いコンソールが残り続ける）
       location ~* "^/(?:[a-z0-9-]+/)?admin-(?:common\.js|login\.html)$" {
         add_header Cache-Control "no-store" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Referrer-Policy "no-referrer" always;
+        add_header X-Frame-Options "DENY" always;
+        add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+        add_header Content-Security-Policy "object-src 'none'; base-uri 'self'" always;
         try_files $uri =404;
       }
       location = /__auth/check {
@@ -713,7 +796,7 @@ spec:
         app: link-app
       annotations:
         # ConfigMap(default.conf) の sha256。conf 変更時は必ず更新し Pod をロールさせる。
-        checksum/link-nginx-conf: "e74583ea0603a348973928e959c571b2de6f63da3444f6cc0f947262bbc73933"
+        checksum/link-nginx-conf: "e4b8ac6be23b0741b97c14706250d577cc187a1e5feb57903a5b3f0681978b16"
     spec:
       containers:
       - name: git-sync

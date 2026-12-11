@@ -13,11 +13,24 @@ data:
       server_name _;
       root /git/mugilinkcurrent/mugi-link/app;
       index index.html;
+      # Security headers (F-06). Locations that define their own add_header
+      # (the admin pages below) repeat the set locally, because nginx drops
+      # inherited add_header directives once a location defines any.
+      add_header X-Content-Type-Options "nosniff" always;
+      add_header Referrer-Policy "no-referrer" always;
+      add_header X-Frame-Options "SAMEORIGIN" always;
+      add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+      add_header Content-Security-Policy "object-src 'none'; base-uri 'self'" always;
       location ~ "^/r/([A-Z][0-9]{2})$" {
         return 302 /#r/$1;
       }
       # 管理ページは認証必須 (mugi-link-auth の /check に auth_request)
       location = /admin.html {
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Referrer-Policy "no-referrer" always;
+        add_header X-Frame-Options "DENY" always;
+        add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+        add_header Content-Security-Policy "object-src 'none'; base-uri 'self'" always;
         auth_request /__auth/check;
         error_page 401 = @admin_login_redirect;
         try_files $uri =404;
@@ -96,7 +109,7 @@ spec:
       annotations:
         # ConfigMap(default.conf) の sha256。conf は subPath マウントのため、変更時は
         # 必ずこの値も更新して Pod をロールさせること（link-app の 2026-11-29 教訓）。
-        checksum/mugi-link-nginx-conf: "4eb9f536795afd5374f0d5d8380b01e9faa92d96d08b10f205c8b57100025834"
+        checksum/mugi-link-nginx-conf: "1b5c69c751128d9b9a443814d53fa14907e782e18e9f120d951f70e6b7bb1273"
     spec:
       containers:
       - name: git-sync

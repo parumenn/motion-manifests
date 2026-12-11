@@ -50,7 +50,7 @@ spec:
         app: link-auth
       annotations:
         # server.mjs を差し替えたらこの値を更新して Pod をロールさせる（値は link/auth/server.mjs の sha256 先頭16桁）
-        link-auth/src-sha256: "7893c496e5765b32"
+        link-auth/src-sha256: "6f98a55f716decd1"
     spec:
       containers:
       - name: git-sync

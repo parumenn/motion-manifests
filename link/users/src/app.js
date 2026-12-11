@@ -218,6 +218,42 @@ function readJsonBody(req) {
 function createApp({ pool, mailer }) {
   const platformHandler = createPlatformHandler({ pool, sha256, sendJson, readJsonBody });
 
+  // ---- F-02: IP-keyed rate limits for auth code endpoints ----
+  // In-memory sliding windows (this service runs a single replica).
+  // Client IP follows the F-07 rule: CF-Connecting-IP when present (set by
+  // Cloudflare), else the LAST X-Forwarded-For hop (appended by our own
+  // ingress via $proxy_add_x_forwarded_for) — never the client-supplied
+  // first XFF value.
+  const clientIp = (req) => {
+    const cf = req.headers['cf-connecting-ip'];
+    if (typeof cf === 'string' && cf.trim()) return cf.trim();
+    const xff = req.headers['x-forwarded-for'];
+    if (typeof xff === 'string' && xff.trim()) {
+      const parts = xff.split(',').map((p) => p.trim()).filter(Boolean);
+      if (parts.length) return parts[parts.length - 1];
+    }
+    return (req.socket && req.socket.remoteAddress) || 'unknown';
+  };
+  const ipWindows = new Map(); // "<kind>:<ip>" -> timestamp[] (ms)
+  const hitIpLimit = (kind, req, limit, windowMs = 60 * 60 * 1000) => {
+    const key = kind + ':' + clientIp(req);
+    const now = Date.now();
+    const arr = (ipWindows.get(key) || []).filter((t) => now - t < windowMs);
+    arr.push(now);
+    ipWindows.set(key, arr);
+    return arr.length <= limit;
+  };
+  // Global hourly cap on code mails actually sent (all purposes and
+  // recipients combined); once reached, sends pause (issueEmailCode
+  // reports 'rate_limited' and callers answer generically).
+  const CODE_SEND_GLOBAL_CAP = 200;
+  let codeSendTimes = [];
+  const codeSendCapReached = () => {
+    const now = Date.now();
+    codeSendTimes = codeSendTimes.filter((t) => now - t < 60 * 60 * 1000);
+    return codeSendTimes.length >= CODE_SEND_GLOBAL_CAP;
+  };
+
   // Assemble the legacy data.json-shaped document for one tenant from the
   // platform DB (the source of truth). The data.json files themselves are
   // retired: the admin console (via link-auth), the bridge hub, the go top
@@ -413,6 +449,7 @@ function createApp({ pool, mailer }) {
           [email]
         );
         if (parseInt(countRes.rows[0].count, 10) >= 5) return 'rate_limited';
+        if (codeSendCapReached()) return 'rate_limited';
         await pool.query(
           `UPDATE email_codes SET used_at = NOW() WHERE email = $1 AND purpose = $2 AND used_at IS NULL`,
           [email, purpose]
@@ -425,6 +462,7 @@ function createApp({ pool, mailer }) {
           [email, sha256(code), purpose, expiresAt]
         );
         await mailer.sendCode(email, code);
+        codeSendTimes.push(Date.now());
         return 'ok';
       };
 
@@ -594,6 +632,9 @@ function createApp({ pool, mailer }) {
         if (!email || !EMAIL_REGEX.test(email)) {
           return sendJson(res, 400, { error: 'Invalid email' });
         }
+        if (!hitIpLimit('send', req, 10)) {
+          return sendJson(res, 429, { error: 'Too many requests' });
+        }
         if ((await issueEmailCode(email, 'login')) === 'rate_limited') {
           return sendJson(res, 429, { error: 'Too many requests' });
         }
@@ -607,16 +648,22 @@ function createApp({ pool, mailer }) {
         if (!email || !EMAIL_REGEX.test(email)) {
           return sendJson(res, 400, { error: 'Invalid email' });
         }
-        const existing = await findUserByEmail(email);
-        if (existing && !existing.deleted_at) {
-          if (existing.password_hash) {
-            return sendJson(res, 409, { error: 'already_registered', password_set: true });
-          }
-          return sendJson(res, 409, { error: 'account_exists_password_not_set', password_set: false });
-        }
-        if ((await issueEmailCode(email, 'register')) === 'rate_limited') {
+        if (!hitIpLimit('send', req, 10)) {
           return sendJson(res, 429, { error: 'Too many requests' });
         }
+        // F-03: this endpoint must not reveal whether the address is
+        // already registered or whether it has a password (ADMIN_DESIGN
+        // section 3). Every well-formed request gets the same 200
+        // response; for an existing account no code is sent, and the
+        // already-registered case is handled only after code
+        // verification in /register/verify.
+        const existing = await findUserByEmail(email);
+        if (existing && !existing.deleted_at) {
+          return sendJson(res, 200, { ok: true });
+        }
+        // Even when the per-email/global send cap is hit, keep the
+        // response identical (the code is simply not sent).
+        await issueEmailCode(email, 'register');
         return sendJson(res, 200, { ok: true });
       }
 
@@ -625,6 +672,9 @@ function createApp({ pool, mailer }) {
         const { email, code } = await readEmailAndCode();
         if (!email || !code) {
           return sendJson(res, 400, { error: 'Missing email or code' });
+        }
+        if (!hitIpLimit('verify', req, 30)) {
+          return sendJson(res, 429, { error: 'Too many attempts' });
         }
         if (await isAuthLocked(email, 'code')) return sendJson(res, 429, { error: 'Too many attempts' });
         const result = await verifyEmailCode(email, code, 'register');
@@ -718,6 +768,9 @@ function createApp({ pool, mailer }) {
         if (!email || !code) {
           return sendJson(res, 400, { error: 'Missing email or code' });
         }
+        if (!hitIpLimit('verify', req, 30)) {
+          return sendJson(res, 429, { error: 'Too many attempts' });
+        }
         const user = await findUserByEmail(email);
         if (!user || user.deleted_at || !user.password_hash) {
           return sendJson(res, 400, { error: 'Invalid or expired code' });
@@ -760,6 +813,9 @@ function createApp({ pool, mailer }) {
         if (!email || !EMAIL_REGEX.test(email)) {
           return sendJson(res, 400, { error: 'Invalid email' });
         }
+        if (!hitIpLimit('send', req, 10)) {
+          return sendJson(res, 429, { error: 'Too many requests' });
+        }
         const user = await findUserByEmail(email);
         if (user && !user.deleted_at) {
           if ((await issueEmailCode(email, 'password_reset')) === 'rate_limited') {
@@ -774,6 +830,9 @@ function createApp({ pool, mailer }) {
         const { email, code } = await readEmailAndCode();
         if (!email || !code) {
           return sendJson(res, 400, { error: 'Missing email or code' });
+        }
+        if (!hitIpLimit('verify', req, 30)) {
+          return sendJson(res, 429, { error: 'Too many attempts' });
         }
         const user = await findUserByEmail(email);
         if (!user || user.deleted_at) {
@@ -819,6 +878,9 @@ function createApp({ pool, mailer }) {
         const { email, code, guestLikes } = await readEmailAndCode();
         if (!email || !code) {
           return sendJson(res, 400, { error: 'Missing email or code' });
+        }
+        if (!hitIpLimit('verify', req, 30)) {
+          return sendJson(res, 429, { error: 'Too many attempts' });
         }
 
         if (await isAuthLocked(email, 'code')) return sendJson(res, 429, { error: 'Too many attempts' });

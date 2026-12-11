@@ -452,8 +452,17 @@ function hitLoginRateLimit(ip) {
   return arr.length <= 30;
 }
 function clientIp(req) {
-  const xff = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
-  return xff || req.socket.remoteAddress || '';
+  // F-07: never trust the client-supplied FIRST X-Forwarded-For value.
+  // Cloudflare and our ingress APPEND to XFF ($proxy_add_x_forwarded_for),
+  // so a client can prepend a fake hop and rotate it to defeat the login
+  // rate limit. Prefer CF-Connecting-IP (set by Cloudflare on our proxied
+  // hosts); otherwise use the LAST XFF element, the hop appended by our
+  // own ingress.
+  const cf = String(req.headers['cf-connecting-ip'] || '').trim();
+  if (cf) return cf;
+  const parts = String(req.headers['x-forwarded-for'] || '').split(',').map((p) => p.trim()).filter(Boolean);
+  if (parts.length) return parts[parts.length - 1];
+  return req.socket.remoteAddress || '';
 }
 function checkOriginHeader(req) {
   const origin = req.headers.origin;
