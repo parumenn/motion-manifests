@@ -1,0 +1,55 @@
+# blog 用 git-sync 専用 Deployment (単一 writer)
+#
+# かつて git-sync は blog-app Pod のサイドカーだったが、ローリング更新時に
+# 新旧 Pod の git-sync が同じ blog-git PVC を同時に書き、blogcurrent の
+# 切替先 worktree が不完全なまま公開されてトップが 500 になった
+# (2026-12-11、約8分間)。git-sync の原子性は「単一 writer が完全に
+# 同期済みの worktree へ symlink を切り替える」ことが前提なので、
+# writer をこの Deployment (replicas=1, Recreate で二重起動もしない) に
+# 分離し、blog-app 側は読み取り専用マウントだけにした。
+# この Pod が落ちている間はツリーが最後の正常な状態のまま残るだけで、
+# blog-app の配信には影響しない。
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: blog-gitsync
+  namespace: default
+  labels:
+    app: blog-gitsync
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: blog-gitsync
+  template:
+    metadata:
+      labels:
+        app: blog-gitsync
+    spec:
+      containers:
+      - name: git-sync
+        image: registry.k8s.io/git-sync/git-sync:v4.2.4
+        # 永続化先の hostPath は kubelet が root 所有で作るため、既定ユーザ
+        # (65533) では .git を作れず clone が失敗する。git-sync だけ root で
+        # 動かす (旧サイドカーと同じ)。
+        securityContext:
+          runAsUser: 0
+        args:
+        - --repo=https://github.com/parumenn/motion-manifests
+        - --ref=main
+        - --root=/git
+        - --link=blogcurrent
+        - --period=120s
+        - --max-failures=30
+        resources:
+          requests: { memory: "32Mi", cpu: "10m" }
+          limits: { memory: "128Mi", cpu: "200m" }
+        volumeMounts:
+        - name: content
+          mountPath: /git
+      volumes:
+      - name: content
+        persistentVolumeClaim:
+          claimName: blog-git
