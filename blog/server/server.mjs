@@ -246,7 +246,7 @@ var require_tslib = __commonJS(function(exports, module) {
         step((generator = generator.apply(thisArg, _arguments || [])).next());
       });
     };
-    __generator = function(thisArg, body) {
+    __generator = function(thisArg, body2) {
       var _ = { label: 0, sent: function() {
         if (t[0] & 1)
           throw t[1];
@@ -310,7 +310,7 @@ var require_tslib = __commonJS(function(exports, module) {
                 _.trys.pop();
                 continue;
             }
-            op = body.call(thisArg, _);
+            op = body2.call(thisArg, _);
           } catch (e) {
             op = [6, e];
             y = 0;
@@ -1800,7 +1800,7 @@ var require_tslib2 = __commonJS(function(exports, module) {
         step((generator = generator.apply(thisArg, _arguments || [])).next());
       });
     };
-    __generator = function(thisArg, body) {
+    __generator = function(thisArg, body2) {
       var _ = { label: 0, sent: function() {
         if (t[0] & 1)
           throw t[1];
@@ -1864,7 +1864,7 @@ var require_tslib2 = __commonJS(function(exports, module) {
                 _.trys.pop();
                 continue;
             }
-            op = body.call(thisArg, _);
+            op = body2.call(thisArg, _);
           } catch (e) {
             op = [6, e];
             y = 0;
@@ -10936,12 +10936,12 @@ async function commitLiveRead(ctx, selection, live, startedMs) {
       return row.lists;
     const merged = mergeSavedProductListsCache(row?.lists, fresh);
     const fingerprint = await fingerprintOf(merged);
-    const body = JSON.stringify(merged);
+    const body2 = JSON.stringify(merged);
     const committed = row === null ? await db.all(sql`INSERT INTO hatch_saved_products (selection, revision, started_ms, read_at, fingerprint, lists)
-              VALUES (${selection.key}, 1, ${startedMs}, ${readAt}, ${fingerprint}, ${body})
+              VALUES (${selection.key}, 1, ${startedMs}, ${readAt}, ${fingerprint}, ${body2})
               ON CONFLICT(selection) DO NOTHING RETURNING revision`) : await db.all(sql`UPDATE hatch_saved_products
               SET revision = revision + 1, started_ms = ${startedMs}, read_at = ${readAt},
-                fingerprint = ${fingerprint}, lists = ${body}
+                fingerprint = ${fingerprint}, lists = ${body2}
               WHERE selection = ${selection.key} AND revision = ${row.revision} RETURNING revision`);
     if (committed.length === 0)
       continue;
@@ -16235,9 +16235,9 @@ function detectGroup(text) {
 function detectFormat(text) {
   const trimmed = text.trim();
   const prefix = /^0x/i.test(trimmed) ? "0x" : "";
-  const body = prefix ? trimmed.slice(2) : trimmed;
-  const lineSeparator = detectLineSeparator(body);
-  const lines = body.split(/\r\n|\n/).filter((line) => line.length > 0);
+  const body2 = prefix ? trimmed.slice(2) : trimmed;
+  const lineSeparator = detectLineSeparator(body2);
+  const lines = body2.split(/\r\n|\n/).filter((line) => line.length > 0);
   const sampleLine = lines[0]?.trim() ?? "";
   const group = detectGroup(sampleLine);
   const format = {
@@ -16336,7 +16336,7 @@ function encode4(data, options = {}) {
     const text = byte.toString(16).padStart(2, "0");
     return casing === "upper" ? text.toUpperCase() : text;
   });
-  let body = "";
+  let body2 = "";
   if (options.line) {
     const bytesPerLine = options.line.bytesPerLine;
     if (!Number.isInteger(bytesPerLine) || bytesPerLine < 1) {
@@ -16348,11 +16348,11 @@ function encode4(data, options = {}) {
     for (let index = 0;index < pairs.length; index += bytesPerLine) {
       lines.push(groupPairs(pairs.slice(index, index + bytesPerLine), options.group));
     }
-    body = lines.join(separator);
+    body2 = lines.join(separator);
   } else {
-    body = groupPairs(pairs, options.group);
+    body2 = groupPairs(pairs, options.group);
   }
-  return `${options.prefix ?? ""}${body}`;
+  return `${options.prefix ?? ""}${body2}`;
 }
 function decode3(text, options = {}) {
   const normalized = normalize(text, options);
@@ -16478,8 +16478,8 @@ function wrap(text, lineLength) {
   }
   return result;
 }
-function parseBody(body) {
-  const normalized = body.trim().replace(/\r\n/g, `
+function parseBody(body2) {
+  const normalized = body2.trim().replace(/\r\n/g, `
 `);
   const lines = normalized.split(`
 `).map((line) => line.trim()).filter(Boolean);
@@ -29306,6 +29306,10 @@ async function legacyPasscodeDisabled(ctx) {
   return await getRawSetting(ctx, "legacy_passcode_disabled") === "1";
 }
 async function requireAdmin(ctx, token) {
+  const resolved = await resolveUserSession(ctx, token || undefined);
+  if (resolved && resolved.user.role === "admin" && resolved.user.status === "active") {
+    return;
+  }
   if (await legacyPasscodeDisabled(ctx)) {
     throw httpError(401, "\u7BA1\u7406\u30D1\u30B9\u30B3\u30FC\u30C9\u8A8D\u8A3C\u306F\u5EC3\u6B62\u3055\u308C\u307E\u3057\u305F\u3002\u30A2\u30AB\u30A6\u30F3\u30C8\u3067\u30ED\u30B0\u30A4\u30F3\u3057\u3066\u304F\u3060\u3055\u3044\u3002");
   }
@@ -29541,8 +29545,8 @@ var articleFullSchema = articleSummarySchema.extend({
   body: string2(),
   likedByMe: boolean2()
 });
-function readingMin(body) {
-  const chars = body.replace(/\s/g, "").length;
+function readingMin(body2) {
+  const chars = body2.replace(/\s/g, "").length;
   return Math.max(1, Math.round(chars / 600));
 }
 function parseTags(raw) {
@@ -29553,8 +29557,8 @@ function parseTags(raw) {
     return [];
   }
 }
-function makeExcerpt(body) {
-  return body.replace(/<!--[\s\S]*?-->/g, " ").replace(/```[\s\S]*?```/g, " ").replace(/!\[[^\]]*\]\([^)]*\)/g, " ").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/[#>*`]/g, " ").replace(/^\s*[-|][-| ]*$/gm, " ").replace(/\|/g, " ").replace(/\s+/g, " ").trim().slice(0, 140);
+function makeExcerpt(body2) {
+  return body2.replace(/<!--[\s\S]*?-->/g, " ").replace(/```[\s\S]*?```/g, " ").replace(/!\[[^\]]*\]\([^)]*\)/g, " ").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/[#>*`]/g, " ").replace(/^\s*[-|][-| ]*$/gm, " ").replace(/\|/g, " ").replace(/\s+/g, " ").trim().slice(0, 140);
 }
 function toSummary(row) {
   return {
@@ -29714,6 +29718,16 @@ var COMMON_PASSWORDS = new Set([
   "default1",
   "testtest"
 ]);
+function assertHttpUrlOrEmpty(value, field) {
+  const v = value.trim();
+  if (v && !/^https?:\/\//i.test(v)) {
+    throw httpError(400, `${field}\u306F http:// \u307E\u305F\u306F https:// \u3067\u59CB\u307E\u308B URL \u3092\u5165\u529B\u3057\u3066\u304F\u3060\u3055\u3044\u3002`);
+  }
+}
+function sanitizeHttpUrl(value) {
+  const v = typeof value === "string" ? value.trim() : "";
+  return /^https?:\/\//i.test(v) ? v : "";
+}
 function validateUserPassword(password) {
   if (typeof password !== "string" || password.length < 12 || password.length > 64) {
     return "\u30D1\u30B9\u30EF\u30FC\u30C9\u306F12\u6587\u5B57\u4EE5\u4E0A64\u6587\u5B57\u4EE5\u5185\u3067\u8A2D\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044";
@@ -30024,7 +30038,8 @@ async function verifyTurnstileIfConfigured(ctx, token) {
         secret,
         response: token,
         remoteip: sourceIp()
-      }).toString()
+      }).toString(),
+      signal: AbortSignal.timeout(5000)
     });
     const data = await res.json();
     return data.success === true;
@@ -30068,6 +30083,13 @@ async function purgeUserCascade(ctx, user) {
     }
     return all;
   }) : [];
+  {
+    const direct = await db.select().from(blogs).where(eq(blogs.ownerUserId, user.id));
+    const seen = new Set(ownedBlogs.map((b) => b.id));
+    for (const b of direct)
+      if (!seen.has(b.id))
+        ownedBlogs.push(b);
+  }
   for (const blog of ownedBlogs) {
     const arts = await db.select().from(articles).where(eq(articles.blogId, blog.id));
     for (const art of arts) {
@@ -30179,7 +30201,7 @@ function stripImageMetadata(bytes, mime) {
       let o = 2;
       while (o + 4 <= bytes.length) {
         if (bytes[o] !== 255)
-          return bytes;
+          return null;
         const marker = bytes[o + 1] ?? 0;
         if (marker === 218) {
           for (let k = o;k < bytes.length; k += 1)
@@ -30188,7 +30210,7 @@ function stripImageMetadata(bytes, mime) {
         }
         const len = (bytes[o + 2] ?? 0) << 8 | (bytes[o + 3] ?? 0);
         if (len < 2 || o + 2 + len > bytes.length)
-          return bytes;
+          return null;
         const drop = marker === 225 || marker >= 236 && marker <= 239 || marker === 254;
         if (!drop)
           for (let k = o;k < o + 2 + len; k += 1)
@@ -30204,7 +30226,7 @@ function stripImageMetadata(bytes, mime) {
         const len = (bytes[o] ?? 0) * 16777216 + ((bytes[o + 1] ?? 0) << 16) + ((bytes[o + 2] ?? 0) << 8) + (bytes[o + 3] ?? 0) >>> 0;
         const type = String.fromCharCode(bytes[o + 4] ?? 0, bytes[o + 5] ?? 0, bytes[o + 6] ?? 0, bytes[o + 7] ?? 0);
         if (o + 12 + len > bytes.length)
-          return bytes;
+          return null;
         const drop = ["tEXt", "iTXt", "zTXt", "eXIf", "tIME"].includes(type);
         if (!drop)
           for (let k = o;k < o + 12 + len; k += 1)
@@ -30223,7 +30245,7 @@ function stripImageMetadata(bytes, mime) {
         const len = (bytes[o + 4] ?? 0) | (bytes[o + 5] ?? 0) << 8 | (bytes[o + 6] ?? 0) << 16 | (bytes[o + 7] ?? 0) * 16777216;
         const padded = len + len % 2;
         if (o + 8 + padded > bytes.length)
-          return bytes;
+          return null;
         const drop = type === "EXIF" || type === "XMP ";
         if (!drop)
           for (let k = o;k < o + 8 + padded; k += 1)
@@ -30238,7 +30260,7 @@ function stripImageMetadata(bytes, mime) {
       return new Uint8Array(out);
     }
   } catch {
-    return bytes;
+    return null;
   }
   return bytes;
 }
@@ -30382,6 +30404,11 @@ var Actions = {
     response: object({ views: number2() }),
     async handler(ctx, args) {
       const db = ctx.db();
+      const target = await db.select().from(articles).where(eq(articles.id, args.id));
+      const art = target[0];
+      if (!art || art.status !== "published" || art.deletedAt) {
+        return { views: art?.views ?? 0 };
+      }
       const dedupKey = `view:${sourceIp()}:${args.id}`;
       const last = viewDedup.get(dedupKey);
       if (last !== undefined && Date.now() - last < 60000) {
@@ -30468,6 +30495,7 @@ var Actions = {
     }),
     response: object({ id: number2(), slug: string2(), updatedAt: string2() }),
     async handler(ctx, args) {
+      assertHttpUrlOrEmpty(args.paidUrl, "\u6709\u6599\u7248URL");
       const authBlogId = args.id ? await articleBlogId(ctx, args.id) : await resolveBlogId(ctx, { blogId: args.blogId });
       const access = await requireAdminOrBlog(ctx, args.token, authBlogId, "poster");
       if (!access.admin && access.user) {
@@ -31463,6 +31491,9 @@ Sitemap: ${base}/sitemap.xml`;
       }
       const db = ctx.db();
       const xHandle = args.xHandle.replace(/^@/, "");
+      if (xHandle && !/^[A-Za-z0-9_]{1,15}$/.test(xHandle)) {
+        throw httpError(400, "X\u306E\u30CF\u30F3\u30C9\u30EB\u306F\u534A\u89D2\u82F1\u6570\u5B57\u3068\u30A2\u30F3\u30C0\u30FC\u30B9\u30B3\u30A2\uFF0815\u6587\u5B57\u4EE5\u5185\uFF09\u3067\u5165\u529B\u3057\u3066\u304F\u3060\u3055\u3044\u3002");
+      }
       const values = {
         name: args.name,
         note: args.note,
@@ -31544,16 +31575,33 @@ Sitemap: ${base}/sitemap.xml`;
     }),
     response: object({ apiKey: string2() }),
     async handler(ctx, args) {
+      let actor = null;
       if (!await isAdmin(ctx, args.token)) {
         const { user } = await requireUser(ctx);
         const mine = await myAuthorAccountIds(ctx, user.id);
         if (!mine.includes(args.accountId)) {
           throw httpError(403, "\u81EA\u5206\u306E\u30A2\u30AB\u30A6\u30F3\u30C8\u306E\u30AD\u30FC\u306E\u307F\u518D\u767A\u884C\u3067\u304D\u307E\u3059\u3002");
         }
+        actor = user;
+      } else {
+        const resolved = await resolveUserSession(ctx, args.token || undefined);
+        if (resolved)
+          actor = resolved.user;
       }
+      if (actor)
+        requireStepUp(actor);
       const db = ctx.db();
       const apiKey = `blog_${randomToken(20)}`;
       await db.update(accounts).set({ apiKeyHash: await sha256Hex(apiKey) }).where(eq(accounts.id, args.accountId));
+      if (actor) {
+        await writeAudit(ctx, {
+          actorUserId: actor.id,
+          actorKind: actor.role === "admin" ? "admin" : "user",
+          action: "account.api_key_issue",
+          targetType: "account",
+          targetId: args.accountId
+        });
+      }
       return { apiKey };
     }
   }),
@@ -31587,6 +31635,9 @@ Sitemap: ${base}/sitemap.xml`;
         throw httpError(400, "\u753B\u50CF\u306E\u5BF8\u6CD5\u304C\u5927\u304D\u3059\u304E\u307E\u3059\uFF08\u5404\u8FBA 8192px \u4EE5\u4E0B\uFF09\u3002");
       }
       const bytes = stripImageMetadata(raw, sniffed.mime);
+      if (!bytes) {
+        throw httpError(400, "\u753B\u50CF\u30D5\u30A1\u30A4\u30EB\u306E\u5F62\u5F0F\u304C\u6B63\u3057\u304F\u8AAD\u307F\u53D6\u308C\u307E\u305B\u3093\u3067\u3057\u305F\u3002\u5225\u306E\u30D5\u30A1\u30A4\u30EB\u3067\u304A\u8A66\u3057\u304F\u3060\u3055\u3044\u3002");
+      }
       const verifiedMime = sniffed.mime;
       if (mediaOwnerUserId !== null) {
         const quotaMb = Number.parseInt(await getRawSetting(ctx, "media_quota_mb") || "0", 10) || 0;
@@ -32171,6 +32222,7 @@ Sitemap: ${base}/sitemap.xml`;
           throw httpError(403, "\u81EA\u5206\u306E\u6295\u7A3F\u306E\u307F\u64CD\u4F5C\u3067\u304D\u307E\u3059\u3002");
         }
       }
+      assertHttpUrlOrEmpty(args.postUrl, "\u6295\u7A3FURL");
       const db = ctx.db();
       await db.update(xPosts).set({
         status: args.status,
@@ -32323,8 +32375,8 @@ Sitemap: ${base}/sitemap.xml`;
       const now = new Date;
       for (const raw of root.articles) {
         const title = typeof raw.title === "string" ? raw.title : "";
-        const body = typeof raw.body === "string" ? raw.body : "";
-        if (!title || !body) {
+        const body2 = typeof raw.body === "string" ? raw.body : "";
+        if (!title || !body2) {
           skipped += 1;
           continue;
         }
@@ -32339,7 +32391,7 @@ Sitemap: ${base}/sitemap.xml`;
           slug,
           title: title.slice(0, 200),
           subtitle: typeof raw.subtitle === "string" ? raw.subtitle : "",
-          body,
+          body: body2,
           excerpt: typeof raw.excerpt === "string" ? raw.excerpt : "",
           category: typeof raw.category === "string" ? raw.category : "\u672A\u5206\u985E",
           tags: JSON.stringify(tags),
@@ -32352,7 +32404,7 @@ Sitemap: ${base}/sitemap.xml`;
           series: typeof raw.series === "string" ? raw.series : "",
           seriesOrder: typeof raw.seriesOrder === "number" ? raw.seriesOrder : 0,
           paid: raw.paid === true,
-          paidUrl: typeof raw.paidUrl === "string" ? raw.paidUrl : "",
+          paidUrl: sanitizeHttpUrl(raw.paidUrl),
           noindex: raw.noindex === true,
           publishedAt: status === "published" ? typeof raw.publishedAt === "string" ? new Date(raw.publishedAt) : now : null,
           views: typeof raw.views === "number" ? raw.views : 0,
@@ -32503,6 +32555,7 @@ Sitemap: ${base}/sitemap.xml`;
       const row = rows[0];
       if (!row || row.accountId !== account.id)
         throw httpError(403, "\u5BFE\u8C61\u306E\u6295\u7A3F\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+      assertHttpUrlOrEmpty(args.postUrl, "\u6295\u7A3FURL");
       await db.update(xPosts).set({
         status: args.status,
         postUrl: args.postUrl,
@@ -33675,8 +33728,9 @@ Sitemap: ${base}/sitemap.xml`;
         noteLoginFailure(email);
         throw httpError(401, message);
       };
-      if (!user || user.status === "deleted") {
-        await verifyPasscode(await dummyPasswordHash(), args.password);
+      const storedHash = user && user.status !== "deleted" && user.passwordHash ? user.passwordHash : await dummyPasswordHash();
+      const { ok } = await verifyPasscode(storedHash, args.password);
+      if (!user || user.status === "deleted" || !ok) {
         return fail("\u30E1\u30FC\u30EB\u30A2\u30C9\u30EC\u30B9\u307E\u305F\u306F\u30D1\u30B9\u30EF\u30FC\u30C9\u304C\u9593\u9055\u3063\u3066\u3044\u307E\u3059");
       }
       if (user.status === "pending") {
@@ -33687,10 +33741,6 @@ Sitemap: ${base}/sitemap.xml`;
       }
       if (user.passwordLoginDisabled) {
         throw httpError(403, "\u3053\u306E\u30A2\u30AB\u30A6\u30F3\u30C8\u306F\u30D1\u30B9\u30EF\u30FC\u30C9\u30ED\u30B0\u30A4\u30F3\u304C\u7121\u52B9\u5316\u3055\u308C\u3066\u3044\u307E\u3059\u3002\u30D1\u30B9\u30AD\u30FC\u3067\u30ED\u30B0\u30A4\u30F3\u3057\u3066\u304F\u3060\u3055\u3044\u3002");
-      }
-      const { ok } = await verifyPasscode(user.passwordHash, args.password);
-      if (!ok) {
-        return fail("\u30E1\u30FC\u30EB\u30A2\u30C9\u30EC\u30B9\u307E\u305F\u306F\u30D1\u30B9\u30EF\u30FC\u30C9\u304C\u9593\u9055\u3063\u3066\u3044\u307E\u3059");
       }
       loginFailures.delete(email);
       const sessionToken = await createUserSession(ctx, user);
@@ -34501,6 +34551,7 @@ Sitemap: ${base}/sitemap.xml`;
     response: object({ ok: literal(true) }),
     async handler(ctx, args) {
       const { user: actor } = await requirePlatformAdmin(ctx, args.token || undefined);
+      requireStepUp(actor);
       const db = ctx.db();
       const rows = await db.select().from(users).where(eq(users.id, args.userId));
       const target = rows[0];
@@ -34695,32 +34746,38 @@ Sitemap: ${base}/sitemap.xml`;
       checkRateLimit(`report:${sourceIp()}`, 5, 60 * 60000);
       const db = ctx.db();
       let blogId = null;
+      let exists = false;
       if (args.targetType === "article") {
         const rows = await db.select().from(articles).where(eq(articles.id, args.targetId));
-        if (!rows[0])
-          throw httpError(404, "\u5BFE\u8C61\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
-        blogId = rows[0].blogId ?? 1;
+        if (rows[0]) {
+          blogId = rows[0].blogId ?? 1;
+          exists = true;
+        }
       } else if (args.targetType === "comment") {
         const rows = await db.select().from(comments).where(eq(comments.id, args.targetId));
-        if (!rows[0])
-          throw httpError(404, "\u5BFE\u8C61\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
-        const arts = await db.select().from(articles).where(eq(articles.id, rows[0].articleId));
-        blogId = arts[0]?.blogId ?? 1;
+        if (rows[0]) {
+          const arts = await db.select().from(articles).where(eq(articles.id, rows[0].articleId));
+          blogId = arts[0]?.blogId ?? 1;
+          exists = true;
+        }
       } else {
         const blog = await getBlogById(ctx, args.targetId);
-        if (!blog)
-          throw httpError(404, "\u5BFE\u8C61\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
-        blogId = blog.id;
+        if (blog) {
+          blogId = blog.id;
+          exists = true;
+        }
       }
-      await db.insert(reports).values({
-        targetType: args.targetType,
-        targetId: args.targetId,
-        blogId,
-        reporterEmail: args.reporterEmail,
-        reason: args.reason,
-        detail: args.detail,
-        status: "open"
-      });
+      if (exists) {
+        await db.insert(reports).values({
+          targetType: args.targetType,
+          targetId: args.targetId,
+          blogId,
+          reporterEmail: args.reporterEmail,
+          reason: args.reason,
+          detail: args.detail,
+          status: "open"
+        });
+      }
       return { ok: true };
     }
   }),
@@ -35305,7 +35362,7 @@ Sitemap: ${base}/sitemap.xml`;
         comments: await db.select().from(comments),
         subscribers: await db.select().from(subscribers),
         media: await db.select().from(media),
-        settings: await db.select().from(settings),
+        settings: (await db.select().from(settings)).filter((r) => !/(secret|password|passwd|admin_pass|token|api[_-]?key)/i.test(r.key)),
         announcements: await db.select().from(announcements),
         reports: await db.select().from(reports)
       };
@@ -35707,17 +35764,28 @@ function actionsOriginOk(req, url) {
 async function callAction(name, args) {
   const def = Actions[name];
   if (!def || typeof def.handler !== "function") {
-    throw Object.assign(new Error(`unknown action: ${name}`), { status: 404 });
+    throw Object.assign(new Error("unknown action"), { status: 404 });
   }
   let parsed;
   try {
     parsed = def.request.parse(args ?? {});
   } catch (e) {
-    throw Object.assign(new Error(`invalid request for ${name}: ${e.message}`), {
+    console.error(`[actions] invalid request for ${name}:`, e.message);
+    throw Object.assign(new Error("\u30EA\u30AF\u30A8\u30B9\u30C8\u306E\u5F62\u5F0F\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093\u3002"), {
       status: 400
     });
   }
   return def.handler(ctx, parsed);
+}
+function isInternalError(e) {
+  if (!(e instanceof Error))
+    return true;
+  if (e instanceof TypeError || e instanceof ReferenceError || e instanceof RangeError) {
+    return true;
+  }
+  if (e.name === "SqliteError")
+    return true;
+  return /sqlite|no such table|constraint failed|ENOENT|EACCES|Cannot read properties|is not a function|undefined is not/i.test(e.message ?? "");
 }
 function escapeHtml(s) {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -35879,12 +35947,22 @@ function parseImgWidth(title) {
   }
   return;
 }
+function ssrSafeImage(src) {
+  const t = src.trim();
+  if (!t)
+    return false;
+  if (/^https?:/i.test(t))
+    return true;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(t))
+    return false;
+  return true;
+}
 function ssrImgHtml(alt, src, title, mediaUrls) {
   let resolved = src;
   if (src.startsWith("media:")) {
     resolved = mediaUrls[src.slice("media:".length)] ?? "";
   }
-  if (!resolved)
+  if (!resolved || !ssrSafeImage(resolved))
     return escapeHtml(alt);
   const width = parseImgWidth(title);
   const style = width ? ` style="width:${width}%"` : "";
@@ -36461,38 +36539,45 @@ async function handleResolved(req, resolution, path) {
       return Response.json({ error: "cross-site request rejected" }, { status: 403 });
     }
     try {
-      const body = await req.json();
-      if (!body.action) {
+      const body2 = await req.json();
+      if (!body2.action) {
         return Response.json({ error: "missing action" }, { status: 400 });
       }
       const presentedVisitor = visitorCookieToken(req);
-      const visitor = presentedVisitor || (body.action === "toggleLike" ? newVisitorToken() : "");
+      const visitor = presentedVisitor || (body2.action === "toggleLike" ? newVisitorToken() : "");
       const proto = req.headers.get("x-forwarded-proto") ?? url.protocol.replace(/:$/, "");
       const meta = {
         origin: `${proto}://${url.host}`,
         userAgent: req.headers.get("user-agent") ?? "",
         hostKind: resolution.kind
       };
-      const data = await requestIpStorage.run(sourceIpOf(req), () => requestAdminTokenStorage.run(adminCookieToken(req), () => requestUserTokenStorage.run(userCookieToken(req), () => requestMetaStorage.run(meta, () => requestVisitorStorage.run(visitor, () => callAction(body.action, body.args ?? {}))))));
+      const data = await requestIpStorage.run(sourceIpOf(req), () => requestAdminTokenStorage.run(adminCookieToken(req), () => requestUserTokenStorage.run(userCookieToken(req), () => requestMetaStorage.run(meta, () => requestVisitorStorage.run(visitor, () => callAction(body2.action, body2.args ?? {}))))));
       const headers = { "content-type": "application/json" };
       let outData = data;
-      if (SESSION_ISSUING_ACTIONS.has(body.action) && data !== null && typeof data === "object" && typeof data.sessionToken === "string" && data.sessionToken) {
+      if (SESSION_ISSUING_ACTIONS.has(body2.action) && data !== null && typeof data === "object" && typeof data.sessionToken === "string" && data.sessionToken) {
         headers["set-cookie"] = setUserCookie(data.sessionToken);
         outData = { ...data, sessionToken: "" };
-      } else if (body.action === "logout" || body.action === "deleteAccount") {
+      } else if (body2.action === "logout" || body2.action === "deleteAccount") {
         headers["set-cookie"] = clearUserCookie();
-      } else if ((body.action === "adminLogin" || body.action === "setAdminPasscode") && data !== null && typeof data === "object" && typeof data.token === "string" && data.token) {
+      } else if ((body2.action === "adminLogin" || body2.action === "setAdminPasscode") && data !== null && typeof data === "object" && typeof data.token === "string" && data.token) {
         headers["set-cookie"] = setAdminCookie(data.token);
         outData = { ...data, token: "" };
-      } else if (body.action === "adminLogout") {
+      } else if (body2.action === "adminLogout") {
         headers["set-cookie"] = clearAdminCookie();
       } else if (visitor && !presentedVisitor) {
         headers["set-cookie"] = setVisitorCookie(visitor);
       }
       return new Response(JSON.stringify({ data: outData }), { headers });
     } catch (e) {
-      const status = e.status ?? 200;
-      return Response.json({ error: e.message }, { status });
+      const status = e.status;
+      if (status) {
+        return Response.json({ error: e.message }, { status });
+      }
+      if (isInternalError(e)) {
+        console.error(`[actions] ${body.action} failed:`, e);
+        return Response.json({ error: "\u51E6\u7406\u306B\u5931\u6557\u3057\u307E\u3057\u305F\u3002\u6642\u9593\u3092\u304A\u3044\u3066\u518D\u5EA6\u304A\u8A66\u3057\u304F\u3060\u3055\u3044\u3002" }, { status: 500 });
+      }
+      return Response.json({ error: e.message }, { status: 200 });
     }
   }
   if (req.method !== "GET" && req.method !== "HEAD") {
@@ -37046,6 +37131,7 @@ async function drainNotifications() {
 var server = Bun.serve({
   port: PORT,
   hostname: "0.0.0.0",
+  maxRequestBodySize: 8 * 1024 * 1024,
   async fetch(req) {
     return withSecurityHeaders(await handleRequest(req));
   }
