@@ -86,9 +86,9 @@ spec:
         app: blog-app
       annotations:
         # server.mjs を差し替えたらこの値を更新して Pod をロールさせる（値は blog/server/server.mjs の sha256 先頭16桁）
-        blog/src-sha256: "1190656682f920ae"
+        blog/src-sha256: "20569fbb866192b3"
         # クライアントバンドルだけ差し替えたときも Pod をロールさせる（値は blog/app/assets の JS バンドルの sha256 先頭16桁。SPA の index.html はサーバがメモリにキャッシュするため）
-        blog/client-sha256: "22811bb8cbc85804"
+        blog/client-sha256: "d63e8f8e18db70fa"
     spec:
       containers:
       # git-sync は blog-gitsync Deployment に分離した (blog-gitsync.yaml)。
@@ -117,6 +117,18 @@ spec:
           value: /git/blogcurrent/blog/app
         - name: DATA_DIR
           value: /data
+        # 会員メール (登録確認・リセット等) と購読者通知の送信。
+        # Motion と同じ Secret を参照する (値はここに書かない)。
+        - name: NOTIFY_SMTP_HOST
+          valueFrom: { secretKeyRef: { name: motion-secrets, key: smtp-host } }
+        - name: NOTIFY_SMTP_PORT
+          valueFrom: { secretKeyRef: { name: motion-secrets, key: smtp-port } }
+        - name: NOTIFY_SMTP_USER
+          valueFrom: { secretKeyRef: { name: motion-secrets, key: smtp-user } }
+        - name: NOTIFY_SMTP_PASS
+          valueFrom: { secretKeyRef: { name: motion-secrets, key: smtp-pass } }
+        - name: NOTIFY_SMTP_FROM
+          valueFrom: { secretKeyRef: { name: motion-secrets, key: mail-from } }
         resources:
           requests: { memory: "64Mi", cpu: "50m" }
           limits: { memory: "384Mi", cpu: "500m" }
