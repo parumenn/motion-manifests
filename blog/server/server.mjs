@@ -29718,6 +29718,9 @@ async function portalBaseUrl(ctx) {
   return (v || "https://blog.parumenn.com").replace(/\/$/, "");
 }
 async function registrationOpen(ctx) {
+  if (await getRawSetting(ctx, "maintenance_register_off") === "1") {
+    return false;
+  }
   return await getRawSetting(ctx, "registration_open") === "1";
 }
 async function enqueueMail(ctx, toEmail, kind, payload) {
@@ -29816,6 +29819,13 @@ async function requireUser(ctx, presented) {
   const resolved = await resolveUserSession(ctx, presented);
   if (!resolved)
     throw httpError(401, "\u30ED\u30B0\u30A4\u30F3\u304C\u5FC5\u8981\u3067\u3059\u3002");
+  return resolved;
+}
+async function requirePlatformAdmin(ctx, presented) {
+  const resolved = await requireUser(ctx, presented);
+  if (resolved.user.role !== "admin") {
+    throw httpError(403, "\u904B\u55B6\u8005\u6A29\u9650\u304C\u5FC5\u8981\u3067\u3059\u3002");
+  }
   return resolved;
 }
 function requireStepUp(user) {
@@ -30035,6 +30045,74 @@ var blogInfoSchema = object({
   indexable: boolean2(),
   isLegacy: boolean2()
 });
+async function purgeUserCascade(ctx, user) {
+  const db = ctx.db();
+  const profiles = await db.select().from(accounts).where(eq(accounts.ownerUserId, user.id));
+  const profileIds = profiles.map((p) => p.id);
+  const ownedBlogs = profileIds.length ? await db.select().from(blogs).where(eq(blogs.ownerAccountId, profileIds[0])).then(async (first) => {
+    const all = [...first];
+    for (const pid of profileIds.slice(1)) {
+      const rows = await db.select().from(blogs).where(eq(blogs.ownerAccountId, pid));
+      all.push(...rows);
+    }
+    return all;
+  }) : [];
+  for (const blog of ownedBlogs) {
+    const arts = await db.select().from(articles).where(eq(articles.blogId, blog.id));
+    for (const art of arts) {
+      await db.delete(articleRevisions).where(eq(articleRevisions.articleId, art.id));
+      await db.delete(comments).where(eq(comments.articleId, art.id));
+      await db.delete(articleLikes).where(eq(articleLikes.articleId, art.id));
+      await db.delete(viewEvents).where(eq(viewEvents.articleId, art.id));
+      await db.delete(notificationJobs).where(eq(notificationJobs.articleId, art.id));
+      await db.delete(xPosts).where(eq(xPosts.articleId, art.id));
+    }
+    await db.delete(articles).where(eq(articles.blogId, blog.id));
+    await db.delete(subscribers).where(eq(subscribers.blogId, blog.id));
+    await db.delete(blogMembers).where(eq(blogMembers.blogId, blog.id));
+    await db.delete(blogEvents).where(eq(blogEvents.blogId, blog.id));
+    await db.delete(redirects).where(eq(redirects.blogId, blog.id));
+    const blogMedia = await db.select().from(media).where(eq(media.blogId, blog.id));
+    for (const m of blogMedia) {
+      await ctx.blobs.delete(m.blobKey).catch(() => {
+        return;
+      });
+      await db.delete(media).where(eq(media.id, m.id));
+    }
+    await db.delete(blogs).where(eq(blogs.id, blog.id));
+  }
+  const ownMedia = await db.select().from(media).where(eq(media.ownerUserId, user.id));
+  for (const m of ownMedia) {
+    await ctx.blobs.delete(m.blobKey).catch(() => {
+      return;
+    });
+    await db.delete(media).where(eq(media.id, m.id));
+  }
+  for (const pid of profileIds) {
+    await db.update(articles).set({ accountId: null }).where(eq(articles.accountId, pid));
+    await db.delete(blogMembers).where(eq(blogMembers.accountId, pid));
+    await db.delete(xPosts).where(eq(xPosts.accountId, pid));
+    await db.delete(accounts).where(eq(accounts.id, pid));
+  }
+  await db.delete(passkeys).where(eq(passkeys.userId, user.id));
+  await db.delete(emailTokens).where(eq(emailTokens.userId, user.id));
+  await db.delete(userSessions).where(eq(userSessions.userId, user.id));
+  await db.update(users).set({
+    email: `deleted-${user.id}@deleted.invalid`,
+    passwordHash: "",
+    displayName: "\u9000\u4F1A\u3057\u305F\u30E6\u30FC\u30B6\u30FC",
+    status: "deleted",
+    tokenVersion: user.tokenVersion + 1,
+    updatedAt: new Date
+  }).where(eq(users.id, user.id));
+  return { blogsDeleted: ownedBlogs.length };
+}
+async function isExtraReservedSlug(ctx, slug) {
+  const raw = await getRawSetting(ctx, "reserved_slugs_extra") || "";
+  if (!raw)
+    return false;
+  return raw.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean).includes(slug.toLowerCase());
+}
 var Actions = {
   listArticles: defineAction({
     description: "Lists articles, newest first, optionally filtered by status, category, tag, or search text.",
@@ -30269,6 +30347,9 @@ var Actions = {
           const blogRow = await getBlogById(ctx, authBlogId);
           args.accountId = blogRow && mine.includes(blogRow.ownerAccountId) ? blogRow.ownerAccountId : mine[0] ?? null;
         }
+      }
+      if ((args.status === "published" || args.status === "scheduled") && !access.admin && access.user?.role !== "admin" && await getRawSetting(ctx, "maintenance_post_off") === "1") {
+        throw httpError(503, "\u73FE\u5728\u30E1\u30F3\u30C6\u30CA\u30F3\u30B9\u306E\u305F\u3081\u8A18\u4E8B\u306E\u516C\u958B\u306F\u505C\u6B62\u3057\u3066\u3044\u307E\u3059\u3002\u4E0B\u66F8\u304D\u3068\u3057\u3066\u4FDD\u5B58\u3057\u3066\u304F\u3060\u3055\u3044\u3002");
       }
       const db = ctx.db();
       const now = new Date;
@@ -31206,6 +31287,17 @@ Sitemap: ${base}/sitemap.xml`;
       const bytes = new Uint8Array(binary.length);
       for (let i = 0;i < binary.length; i += 1)
         bytes[i] = binary.charCodeAt(i);
+      if (mediaOwnerUserId !== null) {
+        const quotaMb = Number.parseInt(await getRawSetting(ctx, "media_quota_mb") || "0", 10) || 0;
+        if (quotaMb > 0) {
+          const dbq = ctx.db();
+          const mine = await dbq.select().from(media).where(eq(media.ownerUserId, mediaOwnerUserId));
+          const used = mine.reduce((s, m) => s + m.size, 0);
+          if (used + bytes.length > quotaMb * 1024 * 1024) {
+            throw httpError(403, `\u30E1\u30C7\u30A3\u30A2\u5BB9\u91CF\u306E\u4E0A\u9650\uFF08${quotaMb} MB\uFF09\u306B\u9054\u3057\u3066\u3044\u307E\u3059\u3002`);
+          }
+        }
+      }
       const blobKey = `media/${Date.now().toString(36)}-${randomToken(6)}`;
       await ctx.blobs.put(blobKey, bytes, { contentType: args.mime });
       const db = ctx.db();
@@ -32515,6 +32607,9 @@ Sitemap: ${base}/sitemap.xml`;
       const slugError = validateBlogSlug(args.slug);
       if (slugError)
         return { available: false, reason: slugError, url: "" };
+      if (await isExtraReservedSlug(ctx, args.slug)) {
+        return { available: false, reason: "\u305D\u306E\u30B9\u30E9\u30C3\u30B0\u306F\u4E88\u7D04\u3055\u308C\u3066\u3044\u307E\u3059\u3002", url: "" };
+      }
       if (await getBlogBySlug(ctx, args.slug)) {
         return {
           available: false,
@@ -32546,6 +32641,9 @@ Sitemap: ${base}/sitemap.xml`;
       const slugError = validateBlogSlug(args.slug);
       if (slugError)
         throw httpError(400, slugError);
+      if (await isExtraReservedSlug(ctx, args.slug)) {
+        throw httpError(400, "\u305D\u306E\u30B9\u30E9\u30C3\u30B0\u306F\u4E88\u7D04\u3055\u308C\u3066\u3044\u307E\u3059\u3002");
+      }
       const db = ctx.db();
       if (await getBlogBySlug(ctx, args.slug)) {
         throw httpError(409, "\u305D\u306E\u30B9\u30E9\u30C3\u30B0\u306F\u65E2\u306B\u4F7F\u308F\u308C\u3066\u3044\u307E\u3059\u3002");
@@ -33894,74 +33992,992 @@ Sitemap: ${base}/sitemap.xml`;
       if (args.confirmText !== "\u9000\u4F1A\u3059\u308B") {
         throw httpError(400, "\u78BA\u8A8D\u306E\u305F\u3081\u300C\u9000\u4F1A\u3059\u308B\u300D\u3068\u5165\u529B\u3057\u3066\u304F\u3060\u3055\u3044\u3002");
       }
-      const db = ctx.db();
-      const profiles = await db.select().from(accounts).where(eq(accounts.ownerUserId, user.id));
-      const profileIds = profiles.map((p) => p.id);
-      const ownedBlogs = profileIds.length ? await db.select().from(blogs).where(eq(blogs.ownerAccountId, profileIds[0])).then(async (first) => {
-        const all = [...first];
-        for (const pid of profileIds.slice(1)) {
-          const rows = await db.select().from(blogs).where(eq(blogs.ownerAccountId, pid));
-          all.push(...rows);
-        }
-        return all;
-      }) : [];
-      for (const blog of ownedBlogs) {
-        const arts = await db.select().from(articles).where(eq(articles.blogId, blog.id));
-        for (const art of arts) {
-          await db.delete(articleRevisions).where(eq(articleRevisions.articleId, art.id));
-          await db.delete(comments).where(eq(comments.articleId, art.id));
-          await db.delete(articleLikes).where(eq(articleLikes.articleId, art.id));
-          await db.delete(viewEvents).where(eq(viewEvents.articleId, art.id));
-          await db.delete(notificationJobs).where(eq(notificationJobs.articleId, art.id));
-          await db.delete(xPosts).where(eq(xPosts.articleId, art.id));
-        }
-        await db.delete(articles).where(eq(articles.blogId, blog.id));
-        await db.delete(subscribers).where(eq(subscribers.blogId, blog.id));
-        await db.delete(blogMembers).where(eq(blogMembers.blogId, blog.id));
-        await db.delete(blogEvents).where(eq(blogEvents.blogId, blog.id));
-        await db.delete(redirects).where(eq(redirects.blogId, blog.id));
-        const blogMedia = await db.select().from(media).where(eq(media.blogId, blog.id));
-        for (const m of blogMedia) {
-          await ctx.blobs.delete(m.blobKey).catch(() => {
-            return;
-          });
-          await db.delete(media).where(eq(media.id, m.id));
-        }
-        await db.delete(blogs).where(eq(blogs.id, blog.id));
-      }
-      const ownMedia = await db.select().from(media).where(eq(media.ownerUserId, user.id));
-      for (const m of ownMedia) {
-        await ctx.blobs.delete(m.blobKey).catch(() => {
-          return;
-        });
-        await db.delete(media).where(eq(media.id, m.id));
-      }
-      for (const pid of profileIds) {
-        await db.update(articles).set({ accountId: null }).where(eq(articles.accountId, pid));
-        await db.delete(blogMembers).where(eq(blogMembers.accountId, pid));
-        await db.delete(xPosts).where(eq(xPosts.accountId, pid));
-        await db.delete(accounts).where(eq(accounts.id, pid));
-      }
-      await db.delete(passkeys).where(eq(passkeys.userId, user.id));
-      await db.delete(emailTokens).where(eq(emailTokens.userId, user.id));
-      await db.delete(userSessions).where(eq(userSessions.userId, user.id));
-      await db.update(users).set({
-        email: `deleted-${user.id}@deleted.invalid`,
-        passwordHash: "",
-        displayName: "\u9000\u4F1A\u3057\u305F\u30E6\u30FC\u30B6\u30FC",
-        status: "deleted",
-        tokenVersion: user.tokenVersion + 1,
-        updatedAt: new Date
-      }).where(eq(users.id, user.id));
+      const { blogsDeleted } = await purgeUserCascade(ctx, user);
       await writeAudit(ctx, {
         actorUserId: user.id,
         actorKind: "system",
         action: "user.deleted",
         targetType: "user",
         targetId: user.id,
-        detail: { blogsDeleted: ownedBlogs.length }
+        detail: { blogsDeleted }
       });
       return { ok: true };
+    }
+  }),
+  adminListUsers: defineAction({
+    description: "Operator: user list with ownership counts (\xA76 \u30E6\u30FC\u30B6\u30FC\u7BA1\u7406).",
+    request: object({
+      token: string2().max(200).default(""),
+      query: string2().max(200).default(""),
+      limit: number2().int().positive().max(200).default(100)
+    }),
+    response: object({
+      users: array(object({
+        id: number2(),
+        email: string2(),
+        displayName: string2(),
+        role: string2(),
+        status: string2(),
+        createdAt: string2(),
+        blogCount: number2(),
+        articleCount: number2(),
+        lastActiveAt: string2().nullable()
+      }))
+    }),
+    async handler(ctx, args) {
+      await requirePlatformAdmin(ctx, args.token || undefined);
+      const db = ctx.db();
+      const q = args.query.trim().toLowerCase();
+      const users2 = (await db.select().from(users).orderBy(desc(users.id))).filter((u) => !q || u.email.toLowerCase().includes(q) || u.displayName.toLowerCase().includes(q)).slice(0, args.limit);
+      const blogs2 = await db.select().from(blogs);
+      const accounts2 = await db.select().from(accounts);
+      const articles2 = await db.select({ accountId: articles.accountId }).from(articles);
+      const sessions = await db.select().from(userSessions);
+      const lastByUser = new Map;
+      for (const s of sessions) {
+        const t = (s.lastUsedAt ?? s.createdAt).getTime();
+        if (t > (lastByUser.get(s.userId) ?? 0))
+          lastByUser.set(s.userId, t);
+      }
+      return {
+        users: users2.map((u) => {
+          const accIds = new Set(accounts2.filter((a) => a.ownerUserId === u.id).map((a) => a.id));
+          return {
+            id: u.id,
+            email: u.email,
+            displayName: u.displayName,
+            role: u.role,
+            status: u.status,
+            createdAt: u.createdAt.toISOString(),
+            blogCount: blogs2.filter((b) => b.ownerUserId === u.id || accIds.has(b.ownerAccountId)).length,
+            articleCount: articles2.filter((a) => a.accountId !== null && accIds.has(a.accountId)).length,
+            lastActiveAt: lastByUser.has(u.id) ? new Date(lastByUser.get(u.id)).toISOString() : null
+          };
+        })
+      };
+    }
+  }),
+  adminGetUser: defineAction({
+    description: "Operator: one user's detail (blogs, accounts, sessions).",
+    request: object({
+      token: string2().max(200).default(""),
+      userId: number2().int().positive()
+    }),
+    response: object({
+      user: object({
+        id: number2(),
+        email: string2(),
+        displayName: string2(),
+        role: string2(),
+        status: string2(),
+        emailVerifiedAt: string2().nullable(),
+        passwordLoginDisabled: boolean2(),
+        blogLimit: number2().nullable(),
+        createdAt: string2()
+      }),
+      blogs: array(object({ id: number2(), slug: string2(), name: string2(), status: string2(), indexable: boolean2() })),
+      accounts: array(object({ id: number2(), name: string2(), hasApiKey: boolean2() })),
+      sessionCount: number2(),
+      passkeyCount: number2()
+    }),
+    async handler(ctx, args) {
+      await requirePlatformAdmin(ctx, args.token || undefined);
+      const db = ctx.db();
+      const rows = await db.select().from(users).where(eq(users.id, args.userId));
+      const u = rows[0];
+      if (!u)
+        throw httpError(404, "\u30E6\u30FC\u30B6\u30FC\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+      const accs = await db.select().from(accounts).where(eq(accounts.ownerUserId, u.id));
+      const accIds = new Set(accs.map((a) => a.id));
+      const blogs2 = (await db.select().from(blogs)).filter((b) => b.ownerUserId === u.id || accIds.has(b.ownerAccountId));
+      const sessions = await db.select().from(userSessions).where(eq(userSessions.userId, u.id));
+      const passkeys2 = await db.select().from(passkeys).where(eq(passkeys.userId, u.id));
+      return {
+        user: {
+          id: u.id,
+          email: u.email,
+          displayName: u.displayName,
+          role: u.role,
+          status: u.status,
+          emailVerifiedAt: u.emailVerifiedAt ? u.emailVerifiedAt.toISOString() : null,
+          passwordLoginDisabled: u.passwordLoginDisabled,
+          blogLimit: u.blogLimit,
+          createdAt: u.createdAt.toISOString()
+        },
+        blogs: blogs2.map((b) => ({ id: b.id, slug: b.slug, name: b.name, status: b.status, indexable: b.indexable })),
+        accounts: accs.map((a) => ({ id: a.id, name: a.name, hasApiKey: a.apiKeyHash.length > 0 })),
+        sessionCount: sessions.length,
+        passkeyCount: passkeys2.length
+      };
+    }
+  }),
+  adminSetUserStatus: defineAction({
+    description: "Operator: suspend or restore a user. Suspension invalidates all sessions immediately.",
+    request: object({
+      token: string2().max(200).default(""),
+      userId: number2().int().positive(),
+      status: _enum(["active", "suspended"])
+    }),
+    response: object({ ok: literal(true) }),
+    async handler(ctx, args) {
+      const { user: actor } = await requirePlatformAdmin(ctx, args.token || undefined);
+      if (args.userId === actor.id) {
+        throw httpError(400, "\u81EA\u5206\u81EA\u8EAB\u306E\u30B9\u30C6\u30FC\u30BF\u30B9\u306F\u5909\u66F4\u3067\u304D\u307E\u305B\u3093\u3002");
+      }
+      const db = ctx.db();
+      const rows = await db.select().from(users).where(eq(users.id, args.userId));
+      const target = rows[0];
+      if (!target)
+        throw httpError(404, "\u30E6\u30FC\u30B6\u30FC\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+      if (args.status === "suspended") {
+        await db.update(users).set({ status: "suspended", tokenVersion: target.tokenVersion + 1, updatedAt: new Date }).where(eq(users.id, args.userId));
+        await db.delete(userSessions).where(eq(userSessions.userId, args.userId));
+      } else {
+        await db.update(users).set({ status: "active", updatedAt: new Date }).where(eq(users.id, args.userId));
+      }
+      await writeAudit(ctx, {
+        actorUserId: actor.id,
+        actorKind: "admin",
+        action: `user.status_${args.status}`,
+        targetType: "user",
+        targetId: args.userId
+      });
+      ctx.invalidateQueries();
+      return { ok: true };
+    }
+  }),
+  adminSetUserRole: defineAction({
+    description: "Operator: grant or revoke the admin role. Step-up required.",
+    request: object({
+      token: string2().max(200).default(""),
+      userId: number2().int().positive(),
+      role: _enum(["user", "admin"])
+    }),
+    response: object({ ok: literal(true) }),
+    async handler(ctx, args) {
+      const { user: actor } = await requirePlatformAdmin(ctx, args.token || undefined);
+      requireStepUp(actor);
+      if (args.userId === actor.id && args.role !== "admin") {
+        throw httpError(400, "\u81EA\u5206\u306E admin \u30ED\u30FC\u30EB\u306F\u5916\u305B\u307E\u305B\u3093\u3002");
+      }
+      const db = ctx.db();
+      await db.update(users).set({ role: args.role, updatedAt: new Date }).where(eq(users.id, args.userId));
+      await writeAudit(ctx, {
+        actorUserId: actor.id,
+        actorKind: "admin",
+        action: `user.role_${args.role}`,
+        targetType: "user",
+        targetId: args.userId
+      });
+      ctx.invalidateQueries();
+      return { ok: true };
+    }
+  }),
+  adminForcePasswordReset: defineAction({
+    description: "Operator: force a password reset \u2014 all sessions are invalidated now and a reset mail is queued (the reset itself also wipes passkeys, per the standard flow).",
+    request: object({
+      token: string2().max(200).default(""),
+      userId: number2().int().positive()
+    }),
+    response: object({ ok: literal(true) }),
+    async handler(ctx, args) {
+      const { user: actor } = await requirePlatformAdmin(ctx, args.token || undefined);
+      const db = ctx.db();
+      const rows = await db.select().from(users).where(eq(users.id, args.userId));
+      const target = rows[0];
+      if (!target || target.status === "deleted") {
+        throw httpError(404, "\u30E6\u30FC\u30B6\u30FC\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+      }
+      await db.update(users).set({ tokenVersion: target.tokenVersion + 1, updatedAt: new Date }).where(eq(users.id, args.userId));
+      await db.delete(userSessions).where(eq(userSessions.userId, args.userId));
+      const raw = await issueEmailToken(ctx, target.id, "reset", 60 * 60000);
+      const base = await portalBaseUrl(ctx);
+      await enqueueMail(ctx, target.email, "reset", {
+        link: base + "/#/reset/complete?tok" + "en=" + raw
+      });
+      await writeAudit(ctx, {
+        actorUserId: actor.id,
+        actorKind: "admin",
+        action: "user.force_password_reset",
+        targetType: "user",
+        targetId: args.userId
+      });
+      return { ok: true };
+    }
+  }),
+  adminDeleteUser: defineAction({
+    description: "Operator: perform the withdrawal cascade on a user's behalf (step-up required). Same data handling as self-service deleteAccount.",
+    request: object({
+      token: string2().max(200).default(""),
+      userId: number2().int().positive()
+    }),
+    response: object({ ok: literal(true) }),
+    async handler(ctx, args) {
+      const { user: actor } = await requirePlatformAdmin(ctx, args.token || undefined);
+      requireStepUp(actor);
+      if (args.userId === actor.id) {
+        throw httpError(400, "\u81EA\u5206\u81EA\u8EAB\u306F\u3053\u3053\u304B\u3089\u524A\u9664\u3067\u304D\u307E\u305B\u3093\u3002");
+      }
+      const db = ctx.db();
+      const rows = await db.select().from(users).where(eq(users.id, args.userId));
+      const target = rows[0];
+      if (!target)
+        throw httpError(404, "\u30E6\u30FC\u30B6\u30FC\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+      const { blogsDeleted } = await purgeUserCascade(ctx, target);
+      await writeAudit(ctx, {
+        actorUserId: actor.id,
+        actorKind: "admin",
+        action: "user.deleted_by_admin",
+        targetType: "user",
+        targetId: args.userId,
+        detail: { blogsDeleted }
+      });
+      ctx.invalidateQueries();
+      return { ok: true };
+    }
+  }),
+  adminListBlogs: defineAction({
+    description: "Operator: every blog with owner and counts (\xA76 \u30D6\u30ED\u30B0\u7BA1\u7406). dormantOnly lists long-lived article-less blogs for slug reclamation review.",
+    request: object({
+      token: string2().max(200).default(""),
+      query: string2().max(200).default(""),
+      dormantOnly: boolean2().default(false),
+      limit: number2().int().positive().max(500).default(200)
+    }),
+    response: object({
+      blogs: array(object({
+        id: number2(),
+        slug: string2(),
+        name: string2(),
+        ownerEmail: string2(),
+        ownerName: string2(),
+        status: string2(),
+        indexable: boolean2(),
+        adsEnabled: boolean2(),
+        articleCount: number2(),
+        createdAt: string2(),
+        dormant: boolean2()
+      }))
+    }),
+    async handler(ctx, args) {
+      await requirePlatformAdmin(ctx, args.token || undefined);
+      const db = ctx.db();
+      const blogs2 = await db.select().from(blogs).orderBy(desc(blogs.id));
+      const users2 = await db.select().from(users);
+      const accounts2 = await db.select().from(accounts);
+      const articles2 = await db.select({ blogId: articles.blogId }).from(articles);
+      const userById = new Map(users2.map((u) => [u.id, u]));
+      const accountById = new Map(accounts2.map((a) => [a.id, a]));
+      const dormantBefore = Date.now() - 180 * 24 * 60 * 60 * 1000;
+      const q = args.query.trim().toLowerCase();
+      const rows = blogs2.map((b) => {
+        const ownerUser = (b.ownerUserId ? userById.get(b.ownerUserId) : undefined) ?? (accountById.get(b.ownerAccountId)?.ownerUserId ? userById.get(accountById.get(b.ownerAccountId)?.ownerUserId) : undefined);
+        const count = articles2.filter((a) => (a.blogId ?? 1) === b.id).length;
+        return {
+          id: b.id,
+          slug: b.slug,
+          name: b.name,
+          ownerEmail: ownerUser?.email ?? "",
+          ownerName: ownerUser?.displayName ?? accountById.get(b.ownerAccountId)?.name ?? "",
+          status: b.status,
+          indexable: b.indexable,
+          adsEnabled: b.adsEnabled,
+          articleCount: count,
+          createdAt: b.createdAt.toISOString(),
+          dormant: count === 0 && b.createdAt.getTime() < dormantBefore
+        };
+      });
+      return {
+        blogs: rows.filter((b) => (!args.dormantOnly || b.dormant) && (!q || b.slug.toLowerCase().includes(q) || b.name.toLowerCase().includes(q) || b.ownerEmail.toLowerCase().includes(q))).slice(0, args.limit)
+      };
+    }
+  }),
+  adminSaveBlog: defineAction({
+    description: "Operator: force-change a blog's indexable / ads / status, or rename its slug (per-article legacy redirects are recorded so portal-host URLs keep working).",
+    request: object({
+      token: string2().max(200).default(""),
+      blogId: number2().int().positive(),
+      indexable: boolean2().optional(),
+      adsEnabled: boolean2().optional(),
+      status: _enum(["active", "suspended"]).optional(),
+      slug: string2().min(1).max(100).optional()
+    }),
+    response: object({ ok: literal(true) }),
+    async handler(ctx, args) {
+      const { user: actor } = await requirePlatformAdmin(ctx, args.token || undefined);
+      const blog = await getBlogById(ctx, args.blogId);
+      if (!blog)
+        throw httpError(404, "\u30D6\u30ED\u30B0\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+      const db = ctx.db();
+      const patch = { updatedAt: new Date };
+      const detail = {};
+      if (args.indexable !== undefined) {
+        patch.indexable = args.indexable;
+        detail.indexable = args.indexable;
+      }
+      if (args.adsEnabled !== undefined) {
+        patch.adsEnabled = args.adsEnabled;
+        detail.adsEnabled = args.adsEnabled;
+      }
+      if (args.status !== undefined) {
+        patch.status = args.status;
+        detail.status = args.status;
+      }
+      if (args.slug !== undefined && args.slug !== blog.slug) {
+        const slugError = validateBlogSlug(args.slug);
+        if (slugError)
+          throw httpError(400, slugError);
+        if (await getBlogBySlug(ctx, args.slug)) {
+          throw httpError(409, "\u305D\u306E\u30B9\u30E9\u30C3\u30B0\u306F\u65E2\u306B\u4F7F\u308F\u308C\u3066\u3044\u307E\u3059\u3002");
+        }
+        const arts = await db.select().from(articles).where(eq(articles.blogId, blog.id));
+        for (const art of arts) {
+          await db.insert(legacyRedirects).values({ fromSlug: art.slug, toBlogSlug: args.slug, toSlug: art.slug }).onConflictDoUpdate({
+            target: legacyRedirects.fromSlug,
+            set: { toBlogSlug: args.slug, toSlug: art.slug }
+          });
+        }
+        patch.slug = args.slug;
+        detail.slugFrom = blog.slug;
+        detail.slugTo = args.slug;
+      }
+      await db.update(blogs).set(patch).where(eq(blogs.id, blog.id));
+      await recordBlogEvent(ctx, blog.id, null, "admin", "update", detail);
+      await writeAudit(ctx, {
+        actorUserId: actor.id,
+        actorKind: "admin",
+        action: "blog.admin_save",
+        targetType: "blog",
+        targetId: blog.id,
+        detail
+      });
+      ctx.invalidateQueries();
+      return { ok: true };
+    }
+  }),
+  submitReport: defineAction({
+    description: "Public abuse report (spec \xA717.4): files a report into the operator queue. Login is not required; the response is uniform.",
+    request: object({
+      targetType: _enum(["article", "comment", "blog"]),
+      targetId: number2().int().positive(),
+      reason: string2().trim().min(1).max(50),
+      detail: string2().max(2000).default(""),
+      reporterEmail: string2().max(200).default("")
+    }),
+    response: object({ ok: literal(true) }),
+    async handler(ctx, args) {
+      checkRateLimit(`report:${sourceIp()}`, 5, 60 * 60000);
+      const db = ctx.db();
+      let blogId = null;
+      if (args.targetType === "article") {
+        const rows = await db.select().from(articles).where(eq(articles.id, args.targetId));
+        if (!rows[0])
+          throw httpError(404, "\u5BFE\u8C61\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+        blogId = rows[0].blogId ?? 1;
+      } else if (args.targetType === "comment") {
+        const rows = await db.select().from(comments).where(eq(comments.id, args.targetId));
+        if (!rows[0])
+          throw httpError(404, "\u5BFE\u8C61\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+        const arts = await db.select().from(articles).where(eq(articles.id, rows[0].articleId));
+        blogId = arts[0]?.blogId ?? 1;
+      } else {
+        const blog = await getBlogById(ctx, args.targetId);
+        if (!blog)
+          throw httpError(404, "\u5BFE\u8C61\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+        blogId = blog.id;
+      }
+      await db.insert(reports).values({
+        targetType: args.targetType,
+        targetId: args.targetId,
+        blogId,
+        reporterEmail: args.reporterEmail,
+        reason: args.reason,
+        detail: args.detail,
+        status: "open"
+      });
+      return { ok: true };
+    }
+  }),
+  adminListReports: defineAction({
+    description: "Operator: the moderation report queue (\xA76).",
+    request: object({
+      token: string2().max(200).default(""),
+      status: _enum(["open", "actioned", "dismissed"]).optional(),
+      limit: number2().int().positive().max(200).default(100)
+    }),
+    response: object({
+      reports: array(object({
+        id: number2(),
+        targetType: string2(),
+        targetId: number2(),
+        blogId: number2().nullable(),
+        targetTitle: string2(),
+        reporterEmail: string2(),
+        reason: string2(),
+        detail: string2(),
+        status: string2(),
+        createdAt: string2()
+      }))
+    }),
+    async handler(ctx, args) {
+      await requirePlatformAdmin(ctx, args.token || undefined);
+      const db = ctx.db();
+      const rows = (await db.select().from(reports).orderBy(desc(reports.id))).filter((r) => !args.status || r.status === args.status).slice(0, args.limit);
+      const articles2 = await db.select().from(articles);
+      const titleOf = new Map(articles2.map((a) => [a.id, a.title]));
+      const blogs2 = await db.select().from(blogs);
+      const blogName = new Map(blogs2.map((b) => [b.id, b.name]));
+      return {
+        reports: rows.map((r) => ({
+          id: r.id,
+          targetType: r.targetType,
+          targetId: r.targetId,
+          blogId: r.blogId,
+          targetTitle: r.targetType === "article" ? titleOf.get(r.targetId) ?? "\uFF08\u524A\u9664\u6E08\u307F\uFF09" : r.targetType === "blog" ? blogName.get(r.targetId) ?? "\uFF08\u524A\u9664\u6E08\u307F\uFF09" : `\u30B3\u30E1\u30F3\u30C8 #${r.targetId}`,
+          reporterEmail: r.reporterEmail,
+          reason: r.reason,
+          detail: r.detail,
+          status: r.status,
+          createdAt: r.createdAt.toISOString()
+        }))
+      };
+    }
+  }),
+  adminHandleReport: defineAction({
+    description: "Operator: mark a report actioned / dismissed / reopened. Recorded in the audit log.",
+    request: object({
+      token: string2().max(200).default(""),
+      reportId: number2().int().positive(),
+      status: _enum(["open", "actioned", "dismissed"])
+    }),
+    response: object({ ok: literal(true) }),
+    async handler(ctx, args) {
+      const { user: actor } = await requirePlatformAdmin(ctx, args.token || undefined);
+      const db = ctx.db();
+      await db.update(reports).set({
+        status: args.status,
+        handledBy: args.status === "open" ? null : actor.id,
+        handledAt: args.status === "open" ? null : new Date
+      }).where(eq(reports.id, args.reportId));
+      await writeAudit(ctx, {
+        actorUserId: actor.id,
+        actorKind: "admin",
+        action: `report.${args.status}`,
+        targetType: "report",
+        targetId: args.reportId
+      });
+      ctx.invalidateQueries();
+      return { ok: true };
+    }
+  }),
+  adminModerateArticle: defineAction({
+    description: "Operator: unpublish (to draft), trash, or permanently delete any article (\xA76 \u30E2\u30C7\u30EC\u30FC\u30B7\u30E7\u30F3).",
+    request: object({
+      token: string2().max(200).default(""),
+      articleId: number2().int().positive(),
+      action: _enum(["unpublish", "trash", "delete"])
+    }),
+    response: object({ ok: literal(true) }),
+    async handler(ctx, args) {
+      const { user: actor } = await requirePlatformAdmin(ctx, args.token || undefined);
+      const db = ctx.db();
+      const rows = await db.select().from(articles).where(eq(articles.id, args.articleId));
+      const row = rows[0];
+      if (!row)
+        throw httpError(404, "\u8A18\u4E8B\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+      if (args.action === "unpublish") {
+        await db.update(articles).set({ status: "draft", updatedAt: new Date }).where(eq(articles.id, args.articleId));
+      } else if (args.action === "trash") {
+        if (!row.deletedAt) {
+          await db.update(articles).set({
+            deletedAt: new Date,
+            preTrashStatus: row.status,
+            status: "draft",
+            updatedAt: new Date
+          }).where(eq(articles.id, args.articleId));
+        }
+      } else {
+        await db.delete(articleRevisions).where(eq(articleRevisions.articleId, args.articleId));
+        await db.delete(comments).where(eq(comments.articleId, args.articleId));
+        await db.delete(articleLikes).where(eq(articleLikes.articleId, args.articleId));
+        await db.delete(viewEvents).where(eq(viewEvents.articleId, args.articleId));
+        await db.delete(articles).where(eq(articles.id, args.articleId));
+      }
+      await writeAudit(ctx, {
+        actorUserId: actor.id,
+        actorKind: "admin",
+        action: `article.moderate_${args.action}`,
+        targetType: "article",
+        targetId: args.articleId,
+        detail: { blogId: row.blogId ?? 1, title: row.title }
+      });
+      ctx.invalidateQueries();
+      return { ok: true };
+    }
+  }),
+  adminModerateComment: defineAction({
+    description: "Operator: approve, return to pending, or delete any comment.",
+    request: object({
+      token: string2().max(200).default(""),
+      commentId: number2().int().positive(),
+      action: _enum(["approve", "pending", "delete"])
+    }),
+    response: object({ ok: literal(true) }),
+    async handler(ctx, args) {
+      const { user: actor } = await requirePlatformAdmin(ctx, args.token || undefined);
+      const db = ctx.db();
+      if (args.action === "delete") {
+        await db.delete(comments).where(eq(comments.id, args.commentId));
+      } else {
+        await db.update(comments).set({ status: args.action === "approve" ? "approved" : "pending" }).where(eq(comments.id, args.commentId));
+      }
+      await writeAudit(ctx, {
+        actorUserId: actor.id,
+        actorKind: "admin",
+        action: `comment.moderate_${args.action}`,
+        targetType: "comment",
+        targetId: args.commentId
+      });
+      ctx.invalidateQueries();
+      return { ok: true };
+    }
+  }),
+  adminGetPlatformStats: defineAction({
+    description: "Operator: platform-wide totals (\xA76 \u7D71\u8A08).",
+    request: object({ token: string2().max(200).default("") }),
+    response: object({
+      usersTotal: number2(),
+      usersActive: number2(),
+      usersSuspended: number2(),
+      blogsTotal: number2(),
+      blogsIndexable: number2(),
+      articlesTotal: number2(),
+      articlesPublished: number2(),
+      commentsPending: number2(),
+      reportsOpen: number2(),
+      viewsTotal: number2(),
+      viewsToday: number2(),
+      views7d: number2(),
+      views30d: number2(),
+      registrations30d: array(object({ date: string2(), count: number2() })),
+      topBlogs: array(object({ id: number2(), slug: string2(), name: string2(), views: number2() }))
+    }),
+    async handler(ctx, args) {
+      await requirePlatformAdmin(ctx, args.token || undefined);
+      const db = ctx.db();
+      const users2 = await db.select().from(users);
+      const blogs2 = await db.select().from(blogs);
+      const articles2 = await db.select().from(articles);
+      const pending = await db.select({ id: comments.id }).from(comments).where(eq(comments.status, "pending"));
+      const openReports = await db.select({ id: reports.id }).from(reports).where(eq(reports.status, "open"));
+      const now = Date.now();
+      const dayMs = 24 * 60 * 60 * 1000;
+      const events = await db.select().from(viewEvents);
+      const inRange = (from) => events.filter((e) => e.createdAt.getTime() >= from).length;
+      const blogOfArticle = new Map(articles2.map((a) => [a.id, a.blogId ?? 1]));
+      const viewsByBlog = new Map;
+      for (const e of events) {
+        const b = blogOfArticle.get(e.articleId);
+        if (b !== undefined)
+          viewsByBlog.set(b, (viewsByBlog.get(b) ?? 0) + 1);
+      }
+      const registrations30d = [];
+      for (let i = 29;i >= 0; i--) {
+        const day = new Date(now - i * dayMs);
+        const key = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`;
+        registrations30d.push({
+          date: key,
+          count: users2.filter((u) => {
+            const d = u.createdAt;
+            return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}` === key;
+          }).length
+        });
+      }
+      return {
+        usersTotal: users2.length,
+        usersActive: users2.filter((u) => u.status === "active").length,
+        usersSuspended: users2.filter((u) => u.status === "suspended").length,
+        blogsTotal: blogs2.length,
+        blogsIndexable: blogs2.filter((b) => b.indexable).length,
+        articlesTotal: articles2.length,
+        articlesPublished: articles2.filter((a) => a.status === "published").length,
+        commentsPending: pending.length,
+        reportsOpen: openReports.length,
+        viewsTotal: events.length,
+        viewsToday: inRange(now - dayMs),
+        views7d: inRange(now - 7 * dayMs),
+        views30d: inRange(now - 30 * dayMs),
+        registrations30d,
+        topBlogs: blogs2.map((b) => ({ id: b.id, slug: b.slug, name: b.name, views: viewsByBlog.get(b.id) ?? 0 })).sort((a, b) => b.views - a.views).slice(0, 10)
+      };
+    }
+  }),
+  adminSaveSiteSettings: defineAction({
+    description: "Operator: site-wide settings (\xA76 \u30B5\u30A4\u30C8\u5168\u4F53\u8A2D\u5B9A). Only provided fields are updated. Includes the portal name/description and the global ads kill switch (ads_enabled).",
+    request: object({
+      token: string2().max(200).default(""),
+      portalName: string2().trim().min(1).max(100).optional(),
+      portalDescription: string2().max(500).optional(),
+      siteTitle: string2().trim().min(1).max(100).optional(),
+      siteDescription: string2().max(500).optional(),
+      adsenseClient: string2().trim().max(100).optional(),
+      adsEnabled: boolean2().optional(),
+      adSlotTop: string2().max(200).optional(),
+      adSlotInline: string2().max(200).optional(),
+      adSlotBottom: string2().max(200).optional(),
+      adSlotSidebar: string2().max(200).optional(),
+      adHtmlTop: string2().max(20000).optional(),
+      adHtmlInline: string2().max(20000).optional(),
+      adHtmlBottom: string2().max(20000).optional(),
+      adHtmlSidebar: string2().max(20000).optional(),
+      ga4Id: string2().max(100).optional(),
+      fontHeading: _enum(["serif", "sans"]).optional(),
+      fontBody: _enum(["serif", "sans"]).optional()
+    }),
+    response: object({ ok: literal(true) }),
+    async handler(ctx, args) {
+      const { user: actor } = await requirePlatformAdmin(ctx, args.token || undefined);
+      const map = [
+        ["portal_name", args.portalName],
+        ["portal_description", args.portalDescription],
+        ["site_title", args.siteTitle],
+        ["site_description", args.siteDescription],
+        ["adsense_client", args.adsenseClient],
+        ["ads_enabled", args.adsEnabled === undefined ? undefined : args.adsEnabled ? "1" : "0"],
+        ["ad_slot_top", args.adSlotTop],
+        ["ad_slot_inline", args.adSlotInline],
+        ["ad_slot_bottom", args.adSlotBottom],
+        ["ad_slot_sidebar", args.adSlotSidebar],
+        ["ad_html_top", args.adHtmlTop],
+        ["ad_html_inline", args.adHtmlInline],
+        ["ad_html_bottom", args.adHtmlBottom],
+        ["ad_html_sidebar", args.adHtmlSidebar],
+        ["ga4_id", args.ga4Id],
+        ["font_heading", args.fontHeading],
+        ["font_body", args.fontBody]
+      ];
+      const changed = [];
+      for (const [key, value] of map) {
+        if (value !== undefined) {
+          await setRawSetting(ctx, key, value);
+          changed.push(key);
+        }
+      }
+      await writeAudit(ctx, {
+        actorUserId: actor.id,
+        actorKind: "admin",
+        action: "settings.site_save",
+        targetType: "settings",
+        targetId: 0,
+        detail: { changed }
+      });
+      ctx.invalidateQueries();
+      return { ok: true };
+    }
+  }),
+  adminGetOpsSettings: defineAction({
+    description: "Operator: read the operational settings (\xA76 \u767B\u9332\u30FB\u904B\u7528\u8A2D\u5B9A).",
+    request: object({ token: string2().max(200).default("") }),
+    response: object({
+      registrationOpen: boolean2(),
+      blogDefaultLimit: number2(),
+      blogGlobalLimit: number2(),
+      mediaQuotaMb: number2(),
+      reservedSlugsExtra: array(string2()),
+      maintenanceRegisterOff: boolean2(),
+      maintenancePostOff: boolean2()
+    }),
+    async handler(ctx, args) {
+      await requirePlatformAdmin(ctx, args.token || undefined);
+      const extra = await getRawSetting(ctx, "reserved_slugs_extra") || "";
+      return {
+        registrationOpen: await getRawSetting(ctx, "registration_open") === "1",
+        blogDefaultLimit: Number.parseInt(await getRawSetting(ctx, "blog_default_limit") || "3", 10) || 3,
+        blogGlobalLimit: Number.parseInt(await getRawSetting(ctx, "blog_global_limit") || "0", 10) || 0,
+        mediaQuotaMb: Number.parseInt(await getRawSetting(ctx, "media_quota_mb") || "0", 10) || 0,
+        reservedSlugsExtra: extra.split(",").map((s) => s.trim()).filter(Boolean),
+        maintenanceRegisterOff: await getRawSetting(ctx, "maintenance_register_off") === "1",
+        maintenancePostOff: await getRawSetting(ctx, "maintenance_post_off") === "1"
+      };
+    }
+  }),
+  adminSaveOpsSettings: defineAction({
+    description: "Operator: update the operational settings (registration switch, limits, reserved slugs, maintenance switches).",
+    request: object({
+      token: string2().max(200).default(""),
+      registrationOpen: boolean2().optional(),
+      blogDefaultLimit: number2().int().min(1).max(100).optional(),
+      blogGlobalLimit: number2().int().min(0).max(1e5).optional(),
+      mediaQuotaMb: number2().int().min(0).max(1e5).optional(),
+      reservedSlugsExtra: array(string2().max(100)).max(200).optional(),
+      maintenanceRegisterOff: boolean2().optional(),
+      maintenancePostOff: boolean2().optional()
+    }),
+    response: object({ ok: literal(true) }),
+    async handler(ctx, args) {
+      const { user: actor } = await requirePlatformAdmin(ctx, args.token || undefined);
+      const changed = [];
+      const put = async (key, value) => {
+        if (value !== undefined) {
+          await setRawSetting(ctx, key, value);
+          changed.push(key);
+        }
+      };
+      await put("registration_open", args.registrationOpen === undefined ? undefined : args.registrationOpen ? "1" : "0");
+      await put("blog_default_limit", args.blogDefaultLimit === undefined ? undefined : String(args.blogDefaultLimit));
+      await put("blog_global_limit", args.blogGlobalLimit === undefined ? undefined : String(args.blogGlobalLimit));
+      await put("media_quota_mb", args.mediaQuotaMb === undefined ? undefined : String(args.mediaQuotaMb));
+      await put("reserved_slugs_extra", args.reservedSlugsExtra === undefined ? undefined : args.reservedSlugsExtra.map((s) => s.trim().toLowerCase()).filter(Boolean).join(","));
+      await put("maintenance_register_off", args.maintenanceRegisterOff === undefined ? undefined : args.maintenanceRegisterOff ? "1" : "0");
+      await put("maintenance_post_off", args.maintenancePostOff === undefined ? undefined : args.maintenancePostOff ? "1" : "0");
+      await writeAudit(ctx, {
+        actorUserId: actor.id,
+        actorKind: "admin",
+        action: "settings.ops_save",
+        targetType: "settings",
+        targetId: 0,
+        detail: { changed }
+      });
+      ctx.invalidateQueries();
+      return { ok: true };
+    }
+  }),
+  adminListAnnouncements: defineAction({
+    description: "Operator: all announcements including drafts (\xA76 \u304A\u77E5\u3089\u305B).",
+    request: object({ token: string2().max(200).default("") }),
+    response: object({
+      announcements: array(object({
+        id: number2(),
+        title: string2(),
+        body: string2(),
+        publishedAt: string2().nullable(),
+        expiresAt: string2().nullable(),
+        createdAt: string2()
+      }))
+    }),
+    async handler(ctx, args) {
+      await requirePlatformAdmin(ctx, args.token || undefined);
+      const db = ctx.db();
+      const rows = await db.select().from(announcements).orderBy(desc(announcements.id));
+      return {
+        announcements: rows.map((a) => ({
+          id: a.id,
+          title: a.title,
+          body: a.body,
+          publishedAt: a.publishedAt ? a.publishedAt.toISOString() : null,
+          expiresAt: a.expiresAt ? a.expiresAt.toISOString() : null,
+          createdAt: a.createdAt.toISOString()
+        }))
+      };
+    }
+  }),
+  adminSaveAnnouncement: defineAction({
+    description: "Operator: create or update an announcement. publishedAt null = draft.",
+    request: object({
+      token: string2().max(200).default(""),
+      id: number2().int().positive().optional(),
+      title: string2().trim().min(1).max(200),
+      body: string2().max(5000).default(""),
+      publishedAt: string2().max(40).nullable().default(null),
+      expiresAt: string2().max(40).nullable().default(null)
+    }),
+    response: object({ id: number2() }),
+    async handler(ctx, args) {
+      const { user: actor } = await requirePlatformAdmin(ctx, args.token || undefined);
+      const db = ctx.db();
+      const values = {
+        title: args.title,
+        body: args.body,
+        publishedAt: args.publishedAt ? new Date(args.publishedAt) : null,
+        expiresAt: args.expiresAt ? new Date(args.expiresAt) : null
+      };
+      if (args.id) {
+        await db.update(announcements).set(values).where(eq(announcements.id, args.id));
+        await writeAudit(ctx, {
+          actorUserId: actor.id,
+          actorKind: "admin",
+          action: "announcement.update",
+          targetType: "announcement",
+          targetId: args.id
+        });
+        ctx.invalidateQueries();
+        return { id: args.id };
+      }
+      const [created] = await db.insert(announcements).values({ ...values, createdBy: actor.id }).returning();
+      if (!created)
+        throw new Error("\u304A\u77E5\u3089\u305B\u306E\u4F5C\u6210\u306B\u5931\u6557\u3057\u307E\u3057\u305F\u3002");
+      await writeAudit(ctx, {
+        actorUserId: actor.id,
+        actorKind: "admin",
+        action: "announcement.create",
+        targetType: "announcement",
+        targetId: created.id
+      });
+      ctx.invalidateQueries();
+      return { id: created.id };
+    }
+  }),
+  adminDeleteAnnouncement: defineAction({
+    description: "Operator: delete an announcement.",
+    request: object({
+      token: string2().max(200).default(""),
+      id: number2().int().positive()
+    }),
+    response: object({ ok: literal(true) }),
+    async handler(ctx, args) {
+      const { user: actor } = await requirePlatformAdmin(ctx, args.token || undefined);
+      const db = ctx.db();
+      await db.delete(announcements).where(eq(announcements.id, args.id));
+      await writeAudit(ctx, {
+        actorUserId: actor.id,
+        actorKind: "admin",
+        action: "announcement.delete",
+        targetType: "announcement",
+        targetId: args.id
+      });
+      ctx.invalidateQueries();
+      return { ok: true };
+    }
+  }),
+  adminListContacts: defineAction({
+    description: "Operator: contact messages (\xA76 \u554F\u3044\u5408\u308F\u305B). Rights-infringement claims arrive as reports with reason \u6A29\u5229\u4FB5\u5BB3 and live in the report queue.",
+    request: object({
+      token: string2().max(200).default(""),
+      limit: number2().int().positive().max(200).default(100)
+    }),
+    response: object({
+      contacts: array(object({
+        id: number2(),
+        name: string2(),
+        email: string2(),
+        message: string2(),
+        blogId: number2().nullable(),
+        createdAt: string2()
+      }))
+    }),
+    async handler(ctx, args) {
+      await requirePlatformAdmin(ctx, args.token || undefined);
+      const db = ctx.db();
+      const rows = await db.select().from(contactMessages).orderBy(desc(contactMessages.id)).limit(args.limit);
+      return {
+        contacts: rows.map((c) => ({
+          id: c.id,
+          name: c.name,
+          email: c.email,
+          message: c.message,
+          blogId: c.blogId,
+          createdAt: c.createdAt.toISOString()
+        }))
+      };
+    }
+  }),
+  adminListAuditLog: defineAction({
+    description: "Operator: the audit trail (\xA76 \u30B7\u30B9\u30C6\u30E0).",
+    request: object({
+      token: string2().max(200).default(""),
+      limit: number2().int().positive().max(500).default(200)
+    }),
+    response: object({
+      entries: array(object({
+        id: number2(),
+        actorUserId: number2().nullable(),
+        actorKind: string2(),
+        action: string2(),
+        targetType: string2(),
+        targetId: number2(),
+        detail: string2(),
+        createdAt: string2()
+      }))
+    }),
+    async handler(ctx, args) {
+      await requirePlatformAdmin(ctx, args.token || undefined);
+      const db = ctx.db();
+      const rows = await db.select().from(auditLog).orderBy(desc(auditLog.id)).limit(args.limit);
+      return {
+        entries: rows.map((e) => ({
+          id: e.id,
+          actorUserId: e.actorUserId,
+          actorKind: e.actorKind,
+          action: e.action,
+          targetType: e.targetType,
+          targetId: e.targetId,
+          detail: e.detail,
+          createdAt: e.createdAt.toISOString()
+        }))
+      };
+    }
+  }),
+  adminMailQueueStatus: defineAction({
+    description: "Operator: mail outbox backlog and recent failures (\xA76 \u30B7\u30B9\u30C6\u30E0).",
+    request: object({ token: string2().max(200).default("") }),
+    response: object({
+      pending: number2(),
+      sent: number2(),
+      failed: number2(),
+      recentFailures: array(object({
+        id: number2(),
+        toEmail: string2(),
+        kind: string2(),
+        attempts: number2(),
+        lastError: string2(),
+        createdAt: string2()
+      }))
+    }),
+    async handler(ctx, args) {
+      await requirePlatformAdmin(ctx, args.token || undefined);
+      const db = ctx.db();
+      const rows = await db.select().from(mailOutbox);
+      const failures = rows.filter((r) => r.status === "failed").sort((a, b) => b.id - a.id).slice(0, 20);
+      return {
+        pending: rows.filter((r) => r.status === "pending").length,
+        sent: rows.filter((r) => r.status === "sent").length,
+        failed: failures.length,
+        recentFailures: failures.map((r) => ({
+          id: r.id,
+          toEmail: r.toEmail,
+          kind: r.kind,
+          attempts: r.attempts,
+          lastError: r.lastError,
+          createdAt: r.createdAt.toISOString()
+        }))
+      };
+    }
+  }),
+  exportPlatform: defineAction({
+    description: "Operator: full platform export (backup). Credential material (password hashes, API key hashes, token hashes, passkey public keys) is excluded.",
+    request: object({ token: string2().max(200).default("") }),
+    response: object({ exportedAt: string2(), data: string2() }),
+    async handler(ctx, args) {
+      const { user: actor } = await requirePlatformAdmin(ctx, args.token || undefined);
+      requireStepUp(actor);
+      const db = ctx.db();
+      const strip = (rows, keys) => rows.map((r) => {
+        const out = { ...r };
+        for (const k of keys)
+          delete out[k];
+        return out;
+      });
+      const data = {
+        users: strip(await db.select().from(users), ["passwordHash"]),
+        accounts: strip(await db.select().from(accounts), ["apiKeyHash"]),
+        blogs: await db.select().from(blogs),
+        blogMembers: await db.select().from(blogMembers),
+        articles: await db.select().from(articles),
+        comments: await db.select().from(comments),
+        subscribers: await db.select().from(subscribers),
+        media: await db.select().from(media),
+        settings: await db.select().from(settings),
+        announcements: await db.select().from(announcements),
+        reports: await db.select().from(reports)
+      };
+      await writeAudit(ctx, {
+        actorUserId: actor.id,
+        actorKind: "admin",
+        action: "platform.export",
+        targetType: "platform",
+        targetId: 0
+      });
+      return { exportedAt: new Date().toISOString(), data: JSON.stringify(data) };
     }
   })
 };
