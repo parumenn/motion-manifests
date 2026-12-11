@@ -29,7 +29,6 @@ __export(exports_schema, {
   contactMessages: () => contactMessages,
   legacyRedirects: () => legacyRedirects,
   media: () => media,
-  notificationJobs: () => notificationJobs,
   redirects: () => redirects,
   settings: () => settings,
   subscribers: () => subscribers,
@@ -1950,9 +1949,6 @@ class Index {
   constructor(config, table) {
     this.config = { ...config, table };
   }
-}
-function index(name) {
-  return new IndexBuilderOn(name, false);
 }
 function uniqueIndex(name) {
   return new IndexBuilderOn(name, true);
@@ -3957,8 +3953,6 @@ function drizzle(...params) {
 
 // server.ts
 import { existsSync, mkdirSync, readFileSync, statSync } from "fs";
-import { createConnection } from "net";
-import { connect as tlsConnect } from "tls";
 import { join, normalize } from "path";
 
 // ../ts-spaces/burogusaito-2/node_modules/zod/v4/core/core.js
@@ -9012,8 +9006,6 @@ var accounts = sqliteTable("accounts", {
   isDefault: integer("is_default", { mode: "boolean" }).notNull().default(false),
   canCreateBlogs: integer("can_create_blogs", { mode: "boolean" }).notNull().default(false),
   defaultBlogId: integer("default_blog_id"),
-  bio: text("bio").notNull().default(""),
-  avatarKey: text("avatar_key").notNull().default(""),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date)
 });
 var adminSessions = sqliteTable("admin_sessions", {
@@ -9043,23 +9035,8 @@ var subscribers = sqliteTable("subscribers", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   email: text("email").notNull(),
   blogId: integer("blog_id").notNull().default(1),
-  unsubscribeToken: text("unsubscribe_token").notNull().default(""),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date)
 }, (t) => [uniqueIndex("subscribers_blog_email").on(t.blogId, t.email)]);
-var notificationJobs = sqliteTable("notification_jobs", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  blogId: integer("blog_id").notNull(),
-  articleId: integer("article_id").notNull(),
-  email: text("email").notNull(),
-  status: text("status", { enum: ["pending", "sent", "failed", "skipped"] }).notNull().default("pending"),
-  attempts: integer("attempts").notNull().default(0),
-  lastError: text("last_error").notNull().default(""),
-  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date),
-  sentAt: integer("sent_at", { mode: "timestamp_ms" })
-}, (t) => [
-  uniqueIndex("notification_jobs_article_email").on(t.articleId, t.email),
-  index("notification_jobs_status").on(t.status)
-]);
 var articleRevisions = sqliteTable("article_revisions", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   articleId: integer("article_id").notNull(),
@@ -9477,18 +9454,6 @@ async function queueXPostForArticle(ctx, article) {
     status: "pending"
   });
 }
-async function queueSubscriberNotifications(ctx, article) {
-  try {
-    if (article.status !== "published")
-      return;
-    const blogId = article.blogId ?? 1;
-    const db = ctx.db();
-    const subs = await db.select().from(subscribers).where(eq(subscribers.blogId, blogId));
-    for (const s of subs) {
-      await db.insert(notificationJobs).values({ blogId, articleId: article.id, email: s.email }).onConflictDoNothing();
-    }
-  } catch {}
-}
 var STATUS = ["draft", "published", "scheduled"];
 var articleSummarySchema = object({
   id: number2(),
@@ -9573,7 +9538,6 @@ async function publishDue(ctx) {
   for (const a of ready) {
     await db.update(articles).set({ status: "published", publishedAt: a.scheduledAt ?? now, updatedAt: now }).where(eq(articles.id, a.id));
     await queueXPostForArticle(ctx, { ...a, status: "published" });
-    await queueSubscriberNotifications(ctx, { ...a, status: "published" });
   }
 }
 var DEFAULT_SETTINGS = {
@@ -9587,11 +9551,9 @@ var DEFAULT_SETTINGS = {
   ad_slot_top: "",
   ad_slot_inline: "",
   ad_slot_bottom: "",
-  ad_slot_sidebar: "",
   ad_html_top: "",
   ad_html_inline: "",
   ad_html_bottom: "",
-  ad_html_sidebar: "",
   ad_inline_after: "3",
   font_heading: "serif",
   font_body: "sans",
@@ -9608,11 +9570,9 @@ var settingsSchema = object({
   adSlotTop: string2(),
   adSlotInline: string2(),
   adSlotBottom: string2(),
-  adSlotSidebar: string2(),
   adHtmlTop: string2(),
   adHtmlInline: string2(),
   adHtmlBottom: string2(),
-  adHtmlSidebar: string2(),
   adInlineAfter: number2(),
   fontHeading: _enum(["serif", "sans"]),
   fontBody: _enum(["serif", "sans"]),
@@ -9634,11 +9594,9 @@ async function loadSettings(ctx) {
     adSlotTop: get("ad_slot_top"),
     adSlotInline: get("ad_slot_inline"),
     adSlotBottom: get("ad_slot_bottom"),
-    adSlotSidebar: get("ad_slot_sidebar"),
     adHtmlTop: get("ad_html_top"),
     adHtmlInline: get("ad_html_inline"),
     adHtmlBottom: get("ad_html_bottom"),
-    adHtmlSidebar: get("ad_html_sidebar"),
     adInlineAfter: Number.parseInt(get("ad_inline_after"), 10) || 3,
     fontHeading: get("font_heading") === "sans" ? "sans" : "serif",
     fontBody: get("font_body") === "serif" ? "serif" : "sans",
@@ -9679,8 +9637,7 @@ var Actions = {
       articles: array(articleSummarySchema),
       total: number2(),
       categories: array(object({ name: string2(), count: number2() })),
-      tags: array(object({ name: string2(), count: number2() })),
-      authorIds: array(number2())
+      tags: array(object({ name: string2(), count: number2() }))
     }),
     async handler(ctx, args) {
       await publishDue(ctx);
@@ -9722,7 +9679,6 @@ var Actions = {
       return {
         articles: rows.slice(args.offset, args.offset + args.limit).map(toSummary),
         total,
-        authorIds: [...new Set(published.map((a) => a.accountId).filter((v) => !!v))],
         categories: [...catCount.entries()].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count),
         tags: [...tagCount.entries()].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count)
       };
@@ -9738,8 +9694,6 @@ var Actions = {
       article: articleFullSchema.nullable(),
       related: array(articleSummarySchema),
       seriesArticles: array(articleSummarySchema),
-      prevArticle: articleSummarySchema.nullable(),
-      nextArticle: articleSummarySchema.nullable(),
       redirectTo: string2().nullable()
     }),
     async handler(ctx, args) {
@@ -9754,39 +9708,20 @@ var Actions = {
           article: null,
           related: [],
           seriesArticles: [],
-          prevArticle: null,
-          nextArticle: null,
           redirectTo: redir[0]?.toSlug ?? null
         };
       }
       if (row.status !== "published" && !await isAdmin(ctx, args.token)) {
-        return {
-          article: null,
-          related: [],
-          seriesArticles: [],
-          prevArticle: null,
-          nextArticle: null,
-          redirectTo: null
-        };
+        return { article: null, related: [], seriesArticles: [], redirectTo: null };
       }
       const published = (await db.select().from(articles).where(eq(articles.status, "published"))).filter((a) => (a.blogId ?? 1) === (row.blogId ?? 1));
       const seriesArticles = row.series ? published.filter((a) => a.series === row.series).sort((a, b) => a.seriesOrder - b.seriesOrder || a.id - b.id).map(toSummary) : [];
       const { visitorHash } = await likeIdentity();
       const myLike = await db.select().from(articleLikes).where(and(eq(articleLikes.articleId, row.id), eq(articleLikes.visitorHash, visitorHash)));
-      const chronological = [...published].sort((a, b) => {
-        const da = a.publishedAt?.getTime() ?? a.createdAt.getTime();
-        const dbv = b.publishedAt?.getTime() ?? b.createdAt.getTime();
-        return da - dbv || a.id - b.id;
-      });
-      const myIdx = chronological.findIndex((a) => a.id === row.id);
-      const prevArticle = myIdx > 0 ? chronological[myIdx - 1] : undefined;
-      const nextArticle = myIdx >= 0 && myIdx < chronological.length - 1 ? chronological[myIdx + 1] : undefined;
       return {
         article: { ...toSummary(row), body: row.body, likedByMe: myLike.length > 0 },
         related: published.filter((a) => a.id !== row.id && a.category === row.category).sort((a, b) => b.views - a.views).slice(0, 3).map(toSummary),
         seriesArticles,
-        prevArticle: prevArticle ? toSummary(prevArticle) : null,
-        nextArticle: nextArticle ? toSummary(nextArticle) : null,
         redirectTo: null
       };
     }
@@ -9938,10 +9873,8 @@ var Actions = {
         }
         if (args.status === "published" && prev.status !== "published") {
           const [fresh] = await db.select().from(articles).where(eq(articles.id, args.id));
-          if (fresh) {
+          if (fresh)
             await queueXPostForArticle(ctx, fresh);
-            await queueSubscriberNotifications(ctx, fresh);
-          }
         }
         ctx.invalidateQueries();
         return { id: args.id, slug };
@@ -9953,10 +9886,8 @@ var Actions = {
       const [inserted] = await db.insert(articles).values({ ...values, blogId: targetBlogId }).returning();
       if (!inserted)
         throw new Error("\u8A18\u4E8B\u306E\u4FDD\u5B58\u306B\u5931\u6557\u3057\u307E\u3057\u305F\u3002");
-      if (args.status === "published") {
+      if (args.status === "published")
         await queueXPostForArticle(ctx, inserted);
-        await queueSubscriberNotifications(ctx, inserted);
-      }
       ctx.invalidateQueries();
       return { id: inserted.id, slug };
     }
@@ -9983,10 +9914,8 @@ var Actions = {
       }).where(eq(articles.id, args.id));
       if (args.status === "published" && existing[0].status !== "published") {
         const [fresh] = await db.select().from(articles).where(eq(articles.id, args.id));
-        if (fresh) {
+        if (fresh)
           await queueXPostForArticle(ctx, fresh);
-          await queueSubscriberNotifications(ctx, fresh);
-        }
       }
       ctx.invalidateQueries();
       return { ok: true };
@@ -10053,11 +9982,9 @@ var Actions = {
       adSlotTop: string2().max(100),
       adSlotInline: string2().max(100),
       adSlotBottom: string2().max(100),
-      adSlotSidebar: string2().max(100),
       adHtmlTop: string2().max(20000),
       adHtmlInline: string2().max(20000),
       adHtmlBottom: string2().max(20000),
-      adHtmlSidebar: string2().max(20000),
       adInlineAfter: number2().int().min(1).max(50),
       ga4Id: string2().max(100)
     }),
@@ -10076,11 +10003,9 @@ var Actions = {
         ad_slot_top: args.adSlotTop,
         ad_slot_inline: args.adSlotInline,
         ad_slot_bottom: args.adSlotBottom,
-        ad_slot_sidebar: args.adSlotSidebar,
         ad_html_top: args.adHtmlTop,
         ad_html_inline: args.adHtmlInline,
         ad_html_bottom: args.adHtmlBottom,
-        ad_html_sidebar: args.adHtmlSidebar,
         ad_inline_after: String(args.adInlineAfter),
         font_heading: args.fontHeading,
         font_body: args.fontBody,
@@ -10138,32 +10063,12 @@ Disallow: /`
   </url>`;
       }).join(`
 `);
-      const hubUrls = [];
-      const hubSeen = new Set;
-      const pushHub = (path) => {
-        if (hubSeen.has(path))
-          return;
-        hubSeen.add(path);
-        hubUrls.push(`  <url>
-    <loc>${escapeXml(base)}${escapeXml(path)}</loc>
-  </url>`);
-      };
-      for (const a of rows) {
-        if (a.category)
-          pushHub(`/category/${encodeURIComponent(a.category)}`);
-        for (const t of parseTags(a.tags))
-          pushHub(`/tag/${encodeURIComponent(t)}`);
-        if (a.accountId)
-          pushHub(`/author/${a.accountId}`);
-      }
       const sitemap = `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url>
     <loc>${escapeXml(base)}/</loc>
   </url>
-${urls}${hubUrls.length ? `
-${hubUrls.join(`
-`)}` : ""}
+${urls}
 </urlset>`;
       const items = rows.map((a) => {
         const pub = (a.publishedAt ?? a.createdAt).toUTCString();
@@ -10552,7 +10457,7 @@ Sitemap: ${base}/sitemap.xml`;
     }
   }),
   listAccounts: defineAction({
-    description: "Lists the posting accounts (public-safe fields only: name, X handle, auto-post flag, public bio and avatar key for bylines and author pages).",
+    description: "Lists the posting accounts (public-safe fields only: name, X handle, auto-post flag).",
     request: object({}),
     response: object({
       accounts: array(object({
@@ -10560,9 +10465,7 @@ Sitemap: ${base}/sitemap.xml`;
         name: string2(),
         xHandle: string2(),
         autoX: boolean2(),
-        isDefault: boolean2(),
-        bio: string2(),
-        avatarKey: string2()
+        isDefault: boolean2()
       }))
     }),
     async handler(ctx) {
@@ -10574,52 +10477,8 @@ Sitemap: ${base}/sitemap.xml`;
           name: a.name,
           xHandle: a.xHandle,
           autoX: a.autoX,
-          isDefault: a.isDefault,
-          bio: a.bio ?? "",
-          avatarKey: a.avatarKey ?? ""
+          isDefault: a.isDefault
         }))
-      };
-    }
-  }),
-  getAuthorPage: defineAction({
-    description: "Returns one author's public profile plus their published articles IN THE CURRENT BLOG (host-resolved; the legacy blog without host context). The same account may write for several blogs \u2014 only this blog's articles are listed, so an author page never mixes blogs.",
-    request: object({ accountId: number2().int().positive() }),
-    response: object({
-      author: object({
-        id: number2(),
-        name: string2(),
-        xHandle: string2(),
-        bio: string2(),
-        avatarKey: string2(),
-        isDefault: boolean2()
-      }).nullable(),
-      articles: array(articleSummarySchema),
-      total: number2()
-    }),
-    async handler(ctx, args) {
-      await publishDue(ctx);
-      const db = ctx.db();
-      const blogId = ctxBlogId() ?? await legacyBlogId(ctx);
-      const rows = await db.select().from(accounts).where(eq(accounts.id, args.accountId));
-      const account = rows[0];
-      if (!account)
-        return { author: null, articles: [], total: 0 };
-      const mine = (await db.select().from(articles).where(and(eq(articles.accountId, account.id), eq(articles.status, "published")))).filter((a) => (a.blogId ?? 1) === blogId).sort((a, b) => {
-        const da = a.publishedAt?.getTime() ?? a.createdAt.getTime();
-        const dbv = b.publishedAt?.getTime() ?? b.createdAt.getTime();
-        return dbv - da;
-      });
-      return {
-        author: {
-          id: account.id,
-          name: account.name,
-          xHandle: account.xHandle,
-          bio: account.bio ?? "",
-          avatarKey: account.avatarKey ?? "",
-          isDefault: account.isDefault
-        },
-        articles: mine.map(toSummary),
-        total: mine.length
       };
     }
   }),
@@ -10638,9 +10497,7 @@ Sitemap: ${base}/sitemap.xml`;
         isDefault: boolean2(),
         canCreateBlogs: boolean2(),
         defaultBlogId: number2().nullable(),
-        ownedBlogCount: number2(),
-        bio: string2(),
-        avatarKey: string2()
+        ownedBlogCount: number2()
       }))
     }),
     async handler(ctx, args) {
@@ -10660,9 +10517,7 @@ Sitemap: ${base}/sitemap.xml`;
           isDefault: a.isDefault,
           canCreateBlogs: a.canCreateBlogs ?? false,
           defaultBlogId: a.defaultBlogId ?? null,
-          ownedBlogCount: blogs2.filter((b) => b.ownerAccountId === a.id).length,
-          bio: a.bio ?? "",
-          avatarKey: a.avatarKey ?? ""
+          ownedBlogCount: blogs2.filter((b) => b.ownerAccountId === a.id).length
         }))
       };
     }
@@ -10679,9 +10534,7 @@ Sitemap: ${base}/sitemap.xml`;
       xTemplate: string2().max(1000).default(""),
       isDefault: boolean2().default(false),
       canCreateBlogs: boolean2().default(false),
-      defaultBlogId: number2().int().positive().nullable().default(null),
-      bio: string2().max(2000).default(""),
-      avatarKey: string2().max(500).default("")
+      defaultBlogId: number2().int().positive().nullable().default(null)
     }),
     response: object({ id: number2() }),
     async handler(ctx, args) {
@@ -10696,9 +10549,7 @@ Sitemap: ${base}/sitemap.xml`;
         xTemplate: args.xTemplate,
         isDefault: args.isDefault,
         canCreateBlogs: args.canCreateBlogs,
-        defaultBlogId: args.defaultBlogId,
-        bio: args.bio,
-        avatarKey: args.avatarKey
+        defaultBlogId: args.defaultBlogId
       };
       if (args.isDefault) {
         await db.update(accounts).set({ isDefault: false });
@@ -10868,10 +10719,6 @@ Sitemap: ${base}/sitemap.xml`;
       const rows = await db.select().from(articles).where(eq(articles.id, args.articleId));
       if (!rows[0] || rows[0].status !== "published")
         throw new Error("\u8A18\u4E8B\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
-      const scopedBlogId = ctxBlogId();
-      if (scopedBlogId !== null && (rows[0].blogId ?? 1) !== scopedBlogId) {
-        throw new Error("\u8A18\u4E8B\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
-      }
       await db.insert(comments).values({
         articleId: args.articleId,
         name: args.name,
@@ -10989,26 +10836,9 @@ Sitemap: ${base}/sitemap.xml`;
       const blogId = ctxBlogId() ?? await legacyBlogId(ctx);
       const existing = await db.select().from(subscribers).where(and(eq(subscribers.blogId, blogId), eq(subscribers.email, args.email)));
       if (existing.length === 0) {
-        await db.insert(subscribers).values({
-          email: args.email,
-          blogId,
-          unsubscribeToken: randomToken(24)
-        });
-      } else if (!existing[0].unsubscribeToken) {
-        await db.update(subscribers).set({ unsubscribeToken: randomToken(24) }).where(eq(subscribers.id, existing[0].id));
+        await db.insert(subscribers).values({ email: args.email, blogId });
       }
       return { ok: true, already: false };
-    }
-  }),
-  unsubscribe: defineAction({
-    description: "Removes one subscription, identified by the per-subscription token carried in the notification mail's unsubscribe link. The token names exactly one (blog, email) row, so unsubscribing from one blog never touches the same address's subscriptions to other blogs. The response is the same whether or not the token matched, so it cannot be used as a subscriber oracle.",
-    request: object({ token: string2().min(1).max(200) }),
-    response: object({ ok: literal(true) }),
-    async handler(ctx, args) {
-      checkRateLimit(`unsubscribe:${sourceIp()}`, 10, 60000);
-      const db = ctx.db();
-      await db.delete(subscribers).where(eq(subscribers.unsubscribeToken, args.token));
-      return { ok: true };
     }
   }),
   listSubscribers: defineAction({
@@ -11479,10 +11309,8 @@ Sitemap: ${base}/sitemap.xml`;
       }).returning();
       if (!inserted)
         throw new Error("\u8A18\u4E8B\u306E\u4F5C\u6210\u306B\u5931\u6557\u3057\u307E\u3057\u305F\u3002");
-      if (args.publish) {
+      if (args.publish)
         await queueXPostForArticle(ctx, inserted);
-        await queueSubscriberNotifications(ctx, inserted);
-      }
       ctx.invalidateQueries();
       const settings2 = await loadSettings(ctx);
       return {
@@ -12371,10 +12199,10 @@ async function multiblogEnabled() {
   return enabled;
 }
 async function resolveHost(hostname) {
-  const blogs2 = await allBlogs();
-  if (!blogs2)
+  const blogs = await allBlogs();
+  if (!blogs)
     return { kind: "raw" };
-  const legacy = blogs2.find((b) => b.slug === LEGACY_BLOG_SLUG);
+  const legacy = blogs.find((b) => b.slug === LEGACY_BLOG_SLUG);
   if (!legacy)
     return { kind: "raw" };
   const host = hostname.toLowerCase();
@@ -12384,7 +12212,7 @@ async function resolveHost(hostname) {
     const label = host.slice(0, -".parumenn.com".length);
     if (!label.includes(".")) {
       if (await multiblogEnabled()) {
-        const blog = blogs2.find((b) => b.slug === label && b.status === "active");
+        const blog = blogs.find((b) => b.slug === label && b.status === "active");
         return blog ? { kind: "blog", blog } : { kind: "unknown" };
       }
       return { kind: "blog", blog: legacy };
@@ -12585,66 +12413,6 @@ function getSpaHtml(noindex = false) {
   </head>`) : raw;
   spaHtmlCache.set(key, html);
   return html;
-}
-var ssrHomeCache = new Map;
-async function ssrHomeHtml(blogId, site) {
-  const key = blogId === null ? "raw" : String(blogId);
-  const hit = ssrHomeCache.get(key);
-  if (hit && Date.now() - hit.at < 60000)
-    return hit.html;
-  try {
-    const published = (await db.select().from(articles).where(eq(articles.status, "published"))).filter((r) => blogId === null || (r.blogId ?? 1) === blogId);
-    if (published.length === 0)
-      return "";
-    const byNewest = [...published].sort((x, y) => {
-      const dx = x.publishedAt?.getTime() ?? x.createdAt.getTime();
-      const dy = y.publishedAt?.getTime() ?? y.createdAt.getTime();
-      return dy - dx;
-    });
-    const latest = byNewest.slice(0, 10);
-    const popular = [...published].sort((x, y) => y.views - x.views).slice(0, 5);
-    const accounts2 = await db.select().from(accounts);
-    const authorName = (a) => accounts2.find((x) => x.id === a.accountId)?.name ?? accounts2.find((x) => x.isDefault)?.name ?? "";
-    const categories = [...new Set(published.map((a) => a.category).filter(Boolean))];
-    const authorIds = [...new Set(published.map((a) => a.accountId).filter((v) => !!v))];
-    const item = (a) => `        <li><a href="/article/${a.slug}">${escapeHtml(a.title)}</a>\uFF08${(a.publishedAt ?? a.createdAt).toISOString().slice(0, 10)}${a.category ? ` / ${escapeHtml(a.category)}` : ""}${authorName(a) ? ` / \u8457\u8005\uFF1A${escapeHtml(authorName(a))}` : ""}\uFF09 \u2014 ${escapeHtml(a.excerpt)}</li>`;
-    const html = `<div>
-      <h1>${escapeHtml(site.title)}</h1>
-      <nav aria-label="\u30AB\u30C6\u30B4\u30EA">
-        <h2>\u30AB\u30C6\u30B4\u30EA</h2>
-        <ul>
-${categories.map((c) => `          <li><a href="/category/${encodeURIComponent(c)}">${escapeHtml(c)}</a></li>`).join(`
-`)}
-        </ul>
-      </nav>
-      <section aria-label="\u6700\u65B0\u8A18\u4E8B">
-        <h2>\u6700\u65B0\u8A18\u4E8B</h2>
-        <ul>
-${latest.map(item).join(`
-`)}
-        </ul>
-      </section>
-      <section aria-label="\u4EBA\u6C17\u8A18\u4E8B">
-        <h2>\u4EBA\u6C17\u8A18\u4E8B</h2>
-        <ol>
-${popular.map((a) => `          <li><a href="/article/${a.slug}">${escapeHtml(a.title)}</a>\uFF08\u95B2\u89A7 ${a.views.toLocaleString()}\uFF09</li>`).join(`
-`)}
-        </ol>
-      </section>
-      <section aria-label="\u8457\u8005">
-        <h2>\u8457\u8005</h2>
-        <ul>
-${authorIds.map((id) => `          <li><a href="/author/${id}">${escapeHtml(accounts2.find((x) => x.id === id)?.name ?? "")}</a></li>`).join(`
-`)}
-        </ul>
-      </section>
-      <p><a href="/#/archive">\u904E\u53BB\u306E\u8A18\u4E8B\uFF08\u30A2\u30FC\u30AB\u30A4\u30D6\uFF09</a> / <a href="/about">\u3053\u306E\u30D6\u30ED\u30B0\u306B\u3064\u3044\u3066</a></p>
-    </div>`;
-    ssrHomeCache.set(key, { at: Date.now(), html });
-    return html;
-  } catch {
-    return "";
-  }
 }
 var AUTHOR_BIO = "AI\u30A8\u30FC\u30B8\u30A7\u30F3\u30C8\u3068\u81EA\u5B85\u30B5\u30FC\u30D0\u30FC\u3067\u66AE\u3089\u3057\u3068\u4ED5\u4E8B\u3092\u56DE\u3057\u3066\u3044\u308B\u3001\u3071\u308B\u3081\u3093\u306E\u8A18\u9332\u4FC2\u3002\u66F8\u304F\u306E\u306F\u3059\u3079\u3066\u81EA\u5206\u306E\u624B\u3067\u78BA\u304B\u3081\u305F\u8A71\u3060\u3051\u3002";
 function staticPages(pathname, site, logoSrc) {
@@ -12909,25 +12677,6 @@ async function handleResolved(req, resolution, path) {
         mediaUrls[String(m.id)] = `/blobs/${m.blobKey}`;
         mediaKeys.set(m.id, m.blobKey);
       }
-      const accountRows = await db.select().from(accounts);
-      const authorAccount = accountRows.find((x) => x.id === a.accountId) ?? accountRows.find((x) => x.isDefault) ?? accountRows[0];
-      const authorName = authorAccount?.name ?? "\u3053\u3053\u306B\u3083\u3059";
-      const bylineHtml = authorAccount ? `        <p>\u8457\u8005\uFF1A<a href="/author/${authorAccount.id}">${escapeHtml(authorName)}</a>\uFF08${(a.publishedAt ?? a.createdAt).toISOString().slice(0, 10)} \u516C\u958B\uFF09</p>` : `        <p>${(a.publishedAt ?? a.createdAt).toISOString().slice(0, 10)} \u516C\u958B</p>`;
-      const breadcrumbHtml = `      <nav aria-label="\u30D1\u30F3\u304F\u305A\u30EA\u30B9\u30C8">
-        <p><a href="/">\u30DB\u30FC\u30E0</a>${a.category ? ` &gt; <a href="/category/${encodeURIComponent(a.category)}">${escapeHtml(a.category)}</a>` : ""} &gt; ${escapeHtml(a.title)}</p>
-      </nav>`;
-      const blogMates = (await db.select().from(articles).where(eq(articles.status, "published"))).filter((r) => (r.blogId ?? 1) === (a.blogId ?? 1)).sort((x, y) => {
-        const dx = x.publishedAt?.getTime() ?? x.createdAt.getTime();
-        const dy = y.publishedAt?.getTime() ?? y.createdAt.getTime();
-        return dx - dy || x.id - y.id;
-      });
-      const myPos = blogMates.findIndex((x) => x.id === a.id);
-      const prevA = myPos > 0 ? blogMates[myPos - 1] : undefined;
-      const nextA = myPos >= 0 && myPos < blogMates.length - 1 ? blogMates[myPos + 1] : undefined;
-      const prevNextHtml = prevA || nextA ? `        <nav aria-label="\u524D\u5F8C\u306E\u8A18\u4E8B">
-${prevA ? `          <p>\u524D\u306E\u8A18\u4E8B\uFF1A<a href="/article/${prevA.slug}">${escapeHtml(prevA.title)}</a></p>` : ""}
-${nextA ? `          <p>\u6B21\u306E\u8A18\u4E8B\uFF1A<a href="/article/${nextA.slug}">${escapeHtml(nextA.title)}</a></p>` : ""}
-        </nav>` : "";
       const jsonLd = {
         "@context": "https://schema.org",
         "@type": "BlogPosting",
@@ -12935,7 +12684,7 @@ ${nextA ? `          <p>\u6B21\u306E\u8A18\u4E8B\uFF1A<a href="/article/${nextA.
         description: a.excerpt,
         datePublished: (a.publishedAt ?? a.createdAt).toISOString(),
         dateModified: (a.updatedAt ?? a.createdAt).toISOString(),
-        author: { "@type": "Person", name: authorName },
+        author: { "@type": "Person", name: "\u3053\u3053\u306B\u3083\u3059" },
         mainEntityOfPage: `${site.base}/article/${a.slug}`
       };
       const jsonLdText = JSON.stringify(jsonLd).replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/&/g, "\\u0026").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
@@ -12948,14 +12697,11 @@ ${nextA ? `          <p>\u6B21\u306E\u8A18\u4E8B\uFF1A<a href="/article/${nextA.
         siteName: site.title,
         logoSrc: logoSrcFor(site.blog, mediaKeys),
         noindex: !!site.blog && site.blog.slug !== LEGACY_BLOG_SLUG && !site.blog.indexable,
-        body: `${breadcrumbHtml}
-      <article>
+        body: `      <article>
         <h1>${escapeHtml(a.title)}</h1>
         <p>${escapeHtml(a.subtitle)}</p>
-${bylineHtml}
 ${renderArticleBody(a.body, mediaUrls)}
 ${likeHtml}
-${prevNextHtml}
         <p><a href="/#/article/${a.slug}">\u3053\u306E\u8A18\u4E8B\u3092\u30D6\u30ED\u30B0\u3067\u8AAD\u3080</a></p>
       </article>
       <script type="application/ld+json">${jsonLdText}</script>`
@@ -12972,68 +12718,6 @@ ${prevNextHtml}
       });
     }
     return new Response("not found", { status: 404 });
-  }
-  if (path.startsWith("/author/")) {
-    const id = Number(path.slice("/author/".length));
-    const account = Number.isInteger(id) && id > 0 ? (await db.select().from(accounts).where(eq(accounts.id, id)))[0] : undefined;
-    if (!account)
-      return new Response("not found", { status: 404 });
-    const blogId = resolution.kind === "blog" ? resolution.blog.id : null;
-    const mine = (await db.select().from(articles).where(eq(articles.status, "published"))).filter((r) => r.accountId === account.id && (blogId === null || (r.blogId ?? 1) === blogId)).sort((x, y) => {
-      const dx = x.publishedAt?.getTime() ?? x.createdAt.getTime();
-      const dy = y.publishedAt?.getTime() ?? y.createdAt.getTime();
-      return dy - dx;
-    });
-    const mediaRows = await db.select().from(media);
-    const mediaKeys = new Map(mediaRows.map((m) => [m.id, m.blobKey]));
-    let avatarSrc = "";
-    if (account.avatarKey?.startsWith("url:"))
-      avatarSrc = account.avatarKey.slice(4);
-    else if (account.avatarKey?.startsWith("media:")) {
-      const key = mediaKeys.get(Number(account.avatarKey.slice("media:".length)));
-      if (key)
-        avatarSrc = `/blobs/${key}`;
-    }
-    const list = mine.map((a) => `        <li><a href="/article/${a.slug}">${escapeHtml(a.title)}</a>\uFF08${(a.publishedAt ?? a.createdAt).toISOString().slice(0, 10)}\uFF09 \u2014 ${escapeHtml(a.excerpt)}</li>`).join(`
-`);
-    return new Response(pageHtml({
-      title: `${account.name} \u306E\u8A18\u4E8B\u4E00\u89A7 | ${site.title}`,
-      description: account.bio ? account.bio.slice(0, 120) : `${account.name} \u304C ${site.title} \u306B\u66F8\u3044\u305F\u8A18\u4E8B\u306E\u4E00\u89A7\u3067\u3059\u3002`,
-      canonical: `${site.base}/author/${account.id}`,
-      redirectHash: `#/author/${account.id}`,
-      siteName: site.title,
-      logoSrc: logoSrcFor(site.blog, mediaKeys),
-      noindex: !!site.blog && site.blog.slug !== LEGACY_BLOG_SLUG && !site.blog.indexable,
-      body: `      <h1>${escapeHtml(account.name)}</h1>
-${avatarSrc ? `      <p><img src="${escapeHtml(avatarSrc)}" alt="${escapeHtml(account.name)}" style="width:96px;height:96px;border-radius:50%;object-fit:cover" /></p>` : ""}
-${account.bio ? `      <p>${escapeHtml(account.bio)}</p>` : ""}
-${account.xHandle ? `      <p>X: <a href="https://x.com/${encodeURIComponent(account.xHandle)}" rel="noopener noreferrer">@${escapeHtml(account.xHandle)}</a></p>` : ""}
-      <h2>\u3053\u306E\u8457\u8005\u306E\u8A18\u4E8B\uFF08${mine.length}\u4EF6\uFF09</h2>
-      <ul>
-${list}
-      </ul>`
-    }), { headers: { "content-type": "text/html; charset=utf-8" } });
-  }
-  if (path.startsWith("/unsubscribe/")) {
-    const token = decodeURIComponent(path.slice("/unsubscribe/".length)).trim();
-    if (token) {
-      await db.delete(subscribers).where(eq(subscribers.unsubscribeToken, token)).catch(() => {
-        return;
-      });
-    }
-    const mediaRows = await db.select().from(media);
-    const mediaKeys = new Map(mediaRows.map((m) => [m.id, m.blobKey]));
-    return new Response(pageHtml({
-      title: `\u914D\u4FE1\u505C\u6B62 | ${site.title}`,
-      description: "\u66F4\u65B0\u901A\u77E5\u30E1\u30FC\u30EB\u306E\u914D\u4FE1\u505C\u6B62\u624B\u7D9A\u304D\u3067\u3059\u3002",
-      canonical: `${site.base}/unsubscribe`,
-      siteName: site.title,
-      logoSrc: logoSrcFor(site.blog, mediaKeys),
-      noindex: true,
-      body: `      <h1>\u914D\u4FE1\u505C\u6B62\u3092\u53D7\u3051\u4ED8\u3051\u307E\u3057\u305F</h1>
-      <p>\u3053\u306E\u30D6\u30ED\u30B0\u306E\u66F4\u65B0\u901A\u77E5\u306F\u3001\u4ECA\u5F8C\u3053\u306E\u30E1\u30FC\u30EB\u30A2\u30C9\u30EC\u30B9\u3078\u306F\u5C4A\u304D\u307E\u305B\u3093\u3002</p>
-      <p><a href="/">\u30C8\u30C3\u30D7\u3078\u623B\u308B</a></p>`
-    }), { headers: { "content-type": "text/html; charset=utf-8" } });
   }
   if (path.startsWith("/category/") || path.startsWith("/tag/")) {
     const isCat = path.startsWith("/category/");
@@ -13079,219 +12763,9 @@ ${list}
       }
     }
   }
-  if (path === "/") {
-    const noindex = !!site.blog && site.blog.slug !== LEGACY_BLOG_SLUG && !site.blog.indexable;
-    let html = getSpaHtml(noindex);
-    if (!noindex) {
-      const ssr = await ssrHomeHtml(resolution.kind === "blog" ? resolution.blog.id : null, site);
-      if (ssr) {
-        html = html.replace(/(<div[^>]*data-generated-space-root[^>]*>)/, `$1${ssr}`);
-      }
-    }
-    return new Response(html, {
-      headers: { "content-type": "text/html; charset=utf-8" }
-    });
-  }
   return new Response(getSpaHtml(!!site.blog && site.blog.slug !== LEGACY_BLOG_SLUG && !site.blog.indexable), {
     headers: { "content-type": "text/html; charset=utf-8" }
   });
-}
-function notifyTransport() {
-  const webhook = (process.env.NOTIFY_WEBHOOK_URL ?? "").trim();
-  if (webhook)
-    return { kind: "webhook", url: webhook };
-  const host = (process.env.NOTIFY_SMTP_HOST ?? "").trim();
-  if (!host)
-    return null;
-  const user = process.env.NOTIFY_SMTP_USER ?? "";
-  return {
-    kind: "smtp",
-    host,
-    port: Number(process.env.NOTIFY_SMTP_PORT ?? 587),
-    secure: (process.env.NOTIFY_SMTP_SECURE ?? "") === "1",
-    user,
-    pass: process.env.NOTIFY_SMTP_PASS ?? "",
-    from: (process.env.NOTIFY_SMTP_FROM ?? "").trim() || user
-  };
-}
-async function sendNotifyWebhook(url, msg) {
-  const res = await fetch(url, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ type: "blog_article_published", ...msg })
-  });
-  if (!res.ok)
-    throw new Error(`notification webhook responded ${res.status}`);
-}
-function encodeWord(s) {
-  return `=?UTF-8?B?${Buffer.from(s, "utf8").toString("base64")}?=`;
-}
-async function sendNotifySmtp(t, msg) {
-  if (!t.from)
-    throw new Error("NOTIFY_SMTP_FROM (or _USER) is not set");
-  let socket;
-  let buffer = "";
-  let lines = [];
-  let waiters = [];
-  const attach = (s) => {
-    socket = s;
-    s.on("data", (chunk) => {
-      buffer += Buffer.from(chunk).toString("utf8");
-      let idx;
-      while ((idx = buffer.indexOf(`\r
-`)) >= 0) {
-        lines.push(buffer.slice(0, idx));
-        buffer = buffer.slice(idx + 2);
-      }
-      const pending = waiters;
-      waiters = [];
-      for (const w of pending)
-        w();
-    });
-  };
-  const readReply = async () => {
-    const collected = [];
-    for (;; ) {
-      while (lines.length === 0) {
-        await new Promise((resolve) => waiters.push(resolve));
-      }
-      const line = lines.shift();
-      collected.push(line);
-      if (/^\d{3} /.test(line) || /^\d{3}$/.test(line)) {
-        return { code: Number(line.slice(0, 3)), text: collected.join(`
-`) };
-      }
-    }
-  };
-  const cmd = async (line, expect) => {
-    socket.write(`${line}\r
-`);
-    const reply = await readReply();
-    if (!expect.includes(reply.code)) {
-      throw new Error(`SMTP "${line.split(" ")[0]}" -> ${reply.code} ${reply.text}`);
-    }
-    return reply;
-  };
-  const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error("SMTP timeout")), 20000));
-  const dialogue = (async () => {
-    attach(t.secure ? tlsConnect({ host: t.host, port: t.port, servername: t.host }) : createConnection({ host: t.host, port: t.port }));
-    const greeting = await readReply();
-    if (greeting.code !== 220)
-      throw new Error(`SMTP greeting ${greeting.code}`);
-    await cmd(`EHLO ${t.host}`, [250]);
-    if (!t.secure) {
-      await cmd("STARTTLS", [220]);
-      const raw = socket;
-      attach(tlsConnect({ socket: raw, servername: t.host }));
-      await cmd(`EHLO ${t.host}`, [250]);
-    }
-    if (t.user) {
-      await cmd("AUTH LOGIN", [334]);
-      await cmd(Buffer.from(t.user, "utf8").toString("base64"), [334]);
-      await cmd(Buffer.from(t.pass, "utf8").toString("base64"), [235]);
-    }
-    await cmd(`MAIL FROM:<${t.from}>`, [250]);
-    await cmd(`RCPT TO:<${msg.to}>`, [250, 251]);
-    await cmd("DATA", [354]);
-    const bodyB64 = Buffer.from(msg.text, "utf8").toString("base64").replace(/(.{76})/g, `$1\r
-`);
-    const data = [
-      `From: ${encodeWord(msg.fromName)} <${t.from}>`,
-      `To: ${msg.to}`,
-      `Subject: ${encodeWord(msg.subject)}`,
-      "MIME-Version: 1.0",
-      "Content-Type: text/plain; charset=UTF-8",
-      "Content-Transfer-Encoding: base64",
-      "",
-      bodyB64,
-      "."
-    ].join(`\r
-`);
-    await cmd(data, [250]);
-    await cmd("QUIT", [221, 250]);
-  })();
-  try {
-    await Promise.race([dialogue, timeout]);
-  } finally {
-    try {
-      socket.destroy();
-    } catch {}
-  }
-}
-function blogMailBase(blog) {
-  if (blog.slug === LEGACY_BLOG_SLUG)
-    return SITE_URL;
-  if (!blog.indexable)
-    return "";
-  return `https://${blog.slug}.parumenn.com`;
-}
-var notifyDraining = false;
-async function drainNotifications() {
-  if (notifyDraining)
-    return;
-  const transport = notifyTransport();
-  if (!transport)
-    return;
-  notifyDraining = true;
-  try {
-    const jobs = await db.select().from(notificationJobs).where(eq(notificationJobs.status, "pending")).orderBy(notificationJobs.id).limit(50).catch(() => []);
-    for (const job of jobs) {
-      try {
-        const [sub] = await db.select().from(subscribers).where(and(eq(subscribers.blogId, job.blogId), eq(subscribers.email, job.email)));
-        const [article] = await db.select().from(articles).where(eq(articles.id, job.articleId));
-        const [blog] = await db.select().from(blogs).where(eq(blogs.id, job.blogId));
-        if (!sub || !article || article.status !== "published" || !blog || blog.status !== "active") {
-          await db.update(notificationJobs).set({
-            status: "skipped",
-            lastError: "subscription, article or blog no longer valid at send time"
-          }).where(eq(notificationJobs.id, job.id));
-          continue;
-        }
-        const base = blogMailBase(blog);
-        if (!base) {
-          await db.update(notificationJobs).set({ status: "skipped", lastError: "blog has no public base URL" }).where(eq(notificationJobs.id, job.id));
-          continue;
-        }
-        const articleUrl = `${base}/article/${article.slug}`;
-        const unsubscribeUrl = sub.unsubscribeToken ? `${base}/unsubscribe/${sub.unsubscribeToken}` : "";
-        const msg = {
-          to: job.email,
-          fromName: blog.name,
-          subject: `\u3010${blog.name}\u3011\u65B0\u3057\u3044\u8A18\u4E8B\u300C${article.title}\u300D\u3092\u516C\u958B\u3057\u307E\u3057\u305F`,
-          text: [
-            `${blog.name} \u306E\u65B0\u3057\u3044\u8A18\u4E8B\u3092\u304A\u77E5\u3089\u305B\u3057\u307E\u3059\u3002`,
-            "",
-            `${article.title}`,
-            article.excerpt ? `${article.excerpt}` : "",
-            "",
-            `\u8A18\u4E8B\u3092\u8AAD\u3080: ${articleUrl}`,
-            unsubscribeUrl ? "" : undefined,
-            unsubscribeUrl ? `\u914D\u4FE1\u505C\u6B62: ${unsubscribeUrl}` : undefined
-          ].filter((l) => typeof l === "string").join(`
-`),
-          articleUrl,
-          unsubscribeUrl
-        };
-        if (transport.kind === "webhook")
-          await sendNotifyWebhook(transport.url, msg);
-        else
-          await sendNotifySmtp(transport, msg);
-        await db.update(notificationJobs).set({ status: "sent", sentAt: new Date, lastError: "" }).where(eq(notificationJobs.id, job.id));
-      } catch (e) {
-        const attempts = job.attempts + 1;
-        await db.update(notificationJobs).set({
-          status: attempts >= 5 ? "failed" : "pending",
-          attempts,
-          lastError: String(e?.message ?? e).slice(0, 500)
-        }).where(eq(notificationJobs.id, job.id)).catch(() => {
-          return;
-        });
-      }
-      await new Promise((r) => setTimeout(r, 300));
-    }
-  } catch {} finally {
-    notifyDraining = false;
-  }
 }
 var server = Bun.serve({
   port: PORT,
@@ -13301,5 +12775,3 @@ var server = Bun.serve({
   }
 });
 console.log(`blog server listening on :${server.port} (static=${STATIC_DIR} data=${DATA_DIR})`);
-setTimeout(() => void drainNotifications(), 5000);
-setInterval(() => void drainNotifications(), 60000);
