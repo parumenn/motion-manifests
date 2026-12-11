@@ -29302,7 +29302,13 @@ async function setRawSetting(ctx, key, value) {
   const db = ctx.db();
   await db.insert(settings).values({ key, value }).onConflictDoUpdate({ target: settings.key, set: { value } });
 }
+async function legacyPasscodeDisabled(ctx) {
+  return await getRawSetting(ctx, "legacy_passcode_disabled") === "1";
+}
 async function requireAdmin(ctx, token) {
+  if (await legacyPasscodeDisabled(ctx)) {
+    throw httpError(401, "\u7BA1\u7406\u30D1\u30B9\u30B3\u30FC\u30C9\u8A8D\u8A3C\u306F\u5EC3\u6B62\u3055\u308C\u307E\u3057\u305F\u3002\u30A2\u30AB\u30A6\u30F3\u30C8\u3067\u30ED\u30B0\u30A4\u30F3\u3057\u3066\u304F\u3060\u3055\u3044\u3002");
+  }
   const presented = token || cookieAdminToken();
   if (!presented)
     throw httpError(401, "\u7BA1\u7406\u753B\u9762\u306E\u30ED\u30C3\u30AF\u3092\u89E3\u9664\u3057\u3066\u304F\u3060\u3055\u3044\u3002");
@@ -29410,7 +29416,7 @@ async function getBlogById(ctx, id) {
   }
 }
 async function legacyBlog(ctx) {
-  return getBlogBySlug(ctx, LEGACY_BLOG_SLUG);
+  return await getBlogBySlug(ctx, LEGACY_BLOG_SLUG) ?? await getBlogById(ctx, 1);
 }
 async function legacyBlogId(ctx) {
   return (await legacyBlog(ctx))?.id ?? 1;
@@ -31115,7 +31121,7 @@ Sitemap: ${base}/sitemap.xml`;
     async handler(ctx, args) {
       const stored = await getRawSetting(ctx, "admin_pass");
       return {
-        passcodeSet: stored.length > 0,
+        passcodeSet: stored.length > 0 && !await legacyPasscodeDisabled(ctx),
         authed: await isAdmin(ctx, args.token)
       };
     }
@@ -31129,6 +31135,9 @@ Sitemap: ${base}/sitemap.xml`;
     response: object({ token: string2() }),
     async handler(ctx, args) {
       assertAuthNotLocked();
+      if (await legacyPasscodeDisabled(ctx)) {
+        throw httpError(403, "\u7BA1\u7406\u30D1\u30B9\u30B3\u30FC\u30C9\u8A8D\u8A3C\u306F\u5EC3\u6B62\u3055\u308C\u307E\u3057\u305F\u3002");
+      }
       const stored = await getRawSetting(ctx, "admin_pass");
       if (stored && !await isAdmin(ctx, args.token)) {
         await noteAuthFailure("setAdminPasscode");
@@ -31148,6 +31157,9 @@ Sitemap: ${base}/sitemap.xml`;
     response: object({ token: string2() }),
     async handler(ctx, args) {
       assertAuthNotLocked();
+      if (await legacyPasscodeDisabled(ctx)) {
+        throw httpError(403, "\u7BA1\u7406\u30D1\u30B9\u30B3\u30FC\u30C9\u8A8D\u8A3C\u306F\u5EC3\u6B62\u3055\u308C\u307E\u3057\u305F\u3002\u30A2\u30AB\u30A6\u30F3\u30C8\u3067\u30ED\u30B0\u30A4\u30F3\u3057\u3066\u304F\u3060\u3055\u3044\u3002");
+      }
       const stored = await getRawSetting(ctx, "admin_pass");
       if (!stored)
         throw new Error("\u7BA1\u7406\u30D1\u30B9\u30B3\u30FC\u30C9\u304C\u307E\u3060\u8A2D\u5B9A\u3055\u308C\u3066\u3044\u307E\u305B\u3093\u3002");
@@ -35765,7 +35777,7 @@ async function resolveHost(hostname) {
   const blogs2 = await allBlogs();
   if (!blogs2)
     return { kind: "raw" };
-  const legacy = blogs2.find((b) => b.slug === LEGACY_BLOG_SLUG);
+  const legacy = blogs2.find((b) => b.slug === LEGACY_BLOG_SLUG) ?? blogs2.find((b) => b.id === 1);
   if (!legacy)
     return { kind: "raw" };
   const host = hostname.toLowerCase();
