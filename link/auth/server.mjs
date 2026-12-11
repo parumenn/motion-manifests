@@ -1125,6 +1125,7 @@ ${text}`
       })));
     }
     if (req.method === 'DELETE' && p.startsWith('/passkeys/')) {
+      if (!checkOriginHeader(req)) return sendJson(res, 403, { error: 'forbidden_origin' });
       const auth = requireSession(req);
       if (!auth) return sendJson(res, 401, { error: 'unauthorized' });
       if (!assertStepUp(auth.session)) return sendJson(res, 403, { error: 'step_up_required', message: 'この操作には再認証が必要です' });
