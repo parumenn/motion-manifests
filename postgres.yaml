@@ -20,11 +20,20 @@ spec:
             - containerPort: 5432
           env:
             - name: POSTGRES_USER
-              value: "motion"
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-secret
+                  key: POSTGRES_USER
             - name: POSTGRES_PASSWORD
-              value: "motion_pass"
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-secret
+                  key: POSTGRES_PASSWORD
             - name: POSTGRES_DB
-              value: "motion_db"
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-secret
+                  key: POSTGRES_DB
           volumeMounts:
             - mountPath: /var/lib/postgresql/data
               name: postgres-data
