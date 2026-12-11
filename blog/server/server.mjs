@@ -19,6 +19,7 @@ var exports_schema = {};
 __export(exports_schema, {
   accounts: () => accounts,
   adminSessions: () => adminSessions,
+  articleLikes: () => articleLikes,
   articleRevisions: () => articleRevisions,
   articles: () => articles,
   blogEvents: () => blogEvents,
@@ -8977,6 +8978,7 @@ var articles = sqliteTable("articles", {
   publishedAt: integer("published_at", { mode: "timestamp_ms" }),
   scheduledAt: integer("scheduled_at", { mode: "timestamp_ms" }),
   views: integer("views").notNull().default(0),
+  likes: integer("likes").notNull().default(0),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date),
   blogId: integer("blog_id").notNull().default(1)
@@ -9061,6 +9063,13 @@ var viewEvents = sqliteTable("view_events", {
   articleId: integer("article_id").notNull(),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date)
 });
+var articleLikes = sqliteTable("article_likes", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  articleId: integer("article_id").notNull(),
+  visitorHash: text("visitor_hash").notNull(),
+  ipHash: text("ip_hash").notNull().default(""),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date)
+}, (t) => [uniqueIndex("article_likes_article_visitor").on(t.articleId, t.visitorHash)]);
 var redirects = sqliteTable("redirects", {
   blogId: integer("blog_id").notNull().default(1),
   fromSlug: text("from_slug").notNull(),
@@ -9112,6 +9121,10 @@ function sourceIp() {
 var requestAdminTokenStorage = new AsyncLocalStorage;
 function cookieAdminToken() {
   return requestAdminTokenStorage.getStore() ?? "";
+}
+var requestVisitorStorage = new AsyncLocalStorage;
+function visitorToken() {
+  return requestVisitorStorage.getStore() ?? "";
 }
 function httpError(status, message) {
   return Object.assign(new Error(message), { status });
@@ -9170,6 +9183,14 @@ function checkRateLimit(key, limit, windowMs) {
   }
   hits.push(now);
   rateBuckets.set(key, hits);
+}
+var LIKE_IP_TOKEN_CAP = 5;
+async function likeIdentity() {
+  const token = visitorToken();
+  return {
+    visitorHash: await sha256Hex(token ? `tok:${token}` : `ip:${sourceIp()}`),
+    ipHash: await sha256Hex(`ip:${sourceIp()}`)
+  };
 }
 var SCRYPT_PARAMS = { N: 16384, r: 8, p: 1 };
 var SCRYPT_KEYLEN = 32;
@@ -9456,12 +9477,14 @@ var articleSummarySchema = object({
   publishedAt: string2().nullable(),
   scheduledAt: string2().nullable(),
   views: number2(),
+  likes: number2(),
   readingMin: number2(),
   createdAt: string2(),
   updatedAt: string2()
 });
 var articleFullSchema = articleSummarySchema.extend({
-  body: string2()
+  body: string2(),
+  likedByMe: boolean2()
 });
 function readingMin(body) {
   const chars = body.replace(/\s/g, "").length;
@@ -9501,6 +9524,7 @@ function toSummary(row) {
     publishedAt: row.publishedAt ? row.publishedAt.toISOString() : null,
     scheduledAt: row.scheduledAt ? row.scheduledAt.toISOString() : null,
     views: row.views,
+    likes: row.likes ?? 0,
     readingMin: readingMin(row.body),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString()
@@ -9692,8 +9716,10 @@ var Actions = {
       }
       const published = (await db.select().from(articles).where(eq(articles.status, "published"))).filter((a) => (a.blogId ?? 1) === (row.blogId ?? 1));
       const seriesArticles = row.series ? published.filter((a) => a.series === row.series).sort((a, b) => a.seriesOrder - b.seriesOrder || a.id - b.id).map(toSummary) : [];
+      const { visitorHash } = await likeIdentity();
+      const myLike = await db.select().from(articleLikes).where(and(eq(articleLikes.articleId, row.id), eq(articleLikes.visitorHash, visitorHash)));
       return {
-        article: { ...toSummary(row), body: row.body },
+        article: { ...toSummary(row), body: row.body, likedByMe: myLike.length > 0 },
         related: published.filter((a) => a.id !== row.id && a.category === row.category).sort((a, b) => b.views - a.views).slice(0, 3).map(toSummary),
         seriesArticles,
         redirectTo: null
@@ -9723,6 +9749,45 @@ var Actions = {
       await db.insert(viewEvents).values({ articleId: args.id });
       const rows = await db.select().from(articles).where(eq(articles.id, args.id));
       return { views: rows[0]?.views ?? 0 };
+    }
+  }),
+  toggleLike: defineAction({
+    description: "Toggles the caller's like on a published article and returns the new count and state. No account is needed: the caller is identified by the server-issued anonymous visitor cookie (hashed before storage), rate-limited per IP, and one IP may like one article from at most a few distinct visitor tokens, so cookie rotation cannot inflate counts.",
+    request: object({ id: number2().int().positive() }),
+    response: object({ likes: number2(), liked: boolean2() }),
+    async handler(ctx, args) {
+      checkRateLimit(`like:${sourceIp()}`, 30, 10 * 60000);
+      const db = ctx.db();
+      const rows = await db.select().from(articles).where(eq(articles.id, args.id));
+      const article = rows[0];
+      if (!article || article.status !== "published") {
+        throw new Error("\u8A18\u4E8B\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+      }
+      const scopedBlogId = ctxBlogId();
+      if (scopedBlogId !== null && (article.blogId ?? 1) !== scopedBlogId) {
+        throw new Error("\u8A18\u4E8B\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+      }
+      const { visitorHash, ipHash } = await likeIdentity();
+      const mine = await db.select().from(articleLikes).where(and(eq(articleLikes.articleId, args.id), eq(articleLikes.visitorHash, visitorHash)));
+      let liked;
+      if (mine[0]) {
+        await db.delete(articleLikes).where(eq(articleLikes.id, mine[0].id));
+        liked = false;
+      } else {
+        const sameIp = await db.select().from(articleLikes).where(and(eq(articleLikes.articleId, args.id), eq(articleLikes.ipHash, ipHash)));
+        if (sameIp.length >= LIKE_IP_TOKEN_CAP) {
+          throw httpError(429, "\u3053\u306E\u8A18\u4E8B\u3078\u306E\u3044\u3044\u306D\u304C\u4E0A\u9650\u306B\u9054\u3057\u3066\u3044\u307E\u3059\u3002\u3057\u3070\u3089\u304F\u6642\u9593\u3092\u304A\u3044\u3066\u304B\u3089\u3082\u3046\u4E00\u5EA6\u304A\u8A66\u3057\u304F\u3060\u3055\u3044\u3002");
+        }
+        await db.insert(articleLikes).values({
+          articleId: args.id,
+          visitorHash,
+          ipHash
+        });
+        liked = true;
+      }
+      const all = await db.select().from(articleLikes).where(eq(articleLikes.articleId, args.id));
+      await db.update(articles).set({ likes: all.length }).where(eq(articles.id, args.id));
+      return { likes: all.length, liked };
     }
   }),
   saveArticle: defineAction({
@@ -10032,13 +10097,14 @@ Sitemap: ${base}/sitemap.xml`;
     }
   }),
   getStats: defineAction({
-    description: "Returns impression totals (all-time, today, 7 days, 30 days), per-article views, per-category views, a per-account breakdown, and a per-blog breakdown for the admin dashboard. With blogId, every figure is scoped to that blog. Requires an admin token.",
+    description: "Returns impression totals (all-time, today, 7 days, 30 days), the all-time like total, per-article views and likes, per-category views, a per-account breakdown, and a per-blog breakdown for the admin dashboard. With blogId, every figure is scoped to that blog. Requires an admin token.",
     request: object({
       token: string2().max(200).default(""),
       blogId: number2().int().positive().optional()
     }),
     response: object({
       totalViews: number2(),
+      totalLikes: number2(),
       viewsToday: number2(),
       views7d: number2(),
       views30d: number2(),
@@ -10053,6 +10119,7 @@ Sitemap: ${base}/sitemap.xml`;
         slug: string2(),
         title: string2(),
         views: number2(),
+        likes: number2(),
         accountId: number2().nullable(),
         publishedAt: string2().nullable()
       })),
@@ -10087,6 +10154,7 @@ Sitemap: ${base}/sitemap.xml`;
       const all = args.blogId ? allEver.filter((a) => (a.blogId ?? 1) === args.blogId) : allEver;
       const scopedIds = new Set(all.map((a) => a.id));
       const totalViews = all.reduce((sum, a) => sum + a.views, 0);
+      const totalLikes = all.reduce((sum, a) => sum + (a.likes ?? 0), 0);
       const now = Date.now();
       const dayMs = 24 * 60 * 60 * 1000;
       const startOfToday = new Date;
@@ -10145,6 +10213,7 @@ Sitemap: ${base}/sitemap.xml`;
       }).sort((a, b) => b.views - a.views);
       return {
         totalViews,
+        totalLikes,
         viewsToday: eventsToday.length,
         views7d: events7d.length,
         views30d: events30d.length,
@@ -10159,6 +10228,7 @@ Sitemap: ${base}/sitemap.xml`;
           slug: a.slug,
           title: a.title,
           views: a.views,
+          likes: a.likes ?? 0,
           accountId: a.accountId ?? null,
           publishedAt: a.publishedAt ? a.publishedAt.toISOString() : null
         })),
@@ -12027,6 +12097,37 @@ function setAdminCookie(token) {
 function clearAdminCookie() {
   return `${ADMIN_COOKIE}=; ${ADMIN_COOKIE_ATTRS}; Max-Age=0`;
 }
+var VISITOR_COOKIE = "__Host-blogvisitor";
+var VISITOR_COOKIE_ATTRS = "HttpOnly; Secure; SameSite=Lax; Path=/";
+function cookieValue(req, name) {
+  const header = req.headers.get("cookie");
+  if (!header)
+    return "";
+  for (const part of header.split(";")) {
+    const eqAt = part.indexOf("=");
+    if (eqAt < 0)
+      continue;
+    if (part.slice(0, eqAt).trim() === name) {
+      return decodeURIComponent(part.slice(eqAt + 1).trim());
+    }
+  }
+  return "";
+}
+function visitorCookieToken(req) {
+  return cookieValue(req, VISITOR_COOKIE);
+}
+function newVisitorToken() {
+  const buf = new Uint8Array(24);
+  crypto.getRandomValues(buf);
+  return [...buf].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+function setVisitorCookie(token) {
+  return `${VISITOR_COOKIE}=${encodeURIComponent(token)}; ${VISITOR_COOKIE_ATTRS}; Max-Age=${365 * 24 * 60 * 60}`;
+}
+async function sha256Hex2(text) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
 function actionsOriginOk(req, url) {
   const sfs = req.headers.get("sec-fetch-site");
   if (sfs && sfs !== "same-origin" && sfs !== "same-site" && sfs !== "none") {
@@ -12456,7 +12557,9 @@ async function handleResolved(req, resolution, path) {
       if (!body.action) {
         return Response.json({ error: "missing action" }, { status: 400 });
       }
-      const data = await requestIpStorage.run(sourceIpOf(req), () => requestAdminTokenStorage.run(adminCookieToken(req), () => callAction(body.action, body.args ?? {})));
+      const presentedVisitor = visitorCookieToken(req);
+      const visitor = presentedVisitor || (body.action === "toggleLike" ? newVisitorToken() : "");
+      const data = await requestIpStorage.run(sourceIpOf(req), () => requestAdminTokenStorage.run(adminCookieToken(req), () => requestVisitorStorage.run(visitor, () => callAction(body.action, body.args ?? {}))));
       const headers = { "content-type": "application/json" };
       let outData = data;
       if ((body.action === "adminLogin" || body.action === "setAdminPasscode") && data !== null && typeof data === "object" && typeof data.token === "string" && data.token) {
@@ -12464,6 +12567,8 @@ async function handleResolved(req, resolution, path) {
         outData = { ...data, token: "" };
       } else if (body.action === "adminLogout") {
         headers["set-cookie"] = clearAdminCookie();
+      } else if (visitor && !presentedVisitor) {
+        headers["set-cookie"] = setVisitorCookie(visitor);
       }
       return new Response(JSON.stringify({ data: outData }), { headers });
     } catch (e) {
@@ -12525,6 +12630,46 @@ async function handleResolved(req, resolution, path) {
     const rows = (await db.select().from(articles).where(eq(articles.slug, slug))).filter((r) => resolution.kind !== "blog" || (r.blogId ?? 1) === resolution.blog.id);
     const a = rows[0];
     if (a && a.status === "published" && !a.noindex) {
+      const visitor = visitorCookieToken(req);
+      let likedByMe = false;
+      if (visitor) {
+        const vh = await sha256Hex2(`tok:${visitor}`);
+        const likeRows = await db.select().from(articleLikes).where(eq(articleLikes.articleId, a.id)).catch(() => []);
+        likedByMe = likeRows.some((r) => r.visitorHash === vh);
+      }
+      const likeHtml = `        <p>
+          <button id="like-btn" type="button" aria-pressed="${likedByMe}" aria-label="\u3053\u306E\u8A18\u4E8B\u306B\u3044\u3044\u306D\u3059\u308B" style="display:inline-flex;align-items:center;gap:6px;border:1px solid #ccc;border-radius:999px;background:#fff;padding:6px 14px;font-size:14px;cursor:pointer">
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path id="like-heart" d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" fill="${likedByMe ? "#e11d63" : "none"}" stroke="#e11d63" stroke-width="1.6"/></svg>
+            <span>\u3044\u3044\u306D</span>
+            <span id="like-count">${a.likes ?? 0}</span>
+          </button>
+        </p>
+        <script>
+        (function () {
+          var btn = document.getElementById("like-btn");
+          if (!btn) return;
+          var count = document.getElementById("like-count");
+          var heart = document.getElementById("like-heart");
+          btn.addEventListener("click", function () {
+            btn.disabled = true;
+            fetch("/actions", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ action: "toggleLike", args: { id: ${a.id} } })
+            })
+              .then(function (r) { return r.json(); })
+              .then(function (j) {
+                if (j && j.data) {
+                  count.textContent = String(j.data.likes);
+                  btn.setAttribute("aria-pressed", j.data.liked ? "true" : "false");
+                  heart.setAttribute("fill", j.data.liked ? "#e11d63" : "none");
+                }
+              })
+              .catch(function () {})
+              .finally(function () { btn.disabled = false; });
+          });
+        })();
+        </script>`;
       const mediaRows = await db.select().from(media);
       const mediaUrls = {};
       const mediaKeys = new Map;
@@ -12556,6 +12701,7 @@ async function handleResolved(req, resolution, path) {
         <h1>${escapeHtml(a.title)}</h1>
         <p>${escapeHtml(a.subtitle)}</p>
 ${renderArticleBody(a.body, mediaUrls)}
+${likeHtml}
         <p><a href="/#/article/${a.slug}">\u3053\u306E\u8A18\u4E8B\u3092\u30D6\u30ED\u30B0\u3067\u8AAD\u3080</a></p>
       </article>
       <script type="application/ld+json">${jsonLdText}</script>`
