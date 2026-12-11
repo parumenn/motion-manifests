@@ -30414,7 +30414,7 @@ var Actions = {
         throw new Error("\u8A18\u4E8B\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
       }
       const scopedBlogId = ctxBlogId();
-      if (scopedBlogId !== null && (article.blogId ?? 1) !== scopedBlogId) {
+      if (scopedBlogId === null || (article.blogId ?? 1) !== scopedBlogId) {
         throw new Error("\u8A18\u4E8B\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
       }
       const { visitorHash, ipHash } = await likeIdentity();
@@ -31723,7 +31723,7 @@ Sitemap: ${base}/sitemap.xml`;
       if (!rows[0] || rows[0].status !== "published")
         throw new Error("\u8A18\u4E8B\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
       const scopedBlogId = ctxBlogId();
-      if (scopedBlogId !== null && (rows[0].blogId ?? 1) !== scopedBlogId) {
+      if (scopedBlogId === null || (rows[0].blogId ?? 1) !== scopedBlogId) {
         throw new Error("\u8A18\u4E8B\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
       }
       await db.insert(comments).values({
@@ -31910,7 +31910,9 @@ Sitemap: ${base}/sitemap.xml`;
         throw new Error("\u30E1\u30FC\u30EB\u30A2\u30C9\u30EC\u30B9\u306E\u5F62\u5F0F\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093\u3002");
       }
       const db = ctx.db();
-      const blogId = ctxBlogId() ?? await legacyBlogId(ctx);
+      const blogId = ctxBlogId();
+      if (blogId === null)
+        throw new Error("\u30D6\u30ED\u30B0\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
       const existing = await db.select().from(subscribers).where(and(eq(subscribers.blogId, blogId), eq(subscribers.email, args.email)));
       if (existing.length === 0) {
         await db.insert(subscribers).values({
@@ -36625,6 +36627,15 @@ async function handleResolved(req, resolution, path) {
 ${prevA ? `          <p>\u524D\u306E\u8A18\u4E8B\uFF1A<a href="/article/${prevA.slug}">${escapeHtml(prevA.title)}</a></p>` : ""}
 ${nextA ? `          <p>\u6B21\u306E\u8A18\u4E8B\uFF1A<a href="/article/${nextA.slug}">${escapeHtml(nextA.title)}</a></p>` : ""}
         </nav>` : "";
+      const approvedComments = (await db.select().from(comments).where(eq(comments.articleId, a.id)).catch(() => [])).filter((c) => c.status === "approved").sort((x, y) => x.createdAt.getTime() - y.createdAt.getTime());
+      const commentsHtml = approvedComments.length ? `        <section aria-label="\u30B3\u30E1\u30F3\u30C8">
+          <h2>\u30B3\u30E1\u30F3\u30C8\uFF08${approvedComments.length}\u4EF6\uFF09</h2>
+${approvedComments.map((c) => `          <div>
+            <p><strong>${escapeHtml(c.name)}</strong>\uFF08${c.createdAt.toISOString().slice(0, 10)}\uFF09</p>
+            <p>${escapeHtml(c.body).replace(/\n/g, "<br>")}</p>
+          </div>`).join(`
+`)}
+        </section>` : "";
       const jsonLd = {
         "@context": "https://schema.org",
         "@type": "BlogPosting",
@@ -36652,6 +36663,7 @@ ${nextA ? `          <p>\u6B21\u306E\u8A18\u4E8B\uFF1A<a href="/article/${nextA.
 ${bylineHtml}
 ${renderArticleBody(a.body, mediaUrls, !site.blog || site.blog.slug === LEGACY_BLOG_SLUG || site.blog.linkTrusted)}
 ${likeHtml}
+${commentsHtml}
 ${prevNextHtml}
         <p><a href="/#/article/${a.slug}">\u3053\u306E\u8A18\u4E8B\u3092\u30D6\u30ED\u30B0\u3067\u8AAD\u3080</a></p>
       </article>
@@ -36961,8 +36973,6 @@ async function sendNotifySmtp(t, msg) {
 function blogMailBase(blog) {
   if (blog.slug === LEGACY_BLOG_SLUG)
     return SITE_URL;
-  if (!blog.indexable)
-    return "";
   return `https://${blog.slug}.parumenn.com`;
 }
 var notifyDraining = false;
