@@ -11149,7 +11149,7 @@ function renderArticleBody(md, mediaUrls) {
       const id = n === 1 ? base : `${base}-${n}`;
       headings.push({ level, text, id });
       const tag = level <= 2 ? "h2" : "h3";
-      blocks.push(`      <${tag} id="${id}" style="scroll-margin-top:80px">${escapeHtml(text)}</${tag}>`);
+      blocks.push(`      <${tag} id="${id}" style="scroll-margin-top:16px">${escapeHtml(text)}</${tag}>`);
       i += 1;
       continue;
     }
