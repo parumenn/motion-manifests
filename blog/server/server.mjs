@@ -6079,6 +6079,8 @@ import { existsSync, mkdirSync, readFileSync, statSync } from "fs";
 import { createConnection } from "net";
 import { connect as tlsConnect } from "tls";
 import { join, normalize as normalize5 } from "path";
+import { AsyncLocalStorage as AsyncLocalStorage2 } from "async_hooks";
+import { randomBytes as randomBytes2 } from "crypto";
 
 // ../ts-spaces/burogusaito-2/node_modules/zod/v4/core/util.js
 function getEnumValues(entries) {
@@ -30163,6 +30165,7 @@ var contactMessages = sqliteTable("contact_messages", {
   email: text("email").notNull(),
   message: text("message").notNull(),
   blogId: integer("blog_id"),
+  readAt: integer("read_at", { mode: "timestamp_ms" }),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date)
 });
 var accounts = sqliteTable("accounts", {
@@ -30489,16 +30492,30 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 var RATE_LIMIT_MESSAGE = "\u8A66\u884C\u56DE\u6570\u304C\u591A\u3059\u304E\u307E\u3059\u3002\u3057\u3070\u3089\u304F\u6642\u9593\u3092\u304A\u3044\u3066\u304B\u3089\u3082\u3046\u4E00\u5EA6\u304A\u8A66\u3057\u304F\u3060\u3055\u3044\u3002";
+function unlockHint(lockedUntil) {
+  const d = new Date(lockedUntil);
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  const mins = Math.max(1, Math.ceil((lockedUntil - Date.now()) / 60000));
+  return `\u89E3\u9664\u306E\u76EE\u5B89\u306F ${hh}:${mm} \u3054\u308D\u3067\u3059\uFF08\u7D04${mins}\u5206\u5F8C\uFF09`;
+}
+function emailLockMessage(lockedUntil) {
+  return `\u3053\u306E\u30E1\u30FC\u30EB\u30A2\u30C9\u30EC\u30B9\u306E\u30ED\u30B0\u30A4\u30F3\u306F\u4E00\u6642\u7684\u306B\u30ED\u30C3\u30AF\u3055\u308C\u3066\u3044\u307E\u3059\uFF08\u30ED\u30B0\u30A4\u30F3\u5931\u6557\u304C\u7D9A\u3044\u305F\u305F\u3081\uFF09\u3002${unlockHint(lockedUntil)}\u3002\u30D1\u30B9\u30EF\u30FC\u30C9\u304C\u6B63\u3057\u304F\u3066\u3082\u3001\u30ED\u30C3\u30AF\u4E2D\u306F\u30ED\u30B0\u30A4\u30F3\u3067\u304D\u307E\u305B\u3093\u3002`;
+}
+var GLOBAL_LOCK_MESSAGE = "\u30ED\u30B0\u30A4\u30F3\u8A66\u884C\u304C\u5168\u4F53\u3067\u96C6\u4E2D\u3057\u3066\u3044\u308B\u305F\u3081\u3001\u4E00\u6642\u7684\u306B\u30ED\u30B0\u30A4\u30F3\u3092\u5236\u9650\u3057\u3066\u3044\u307E\u3059\u3002\u7D045\u5206\u5F8C\u306B\u518D\u5EA6\u304A\u8A66\u3057\u304F\u3060\u3055\u3044\u3002";
+function ipLockMessage(lockedUntil) {
+  return `\u3053\u306E\u63A5\u7D9A\u5143IP\u304B\u3089\u306E\u30ED\u30B0\u30A4\u30F3\u8A66\u884C\u304C\u591A\u3059\u304E\u308B\u305F\u3081\u3001\u4E00\u6642\u7684\u306B\u5236\u9650\u3057\u3066\u3044\u307E\u3059\u3002${unlockHint(lockedUntil)}\u3002\u6642\u9593\u3092\u304A\u3044\u3066\u518D\u5EA6\u304A\u8A66\u3057\u304F\u3060\u3055\u3044\u3002`;
+}
 var authFailures = new Map;
 var globalAuthFailureTimes = [];
 var globalAuthLockedUntil = 0;
 function assertAuthNotLocked() {
   const now = Date.now();
   if (now < globalAuthLockedUntil)
-    throw httpError(429, RATE_LIMIT_MESSAGE);
+    throw httpError(429, GLOBAL_LOCK_MESSAGE);
   const rec = authFailures.get(sourceIp());
   if (rec && now < rec.lockedUntil)
-    throw httpError(429, RATE_LIMIT_MESSAGE);
+    throw httpError(429, ipLockMessage(rec.lockedUntil));
 }
 async function noteAuthFailure(kind) {
   const ip = sourceIp();
@@ -31139,12 +31156,16 @@ function paidFreePart(body2, paid) {
 function plainTextOf(body2) {
   return body2.replace(/<!--[\s\S]*?-->/g, " ").replace(/```[\s\S]*?```/g, " ").replace(/!\[[^\]]*\]\([^)]*\)/g, " ").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/[#>*`]/g, " ").replace(/^\s*[-|][-| ]*$/gm, " ").replace(/\|/g, " ").replace(/\s+/g, " ").trim();
 }
-function makeExcerpt(body2) {
+function makeExcerpt(body2, paid = false) {
+  if (paid)
+    return plainTextOf(paidFreePart(body2, true)).slice(0, 140);
   const idx = body2.indexOf(PAID_MARKER);
   const visible = idx >= 0 ? body2.slice(0, idx) : body2;
   return plainTextOf(visible).slice(0, 140);
 }
 function safeExcerpt(row) {
+  if (row.paid && !row.body.includes(PAID_MARKER))
+    return "";
   if (!row.paid || !row.excerpt)
     return row.excerpt;
   const excerptText = row.excerpt.replace(/\s+/g, " ").trim();
@@ -31154,7 +31175,7 @@ function safeExcerpt(row) {
     return row.excerpt;
   }
   if (plainTextOf(row.body).includes(excerptText)) {
-    return makeExcerpt(row.body);
+    return makeExcerpt(row.body, true);
   }
   return row.excerpt;
 }
@@ -31197,6 +31218,48 @@ async function publishDue(ctx) {
     await db.update(articles).set({ status: "published", publishedAt: a.scheduledAt ?? now, updatedAt: now }).where(eq(articles.id, a.id));
     await queueXPostForArticle(ctx, { ...a, status: "published" });
     await queueSubscriberNotifications(ctx, { ...a, status: "published" });
+    await queueIndexNow(ctx, { ...a, status: "published" });
+  }
+}
+function isLiveArticle(a) {
+  return a.status === "published" && !a.deletedAt && (a.publishedAt === null || a.publishedAt.getTime() <= Date.now());
+}
+function clampedModified(a) {
+  const pub = a.publishedAt ?? a.createdAt;
+  return a.updatedAt.getTime() >= pub.getTime() ? a.updatedAt : pub;
+}
+async function queueIndexNow(ctx, article) {
+  try {
+    if (process.env.BLOG_INDEXNOW_DISABLED === "1")
+      return;
+    if (article.status !== "published")
+      return;
+    const settings2 = await loadSettings(ctx);
+    const blog = article.blogId ? await getBlogById(ctx, article.blogId) : null;
+    if (!blog)
+      return;
+    const base = blogBaseUrl(blog, settings2);
+    const url = `${base}/article/${article.slug}`;
+    if (!url.startsWith("https://") || !new URL(url).hostname.endsWith("parumenn.com"))
+      return;
+    let key = (await getRawSetting(ctx, "indexnow_key")).trim();
+    if (!key) {
+      key = randomToken(16);
+      await setRawSetting(ctx, "indexnow_key", key);
+    }
+    await fetch(process.env.BLOG_INDEXNOW_ENDPOINT || "https://api.indexnow.org/indexnow", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        host: new URL(base).hostname,
+        key,
+        keyLocation: `${base}/${key}.txt`,
+        urlList: [url]
+      }),
+      signal: AbortSignal.timeout(5000)
+    });
+  } catch (e) {
+    console.error("indexnow ping failed", e);
   }
 }
 var DEFAULT_SETTINGS = {
@@ -31239,7 +31302,8 @@ var settingsSchema = object({
   adInlineAfter: number2(),
   fontHeading: _enum(["serif", "sans"]),
   fontBody: _enum(["serif", "sans"]),
-  ga4Id: string2()
+  ga4Id: string2(),
+  faviconKey: string2()
 });
 async function loadSettings(ctx) {
   const db = ctx.db();
@@ -31265,7 +31329,8 @@ async function loadSettings(ctx) {
     adInlineAfter: Number.parseInt(get("ad_inline_after"), 10) || 3,
     fontHeading: get("font_heading") === "sans" ? "sans" : "serif",
     fontBody: get("font_body") === "serif" ? "serif" : "sans",
-    ga4Id: get("ga4_id")
+    ga4Id: get("ga4_id"),
+    faviconKey: get("favicon_key")
   };
 }
 function escapeXml(value) {
@@ -31408,7 +31473,80 @@ async function userById(ctx, id) {
   const rows = await db.select().from(users).where(eq(users.id, id));
   return rows[0] ?? null;
 }
+function parseIpToBigInt(ip) {
+  const v = ip.trim().toLowerCase();
+  if (v.includes(".")) {
+    const parts = v.split(".");
+    if (parts.length !== 4)
+      return null;
+    let n = 0n;
+    for (const p of parts) {
+      if (!/^\d{1,3}$/.test(p))
+        return null;
+      const octet = Number(p);
+      if (octet > 255)
+        return null;
+      n = n << 8n | BigInt(octet);
+    }
+    return { value: n, bits: 32 };
+  }
+  if (v.includes(":")) {
+    let groups;
+    const dbl = v.split("::");
+    if (dbl.length > 2)
+      return null;
+    if (dbl.length === 2) {
+      const left = dbl[0] ? dbl[0].split(":") : [];
+      const right = dbl[1] ? dbl[1].split(":") : [];
+      const missing = 8 - left.length - right.length;
+      if (missing < 1)
+        return null;
+      groups = [...left, ...Array(missing).fill("0"), ...right];
+    } else {
+      groups = v.split(":");
+    }
+    if (groups.length !== 8)
+      return null;
+    let n = 0n;
+    for (const g of groups) {
+      if (!/^[0-9a-f]{1,4}$/.test(g))
+        return null;
+      n = n << 16n | BigInt(parseInt(g, 16));
+    }
+    return { value: n, bits: 128 };
+  }
+  return null;
+}
+function ipMatchesAllowlistEntry(ip, entry) {
+  const target = parseIpToBigInt(ip);
+  if (!target)
+    return false;
+  const [addr, prefixRaw] = entry.trim().split("/");
+  const base = parseIpToBigInt(addr ?? "");
+  if (!base || base.bits !== target.bits)
+    return false;
+  if (prefixRaw === undefined)
+    return base.value === target.value;
+  const prefix = Number(prefixRaw);
+  if (!Number.isInteger(prefix) || prefix < 0 || prefix > base.bits)
+    return false;
+  const shift = BigInt(base.bits - prefix);
+  return base.value >> shift === target.value >> shift;
+}
+async function assertAdminIpAllowed(ctx, user) {
+  if (user.role !== "admin")
+    return;
+  const raw = (await getRawSetting(ctx, "admin_ip_allowlist")).trim();
+  if (!raw)
+    return;
+  const entries = raw.split(/[\s,]+/).filter(Boolean);
+  const ip = sourceIp();
+  if (!entries.some((e) => ipMatchesAllowlistEntry(ip, e))) {
+    throw httpError(403, "\u3053\u306E\u63A5\u7D9A\u5143IP\u304B\u3089\u306F\u904B\u55B6\u8005\u30A2\u30AB\u30A6\u30F3\u30C8\u3067\u30ED\u30B0\u30A4\u30F3\u3067\u304D\u307E\u305B\u3093\uFF08\u904B\u55B6\u8005\u30ED\u30B0\u30A4\u30F3\u306EIP\u5236\u9650\u304C\u6709\u52B9\u3067\u3059\uFF09\u3002\u73FE\u5728\u306EIP\u3092\u8A31\u53EF\u30EA\u30B9\u30C8\u306B\u8FFD\u52A0\u3059\u308B\u304B\u3001\u30B5\u30FC\u30D0\u5074\u3067\u8A2D\u5B9A\u3092\u89E3\u9664\u3057\u3066\u304F\u3060\u3055\u3044\u3002");
+  }
+}
 async function createUserSession(ctx, user) {
+  await assertAdminIpAllowed(ctx, user);
   const db = ctx.db();
   const raw = randomToken(32);
   await db.insert(userSessions).values({
@@ -31444,10 +31582,21 @@ async function requireUser(ctx, presented) {
     throw httpError(401, "\u30ED\u30B0\u30A4\u30F3\u304C\u5FC5\u8981\u3067\u3059\u3002");
   return resolved;
 }
+var SECOND_FACTOR_REQUIRED_MESSAGE = "\u904B\u55B6\u8005\u30A2\u30AB\u30A6\u30F3\u30C8\u306B\u306F2\u8981\u7D20\u8A8D\u8A3C\uFF08TOTP\u307E\u305F\u306F\u30D1\u30B9\u30AD\u30FC\uFF09\u306E\u8A2D\u5B9A\u304C\u5FC5\u8981\u3067\u3059\u3002\u30A2\u30AB\u30A6\u30F3\u30C8\u8A2D\u5B9A\u304B\u3089\u8A2D\u5B9A\u3092\u5B8C\u4E86\u3057\u3066\u304F\u3060\u3055\u3044\u3002";
+async function adminHasSecondFactor(ctx, user) {
+  if (totpEnabledFor(user))
+    return true;
+  const db = ctx.db();
+  const rows = await db.select({ id: passkeys.id }).from(passkeys).where(eq(passkeys.userId, user.id)).limit(1);
+  return rows.length > 0;
+}
 async function requirePlatformAdmin(ctx, presented) {
   const resolved = await requireUser(ctx, presented);
   if (resolved.user.role !== "admin") {
     throw httpError(403, "\u904B\u55B6\u8005\u6A29\u9650\u304C\u5FC5\u8981\u3067\u3059\u3002");
+  }
+  if (!await adminHasSecondFactor(ctx, resolved.user)) {
+    throw httpError(403, SECOND_FACTOR_REQUIRED_MESSAGE);
   }
   return resolved;
 }
@@ -31516,7 +31665,15 @@ async function articleBlogId(ctx, articleId) {
   return rows[0].blogId ?? 1;
 }
 async function requireAdminOrArticle(ctx, token, articleId, need) {
-  return requireAdminOrBlog(ctx, token, await articleBlogId(ctx, articleId), need);
+  const blogId = await articleBlogId(ctx, articleId);
+  try {
+    return await requireAdminOrBlog(ctx, token, blogId, need);
+  } catch (e) {
+    if (e.status === 403) {
+      throw httpError(404, "\u8A18\u4E8B\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+    }
+    throw e;
+  }
 }
 async function myBlogs(ctx, user) {
   const db = ctx.db();
@@ -31557,12 +31714,20 @@ var loginGlobalLockedUntil = 0;
 function assertEmailNotLocked(email) {
   const rec = loginFailures.get(email);
   if (rec && Date.now() < rec.lockedUntil) {
-    throw httpError(429, RATE_LIMIT_MESSAGE);
+    throw httpError(429, emailLockMessage(rec.lockedUntil));
   }
 }
 function assertLoginGlobalNotLocked() {
   if (Date.now() < loginGlobalLockedUntil) {
-    throw httpError(429, RATE_LIMIT_MESSAGE);
+    throw httpError(429, GLOBAL_LOCK_MESSAGE);
+  }
+}
+var loginIpFailures = new Map;
+var LOGIN_IP_LOCK_THRESHOLD = 50;
+function assertLoginIpNotLocked() {
+  const rec = loginIpFailures.get(sourceIp());
+  if (rec && Date.now() < rec.lockedUntil) {
+    throw httpError(429, ipLockMessage(rec.lockedUntil));
   }
 }
 function noteLoginFailure(email) {
@@ -31575,6 +31740,19 @@ function noteLoginFailure(email) {
   rec.count += 1;
   if (rec.count >= 10)
     rec.lockedUntil = now + 15 * 60000;
+  if (email) {
+    const ip = sourceIp();
+    let ipRec = loginIpFailures.get(ip);
+    if (!ipRec || now - ipRec.windowStart > 15 * 60000) {
+      ipRec = { count: 0, windowStart: now, lockedUntil: 0 };
+      loginIpFailures.set(ip, ipRec);
+    }
+    ipRec.count += 1;
+    if (ipRec.count >= LOGIN_IP_LOCK_THRESHOLD) {
+      ipRec.lockedUntil = now + 15 * 60000;
+      console.log(`[auth] login ip lockout engaged ip=${ip} (${ipRec.count} failures/15min)`);
+    }
+  }
   while (loginGlobalTimes.length > 0 && now - (loginGlobalTimes[0] ?? 0) > 15 * 60000) {
     loginGlobalTimes.shift();
   }
@@ -31583,6 +31761,7 @@ function noteLoginFailure(email) {
     loginGlobalLockedUntil = now + 5 * 60000;
     console.log(`[auth] global login lockout engaged (${loginGlobalTimes.length} failures/15min)`);
   }
+  return rec.count;
 }
 function noteLoginGlobalFailure() {
   noteLoginFailure("");
@@ -32036,7 +32215,7 @@ var Actions = {
         admin = await sessionBlogAccess(ctx, scopedBlogId) !== null;
       }
       const allRows = (await db.select().from(articles)).filter((a) => (scopedBlogId === undefined || (a.blogId ?? 1) === scopedBlogId) && (args.trashed ? admin && a.deletedAt !== null : a.deletedAt === null));
-      const all = admin ? allRows : allRows.filter((a) => a.status === "published");
+      const all = admin ? allRows : allRows.filter((a) => isLiveArticle(a));
       const published = all.filter((a) => a.status === "published");
       const catCount = new Map;
       const tagCount = new Map;
@@ -32142,7 +32321,7 @@ var Actions = {
           likedByMe: myLike.length > 0,
           paidTruncated,
           canEdit: privileged,
-          attachments: await attachmentsOf(ctx, row.id)
+          attachments: row.paid && !privileged ? [] : await attachmentsOf(ctx, row.id)
         },
         related: published.filter((a) => a.id !== row.id && a.category === row.category).sort((a, b) => b.views - a.views).slice(0, 3).map(toSummary),
         seriesArticles,
@@ -32324,7 +32503,15 @@ var Actions = {
     async handler(ctx, args) {
       assertHttpUrlOrEmpty(args.paidUrl, "\u6709\u6599\u7248URL");
       const authBlogId = args.id ? await articleBlogId(ctx, args.id) : await resolveBlogId(ctx, { blogId: args.blogId });
-      const access = await requireAdminOrBlog(ctx, args.token, authBlogId, "poster");
+      let access;
+      try {
+        access = await requireAdminOrBlog(ctx, args.token, authBlogId, "poster");
+      } catch (e) {
+        if (args.id && e.status === 403) {
+          throw httpError(404, "\u8A18\u4E8B\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+        }
+        throw e;
+      }
       if (!access.admin && access.user) {
         const mine = await myAuthorAccountIds(ctx, access.user.id);
         if (!args.accountId || !mine.includes(args.accountId)) {
@@ -32345,7 +32532,7 @@ var Actions = {
           throw new Error(slugError);
       }
       const scheduledAt = args.scheduledAt ? new Date(args.scheduledAt) : null;
-      const excerpt = args.excerpt.trim() || makeExcerpt(args.body);
+      const excerpt = args.excerpt.trim() || makeExcerpt(args.body, args.paid);
       const values = {
         slug,
         title: args.title,
@@ -32364,7 +32551,7 @@ var Actions = {
         paid: args.paid,
         paidUrl: args.paidUrl,
         noindex: args.noindex,
-        publishedAt: args.status === "published" ? now : args.status === "scheduled" ? scheduledAt : null,
+        publishedAt: args.status === "published" ? now : null,
         scheduledAt: args.status === "scheduled" ? scheduledAt : null,
         updatedAt: now
       };
@@ -32390,7 +32577,7 @@ var Actions = {
           category: prev.category,
           tags: prev.tags
         });
-        const keepPublished = args.status === "published" && prev.status === "published" ? prev.publishedAt : values.publishedAt;
+        const keepPublished = args.status === "published" && prev.status === "published" ? prev.publishedAt && prev.publishedAt.getTime() > now.getTime() ? now : prev.publishedAt : values.publishedAt;
         await db.update(articles).set({ ...values, publishedAt: keepPublished }).where(eq(articles.id, args.id));
         if (prev.slug !== slug) {
           await db.insert(redirects).values({ blogId: prev.blogId ?? 1, fromSlug: prev.slug, toSlug: slug }).onConflictDoUpdate({
@@ -32404,7 +32591,12 @@ var Actions = {
           if (fresh) {
             await queueXPostForArticle(ctx, fresh);
             await queueSubscriberNotifications(ctx, fresh);
+            await queueIndexNow(ctx, fresh);
           }
+        } else if (args.status === "published" && prev.status === "published") {
+          const [fresh] = await db.select().from(articles).where(eq(articles.id, args.id));
+          if (fresh)
+            await queueIndexNow(ctx, fresh);
         }
         ctx.invalidateQueries();
         return { id: args.id, slug, updatedAt: now.toISOString() };
@@ -32420,6 +32612,7 @@ var Actions = {
       if (args.status === "published") {
         await queueXPostForArticle(ctx, inserted);
         await queueSubscriberNotifications(ctx, inserted);
+        await queueIndexNow(ctx, inserted);
       }
       ctx.invalidateQueries();
       return { id: inserted.id, slug, updatedAt: inserted.updatedAt.toISOString() };
@@ -32450,6 +32643,7 @@ var Actions = {
         if (fresh) {
           await queueXPostForArticle(ctx, fresh);
           await queueSubscriberNotifications(ctx, fresh);
+          await queueIndexNow(ctx, fresh);
         }
       }
       ctx.invalidateQueries();
@@ -32605,10 +32799,10 @@ var Actions = {
 Disallow: /`
         };
       }
-      const rows = (await db.select().from(articles).where(eq(articles.status, "published")).orderBy(desc(articles.publishedAt))).filter((a) => (a.blogId ?? 1) === blogId);
+      const rows = (await db.select().from(articles).where(eq(articles.status, "published")).orderBy(desc(articles.publishedAt))).filter((a) => (a.blogId ?? 1) === blogId && isLiveArticle(a));
       const urls = rows.map((a) => {
         const loc = `${base}/article/${a.slug}`;
-        const lastmod = (a.updatedAt ?? a.publishedAt ?? new Date).toISOString().slice(0, 10);
+        const lastmod = clampedModified(a).toISOString().slice(0, 10);
         return `  <url>
     <loc>${escapeXml(loc)}</loc>
     <lastmod>${lastmod}</lastmod>
@@ -32864,6 +33058,21 @@ Sitemap: ${base}/sitemap.xml`;
         message: args.message,
         blogId: hostBlog === null ? await legacyBlogId(ctx) : hostBlog
       });
+      try {
+        const admins = await db.select().from(users).where(eq(users.role, "admin"));
+        for (const admin of admins) {
+          if (admin.status !== "active")
+            continue;
+          await enqueueMail(ctx, admin.email, "contact_notify", {
+            name: args.name,
+            email: args.email,
+            message: args.message.slice(0, 1000),
+            consoleUrl: `${await portalBaseUrl(ctx)}/#/console`
+          });
+        }
+      } catch (e) {
+        console.error("contact notify failed", e);
+      }
       return { ok: true };
     }
   }),
@@ -32994,14 +33203,26 @@ Sitemap: ${base}/sitemap.xml`;
     }
   }),
   adminStatus: defineAction({
-    description: "Reports whether an admin passcode has been set and whether the given token is a live admin session.",
+    description: "Reports whether an admin passcode has been set, whether the legacy passcode method is abolished, and whether the given token is a live admin session. W-1: passcodeSet is disclosed only to authenticated callers (legacy admin session or admin-role user session); anonymous callers learn only passcodeDisabled, which is all the signed-out gate UI needs once the method is abolished.",
     request: object({ token: string2().max(200).default("") }),
-    response: object({ passcodeSet: boolean2(), authed: boolean2() }),
+    response: object({
+      passcodeSet: boolean2(),
+      authed: boolean2(),
+      passcodeDisabled: boolean2()
+    }),
     async handler(ctx, args) {
       const stored = await getRawSetting(ctx, "admin_pass");
+      const disabled = await legacyPasscodeDisabled(ctx);
+      const authed = await isAdmin(ctx, args.token);
+      let privileged = authed;
+      if (!privileged) {
+        const resolved = await resolveUserSession(ctx, undefined);
+        privileged = !!resolved && resolved.user.role === "admin";
+      }
       return {
-        passcodeSet: stored.length > 0 && !await legacyPasscodeDisabled(ctx),
-        authed: await isAdmin(ctx, args.token)
+        passcodeSet: privileged ? stored.length > 0 && !disabled : false,
+        authed,
+        passcodeDisabled: disabled
       };
     }
   }),
@@ -33013,14 +33234,21 @@ Sitemap: ${base}/sitemap.xml`;
     }),
     response: object({ token: string2() }),
     async handler(ctx, args) {
-      assertAuthNotLocked();
       if (await legacyPasscodeDisabled(ctx)) {
         throw httpError(403, "\u7BA1\u7406\u30D1\u30B9\u30B3\u30FC\u30C9\u8A8D\u8A3C\u306F\u5EC3\u6B62\u3055\u308C\u307E\u3057\u305F\u3002");
       }
+      assertAuthNotLocked();
       const stored = await getRawSetting(ctx, "admin_pass");
       if (stored && !await isAdmin(ctx, args.token)) {
         await noteAuthFailure("setAdminPasscode");
         throw httpError(403, "\u30D1\u30B9\u30B3\u30FC\u30C9\u306E\u5909\u66F4\u306B\u306F\u7BA1\u7406\u30BB\u30C3\u30B7\u30E7\u30F3\u304C\u5FC5\u8981\u3067\u3059\u3002");
+      }
+      if (!stored) {
+        const resolved = await resolveUserSession(ctx, undefined);
+        if (!resolved || resolved.user.role !== "admin") {
+          await noteAuthFailure("setAdminPasscode");
+          throw httpError(403, "\u521D\u671F\u30D1\u30B9\u30B3\u30FC\u30C9\u306E\u8A2D\u5B9A\u306B\u306F\u3001\u904B\u55B6\u8005\u30A2\u30AB\u30A6\u30F3\u30C8\u3067\u306E\u30ED\u30B0\u30A4\u30F3\u304C\u5FC5\u8981\u3067\u3059\u3002");
+        }
       }
       await setRawSetting(ctx, "admin_pass", await hashPasscode(args.passcode));
       const db = ctx.db();
@@ -33035,10 +33263,10 @@ Sitemap: ${base}/sitemap.xml`;
     request: object({ passcode: string2().min(1).max(100) }),
     response: object({ token: string2() }),
     async handler(ctx, args) {
-      assertAuthNotLocked();
       if (await legacyPasscodeDisabled(ctx)) {
         throw httpError(403, "\u7BA1\u7406\u30D1\u30B9\u30B3\u30FC\u30C9\u8A8D\u8A3C\u306F\u5EC3\u6B62\u3055\u308C\u307E\u3057\u305F\u3002\u30A2\u30AB\u30A6\u30F3\u30C8\u3067\u30ED\u30B0\u30A4\u30F3\u3057\u3066\u304F\u3060\u3055\u3044\u3002");
       }
+      assertAuthNotLocked();
       const stored = await getRawSetting(ctx, "admin_pass");
       if (!stored)
         throw new Error("\u7BA1\u7406\u30D1\u30B9\u30B3\u30FC\u30C9\u304C\u307E\u3060\u8A2D\u5B9A\u3055\u308C\u3066\u3044\u307E\u305B\u3093\u3002");
@@ -33175,7 +33403,7 @@ Sitemap: ${base}/sitemap.xml`;
       const eligible = blogRows.filter((b) => b.status === "active" && !b.deletedAt && (b.indexable || b.slug === LEGACY_BLOG_SLUG));
       const accountRows = await db.select().from(accounts);
       const userRows = await db.select().from(users);
-      const published = (await db.select().from(articles).where(eq(articles.status, "published"))).filter((a) => !a.deletedAt);
+      const published = (await db.select().from(articles).where(eq(articles.status, "published"))).filter((a) => isLiveArticle(a));
       const byBlog = new Map;
       for (const a of published) {
         const bid = a.blogId ?? 1;
@@ -33247,7 +33475,7 @@ Sitemap: ${base}/sitemap.xml`;
       const eligibleIds = new Set(eligible.map((b) => b.id));
       const blogById = new Map(eligible.map((b) => [b.id, b]));
       const q = args.q.toLowerCase();
-      const rows = (await db.select().from(articles).where(eq(articles.status, "published"))).filter((a) => !a.deletedAt && eligibleIds.has(a.blogId ?? 1) && (a.title.toLowerCase().includes(q) || paidFreePart(a.body, a.paid).toLowerCase().includes(q) || a.category.toLowerCase().includes(q) || parseTags(a.tags).some((t) => t.toLowerCase().includes(q)))).sort((x, y) => {
+      const rows = (await db.select().from(articles).where(eq(articles.status, "published"))).filter((a) => isLiveArticle(a) && eligibleIds.has(a.blogId ?? 1) && (a.title.toLowerCase().includes(q) || paidFreePart(a.body, a.paid).toLowerCase().includes(q) || a.category.toLowerCase().includes(q) || parseTags(a.tags).some((t) => t.toLowerCase().includes(q)))).sort((x, y) => {
         const dx = x.publishedAt?.getTime() ?? x.createdAt.getTime();
         const dy = y.publishedAt?.getTime() ?? y.createdAt.getTime();
         return dy - dx || y.id - x.id;
@@ -33365,7 +33593,7 @@ Sitemap: ${base}/sitemap.xml`;
           values.defaultBlogId = cur.defaultBlogId;
         }
       }
-      if (args.isDefault) {
+      if (values.isDefault) {
         await db.update(accounts).set({ isDefault: false });
       }
       if (args.id) {
@@ -33657,6 +33885,7 @@ Sitemap: ${base}/sitemap.xml`;
       for (const b of await db.select().from(blogs)) {
         takeKey(b.logoKey);
       }
+      takeKey(await getRawSetting(ctx, "favicon_key"));
       const published = (await db.select().from(articles).where(eq(articles.status, "published"))).filter((a) => !a.deletedAt);
       for (const a of published) {
         takeKey(a.coverKey);
@@ -34475,6 +34704,7 @@ Sitemap: ${base}/sitemap.xml`;
       if (args.publish) {
         await queueXPostForArticle(ctx, inserted);
         await queueSubscriberNotifications(ctx, inserted);
+        await queueIndexNow(ctx, inserted);
       }
       ctx.invalidateQueries();
       const settings2 = await loadSettings(ctx);
@@ -35552,17 +35782,19 @@ Sitemap: ${base}/sitemap.xml`;
     }
   }),
   getSession: defineAction({
-    description: "Returns the current platform user (from the session cookie) and whether public registration is open. Used by the header and dashboard gating.",
+    description: "Returns the current platform user (from the session cookie) and whether public registration is open. Used by the header and dashboard gating. F-24: adminNeedsSecondFactor tells the console to render the second-factor enrollment funnel for an admin who has not enrolled yet.",
     request: object({ token: string2().max(200).default("") }),
     response: object({
       user: publicUserSchema.nullable(),
-      registrationOpen: boolean2()
+      registrationOpen: boolean2(),
+      adminNeedsSecondFactor: boolean2()
     }),
     async handler(ctx, args) {
       const resolved = await resolveUserSession(ctx, args.token || undefined);
       return {
         user: resolved ? publicUser(resolved.user) : null,
-        registrationOpen: await registrationOpen(ctx)
+        registrationOpen: await registrationOpen(ctx),
+        adminNeedsSecondFactor: resolved !== null && resolved.user.role === "admin" && !await adminHasSecondFactor(ctx, resolved.user)
       };
     }
   }),
@@ -35670,7 +35902,7 @@ Sitemap: ${base}/sitemap.xml`;
     }
   }),
   login: defineAction({
-    description: "Password login (S-02). Uniform failure wording, dummy verification for unknown addresses, per-email + per-IP + global lockouts (Motion values).",
+    description: "Password login (S-02). Uniform failure wording, dummy verification for unknown addresses, per-email lockout (10 failures / 15 min -> 15 min lock) plus a global backstop (200 / 15 min). Deliberately NO per-IP lockout on account login: users behind one NAT would lock each other out (F-16).",
     request: object({
       email: string2().min(3).max(200),
       password: string2().min(1).max(200)
@@ -35679,10 +35911,14 @@ Sitemap: ${base}/sitemap.xml`;
     async handler(ctx, args) {
       const email = normalizeEmail(args.email);
       assertLoginGlobalNotLocked();
+      assertLoginIpNotLocked();
       assertEmailNotLocked(email);
       const user = await userByEmail(ctx, email);
       const fail = async (message) => {
-        noteLoginFailure(email);
+        const count = noteLoginFailure(email);
+        if (count >= 5) {
+          await sleep(Math.min(1000 * 2 ** (count - 5), 16000));
+        }
         throw httpError(401, message);
       };
       const storedHash = user && user.status !== "deleted" && user.passwordHash ? user.passwordHash : await dummyPasswordHash();
@@ -35723,6 +35959,7 @@ Sitemap: ${base}/sitemap.xml`;
     response: loginResponseSchema,
     async handler(ctx, args) {
       assertLoginGlobalNotLocked();
+      assertLoginIpNotLocked();
       const challengeRow = await takeChallenge(ctx, "auth");
       if (!challengeRow) {
         throw httpError(400, "\u8A8D\u8A3C\u306E\u6709\u52B9\u671F\u9650\u304C\u5207\u308C\u307E\u3057\u305F\u3002\u3082\u3046\u4E00\u5EA6\u304A\u8A66\u3057\u304F\u3060\u3055\u3044\u3002");
@@ -35739,6 +35976,7 @@ Sitemap: ${base}/sitemap.xml`;
       if (!user || user.status !== "active") {
         throw httpError(403, "\u3053\u306E\u30A2\u30AB\u30A6\u30F3\u30C8\u3067\u306F\u30ED\u30B0\u30A4\u30F3\u3067\u304D\u307E\u305B\u3093\u3002");
       }
+      assertEmailNotLocked(user.email);
       let verification;
       try {
         verification = await verifyAuthenticationResponse({
@@ -35754,11 +35992,11 @@ Sitemap: ${base}/sitemap.xml`;
           }
         });
       } catch {
-        noteLoginGlobalFailure();
+        noteLoginFailure(user.email);
         throw httpError(401, "\u30D1\u30B9\u30AD\u30FC\u3092\u78BA\u8A8D\u3067\u304D\u307E\u305B\u3093\u3067\u3057\u305F\u3002");
       }
       if (!verification.verified) {
-        noteLoginGlobalFailure();
+        noteLoginFailure(user.email);
         throw httpError(401, "\u30D1\u30B9\u30AD\u30FC\u3092\u78BA\u8A8D\u3067\u304D\u307E\u305B\u3093\u3067\u3057\u305F\u3002");
       }
       await db.update(passkeys).set({
@@ -35778,6 +36016,7 @@ Sitemap: ${base}/sitemap.xml`;
     async handler(ctx, args) {
       checkRateLimit(`totplogin:${sourceIp()}`, 20, 10 * 60000);
       assertLoginGlobalNotLocked();
+      assertLoginIpNotLocked();
       const db = ctx.db();
       const rows = await db.select().from(totpLoginChallenges).where(eq(totpLoginChallenges.tokenHash, await sha256Hex(args.challenge)));
       const challenge = rows[0];
@@ -35793,10 +36032,11 @@ Sitemap: ${base}/sitemap.xml`;
         await db.delete(totpLoginChallenges).where(eq(totpLoginChallenges.id, challenge.id));
         throw invalid();
       }
+      assertEmailNotLocked(user.email);
       const via = await verifySecondFactor(ctx, user, args.code);
       if (!via) {
         await db.update(totpLoginChallenges).set({ attempts: challenge.attempts + 1 }).where(eq(totpLoginChallenges.id, challenge.id));
-        noteLoginGlobalFailure();
+        noteLoginFailure(user.email);
         throw httpError(401, "\u30B3\u30FC\u30C9\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093\u3002");
       }
       await db.delete(totpLoginChallenges).where(eq(totpLoginChallenges.id, challenge.id));
@@ -37199,7 +37439,8 @@ Sitemap: ${base}/sitemap.xml`;
       adHtmlSidebar: string2().max(20000).optional(),
       ga4Id: string2().max(100).optional(),
       fontHeading: _enum(["serif", "sans"]).optional(),
-      fontBody: _enum(["serif", "sans"]).optional()
+      fontBody: _enum(["serif", "sans"]).optional(),
+      faviconKey: string2().max(300).optional()
     }),
     response: object({ ok: literal(true) }),
     async handler(ctx, args) {
@@ -37221,7 +37462,8 @@ Sitemap: ${base}/sitemap.xml`;
         ["ad_html_sidebar", args.adHtmlSidebar],
         ["ga4_id", args.ga4Id],
         ["font_heading", args.fontHeading],
-        ["font_body", args.fontBody]
+        ["font_body", args.fontBody],
+        ["favicon_key", args.faviconKey]
       ];
       const changed = [];
       for (const [key, value] of map) {
@@ -37254,7 +37496,9 @@ Sitemap: ${base}/sitemap.xml`;
       maintenanceRegisterOff: boolean2(),
       maintenancePostOff: boolean2(),
       turnstileSiteKey: string2(),
-      turnstileSecretSet: boolean2()
+      turnstileSecretSet: boolean2(),
+      adminIpAllowlist: string2(),
+      callerIp: string2()
     }),
     async handler(ctx, args) {
       await requirePlatformAdmin(ctx, args.token || undefined);
@@ -37268,7 +37512,9 @@ Sitemap: ${base}/sitemap.xml`;
         maintenanceRegisterOff: await getRawSetting(ctx, "maintenance_register_off") === "1",
         maintenancePostOff: await getRawSetting(ctx, "maintenance_post_off") === "1",
         turnstileSiteKey: (await getRawSetting(ctx, "turnstile_site_key")).trim(),
-        turnstileSecretSet: (await getRawSetting(ctx, "turnstile_secret_key")).trim().length > 0
+        turnstileSecretSet: (await getRawSetting(ctx, "turnstile_secret_key")).trim().length > 0,
+        adminIpAllowlist: await getRawSetting(ctx, "admin_ip_allowlist"),
+        callerIp: sourceIp()
       };
     }
   }),
@@ -37285,7 +37531,8 @@ Sitemap: ${base}/sitemap.xml`;
       maintenancePostOff: boolean2().optional(),
       turnstileSiteKey: string2().max(200).optional(),
       turnstileSecretKey: string2().max(200).optional(),
-      clearTurnstileSecret: boolean2().optional()
+      clearTurnstileSecret: boolean2().optional(),
+      adminIpAllowlist: string2().max(4000).optional()
     }),
     response: object({ ok: literal(true) }),
     async handler(ctx, args) {
@@ -37305,6 +37552,7 @@ Sitemap: ${base}/sitemap.xml`;
       await put("maintenance_register_off", args.maintenanceRegisterOff === undefined ? undefined : args.maintenanceRegisterOff ? "1" : "0");
       await put("maintenance_post_off", args.maintenancePostOff === undefined ? undefined : args.maintenancePostOff ? "1" : "0");
       await put("turnstile_site_key", args.turnstileSiteKey?.trim());
+      await put("admin_ip_allowlist", args.adminIpAllowlist);
       if (args.clearTurnstileSecret) {
         await put("turnstile_secret_key", "");
       } else if (args.turnstileSecretKey?.trim()) {
@@ -37457,7 +37705,8 @@ Sitemap: ${base}/sitemap.xml`;
         email: string2(),
         message: string2(),
         blogId: number2().nullable(),
-        createdAt: string2()
+        createdAt: string2(),
+        readAt: string2().nullable()
       }))
     }),
     async handler(ctx, args) {
@@ -37471,9 +37720,24 @@ Sitemap: ${base}/sitemap.xml`;
           email: c.email,
           message: c.message,
           blogId: c.blogId,
-          createdAt: c.createdAt.toISOString()
+          createdAt: c.createdAt.toISOString(),
+          readAt: c.readAt ? c.readAt.toISOString() : null
         }))
       };
+    }
+  }),
+  adminMarkContactRead: defineAction({
+    description: "Operator: mark one contact message as read (F-18 unread indicator).",
+    request: object({
+      token: string2().max(200).default(""),
+      id: number2().int().positive()
+    }),
+    response: object({ ok: literal(true) }),
+    async handler(ctx, args) {
+      await requirePlatformAdmin(ctx, args.token || undefined);
+      const db = ctx.db();
+      await db.update(contactMessages).set({ readAt: new Date }).where(eq(contactMessages.id, args.id));
+      return { ok: true };
     }
   }),
   adminListAuditLog: defineAction({
@@ -37943,14 +38207,18 @@ function setVisitorCookie(token) {
 var USER_COOKIE = "__Secure-blog_session";
 var LEGACY_USER_COOKIE = "__Host-blog_session";
 var USER_COOKIE_ATTRS = `${COOKIE_ATTRS}; Domain=.parumenn.com`;
+var LEGACY_COOKIE_READ_UNTIL = Date.parse("2027-04-01T00:00:00+09:00");
 function userCookieToken(req) {
-  return cookieValue(req, USER_COOKIE) || cookieValue(req, LEGACY_USER_COOKIE);
+  return cookieValue(req, USER_COOKIE) || (Date.now() < LEGACY_COOKIE_READ_UNTIL ? cookieValue(req, LEGACY_USER_COOKIE) : "");
 }
 function setUserCookie(token) {
   return `${USER_COOKIE}=${encodeURIComponent(token)}; ${USER_COOKIE_ATTRS}; Max-Age=${7 * 24 * 60 * 60}`;
 }
 function clearUserCookie() {
   return `${USER_COOKIE}=; ${USER_COOKIE_ATTRS}; Max-Age=0`;
+}
+function clearLegacyUserCookie() {
+  return `${LEGACY_USER_COOKIE}=; ${COOKIE_ATTRS}; Max-Age=0`;
 }
 var SESSION_ISSUING_ACTIONS = new Set([
   "login",
@@ -37983,6 +38251,12 @@ async function callAction(name, args) {
   if (!def || typeof def.handler !== "function") {
     throw Object.assign(new Error("unknown action"), { status: 404 });
   }
+  if (name === "uploadMedia" || name === "uploadAttachment") {
+    const b64 = args?.dataBase64;
+    if (typeof b64 === "string" && b64.length > 7000000) {
+      throw Object.assign(new Error(name === "uploadMedia" ? "\u753B\u50CF\u304C\u5927\u304D\u3059\u304E\u307E\u3059\u3002\u30A2\u30C3\u30D7\u30ED\u30FC\u30C9\u3067\u304D\u308B\u753B\u50CF\u306F1\u679A\u304A\u3088\u305D5MB\u307E\u3067\u3067\u3059\u3002\u30B5\u30A4\u30BA\u3092\u5C0F\u3055\u304F\u3057\u3066\u518D\u5EA6\u304A\u8A66\u3057\u304F\u3060\u3055\u3044\u3002" : "\u30D5\u30A1\u30A4\u30EB\u304C\u5927\u304D\u3059\u304E\u307E\u3059\u3002\u6DFB\u4ED8\u3067\u304D\u308B\u30D5\u30A1\u30A4\u30EB\u306F1\u4EF65MB\u307E\u3067\u3067\u3059\u3002\u30B5\u30A4\u30BA\u3092\u5C0F\u3055\u304F\u3057\u3066\u518D\u5EA6\u304A\u8A66\u3057\u304F\u3060\u3055\u3044\u3002"), { status: 400 });
+    }
+  }
   let parsed;
   try {
     parsed = def.request.parse(args ?? {});
@@ -38011,7 +38285,7 @@ function headExtras(extra = "") {
   return [
     `<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-${ADSENSE_CLIENT}" crossorigin="anonymous"></script>`,
     `<script async src="https://www.googletagmanager.com/gtag/js?id=${GA4_ID}"></script>`,
-    `<script>window.dataLayer = window.dataLayer || []; function gtag(){dataLayer.push(arguments);} gtag('js', new Date()); gtag('config', '${GA4_ID}');</script>`,
+    `<script nonce="${cspNonceSync()}">window.dataLayer = window.dataLayer || []; function gtag(){dataLayer.push(arguments);} gtag('js', new Date()); gtag('config', '${GA4_ID}');</script>`,
     extra
   ].join(`
     `);
@@ -38059,6 +38333,31 @@ async function portalSettings() {
   } catch {}
   portalCache = { at: Date.now(), ...out };
   return out;
+}
+var faviconCache = { at: 0, href: "/favicon.svg" };
+async function refreshFaviconHref() {
+  if (Date.now() - faviconCache.at < 60000)
+    return;
+  let href = "/favicon.svg";
+  try {
+    const rows = await db.select().from(settings).where(eq(settings.key, "favicon_key"));
+    const key = (rows[0]?.value ?? "").trim();
+    if (key.startsWith("url:")) {
+      href = key.slice(4);
+    } else if (key.startsWith("media:")) {
+      const id = Number(key.slice("media:".length));
+      if (Number.isInteger(id) && id > 0) {
+        const media2 = await db.select().from(media);
+        const row = media2.find((m) => m.id === id);
+        if (row)
+          href = `/blobs/${row.blobKey}`;
+      }
+    }
+  } catch {}
+  faviconCache = { at: Date.now(), href };
+}
+function faviconHrefSync() {
+  return faviconCache.href;
 }
 async function resolveHost(hostname) {
   const blogs2 = await allBlogs();
@@ -38118,9 +38417,12 @@ function logoSrcFor(blog, mediaKeys) {
   }
   return "/logo.svg";
 }
+function isLiveRow(r) {
+  return !r.deletedAt && (r.publishedAt === null || r.publishedAt.getTime() <= Date.now());
+}
 function pageHtml(opts) {
   const siteName = opts.siteName ?? SITE_TITLE;
-  const redirect = opts.redirectHash ? `<script>if(!location.hash){location.replace(${JSON.stringify(`/${opts.redirectHash}`)});}</script>` : "";
+  const redirect = opts.redirectHash ? `<script nonce="${cspNonceSync()}">if(!location.hash){location.replace(${JSON.stringify(`/${opts.redirectHash}`)});}</script>` : "";
   return `<!doctype html>
 <html lang="ja">
   <head>
@@ -38128,14 +38430,21 @@ function pageHtml(opts) {
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>${escapeHtml(opts.title)}</title>
     <meta name="description" content="${escapeHtml(opts.description)}" />
+    <meta name="robots" content="max-image-preview:large" />
     ${opts.noindex ? `<meta name="robots" content="noindex" />
     ` : ""}<link rel="canonical" href="${escapeHtml(opts.canonical)}" />
+    <link rel="icon" href="${escapeHtml(faviconHrefSync())}" />
     <meta property="og:title" content="${escapeHtml(opts.title)}" />
     <meta property="og:description" content="${escapeHtml(opts.description)}" />
     <meta property="og:type" content="${opts.ogType ?? "website"}" />
     <meta property="og:url" content="${escapeHtml(opts.canonical)}" />
     <meta property="og:site_name" content="${escapeHtml(siteName)}" />
-    ${headExtras()}
+    ${opts.ogImage ? `<meta property="og:image" content="${escapeHtml(opts.ogImage)}" />
+    ` : ""}<meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="${escapeHtml(opts.title)}" />
+    <meta name="twitter:description" content="${escapeHtml(opts.description)}" />
+    ${opts.ogImage ? `<meta name="twitter:image" content="${escapeHtml(opts.ogImage)}" />
+    ` : ""}${headExtras()}
   </head>
   <body>
     <header><p><a href="${PORTAL_BASE}/"><img src="${escapeHtml(opts.logoSrc ?? "/logo.svg")}" alt="\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9" style="height:44px;width:auto;max-width:80vw" /></a> <a href="/">${escapeHtml(siteName)} \u30C8\u30C3\u30D7</a></p></header>
@@ -38241,7 +38550,7 @@ ${opts}
       </div>`;
 }
 function pollScriptHtml(articleId) {
-  return `        <script>
+  return `        <script nonce="${cspNonceSync()}">
         (function () {
           var ARTICLE_ID = ${articleId};
           function esc(t) { var d = document.createElement("div"); d.textContent = t; return d.innerHTML; }
@@ -38292,6 +38601,7 @@ function renderArticleBody(md, mediaUrls, linkTrusted = true, topLevel = true, p
 `);
   const blocks = [];
   const headings = [];
+  let tocBlockIndex = null;
   const seen = new Map;
   let pollCursor = 0;
   let para = [];
@@ -38394,6 +38704,13 @@ function renderArticleBody(md, mediaUrls, linkTrusted = true, topLevel = true, p
       i += 1;
       continue;
     }
+    if (trimmed === "<!-- toc -->") {
+      flushPara();
+      if (tocBlockIndex === null)
+        tocBlockIndex = blocks.length;
+      i += 1;
+      continue;
+    }
     if (trimmed === "<!-- ad -->" || trimmed === "<!-- paid -->" || trimmed === "---" || trimmed === "***") {
       flushPara();
       i += 1;
@@ -38411,12 +38728,17 @@ function renderArticleBody(md, mediaUrls, linkTrusted = true, topLevel = true, p
   if (topLevel && headings.length > 1) {
     const items = headings.map((h) => `        <li${h.level === 3 ? ' style="margin-left:1em"' : ""}><a href="#${h.id}">${escapeHtml(h.text)}</a></li>`).join(`
 `);
-    blocks.unshift(`      <nav aria-label="\u76EE\u6B21">
+    const nav = `      <nav aria-label="\u76EE\u6B21">
         <p>\u76EE\u6B21</p>
         <ol>
 ${items}
         </ol>
-      </nav>`);
+      </nav>`;
+    if (tocBlockIndex !== null) {
+      blocks.splice(Math.min(tocBlockIndex, blocks.length), 0, nav);
+    } else {
+      blocks.unshift(nav);
+    }
   }
   return blocks.join(`
 `);
@@ -38511,9 +38833,12 @@ ${blogs2}
 ${latest}
       </ul>`;
 }
+function jsonLdTextOf(value) {
+  return JSON.stringify(value).replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/&/g, "\\u0026").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
+}
 var spaHtmlCache = new Map;
 function getSpaHtml(head) {
-  const key = `${head.canonical}|${head.noindex ? 1 : 0}`;
+  const key = `${head.canonical}|${head.noindex ? 1 : 0}|${faviconHrefSync()}`;
   const hit = spaHtmlCache.get(key);
   if (hit && Date.now() - hit.at < 60000)
     return hit.html;
@@ -38529,13 +38854,26 @@ function getSpaHtml(head) {
   </head>`);
   }
   html = html.replace(/\s*<meta\s+property="og:[^"]*"[^>]*>/g, "");
+  const iconTag = `<link rel="icon" href="${escapeHtml(faviconHrefSync())}" />`;
+  if (/<link\s+rel="icon"[^>]*>/.test(html)) {
+    html = html.replace(/<link\s+rel="icon"[^>]*>/, iconTag);
+  } else {
+    html = html.replace("</head>", `    ${iconTag}
+  </head>`);
+  }
   const extra = [
     `<meta property="og:title" content="${title}" />`,
     `<meta property="og:description" content="${desc}" />`,
     `<meta property="og:type" content="website" />`,
     `<meta property="og:url" content="${escapeHtml(head.canonical)}" />`,
     `<meta property="og:site_name" content="${escapeHtml(head.siteName)}" />`,
+    `<meta name="robots" content="max-image-preview:large" />`,
+    `<meta name="twitter:card" content="summary_large_image" />`,
+    `<meta name="twitter:title" content="${title}" />`,
+    `<meta name="twitter:description" content="${desc}" />`,
+    `<meta name="csp-nonce" content="__CSP_NONCE__" />`,
     `<link rel="canonical" href="${escapeHtml(head.canonical)}" />`,
+    ...head.jsonLd ? [`<script type="application/ld+json">${head.jsonLd}</script>`] : [],
     ...head.noindex ? [`<meta name="robots" content="noindex, nofollow" />`] : []
   ].join(`
     `);
@@ -38551,7 +38889,15 @@ function spaHeadFor(resolution, site, noindex) {
       description: resolution.description || "\u500B\u4EBA\u30D6\u30ED\u30B0\u3084\u500B\u4EBA\u30CB\u30E5\u30FC\u30B9\u30B5\u30A4\u30C8\u3092\u4F5C\u308C\u308B\u30D6\u30ED\u30B0\u30D7\u30E9\u30C3\u30C8\u30D5\u30A9\u30FC\u30E0\u3002",
       canonical: `${site.base}/`,
       siteName: resolution.name,
-      noindex
+      noindex,
+      jsonLd: jsonLdTextOf({
+        "@context": "https://schema.org",
+        "@type": "WebSite",
+        name: resolution.name,
+        url: `${site.base}/`,
+        description: resolution.description || "\u500B\u4EBA\u30D6\u30ED\u30B0\u3084\u500B\u4EBA\u30CB\u30E5\u30FC\u30B9\u30B5\u30A4\u30C8\u3092\u4F5C\u308C\u308B\u30D6\u30ED\u30B0\u30D7\u30E9\u30C3\u30C8\u30D5\u30A9\u30FC\u30E0\u3002",
+        inLanguage: "ja"
+      })
     };
   }
   return {
@@ -38559,7 +38905,16 @@ function spaHeadFor(resolution, site, noindex) {
     description: site.blog?.description?.trim() || `${site.title}\u306E\u8A18\u4E8B\u4E00\u89A7\u3067\u3059\u3002`,
     canonical: `${site.base}/`,
     siteName: site.title,
-    noindex
+    noindex,
+    jsonLd: jsonLdTextOf({
+      "@context": "https://schema.org",
+      "@type": "Blog",
+      name: site.title,
+      url: `${site.base}/`,
+      description: site.blog?.description?.trim() || `${site.title}\u306E\u8A18\u4E8B\u4E00\u89A7\u3067\u3059\u3002`,
+      inLanguage: "ja",
+      publisher: { "@type": "Organization", name: "\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9", url: `${PORTAL_BASE}/` }
+    })
   };
 }
 var ssrHomeCache = new Map;
@@ -38569,7 +38924,7 @@ async function ssrHomeHtml(blogId, site) {
   if (hit && Date.now() - hit.at < 60000)
     return hit.html;
   try {
-    const published = (await db.select().from(articles).where(eq(articles.status, "published"))).filter((r) => blogId === null || (r.blogId ?? 1) === blogId);
+    const published = (await db.select().from(articles).where(eq(articles.status, "published"))).filter((r) => (blogId === null || (r.blogId ?? 1) === blogId) && isLiveRow(r));
     if (published.length === 0)
       return "";
     const byNewest = [...published].sort((x, y) => {
@@ -38821,27 +39176,35 @@ function staticPages(pathname, site, logoSrc) {
   }
   return null;
 }
-var BLOG_CSP = [
-  "default-src 'self'",
-  "script-src 'self' 'unsafe-inline' https://pagead2.googlesyndication.com https://www.googletagmanager.com https://www.google-analytics.com https://googleads.g.doubleclick.net https://tpc.googlesyndication.com https://adservice.google.com https://partner.googleadservices.com https://www.google.com https://www.gstatic.com https://challenges.cloudflare.com",
-  "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob: https:",
-  "font-src 'self' data:",
-  "connect-src 'self' https://www.google-analytics.com https://analytics.google.com https://www.googletagmanager.com https://pagead2.googlesyndication.com https://googleads.g.doubleclick.net https://stats.g.doubleclick.net",
-  "frame-src https://googleads.g.doubleclick.net https://tpc.googlesyndication.com https://www.google.com https://pagead2.googlesyndication.com https://challenges.cloudflare.com https://www.youtube-nocookie.com",
-  "object-src 'none'",
-  "base-uri 'self'",
-  "frame-ancestors 'self'",
-  "form-action 'self'"
-].join("; ");
-function withSecurityHeaders(res) {
+var requestNonceStorage = new AsyncLocalStorage2;
+function cspNonceSync() {
+  return requestNonceStorage.getStore() ?? "";
+}
+function buildCsp(nonce) {
+  return [
+    "default-src 'self'",
+    `script-src 'self' 'nonce-${nonce}' https://pagead2.googlesyndication.com https://www.googletagmanager.com https://www.google-analytics.com https://googleads.g.doubleclick.net https://tpc.googlesyndication.com https://adservice.google.com https://partner.googleadservices.com https://www.google.com https://www.gstatic.com https://challenges.cloudflare.com`,
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob: https:",
+    "font-src 'self' data:",
+    "connect-src 'self' https://www.google-analytics.com https://analytics.google.com https://www.googletagmanager.com https://pagead2.googlesyndication.com https://googleads.g.doubleclick.net https://stats.g.doubleclick.net https://challenges.cloudflare.com",
+    "frame-src https://googleads.g.doubleclick.net https://tpc.googlesyndication.com https://www.google.com https://pagead2.googlesyndication.com https://challenges.cloudflare.com https://www.youtube-nocookie.com",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "frame-ancestors 'self'",
+    "form-action 'self'"
+  ].join("; ");
+}
+function withSecurityHeaders(res, nonce) {
   try {
     res.headers.set("X-Content-Type-Options", "nosniff");
     res.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
     res.headers.set("X-Frame-Options", "SAMEORIGIN");
     res.headers.set("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
-    res.headers.set("Content-Security-Policy", BLOG_CSP);
-  } catch {}
+    res.headers.set("Content-Security-Policy", buildCsp(nonce));
+  } catch {
+    return res;
+  }
   return res;
 }
 function isSensitivePath(path) {
@@ -38863,6 +39226,35 @@ function contentComplete() {
 async function handleRequest(req) {
   const url = new URL(req.url);
   const path = decodeURIComponent(url.pathname);
+  await refreshFaviconHref();
+  if (path === "/favicon.ico") {
+    return new Response(null, {
+      status: 302,
+      headers: { location: faviconHrefSync(), "cache-control": "public, max-age=300" }
+    });
+  }
+  if (path === "/.well-known/security.txt") {
+    const expires = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString();
+    return new Response([
+      "Contact: https://blog.parumenn.com/contact",
+      `Expires: ${expires}`,
+      "Preferred-Languages: ja",
+      "Canonical: https://blog.parumenn.com/.well-known/security.txt",
+      ""
+    ].join(`
+`), { headers: { "content-type": "text/plain; charset=utf-8" } });
+  }
+  const indexNowMatch = /^\/([a-f0-9]{32,64})\.txt$/.exec(path);
+  if (indexNowMatch) {
+    const keyRows = await db.select().from(settings).where(eq(settings.key, "indexnow_key"));
+    const storedKey = (keyRows[0]?.value ?? "").trim();
+    if (storedKey && indexNowMatch[1] === storedKey) {
+      return new Response(storedKey, {
+        headers: { "content-type": "text/plain; charset=utf-8" }
+      });
+    }
+    return new Response("not found", { status: 404 });
+  }
   if (path === "/healthz") {
     return contentComplete() ? new Response("ok", { status: 200 }) : new Response("content incomplete", { status: 503 });
   }
@@ -38902,11 +39294,13 @@ async function handleResolved(req, resolution, path) {
       const data = await requestIpStorage.run(sourceIpOf(req), () => requestAdminTokenStorage.run(adminCookieToken(req), () => requestUserTokenStorage.run(userCookieToken(req), () => requestMetaStorage.run(meta, () => requestVisitorStorage.run(visitor, () => callAction(body2.action, body2.args ?? {}))))));
       const headers = { "content-type": "application/json" };
       let outData = data;
+      let clearLegacySessionCookie = false;
       if (SESSION_ISSUING_ACTIONS.has(body2.action) && data !== null && typeof data === "object" && typeof data.sessionToken === "string" && data.sessionToken) {
         headers["set-cookie"] = setUserCookie(data.sessionToken);
         outData = { ...data, sessionToken: "" };
       } else if (body2.action === "logout" || body2.action === "deleteAccount") {
         headers["set-cookie"] = clearUserCookie();
+        clearLegacySessionCookie = true;
       } else if ((body2.action === "adminLogin" || body2.action === "setAdminPasscode") && data !== null && typeof data === "object" && typeof data.token === "string" && data.token) {
         headers["set-cookie"] = setAdminCookie(data.token);
         outData = { ...data, token: "" };
@@ -38914,6 +39308,11 @@ async function handleResolved(req, resolution, path) {
         headers["set-cookie"] = clearAdminCookie();
       } else if (visitor && !presentedVisitor) {
         headers["set-cookie"] = setVisitorCookie(visitor);
+      }
+      if (clearLegacySessionCookie) {
+        const hdrs = new Headers(headers);
+        hdrs.append("set-cookie", clearLegacyUserCookie());
+        return new Response(JSON.stringify({ data: outData }), { headers: hdrs });
       }
       return new Response(JSON.stringify({ data: outData }), { headers });
     } catch (e) {
@@ -38990,7 +39389,7 @@ async function handleResolved(req, resolution, path) {
     const art = artRows[0];
     if (!art || art.deletedAt)
       return notFound;
-    let allowed = art.status === "published";
+    let allowed = art.status === "published" && !art.paid;
     if (!allowed) {
       const token = userCookieToken(req);
       if (token) {
@@ -39066,7 +39465,7 @@ async function handleResolved(req, resolution, path) {
             <span id="like-count">${a.likes ?? 0}</span>
           </button>
         </p>
-        <script>
+        <script nonce="${cspNonceSync()}">
         (function () {
           var btn = document.getElementById("like-btn");
           if (!btn) return;
@@ -39143,13 +39542,13 @@ async function handleResolved(req, resolution, path) {
           bylineAvatarSrc = `/blobs/${key}`;
       }
       const bylineAvatarHtml = bylineAvatarSrc ? `<img src="${escapeHtml(bylineAvatarSrc)}" alt="" style="width:28px;height:28px;border-radius:50%;object-fit:cover;vertical-align:-8px;margin-right:6px" />` : "";
-      const bylineHtml = authorAccount ? `        <p>${bylineAvatarHtml}\u8457\u8005\uFF1A<a href="/author/${authorAccount.id}">${escapeHtml(authorName)}</a>\uFF08${(a.publishedAt ?? a.createdAt).toISOString().slice(0, 10)} \u516C\u958B\uFF09</p>` : `        <p>${(a.publishedAt ?? a.createdAt).toISOString().slice(0, 10)} \u516C\u958B</p>`;
+      const bylineHtml = authorAccount ? `        <p>${bylineAvatarHtml}\u8457\u8005\uFF1A<a href="${PORTAL_BASE}/author/${authorAccount.id}">${escapeHtml(authorName)}</a>\uFF08${(a.publishedAt ?? a.createdAt).toISOString().slice(0, 10)} \u516C\u958B\uFF09</p>` : `        <p>${(a.publishedAt ?? a.createdAt).toISOString().slice(0, 10)} \u516C\u958B</p>`;
       const paywallHtml = a.paid ? `        <div style="border:2px solid #333;padding:16px;text-align:center;margin:24px 0">
           <p><strong>\u3053\u306E\u5148\u306F\u6709\u6599\u90E8\u5206\u3067\u3059</strong></p>
           <p>\u7D9A\u304D\u306F\u6709\u6599\u7248\u3067\u516C\u958B\u3057\u3066\u3044\u307E\u3059\u3002\u624B\u9806\u3084\u914D\u5E03\u30D5\u30A1\u30A4\u30EB\u306A\u3069\u3001\u5B9F\u52D9\u306B\u4F7F\u3046\u90E8\u5206\u306F\u305D\u3061\u3089\u306B\u307E\u3068\u3081\u3066\u3044\u307E\u3059\u3002</p>
 ${/^https?:\/\//i.test(a.paidUrl) ? `          <p><a href="${escapeHtml(a.paidUrl)}" rel="noreferrer">\u6709\u6599\u7248\u3067\u7D9A\u304D\u3092\u8AAD\u3080</a></p>` : ""}
         </div>` : "";
-      const attRows = (await db.select().from(articleAttachments).where(eq(articleAttachments.articleId, a.id))).sort((x, y) => x.id - y.id);
+      const attRows = a.paid ? [] : (await db.select().from(articleAttachments).where(eq(articleAttachments.articleId, a.id))).sort((x, y) => x.id - y.id);
       const fmtSize = (n) => n >= 1024 * 1024 ? `${(n / (1024 * 1024)).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} B`;
       const attachmentsHtml = attRows.length ? `        <section aria-label="\u6DFB\u4ED8\u30D5\u30A1\u30A4\u30EB" style="border:1px solid #ddd;padding:16px;margin:24px 0">
           <h2 style="font-size:18px;margin:0 0 8px">\u6DFB\u4ED8\u30D5\u30A1\u30A4\u30EB</h2>
@@ -39161,7 +39560,7 @@ ${attRows.map((r) => `            <li><a href="/attachments/${r.id}">${escapeHtm
       const breadcrumbHtml = `      <nav aria-label="\u30D1\u30F3\u304F\u305A\u30EA\u30B9\u30C8">
         <p><a href="/">\u30DB\u30FC\u30E0</a>${a.category ? ` &gt; <a href="/category/${encodeURIComponent(a.category)}">${escapeHtml(a.category)}</a>` : ""} &gt; ${escapeHtml(a.title)}</p>
       </nav>`;
-      const blogMates = (await db.select().from(articles).where(eq(articles.status, "published"))).filter((r) => (r.blogId ?? 1) === (a.blogId ?? 1)).sort((x, y) => {
+      const blogMates = (await db.select().from(articles).where(eq(articles.status, "published"))).filter((r) => (r.blogId ?? 1) === (a.blogId ?? 1) && isLiveRow(r)).sort((x, y) => {
         const dx = x.publishedAt?.getTime() ?? x.createdAt.getTime();
         const dy = y.publishedAt?.getTime() ?? y.createdAt.getTime();
         return dx - dy || x.id - y.id;
@@ -39182,22 +39581,76 @@ ${approvedComments.map((c) => `          <div>
           </div>`).join(`
 `)}
         </section>` : "";
-      const jsonLd = {
-        "@context": "https://schema.org",
-        "@type": "BlogPosting",
-        headline: a.title,
-        description: safeExcerpt(a),
-        datePublished: (a.publishedAt ?? a.createdAt).toISOString(),
-        dateModified: (a.updatedAt ?? a.createdAt).toISOString(),
-        author: { "@type": "Person", name: authorName },
-        mainEntityOfPage: `${site.base}/article/${a.slug}`
+      let coverImage = "";
+      if (a.coverKey?.startsWith("url:"))
+        coverImage = a.coverKey.slice(4);
+      else if (a.coverKey?.startsWith("media:")) {
+        const key = mediaKeys.get(Number(a.coverKey.slice("media:".length)));
+        if (key)
+          coverImage = `${site.base}/blobs/${key}`;
+      } else if (a.coverKey) {
+        coverImage = `${site.base}/${a.coverKey.replace(/^\//, "")}`;
+      }
+      const publishedDate = a.publishedAt ?? a.createdAt;
+      const modifiedDate = a.updatedAt.getTime() >= publishedDate.getTime() ? a.updatedAt : publishedDate;
+      const portal = await portalSettings();
+      const authorLd = {
+        "@type": "Person",
+        name: authorName,
+        url: authorAccount ? `${PORTAL_BASE}/author/${authorAccount.id}` : undefined
       };
-      const jsonLdText = JSON.stringify(jsonLd).replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/&/g, "\\u0026").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
+      if (authorAccount?.xHandle) {
+        authorLd.sameAs = [`https://x.com/${authorAccount.xHandle}`];
+      }
+      const jsonLd = [
+        {
+          "@context": "https://schema.org",
+          "@type": "BlogPosting",
+          headline: a.title,
+          description: safeExcerpt(a),
+          datePublished: publishedDate.toISOString(),
+          dateModified: modifiedDate.toISOString(),
+          ...coverImage ? { image: coverImage } : {},
+          author: authorLd,
+          publisher: {
+            "@type": "Organization",
+            name: portal.name,
+            url: `${PORTAL_BASE}/`,
+            logo: { "@type": "ImageObject", url: `${PORTAL_BASE}/logo.svg` }
+          },
+          mainEntityOfPage: `${site.base}/article/${a.slug}`,
+          inLanguage: "ja"
+        },
+        {
+          "@context": "https://schema.org",
+          "@type": "BreadcrumbList",
+          itemListElement: [
+            { "@type": "ListItem", position: 1, name: portal.name, item: `${PORTAL_BASE}/` },
+            { "@type": "ListItem", position: 2, name: site.title, item: `${site.base}/` },
+            ...a.category ? [
+              {
+                "@type": "ListItem",
+                position: 3,
+                name: a.category,
+                item: `${site.base}/category/${encodeURIComponent(a.category)}`
+              }
+            ] : [],
+            {
+              "@type": "ListItem",
+              position: a.category ? 4 : 3,
+              name: a.title,
+              item: `${site.base}/article/${a.slug}`
+            }
+          ]
+        }
+      ];
+      const jsonLdText = jsonLdTextOf(jsonLd);
       return new Response(pageHtml({
         title: `${a.title} | ${site.title}`,
         description: safeExcerpt(a) || a.subtitle,
         canonical: `${site.base}/article/${a.slug}`,
         ogType: "article",
+        ogImage: coverImage || undefined,
         redirectHash: `#/article/${a.slug}`,
         siteName: site.title,
         logoSrc: logoSrcFor(site.blog, mediaKeys),
@@ -39232,19 +39685,10 @@ ${prevNextHtml}
     return new Response("not found", { status: 404 });
   }
   if (path.startsWith("/author/")) {
-    if (resolution.kind === "portal") {
-      return new Response("not found", { status: 404 });
-    }
     const id = Number(path.slice("/author/".length));
     const account = Number.isInteger(id) && id > 0 ? (await db.select().from(accounts).where(eq(accounts.id, id)))[0] : undefined;
     if (!account)
       return new Response("not found", { status: 404 });
-    const blogId = resolution.kind === "blog" ? resolution.blog.id : null;
-    const mine = (await db.select().from(articles).where(eq(articles.status, "published"))).filter((r) => r.accountId === account.id && (blogId === null || (r.blogId ?? 1) === blogId)).sort((x, y) => {
-      const dx = x.publishedAt?.getTime() ?? x.createdAt.getTime();
-      const dy = y.publishedAt?.getTime() ?? y.createdAt.getTime();
-      return dy - dx;
-    });
     const mediaRows = await db.select().from(media);
     const mediaKeys = new Map(mediaRows.map((m) => [m.id, m.blobKey]));
     let avatarSrc = "";
@@ -39255,20 +39699,59 @@ ${prevNextHtml}
       if (key)
         avatarSrc = `/blobs/${key}`;
     }
+    const profileHtml = `
+${avatarSrc ? `      <p><img src="${escapeHtml(avatarSrc)}" alt="${escapeHtml(account.name)}" style="width:96px;height:96px;border-radius:50%;object-fit:cover" /></p>` : ""}
+${account.bio ? `      <p>${escapeHtml(account.bio)}</p>` : ""}
+${account.xHandle ? `      <p>X: <a href="https://x.com/${encodeURIComponent(account.xHandle)}" rel="noopener noreferrer">@${escapeHtml(account.xHandle)}</a></p>` : ""}`;
+    if (resolution.kind === "portal") {
+      const blogRows = await db.select().from(blogs);
+      const siteUrlRow = await db.select().from(settings).where(eq(settings.key, "site_url"));
+      const legacyBase = (siteUrlRow[0]?.value || PORTAL_BASE).replace(/\/$/, "");
+      const baseOf = (b) => b.slug === LEGACY_BLOG_SLUG ? legacyBase : `https://${b.slug}.parumenn.com`;
+      const eligible = new Map(blogRows.filter((b) => b.status === "active" && !b.deletedAt && (b.indexable || b.slug === LEGACY_BLOG_SLUG)).map((b) => [b.id, b]));
+      const mine = (await db.select().from(articles).where(eq(articles.status, "published"))).filter((r) => r.accountId === account.id && eligible.has(r.blogId ?? 1) && !r.deletedAt && (r.publishedAt === null || r.publishedAt.getTime() <= Date.now())).sort((x, y) => {
+        const dx = x.publishedAt?.getTime() ?? x.createdAt.getTime();
+        const dy = y.publishedAt?.getTime() ?? y.createdAt.getTime();
+        return dy - dx;
+      });
+      const list = mine.map((a) => {
+        const b = eligible.get(a.blogId ?? 1);
+        const href = b ? `${baseOf(b)}/article/${a.slug}` : `/article/${a.slug}`;
+        return `        <li><a href="${escapeHtml(href)}">${escapeHtml(a.title)}</a>\uFF08${(a.publishedAt ?? a.createdAt).toISOString().slice(0, 10)}${b ? ` / ${escapeHtml(b.name)}` : ""}\uFF09 \u2014 ${escapeHtml(safeExcerpt(a))}</li>`;
+      }).join(`
+`);
+      const portal = await portalSettings();
+      return new Response(pageHtml({
+        title: `${account.name} | ${portal.name}`,
+        description: account.bio ? account.bio.slice(0, 120) : `${account.name} \u306E\u8457\u8005\u30DA\u30FC\u30B8\u3067\u3059\u3002${portal.name} \u3067\u516C\u958B\u4E2D\u306E\u8A18\u4E8B\u3092\u307E\u3068\u3081\u3066\u3044\u307E\u3059\u3002`,
+        canonical: `${PORTAL_BASE}/author/${account.id}`,
+        siteName: portal.name,
+        logoSrc: "/logo.svg",
+        body: `      <h1>${escapeHtml(account.name)}</h1>${profileHtml}
+      <h2>\u3053\u306E\u8457\u8005\u306E\u8A18\u4E8B\uFF08${mine.length}\u4EF6\uFF09</h2>
+      <ul>
+${list}
+      </ul>`
+      }), { headers: { "content-type": "text/html; charset=utf-8" } });
+    }
+    const blogId = resolution.kind === "blog" ? resolution.blog.id : null;
+    const mine = (await db.select().from(articles).where(eq(articles.status, "published"))).filter((r) => r.accountId === account.id && (blogId === null || (r.blogId ?? 1) === blogId) && isLiveRow(r)).sort((x, y) => {
+      const dx = x.publishedAt?.getTime() ?? x.createdAt.getTime();
+      const dy = y.publishedAt?.getTime() ?? y.createdAt.getTime();
+      return dy - dx;
+    });
     const list = mine.map((a) => `        <li><a href="/article/${a.slug}">${escapeHtml(a.title)}</a>\uFF08${(a.publishedAt ?? a.createdAt).toISOString().slice(0, 10)}\uFF09 \u2014 ${escapeHtml(safeExcerpt(a))}</li>`).join(`
 `);
     return new Response(pageHtml({
       title: `${account.name} \u306E\u8A18\u4E8B\u4E00\u89A7 | ${site.title}`,
       description: account.bio ? account.bio.slice(0, 120) : `${account.name} \u304C ${site.title} \u306B\u66F8\u3044\u305F\u8A18\u4E8B\u306E\u4E00\u89A7\u3067\u3059\u3002`,
-      canonical: `${site.base}/author/${account.id}`,
+      canonical: `${PORTAL_BASE}/author/${account.id}`,
       redirectHash: `#/author/${account.id}`,
       siteName: site.title,
       logoSrc: logoSrcFor(site.blog, mediaKeys),
       noindex: !!site.blog && site.blog.slug !== LEGACY_BLOG_SLUG && !site.blog.indexable,
-      body: `      <h1>${escapeHtml(account.name)}</h1>
-${avatarSrc ? `      <p><img src="${escapeHtml(avatarSrc)}" alt="${escapeHtml(account.name)}" style="width:96px;height:96px;border-radius:50%;object-fit:cover" /></p>` : ""}
-${account.bio ? `      <p>${escapeHtml(account.bio)}</p>` : ""}
-${account.xHandle ? `      <p>X: <a href="https://x.com/${encodeURIComponent(account.xHandle)}" rel="noopener noreferrer">@${escapeHtml(account.xHandle)}</a></p>` : ""}
+      body: `      <h1>${escapeHtml(account.name)}</h1>${profileHtml}
+      <p><a href="${PORTAL_BASE}/author/${account.id}">\u5168\u30D6\u30ED\u30B0\u306E\u8457\u8005\u30DA\u30FC\u30B8\uFF08\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9\uFF09</a></p>
       <h2>\u3053\u306E\u8457\u8005\u306E\u8A18\u4E8B\uFF08${mine.length}\u4EF6\uFF09</h2>
       <ul>
 ${list}
@@ -39303,7 +39786,7 @@ ${list}
     const isCat = path.startsWith("/category/");
     const name = path.slice(isCat ? "/category/".length : "/tag/".length);
     const rows = (await db.select().from(articles).where(eq(articles.status, "published"))).filter((r) => resolution.kind !== "blog" || (r.blogId ?? 1) === resolution.blog.id);
-    const items = rows.filter((a) => isCat ? a.category === name : JSON.parse(a.tags || "[]").includes(name));
+    const items = rows.filter((a) => isLiveRow(a) && (isCat ? a.category === name : JSON.parse(a.tags || "[]").includes(name)));
     const list = items.map((a) => `        <li><a href="/article/${a.slug}">${escapeHtml(a.title)}</a> \u2014 ${escapeHtml(safeExcerpt(a))}</li>`).join(`
 `);
     const mediaRows = await db.select().from(media);
@@ -39332,6 +39815,8 @@ ${list}
       return new Response("not found", { status: 404 });
     }
     const rows = (await db.select().from(articles).where(eq(articles.status, "published"))).filter((r) => resolution.kind !== "blog" || (r.blogId ?? 1) === resolution.blog.id).filter((r) => {
+      if (!isLiveRow(r))
+        return false;
       const d = r.publishedAt ?? r.createdAt;
       return d.getFullYear() === year && d.getMonth() + 1 === month;
     }).sort((x, y) => {
@@ -39374,7 +39859,7 @@ ${list}
       const f = Bun.file(filePath);
       if (f.size > 0 || await f.exists()) {
         return new Response(f, {
-          headers: path.startsWith("/assets/") ? { "cache-control": "public, max-age=604800" } : {}
+          headers: path.startsWith("/assets/") ? { "cache-control": "public, max-age=31536000, immutable" } : {}
         });
       }
     }
@@ -39389,7 +39874,10 @@ ${list}
       }
     }
     return new Response(html, {
-      headers: { "content-type": "text/html; charset=utf-8" }
+      headers: {
+        "content-type": "text/html; charset=utf-8",
+        "cache-control": "no-cache"
+      }
     });
   }
   const mediaRows404 = await db.select().from(media);
@@ -39605,8 +40093,34 @@ var server = Bun.serve({
   port: PORT,
   hostname: "0.0.0.0",
   maxRequestBodySize: 8 * 1024 * 1024,
+  error(err) {
+    console.error("[server] serve error:", err);
+    const msg = String(err?.message ?? err);
+    if (/body|payload|too large/i.test(msg)) {
+      return Response.json({
+        error: "\u9001\u4FE1\u30C7\u30FC\u30BF\u304C\u4E0A\u9650\uFF088MB\uFF09\u3092\u8D85\u3048\u3066\u3044\u307E\u3059\u3002\u753B\u50CF\u306F1\u679A\u304A\u3088\u305D5MB\u307E\u3067\u3001\u6DFB\u4ED8\u30D5\u30A1\u30A4\u30EB\u306F1\u4EF65MB\u307E\u3067\u3067\u3059\u3002\u30D5\u30A1\u30A4\u30EB\u30B5\u30A4\u30BA\u3092\u5C0F\u3055\u304F\u3057\u3066\u518D\u5EA6\u304A\u8A66\u3057\u304F\u3060\u3055\u3044\u3002"
+      }, { status: 413 });
+    }
+    return Response.json({ error: "\u30B5\u30FC\u30D0\u30FC\u3067\u30A8\u30E9\u30FC\u304C\u767A\u751F\u3057\u307E\u3057\u305F\u3002\u6642\u9593\u3092\u304A\u3044\u3066\u518D\u5EA6\u304A\u8A66\u3057\u304F\u3060\u3055\u3044\u3002" }, { status: 500 });
+  },
   async fetch(req) {
-    return withSecurityHeaders(await handleRequest(req));
+    const nonce = randomBytes2(16).toString("base64");
+    return requestNonceStorage.run(nonce, async () => {
+      const res = await handleRequest(req);
+      const ct = res.headers.get("content-type") ?? "";
+      if (ct.includes("text/html") && new URL(req.url).pathname === "/") {
+        const text = await res.text();
+        if (text.includes("__CSP_NONCE__")) {
+          const headers = new Headers(res.headers);
+          headers.delete("content-length");
+          return withSecurityHeaders(new Response(text.split("__CSP_NONCE__").join(nonce), {
+            status: res.status,
+            headers
+          }), nonce);
+        }
+      }
+      return withSecurityHeaders(res, nonce);
+    });
   }
 });
 console.log(`blog server listening on :${server.port} (static=${STATIC_DIR} data=${DATA_DIR})`);
@@ -39733,6 +40247,23 @@ function renderMail(kind, payload) {
           "\u627F\u8A8D\u5F85\u3061\u306E\u30B3\u30E1\u30F3\u30C8\u306F\u3001\u30C0\u30C3\u30B7\u30E5\u30DC\u30FC\u30C9\u306E\u30B3\u30E1\u30F3\u30C8\u753B\u9762\u3067\u78BA\u8A8D\u3067\u304D\u307E\u3059\u3002",
           "",
           String(payload.articleUrl ?? "")
+        ].join(`
+`)
+      };
+    case "contact_notify":
+      return {
+        subject: "\u304A\u554F\u3044\u5408\u308F\u305B\u304C\u5C4A\u304D\u307E\u3057\u305F",
+        text: [
+          "\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9\u306B\u304A\u554F\u3044\u5408\u308F\u305B\u304C\u5C4A\u304D\u307E\u3057\u305F\u3002",
+          "",
+          `\u304A\u540D\u524D: ${String(payload.name ?? "")}`,
+          `\u30E1\u30FC\u30EB\u30A2\u30C9\u30EC\u30B9: ${String(payload.email ?? "")}`,
+          "",
+          "\u5185\u5BB9:",
+          String(payload.message ?? ""),
+          "",
+          "\u904B\u55B6\u30B3\u30F3\u30BD\u30FC\u30EB\u3067\u78BA\u8A8D\u3067\u304D\u307E\u3059:",
+          String(payload.consoleUrl ?? "")
         ].join(`
 `)
       };

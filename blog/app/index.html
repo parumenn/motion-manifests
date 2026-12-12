@@ -12,12 +12,14 @@
       name="description"
       content="ぱるめんプレスは、個人ブログや個人ニュースサイトを作れるブログプラットフォームです。"
     />
-    <!-- Empty inline icon: stops the browser fetching /favicon.ico, which
-         lives outside the space's routes and fails auth. -->
-    <link rel="icon" href="data:," />
+    <!-- F-20 (batch 3): no icon link here on purpose — the Bun HTML
+         bundler would try to resolve it as a build asset. The server
+         injects the icon link at serve time (configured favicon or
+         the default /favicon.svg); /favicon.ico is answered by a
+         server route for the same reason. -->
     <title>ぱるめんプレス</title>
     
-  <link rel="stylesheet" crossorigin href="./assets/index-n08z77rq.css"><script type="module" crossorigin src="./assets/index-4ykhj028.js"></script></head>
+  <link rel="stylesheet" crossorigin href="./assets/index-gbmnbjjq.css"><script type="module" crossorigin src="./assets/index-5dz21w47.js"></script></head>
   <body>
     <div
       data-generated-space-root=""
