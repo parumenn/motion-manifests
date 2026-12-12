@@ -30197,6 +30197,9 @@ var accounts = sqliteTable("accounts", {
   defaultBlogId: integer("default_blog_id"),
   bio: text("bio").notNull().default(""),
   avatarKey: text("avatar_key").notNull().default(""),
+  nameI18n: text("name_i18n").notNull().default("{}"),
+  bioI18n: text("bio_i18n").notNull().default("{}"),
+  avatarI18n: text("avatar_i18n").notNull().default("{}"),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date)
 });
 var adminSessions = sqliteTable("admin_sessions", {
@@ -31253,6 +31256,53 @@ function sanitizeBlogI18n(input) {
 }
 var blogNameI18nArg = record(string2().max(8), string2().trim().max(100)).optional();
 var blogDescriptionI18nArg = record(string2().max(8), string2().trim().max(500)).optional();
+function parseAccountI18n(raw) {
+  return parseBlogI18n(raw);
+}
+function accountNameFor(account, lang) {
+  if (lang) {
+    const v = parseAccountI18n(account.nameI18n)[lang]?.trim();
+    if (v)
+      return v;
+  }
+  return account.name;
+}
+function accountBioFor(account, lang) {
+  if (lang) {
+    const v = parseAccountI18n(account.bioI18n)[lang]?.trim();
+    if (v)
+      return v;
+  }
+  return account.bio ?? "";
+}
+function accountAvatarKeyFor(account, lang) {
+  if (lang) {
+    const v = parseAccountI18n(account.avatarI18n)[lang]?.trim();
+    if (v)
+      return v;
+  }
+  return account.avatarKey ?? "";
+}
+function sanitizeAccountI18n(input) {
+  return sanitizeBlogI18n(input);
+}
+function sanitizeAccountAvatarI18n(input) {
+  const out = {};
+  if (!input)
+    return out;
+  for (const [k, v] of Object.entries(input)) {
+    if (k === PLATFORM_LANG || !languageDef(k))
+      continue;
+    const t = typeof v === "string" ? v.trim() : "";
+    if (t && t.length <= 500 && (t.startsWith("media:") || t.startsWith("url:"))) {
+      out[k] = t;
+    }
+  }
+  return out;
+}
+var accountNameI18nArg = record(string2().max(8), string2().trim().max(100)).optional();
+var accountBioI18nArg = record(string2().max(8), string2().trim().max(2000)).optional();
+var accountAvatarI18nArg = record(string2().max(8), string2().trim().max(500)).optional();
 function articleLangOf(a) {
   return a.lang && languageDef(a.lang) ? a.lang : PLATFORM_LANG;
 }
@@ -34887,7 +34937,7 @@ Sitemap: ${base}/sitemap.xml`;
     }
   }),
   listAccounts: defineAction({
-    description: "Lists the posting accounts (public-safe fields only: name, X handle, auto-post flag, public bio and avatar key for bylines and author pages).",
+    description: "Lists the posting accounts (public-safe fields only: name, X handle, auto-post flag, public bio and avatar key for bylines and author pages). J-115: each entry also carries the per-language profile overrides (nameI18n / bioI18n / avatarI18n maps) so reader surfaces resolve the author identity in the page's display language.",
     request: object({}),
     response: object({
       accounts: array(object({
@@ -34897,7 +34947,10 @@ Sitemap: ${base}/sitemap.xml`;
         autoX: boolean2(),
         isDefault: boolean2(),
         bio: string2(),
-        avatarKey: string2()
+        avatarKey: string2(),
+        nameI18n: record(string2(), string2()),
+        bioI18n: record(string2(), string2()),
+        avatarI18n: record(string2(), string2())
       }))
     }),
     async handler(ctx) {
@@ -34911,7 +34964,10 @@ Sitemap: ${base}/sitemap.xml`;
           autoX: a.autoX,
           isDefault: a.isDefault,
           bio: a.bio ?? "",
-          avatarKey: a.avatarKey ?? ""
+          avatarKey: a.avatarKey ?? "",
+          nameI18n: parseAccountI18n(a.nameI18n),
+          bioI18n: parseAccountI18n(a.bioI18n),
+          avatarI18n: parseAccountI18n(a.avatarI18n)
         }))
       };
     }
@@ -34926,7 +34982,10 @@ Sitemap: ${base}/sitemap.xml`;
         xHandle: string2(),
         bio: string2(),
         avatarKey: string2(),
-        isDefault: boolean2()
+        isDefault: boolean2(),
+        nameI18n: record(string2(), string2()),
+        bioI18n: record(string2(), string2()),
+        avatarI18n: record(string2(), string2())
       }).nullable(),
       articles: array(articleSummarySchema),
       total: number2()
@@ -34951,7 +35010,10 @@ Sitemap: ${base}/sitemap.xml`;
           xHandle: account.xHandle,
           bio: account.bio ?? "",
           avatarKey: account.avatarKey ?? "",
-          isDefault: account.isDefault
+          isDefault: account.isDefault,
+          nameI18n: parseAccountI18n(account.nameI18n),
+          bioI18n: parseAccountI18n(account.bioI18n),
+          avatarI18n: parseAccountI18n(account.avatarI18n)
         },
         articles: mine.map(toSummary),
         total: mine.length
@@ -35115,7 +35177,10 @@ Sitemap: ${base}/sitemap.xml`;
         defaultBlogId: number2().nullable(),
         ownedBlogCount: number2(),
         bio: string2(),
-        avatarKey: string2()
+        avatarKey: string2(),
+        nameI18n: record(string2(), string2()),
+        bioI18n: record(string2(), string2()),
+        avatarI18n: record(string2(), string2())
       }))
     }),
     async handler(ctx, args) {
@@ -35137,13 +35202,16 @@ Sitemap: ${base}/sitemap.xml`;
           defaultBlogId: a.defaultBlogId ?? null,
           ownedBlogCount: blogs2.filter((b) => b.ownerAccountId === a.id).length,
           bio: a.bio ?? "",
-          avatarKey: a.avatarKey ?? ""
+          avatarKey: a.avatarKey ?? "",
+          nameI18n: parseAccountI18n(a.nameI18n),
+          bioI18n: parseAccountI18n(a.bioI18n),
+          avatarI18n: parseAccountI18n(a.avatarI18n)
         }))
       };
     }
   }),
   saveAccount: defineAction({
-    description: "Creates or updates a posting account: display name, note, X handle, X auto-post flag and template, default flag, blog-creation permission, and default blog. A newly created account automatically becomes a poster on the legacy blog, exactly the access every account has today. Requires an admin token.",
+    description: 'Creates or updates a posting account: display name, note, X handle, X auto-post flag and template, default flag, blog-creation permission, and default blog. A newly created account automatically becomes a poster on the legacy blog, exactly the access every account has today. Requires an admin token. J-115: nameI18n / bioI18n / avatarI18n set the per-language profile overrides ({lang: text} for name/bio, {lang: avatarKey} for the icon); when a map is sent it replaces the stored map wholesale (a language mapped to "" drops its override), and when it is omitted the stored map is left untouched.',
     request: object({
       token: string2().max(200).default(""),
       id: number2().int().positive().optional(),
@@ -35156,7 +35224,10 @@ Sitemap: ${base}/sitemap.xml`;
       canCreateBlogs: boolean2().default(false),
       defaultBlogId: number2().int().positive().nullable().default(null),
       bio: string2().max(2000).default(""),
-      avatarKey: string2().max(500).default("")
+      avatarKey: string2().max(500).default(""),
+      nameI18n: accountNameI18nArg,
+      bioI18n: accountBioI18nArg,
+      avatarI18n: accountAvatarI18nArg
     }),
     response: object({ id: number2() }),
     async handler(ctx, args) {
@@ -35188,6 +35259,15 @@ Sitemap: ${base}/sitemap.xml`;
         bio: args.bio,
         avatarKey: args.avatarKey
       };
+      if (args.nameI18n !== undefined) {
+        values.nameI18n = JSON.stringify(sanitizeAccountI18n(args.nameI18n));
+      }
+      if (args.bioI18n !== undefined) {
+        values.bioI18n = JSON.stringify(sanitizeAccountI18n(args.bioI18n));
+      }
+      if (args.avatarI18n !== undefined) {
+        values.avatarI18n = JSON.stringify(sanitizeAccountAvatarI18n(args.avatarI18n));
+      }
       if (!accessAdmin && args.id) {
         const [cur] = await db.select().from(accounts).where(eq(accounts.id, args.id));
         if (cur) {
@@ -37274,6 +37354,81 @@ Sitemap: ${base}/sitemap.xml`;
       return blogAnalyticsImpl(ctx, blog.id, args.days, await blogOwnerIsPaid(ctx, blog));
     }
   }),
+  apiGetAccountProfile: defineAction({
+    description: "Blog API for agents (J-115, \xA721.5): the API account's OWN public author profile \u2014 display name, bio, avatar key, X handle \u2014 plus the per-language overrides (nameI18n / bioI18n / avatarI18n maps). The API key identifies the account, so this can only ever read the caller's own profile; reader surfaces resolve the maps against the page's display language and fall back to the default fields.",
+    request: object({
+      apiKey: string2().min(1).max(200)
+    }),
+    response: object({
+      id: number2(),
+      name: string2(),
+      bio: string2(),
+      avatarKey: string2(),
+      xHandle: string2(),
+      nameI18n: record(string2(), string2()),
+      bioI18n: record(string2(), string2()),
+      avatarI18n: record(string2(), string2())
+    }),
+    async handler(ctx, args) {
+      const account = await apiRequireAccount(ctx, args.apiKey);
+      return {
+        id: account.id,
+        name: account.name,
+        bio: account.bio ?? "",
+        avatarKey: account.avatarKey ?? "",
+        xHandle: account.xHandle,
+        nameI18n: parseAccountI18n(account.nameI18n),
+        bioI18n: parseAccountI18n(account.bioI18n),
+        avatarI18n: parseAccountI18n(account.avatarI18n)
+      };
+    }
+  }),
+  apiUpdateAccountProfile: defineAction({
+    description: `Blog API for agents (J-115, \xA721.5): updates the API account's OWN author profile. Omitted fields keep their stored values (merge semantics like apiUpdateBlog); when an i18n map is sent it replaces the stored map wholesale \u2014 a language mapped to "" drops its override, and avatar overrides accept only "media:<id>" / "url:<https://...>" keys (anything else is dropped). The author page and article URLs are shared across languages and never change.`,
+    request: object({
+      apiKey: string2().min(1).max(200),
+      name: string2().trim().min(1).max(100).optional(),
+      bio: string2().max(2000).optional(),
+      avatarKey: string2().max(500).optional(),
+      xHandle: string2().trim().max(100).optional(),
+      nameI18n: accountNameI18nArg,
+      bioI18n: accountBioI18nArg,
+      avatarI18n: accountAvatarI18nArg
+    }),
+    response: object({ ok: literal(true), accountId: number2() }),
+    async handler(ctx, args) {
+      const account = await apiRequireAccount(ctx, args.apiKey);
+      const db = ctx.db();
+      const patch = {};
+      if (args.name !== undefined)
+        patch.name = args.name;
+      if (args.bio !== undefined)
+        patch.bio = args.bio;
+      if (args.avatarKey !== undefined)
+        patch.avatarKey = args.avatarKey;
+      if (args.xHandle !== undefined) {
+        const xHandle = args.xHandle.replace(/^@/, "");
+        if (xHandle && !/^[A-Za-z0-9_]{1,15}$/.test(xHandle)) {
+          throw httpError(400, "X\u306E\u30CF\u30F3\u30C9\u30EB\u306F\u534A\u89D2\u82F1\u6570\u5B57\u3068\u30A2\u30F3\u30C0\u30FC\u30B9\u30B3\u30A2\uFF0815\u6587\u5B57\u4EE5\u5185\uFF09\u3067\u5165\u529B\u3057\u3066\u304F\u3060\u3055\u3044\u3002");
+        }
+        patch.xHandle = xHandle;
+      }
+      if (args.nameI18n !== undefined) {
+        patch.nameI18n = JSON.stringify(sanitizeAccountI18n(args.nameI18n));
+      }
+      if (args.bioI18n !== undefined) {
+        patch.bioI18n = JSON.stringify(sanitizeAccountI18n(args.bioI18n));
+      }
+      if (args.avatarI18n !== undefined) {
+        patch.avatarI18n = JSON.stringify(sanitizeAccountAvatarI18n(args.avatarI18n));
+      }
+      if (Object.keys(patch).length > 0) {
+        await db.update(accounts).set(patch).where(eq(accounts.id, account.id));
+        ctx.invalidateQueries();
+      }
+      return { ok: true, accountId: account.id };
+    }
+  }),
   apiListBlogRedirects: defineAction({
     description: "Blog API for agents: lists a blog's owner-managed path redirect rules (PERK-J). Blog owner only; readable regardless of plan (mirrors listBlogRedirects).",
     request: object({
@@ -38264,7 +38419,7 @@ Sitemap: ${base}/sitemap.xml`;
     }
   }),
   listMyAccounts: defineAction({
-    description: "The logged-in user's author profiles with API key state (\xA75.1 API\u30AD\u30FC).",
+    description: "The logged-in user's author profiles with API key state (\xA75.1 API\u30AD\u30FC). J-115: each entry also carries the per-language profile overrides (nameI18n / bioI18n / avatarI18n) so the account settings card seeds its per-language rows from this same payload.",
     request: object({}),
     response: object({
       accounts: array(object({
@@ -38276,6 +38431,9 @@ Sitemap: ${base}/sitemap.xml`;
         xTemplate: string2(),
         bio: string2(),
         avatarKey: string2(),
+        nameI18n: record(string2(), string2()),
+        bioI18n: record(string2(), string2()),
+        avatarI18n: record(string2(), string2()),
         isDefault: boolean2(),
         canCreateBlogs: boolean2(),
         defaultBlogId: number2().nullable(),
@@ -38297,6 +38455,9 @@ Sitemap: ${base}/sitemap.xml`;
           xTemplate: a.xTemplate,
           bio: a.bio,
           avatarKey: a.avatarKey,
+          nameI18n: parseAccountI18n(a.nameI18n),
+          bioI18n: parseAccountI18n(a.bioI18n),
+          avatarI18n: parseAccountI18n(a.avatarI18n),
           isDefault: a.isDefault,
           canCreateBlogs: a.canCreateBlogs,
           defaultBlogId: a.defaultBlogId,
@@ -44335,12 +44496,13 @@ async function handleResolved(req, resolution, path) {
       }
       const accountRows = await db.select().from(accounts);
       const authorAccount = accountRows.find((x) => x.id === a.accountId) ?? accountRows.find((x) => x.isDefault) ?? accountRows[0];
-      const authorName = authorAccount?.name ?? "\u3053\u3053\u306B\u3083\u3059";
+      const authorName = authorAccount ? accountNameFor(authorAccount, uiLang) : "\u3053\u3053\u306B\u3083\u3059";
+      const authorAvatarKey = authorAccount ? accountAvatarKeyFor(authorAccount, uiLang) : "";
       let bylineAvatarSrc = "";
-      if (authorAccount?.avatarKey?.startsWith("url:")) {
-        bylineAvatarSrc = authorAccount.avatarKey.slice(4);
-      } else if (authorAccount?.avatarKey?.startsWith("media:")) {
-        const key = mediaKeys.get(Number(authorAccount.avatarKey.slice("media:".length)));
+      if (authorAvatarKey.startsWith("url:")) {
+        bylineAvatarSrc = authorAvatarKey.slice(4);
+      } else if (authorAvatarKey.startsWith("media:")) {
+        const key = mediaKeys.get(Number(authorAvatarKey.slice("media:".length)));
         if (key)
           bylineAvatarSrc = `/blobs/${key}`;
       }
@@ -44616,19 +44778,22 @@ ${resultsHtml}`
     if (!account)
       return new Response("not found", { status: 404 });
     const uiLang = resolveSsrUiLang(req);
+    const displayName = accountNameFor(account, uiLang);
+    const displayBio = accountBioFor(account, uiLang);
+    const displayAvatarKey = accountAvatarKeyFor(account, uiLang);
     const mediaRows = await db.select().from(media);
     const mediaKeys = new Map(mediaRows.map((m) => [m.id, m.blobKey]));
     let avatarSrc = "";
-    if (account.avatarKey?.startsWith("url:"))
-      avatarSrc = account.avatarKey.slice(4);
-    else if (account.avatarKey?.startsWith("media:")) {
-      const key = mediaKeys.get(Number(account.avatarKey.slice("media:".length)));
+    if (displayAvatarKey.startsWith("url:"))
+      avatarSrc = displayAvatarKey.slice(4);
+    else if (displayAvatarKey.startsWith("media:")) {
+      const key = mediaKeys.get(Number(displayAvatarKey.slice("media:".length)));
       if (key)
         avatarSrc = `/blobs/${key}`;
     }
     const profileHtml = `
-${avatarSrc ? `      <p><img src="${escapeHtml(avatarSrc)}" alt="${escapeHtml(account.name)}" style="width:96px;height:96px;border-radius:50%;object-fit:cover" /></p>` : ""}
-${account.bio ? `      <p>${escapeHtml(account.bio)}</p>` : ""}
+${avatarSrc ? `      <p><img src="${escapeHtml(avatarSrc)}" alt="${escapeHtml(displayName)}" style="width:96px;height:96px;border-radius:50%;object-fit:cover" /></p>` : ""}
+${displayBio ? `      <p>${escapeHtml(displayBio)}</p>` : ""}
 ${account.xHandle ? `      <p>X: <a href="https://x.com/${encodeURIComponent(account.xHandle)}" rel="noopener noreferrer">@${escapeHtml(account.xHandle)}</a></p>` : ""}`;
     if (resolution.kind === "portal") {
       const blogRows = await db.select().from(blogs);
@@ -44649,13 +44814,13 @@ ${account.xHandle ? `      <p>X: <a href="https://x.com/${encodeURIComponent(acc
 `);
       const portal = await portalSettings();
       return new Response(pageHtml({
-        title: `${account.name} | ${portal.name}`,
-        description: account.bio ? account.bio.slice(0, 120) : ssrT(uiLang, "authorHubDesc", { name: account.name, site: portal.name }),
+        title: `${displayName} | ${portal.name}`,
+        description: displayBio ? displayBio.slice(0, 120) : ssrT(uiLang, "authorHubDesc", { name: displayName, site: portal.name }),
         canonical: `${PORTAL_BASE}/author/${account.id}`,
         siteName: portal.name,
         logoSrc: "/logo.svg",
         uiLang,
-        body: `      <h1>${escapeHtml(account.name)}</h1>${profileHtml}
+        body: `      <h1>${escapeHtml(displayName)}</h1>${profileHtml}
       <h2>${ssrT(uiLang, "authorArticlesHeading", { n: mine.length })}</h2>
       <ul>
 ${list}
@@ -44671,15 +44836,15 @@ ${list}
     const list = mine.map((a) => `        <li><a href="${escapeHtml(articlePathOf(a))}">${escapeHtml(a.title)}</a>\uFF08${ssrFmtDate(a.publishedAt ?? a.createdAt, uiLang)}\uFF09 \u2014 ${escapeHtml(safeExcerpt(a))}</li>`).join(`
 `);
     return new Response(pageHtml({
-      title: `${ssrT(uiLang, "authorArticlesTitle", { name: account.name })} | ${ssrSiteTitle(site, uiLang)}`,
-      description: account.bio ? account.bio.slice(0, 120) : ssrT(uiLang, "authorPageDesc", { name: account.name, site: ssrSiteTitle(site, uiLang) }),
+      title: `${ssrT(uiLang, "authorArticlesTitle", { name: displayName })} | ${ssrSiteTitle(site, uiLang)}`,
+      description: displayBio ? displayBio.slice(0, 120) : ssrT(uiLang, "authorPageDesc", { name: displayName, site: ssrSiteTitle(site, uiLang) }),
       canonical: `${PORTAL_BASE}/author/${account.id}`,
       redirectHash: `#/author/${account.id}`,
       siteName: ssrSiteTitle(site, uiLang),
       logoSrc: logoSrcFor(site.blog, mediaKeys),
       noindex: !!site.blog && site.blog.slug !== LEGACY_BLOG_SLUG && !site.blog.indexable,
       uiLang,
-      body: `      <h1>${escapeHtml(account.name)}</h1>${profileHtml}
+      body: `      <h1>${escapeHtml(displayName)}</h1>${profileHtml}
       <p><a href="${PORTAL_BASE}/author/${account.id}">${ssrT(uiLang, "allBlogsAuthorPage")}</a></p>
       <h2>${ssrT(uiLang, "authorArticlesHeading", { n: mine.length })}</h2>
       <ul>
