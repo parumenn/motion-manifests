@@ -1,4 +1,4 @@
-# ぱるめん部ログ (blog.parumenn.com) 専用アプリ
+# ぱるめんプレス (blog.parumenn.com) ポータル／ブログ基盤アプリ
 # books 方式: git-sync が motion-manifests を配信し、blog/server/server.mjs を
 # Bun で実行する。DB は SQLite ファイル (blog-data PVC / hostPath) に置く。
 apiVersion: v1
@@ -86,9 +86,9 @@ spec:
         app: blog-app
       annotations:
         # server.mjs を差し替えたらこの値を更新して Pod をロールさせる（値は blog/server/server.mjs の sha256 先頭16桁）
-        blog/src-sha256: "11ce7ce5005b6351"
+        blog/src-sha256: "d5b1cf4f91ee917f"
         # クライアントバンドルだけ差し替えたときも Pod をロールさせる（値は blog/app/assets の JS バンドルの sha256 先頭16桁。SPA の index.html はサーバがメモリにキャッシュするため）
-        blog/client-sha256: "f651728800f74fd6"
+        blog/client-sha256: "4d2cd5a48add4c09"
     spec:
       containers:
       # git-sync は blog-gitsync Deployment に分離した (blog-gitsync.yaml)。
@@ -129,6 +129,9 @@ spec:
           valueFrom: { secretKeyRef: { name: motion-secrets, key: smtp-pass } }
         - name: NOTIFY_SMTP_FROM
           valueFrom: { secretKeyRef: { name: motion-secrets, key: mail-from } }
+        # 二要素認証 (TOTP) の秘密鍵を暗号化するキー (値は blog-secrets に置く)。
+        - name: BLOG_TOTP_ENC_KEY
+          valueFrom: { secretKeyRef: { name: blog-secrets, key: totp-enc-key } }
         resources:
           requests: { memory: "64Mi", cpu: "50m" }
           limits: { memory: "384Mi", cpu: "500m" }
