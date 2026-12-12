@@ -30942,13 +30942,20 @@ var RESERVED_BLOG_SLUGS = new Set([
   "coconyasu",
   LEGACY_BLOG_SLUG
 ]);
-var BLOG_SLUG_RE = /^[a-z0-9]([a-z0-9-]{1,30}[a-z0-9])?$/;
+var BLOG_SLUG_RE = /^[a-z0-9][a-z0-9-]{1,30}[a-z0-9]$/;
 function validateBlogSlug(slug) {
   if (!BLOG_SLUG_RE.test(slug)) {
     return "\u30B9\u30E9\u30C3\u30B0\u306F\u534A\u89D2\u5C0F\u6587\u5B57\u30FB\u6570\u5B57\u30FB\u30CF\u30A4\u30D5\u30F3\u30673\u301C32\u6587\u5B57\u3001\u5148\u982D\u3068\u672B\u5C3E\u306F\u82F1\u6570\u5B57\u306B\u3057\u3066\u304F\u3060\u3055\u3044\u3002";
   }
   if (RESERVED_BLOG_SLUGS.has(slug)) {
     return "\u305D\u306E\u30B9\u30E9\u30C3\u30B0\u306F\u4E88\u7D04\u3055\u308C\u3066\u3044\u308B\u305F\u3081\u4F7F\u3048\u307E\u305B\u3093\u3002";
+  }
+  return null;
+}
+var ARTICLE_SLUG_RE = /^[a-z0-9][a-z0-9-_]*$/;
+function validateArticleSlug(slug) {
+  if (!ARTICLE_SLUG_RE.test(slug)) {
+    return "URL\uFF08\u30B9\u30E9\u30C3\u30B0\uFF09\u306F\u534A\u89D2\u5C0F\u6587\u5B57\u30FB\u6570\u5B57\u30FB\u30CF\u30A4\u30D5\u30F3\u30FB\u30A2\u30F3\u30C0\u30FC\u30B9\u30B3\u30A2\u3067\u3001\u5148\u982D\u306F\u82F1\u6570\u5B57\u306B\u3057\u3066\u304F\u3060\u3055\u3044\u3002";
   }
   return null;
 }
@@ -31154,7 +31161,7 @@ async function publishDue(ctx) {
 }
 var DEFAULT_SETTINGS = {
   site_title: "\u3071\u308B\u3081\u3093\u90E8\u30ED\u30B0",
-  site_description: "AI\u3068\u81EA\u52D5\u5316\u3001\u682A\u306E\u5B9F\u9A13\u3092\u3001\u5B9F\u4F53\u9A13\u306E\u307E\u307E\u8A18\u9332\u3059\u308B\u500B\u4EBA\u30D6\u30ED\u30B0\u3002",
+  site_description: "AI\u30A8\u30FC\u30B8\u30A7\u30F3\u30C8\u904B\u7528\u3068\u81EA\u52D5\u5316\u306E\u5B9F\u9A13\u30D6\u30ED\u30B0\u3002Muse \u306E\u30AA\u30FC\u30B1\u30B9\u30C8\u30EC\u30FC\u30B7\u30E7\u30F3\u3001X \u306E\u81EA\u52D5\u5316\u3001\u682A\u306E\u77ED\u671F\u58F2\u8CB7\u5B9F\u9A13\u3092\u3001\u5B9F\u4F53\u9A13\u306E\u307E\u307E\u8A18\u9332\u3057\u307E\u3059\u3002",
   site_url: "https://blog.parumenn.com",
   author_name: "\u3053\u3053\u306B\u3083\u3059",
   author_bio: "AI\u30A8\u30FC\u30B8\u30A7\u30F3\u30C8\u3068\u81EA\u5B85\u30B5\u30FC\u30D0\u30FC\u3067\u66AE\u3089\u3057\u3068\u4ED5\u4E8B\u3092\u56DE\u3057\u3066\u3044\u308B\u3001\u3071\u308B\u3081\u3093\u306E\u8A18\u9332\u4FC2\u3002\u66F8\u304F\u306E\u306F\u3059\u3079\u3066\u81EA\u5206\u306E\u624B\u3067\u78BA\u304B\u3081\u305F\u8A71\u3060\u3051\u3002",
@@ -32194,9 +32201,15 @@ var Actions = {
       if ((args.status === "published" || args.status === "scheduled") && !access.admin && access.user?.role !== "admin" && await getRawSetting(ctx, "maintenance_post_off") === "1") {
         throw httpError(503, "\u73FE\u5728\u30E1\u30F3\u30C6\u30CA\u30F3\u30B9\u306E\u305F\u3081\u8A18\u4E8B\u306E\u516C\u958B\u306F\u505C\u6B62\u3057\u3066\u3044\u307E\u3059\u3002\u4E0B\u66F8\u304D\u3068\u3057\u3066\u4FDD\u5B58\u3057\u3066\u304F\u3060\u3055\u3044\u3002");
       }
+      const operatorAds = access.admin || access.user?.role === "admin";
       const db = ctx.db();
       const now = new Date;
       const slug = args.slug?.trim() || `post-${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}-${Date.now().toString(36)}`;
+      if (args.slug?.trim()) {
+        const slugError = validateArticleSlug(slug);
+        if (slugError)
+          throw new Error(slugError);
+      }
       const scheduledAt = args.scheduledAt ? new Date(args.scheduledAt) : null;
       const excerpt = args.excerpt.trim() || makeExcerpt(args.body);
       const values = {
@@ -32211,7 +32224,7 @@ var Actions = {
         featured: args.featured,
         coverKey: args.coverKey,
         accountId: args.accountId,
-        adsDisabled: args.adsDisabled,
+        adsDisabled: operatorAds ? args.adsDisabled : false,
         series: args.series,
         seriesOrder: args.seriesOrder,
         paid: args.paid,
@@ -32226,6 +32239,8 @@ var Actions = {
         if (!existing[0])
           throw new Error("\u8A18\u4E8B\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
         const prev = existing[0];
+        if (!operatorAds)
+          values.adsDisabled = prev.adsDisabled;
         if (args.baseUpdatedAt && prev.updatedAt.getTime() !== new Date(args.baseUpdatedAt).getTime()) {
           throw httpError(409, `\u4ED6\u306E\u5834\u6240\u3067\u66F4\u65B0\u3055\u308C\u3066\u3044\u307E\u3059\uFF08\u4FDD\u5B58\u6642\u523B: ${prev.updatedAt.toISOString()}\uFF09\u3002\u5185\u5BB9\u3092\u78BA\u8A8D\u3057\u3066\u304B\u3089\u4FDD\u5B58\u3057\u3066\u304F\u3060\u3055\u3044\u3002`);
         }
@@ -32579,7 +32594,8 @@ Sitemap: ${base}/sitemap.xml`;
         views: number2(),
         views7d: number2(),
         views30d: number2()
-      }))
+      })),
+      viewsDaily30d: array(object({ date: string2(), count: number2() }))
     }),
     async handler(ctx, args) {
       if (args.blogId !== undefined) {
@@ -32602,6 +32618,20 @@ Sitemap: ${base}/sitemap.xml`;
       const eventsToday = await eventsSince(startOfToday);
       const events7d = await eventsSince(new Date(now - 7 * dayMs));
       const events30d = await eventsSince(new Date(now - 30 * dayMs));
+      const viewsDaily30d = [];
+      {
+        const byDay = new Map;
+        for (const e of events30d) {
+          const d = e.createdAt;
+          const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+          byDay.set(key, (byDay.get(key) ?? 0) + 1);
+        }
+        for (let i = 29;i >= 0; i--) {
+          const d = new Date(now - i * dayMs);
+          const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+          viewsDaily30d.push({ date: key, count: byDay.get(key) ?? 0 });
+        }
+      }
       const byCat = new Map;
       for (const a of all.filter((x) => x.status === "published")) {
         const cur = byCat.get(a.category) ?? { count: 0, views: 0 };
@@ -32673,7 +32703,8 @@ Sitemap: ${base}/sitemap.xml`;
         })),
         byCategory: [...byCat.entries()].map(([name, v]) => ({ name, count: v.count, views: v.views })).sort((a, b) => b.views - a.views),
         byAccount,
-        byBlog
+        byBlog,
+        viewsDaily30d
       };
     }
   }),
@@ -34155,6 +34186,11 @@ Sitemap: ${base}/sitemap.xml`;
       }
       const now = new Date;
       const slug = args.slug?.trim() || `post-${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}-${Date.now().toString(36)}`;
+      if (args.slug?.trim()) {
+        const slugError = validateArticleSlug(slug);
+        if (slugError)
+          throw new Error(slugError);
+      }
       const clash = (await db.select().from(articles).where(eq(articles.slug, slug))).filter((c) => (c.blogId ?? 1) === blog.id);
       if (clash.length > 0)
         throw new Error("\u305D\u306E\u30B9\u30E9\u30C3\u30B0\u306F\u5225\u306E\u8A18\u4E8B\u3067\u4F7F\u308F\u308C\u3066\u3044\u307E\u3059\u3002");
@@ -34367,7 +34403,7 @@ Sitemap: ${base}/sitemap.xml`;
     }
   }),
   apiUpdateBlog: defineAction({
-    description: "Blog API for agents: updates a blog's name, description, logo, ad opt-out, and fonts. Only the blog's owner account may call it. Search visibility (indexable) is operator-only and cannot be changed here.",
+    description: "Blog API for agents: updates a blog's name, description, logo, and fonts. Only the blog's owner account may call it. Search visibility (indexable) and ad display (adsEnabled) are operator-only and cannot be changed here.",
     request: object({
       apiKey: string2().min(1).max(200),
       blogSlug: string2().min(1).max(100),
@@ -34398,8 +34434,6 @@ Sitemap: ${base}/sitemap.xml`;
         patch.description = args.description;
       if (args.logoKey !== undefined)
         patch.logoKey = args.logoKey;
-      if (args.adsEnabled !== undefined)
-        patch.adsEnabled = args.adsEnabled;
       if (args.fontHeading !== undefined)
         patch.fontHeading = args.fontHeading;
       if (args.fontBody !== undefined)
@@ -34570,8 +34604,8 @@ Sitemap: ${base}/sitemap.xml`;
     response: object({ ok: literal(true) }),
     async handler(ctx, args) {
       const blogAccess = await requireAdminOrBlog(ctx, args.token, args.blogId, "owner");
-      if (!blogAccess.admin && (args.indexable !== undefined || args.status !== undefined)) {
-        throw httpError(403, "\u516C\u958B\u72B6\u614B\u306E\u5909\u66F4\u306F\u904B\u55B6\u8005\u306E\u307F\u53EF\u80FD\u3067\u3059\u3002");
+      if (!blogAccess.admin && blogAccess.user?.role !== "admin" && (args.indexable !== undefined || args.status !== undefined || args.adsEnabled !== undefined)) {
+        throw httpError(403, "\u516C\u958B\u72B6\u614B\u3068\u5E83\u544A\u306E\u5909\u66F4\u306F\u904B\u55B6\u8005\u306E\u307F\u53EF\u80FD\u3067\u3059\u3002");
       }
       const blog = await getBlogById(ctx, args.blogId);
       if (!blog)
@@ -35235,11 +35269,9 @@ Sitemap: ${base}/sitemap.xml`;
       if (!slug) {
         return { available: true, reason: "\u7A7A\u6B04\u306E\u5834\u5408\u306F\u81EA\u52D5\u3067\u751F\u6210\u3055\u308C\u307E\u3059\u3002" };
       }
-      if (!/^[a-z0-9][a-z0-9-_]*$/.test(slug)) {
-        return {
-          available: false,
-          reason: "\u534A\u89D2\u5C0F\u6587\u5B57\u30FB\u6570\u5B57\u30FB\u30CF\u30A4\u30D5\u30F3\u30FB\u30A2\u30F3\u30C0\u30FC\u30B9\u30B3\u30A2\u3067\u5165\u529B\u3057\u3066\u304F\u3060\u3055\u3044\u3002"
-        };
+      const slugError = validateArticleSlug(slug);
+      if (slugError) {
+        return { available: false, reason: slugError };
       }
       const db = ctx.db();
       const rows = await db.select({ id: articles.id }).from(articles).where(and(eq(articles.blogId, args.blogId), eq(articles.slug, slug)));
@@ -37014,6 +37046,31 @@ Sitemap: ${base}/sitemap.xml`;
       return { ok: true };
     }
   }),
+  getActiveAnnouncements: defineAction({
+    description: "Public: announcements currently in their display window (published, not yet expired), newest first, at most 5. Shown as a banner at the top of the portal and blog top pages (\xA76 announcements \u2014 the dashboard home shows the same set to signed-in users).",
+    request: object({}),
+    response: object({
+      announcements: array(object({
+        id: number2(),
+        title: string2(),
+        body: string2(),
+        publishedAt: string2()
+      }))
+    }),
+    async handler(ctx) {
+      const db = ctx.db();
+      const now = new Date;
+      const rows = await db.select().from(announcements).orderBy(desc(announcements.id));
+      return {
+        announcements: rows.filter((a) => a.publishedAt !== null && a.publishedAt.getTime() <= now.getTime() && (a.expiresAt === null || a.expiresAt.getTime() > now.getTime())).slice(0, 5).map((a) => ({
+          id: a.id,
+          title: a.title,
+          body: a.body,
+          publishedAt: a.publishedAt.toISOString()
+        }))
+      };
+    }
+  }),
   adminListAnnouncements: defineAction({
     description: "Operator: all announcements including drafts (\xA76 \u304A\u77E5\u3089\u305B).",
     request: object({ token: string2().max(200).default("") }),
@@ -38627,8 +38684,8 @@ async function handleResolved(req, resolution, path) {
         likedByMe = likeRows.some((r) => r.visitorHash === vh);
       }
       const likeHtml = `        <p>
-          <button id="like-btn" type="button" aria-pressed="${likedByMe}" aria-label="\u3053\u306E\u8A18\u4E8B\u306B\u3044\u3044\u306D\u3059\u308B" style="display:inline-flex;align-items:center;gap:6px;border:1px solid #ccc;border-radius:999px;background:#fff;padding:6px 14px;font-size:14px;cursor:pointer">
-            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path id="like-heart" d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" fill="${likedByMe ? "#e11d63" : "none"}" stroke="#e11d63" stroke-width="1.6"/></svg>
+          <button id="like-btn" type="button" aria-pressed="${likedByMe}" aria-label="\u3053\u306E\u8A18\u4E8B\u306B\u3044\u3044\u306D\u3059\u308B" style="display:inline-flex;align-items:center;gap:8px;border:2px solid #c93a1a;border-radius:999px;background:${likedByMe ? "#c93a1a" : "#fff"};color:${likedByMe ? "#fff" : "#c93a1a"};padding:10px 26px;font-size:16px;font-weight:700;cursor:pointer">
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path id="like-heart" d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" fill="${likedByMe ? "#fff" : "none"}" stroke="currentColor" stroke-width="1.8"/></svg>
             <span>\u3044\u3044\u306D</span>
             <span id="like-count">${a.likes ?? 0}</span>
           </button>
@@ -38651,7 +38708,9 @@ async function handleResolved(req, resolution, path) {
                 if (j && j.data) {
                   count.textContent = String(j.data.likes);
                   btn.setAttribute("aria-pressed", j.data.liked ? "true" : "false");
-                  heart.setAttribute("fill", j.data.liked ? "#e11d63" : "none");
+                  heart.setAttribute("fill", j.data.liked ? "#fff" : "none");
+                  btn.style.background = j.data.liked ? "#c93a1a" : "#fff";
+                  btn.style.color = j.data.liked ? "#fff" : "#c93a1a";
                 }
               })
               .catch(function () {})
