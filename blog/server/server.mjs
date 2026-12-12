@@ -2126,6 +2126,7 @@ __export(exports_schema, {
   accounts: () => accounts,
   adminSessions: () => adminSessions,
   announcements: () => announcements,
+  articleAttachments: () => articleAttachments,
   articleLikes: () => articleLikes,
   articleRevisions: () => articleRevisions,
   articles: () => articles,
@@ -30197,6 +30198,15 @@ var media = sqliteTable("media", {
   ownerUserId: integer("owner_user_id"),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date)
 });
+var articleAttachments = sqliteTable("article_attachments", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  articleId: integer("article_id").notNull(),
+  name: text("name").notNull(),
+  blobKey: text("blob_key").notNull(),
+  mime: text("mime").notNull(),
+  size: integer("size").notNull().default(0),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date)
+}, (t) => [index("article_attachments_article").on(t.articleId)]);
 var comments = sqliteTable("comments", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   articleId: integer("article_id").notNull(),
@@ -30331,6 +30341,7 @@ var users = sqliteTable("users", {
   blogLimit: integer("blog_limit"),
   notifyPrefs: text("notify_prefs").notNull().default("{}"),
   lastStepupAt: integer("last_stepup_at", { mode: "timestamp_ms" }),
+  lastLoginAt: integer("last_login_at", { mode: "timestamp_ms" }),
   totpSecretEncrypted: text("totp_secret_encrypted").notNull().default(""),
   totpPendingSecretEncrypted: text("totp_pending_secret_encrypted").notNull().default(""),
   totpEnabledAt: integer("totp_enabled_at", { mode: "timestamp_ms" }),
@@ -31101,7 +31112,10 @@ var articleSummarySchema = object({
 });
 var articleFullSchema = articleSummarySchema.extend({
   body: string2(),
-  likedByMe: boolean2()
+  likedByMe: boolean2(),
+  paidTruncated: boolean2(),
+  canEdit: boolean2(),
+  attachments: array(object({ id: number2(), name: string2(), mime: string2(), size: number2() }))
 });
 function readingMin(body2) {
   const chars = body2.replace(/\s/g, "").length;
@@ -31115,8 +31129,34 @@ function parseTags(raw) {
     return [];
   }
 }
+var PAID_MARKER = "<!-- paid -->";
+function paidFreePart(body2, paid) {
+  if (!paid)
+    return body2;
+  const idx = body2.indexOf(PAID_MARKER);
+  return idx >= 0 ? body2.slice(0, idx) : "";
+}
+function plainTextOf(body2) {
+  return body2.replace(/<!--[\s\S]*?-->/g, " ").replace(/```[\s\S]*?```/g, " ").replace(/!\[[^\]]*\]\([^)]*\)/g, " ").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/[#>*`]/g, " ").replace(/^\s*[-|][-| ]*$/gm, " ").replace(/\|/g, " ").replace(/\s+/g, " ").trim();
+}
 function makeExcerpt(body2) {
-  return body2.replace(/<!--[\s\S]*?-->/g, " ").replace(/```[\s\S]*?```/g, " ").replace(/!\[[^\]]*\]\([^)]*\)/g, " ").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/[#>*`]/g, " ").replace(/^\s*[-|][-| ]*$/gm, " ").replace(/\|/g, " ").replace(/\s+/g, " ").trim().slice(0, 140);
+  const idx = body2.indexOf(PAID_MARKER);
+  const visible = idx >= 0 ? body2.slice(0, idx) : body2;
+  return plainTextOf(visible).slice(0, 140);
+}
+function safeExcerpt(row) {
+  if (!row.paid || !row.excerpt)
+    return row.excerpt;
+  const excerptText = row.excerpt.replace(/\s+/g, " ").trim();
+  if (!excerptText)
+    return row.excerpt;
+  if (plainTextOf(paidFreePart(row.body, true)).includes(excerptText)) {
+    return row.excerpt;
+  }
+  if (plainTextOf(row.body).includes(excerptText)) {
+    return makeExcerpt(row.body);
+  }
+  return row.excerpt;
 }
 function toSummary(row) {
   return {
@@ -31124,7 +31164,7 @@ function toSummary(row) {
     slug: row.slug,
     title: row.title,
     subtitle: row.subtitle,
-    excerpt: row.excerpt,
+    excerpt: safeExcerpt(row),
     category: row.category,
     tags: parseTags(row.tags),
     status: row.status,
@@ -31379,6 +31419,7 @@ async function createUserSession(ctx, user) {
     userAgent: requestUserAgent().slice(0, 300),
     expiresAt: new Date(Date.now() + USER_SESSION_TTL_MS)
   });
+  await db.update(users).set({ lastLoginAt: new Date }).where(eq(users.id, user.id));
   return raw;
 }
 async function resolveUserSession(ctx, presented) {
@@ -31600,8 +31641,12 @@ async function verifyTurnstileIfConfigured(ctx, token) {
       signal: AbortSignal.timeout(5000)
     });
     const data = await res.json();
+    if (data.success !== true) {
+      console.error(`[turnstile] siteverify failed: ${(data["error-codes"] ?? []).join(",") || "no-error-codes"}`);
+    }
     return data.success === true;
-  } catch {
+  } catch (e) {
+    console.error("[turnstile] siteverify request failed:", e);
     return false;
   }
 }
@@ -31881,6 +31926,85 @@ function stripImageMetadata(bytes, mime) {
   }
   return bytes;
 }
+var PUBLIC_MEDIA_TTL_MS = 30000;
+var publicMediaCache = null;
+var ATTACHMENT_MAX_BYTES = 5 * 1024 * 1024;
+var ATTACHMENT_MAX_BASE64 = Math.ceil(ATTACHMENT_MAX_BYTES * 4 / 3) + 1024;
+var ATTACHMENT_MAX_PER_ARTICLE = 10;
+var ATTACHMENT_TYPES = {
+  pdf: { mime: "application/pdf", family: "pdf" },
+  zip: { mime: "application/zip", family: "zip" },
+  docx: { mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", family: "zip" },
+  xlsx: { mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", family: "zip" },
+  pptx: { mime: "application/vnd.openxmlformats-officedocument.presentationml.presentation", family: "zip" },
+  epub: { mime: "application/epub+zip", family: "zip" },
+  gz: { mime: "application/gzip", family: "gzip" },
+  tar: { mime: "application/x-tar", family: "tar" },
+  txt: { mime: "text/plain", family: "text" },
+  csv: { mime: "text/csv", family: "text" },
+  md: { mime: "text/markdown", family: "text" },
+  json: { mime: "application/json", family: "text" },
+  woff: { mime: "font/woff", family: "woff" },
+  woff2: { mime: "font/woff2", family: "woff2" },
+  ttf: { mime: "font/ttf", family: "ttf" },
+  otf: { mime: "font/otf", family: "otf" }
+};
+function startsWithBytes(bytes, sig) {
+  const s = typeof sig === "string" ? Array.from(sig, (c) => c.charCodeAt(0)) : sig;
+  if (bytes.length < s.length)
+    return false;
+  return s.every((b, i) => bytes[i] === b);
+}
+function attachmentMagicOk(bytes, family) {
+  switch (family) {
+    case "pdf":
+      return startsWithBytes(bytes, "%PDF-");
+    case "zip":
+      return startsWithBytes(bytes, [80, 75, 3, 4]) || startsWithBytes(bytes, [80, 75, 5, 6]) || startsWithBytes(bytes, [80, 75, 7, 8]);
+    case "gzip":
+      return startsWithBytes(bytes, [31, 139]);
+    case "tar":
+      return bytes.length > 262 && String.fromCharCode(...bytes.slice(257, 262)) === "ustar";
+    case "woff":
+      return startsWithBytes(bytes, "wOFF");
+    case "woff2":
+      return startsWithBytes(bytes, "wOF2");
+    case "ttf":
+      return startsWithBytes(bytes, [0, 1, 0, 0]) || startsWithBytes(bytes, "true") || startsWithBytes(bytes, "ttcf");
+    case "otf":
+      return startsWithBytes(bytes, "OTTO");
+    case "text": {
+      if (startsWithBytes(bytes, "#!"))
+        return false;
+      if (startsWithBytes(bytes, [77, 90]))
+        return false;
+      if (startsWithBytes(bytes, [127, 69, 76, 70]))
+        return false;
+      const head = bytes.slice(0, 8192);
+      if (head.includes(0))
+        return false;
+      let text;
+      try {
+        text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      } catch {
+        return false;
+      }
+      const lower = text.slice(0, 512).trimStart().toLowerCase();
+      if (lower.startsWith("<!doctype") || lower.startsWith("<html"))
+        return false;
+      return true;
+    }
+  }
+}
+function sanitizeAttachmentName(name) {
+  const base = name.split(/[\\/]/).pop() ?? "";
+  return base.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 200);
+}
+async function attachmentsOf(ctx, articleId) {
+  const db = ctx.db();
+  const rows = await db.select().from(articleAttachments).where(eq(articleAttachments.articleId, articleId));
+  return rows.sort((a, b) => a.id - b.id).map((r) => ({ id: r.id, name: r.name, mime: r.mime, size: r.size }));
+}
 var Actions = {
   listArticles: defineAction({
     description: "Lists articles, newest first, optionally filtered by status, category, tag, or search text.",
@@ -31935,7 +32059,7 @@ var Actions = {
       if (args.search) {
         const searchText = args.search;
         const q = searchText.toLowerCase();
-        rows = rows.filter((a) => a.title.toLowerCase().includes(q) || a.body.toLowerCase().includes(q) || a.category.toLowerCase().includes(q) || parseTags(a.tags).some((t) => t.toLowerCase().includes(q)));
+        rows = rows.filter((a) => a.title.toLowerCase().includes(q) || paidFreePart(a.body, a.paid).toLowerCase().includes(q) || a.category.toLowerCase().includes(q) || parseTags(a.tags).some((t) => t.toLowerCase().includes(q)));
       }
       rows = args.sort === "popular" ? [...rows].sort((a, b) => b.views - a.views || b.id - a.id) : [...rows].sort((a, b) => {
         const da = a.publishedAt?.getTime() ?? a.createdAt.getTime();
@@ -31985,7 +32109,8 @@ var Actions = {
           polls: []
         };
       }
-      if (row.status !== "published" && !await isAdmin(ctx, args.token) && !await sessionBlogAccess(ctx, row.blogId ?? 1)) {
+      const privileged = await isAdmin(ctx, args.token) || await sessionBlogAccess(ctx, row.blogId ?? 1) !== null;
+      if (row.status !== "published" && !privileged) {
         return {
           article: null,
           related: [],
@@ -31996,6 +32121,8 @@ var Actions = {
           polls: []
         };
       }
+      const visibleBody = paidFreePart(row.body, row.paid && !privileged);
+      const paidTruncated = visibleBody !== row.body;
       const published = (await db.select().from(articles).where(eq(articles.status, "published"))).filter((a) => (a.blogId ?? 1) === (row.blogId ?? 1));
       const seriesArticles = row.series ? published.filter((a) => a.series === row.series).sort((a, b) => a.seriesOrder - b.seriesOrder || a.id - b.id).map(toSummary) : [];
       const { visitorHash } = await likeIdentity();
@@ -32009,13 +32136,20 @@ var Actions = {
       const prevArticle = myIdx > 0 ? chronological[myIdx - 1] : undefined;
       const nextArticle = myIdx >= 0 && myIdx < chronological.length - 1 ? chronological[myIdx + 1] : undefined;
       return {
-        article: { ...toSummary(row), body: row.body, likedByMe: myLike.length > 0 },
+        article: {
+          ...toSummary(row),
+          body: visibleBody,
+          likedByMe: myLike.length > 0,
+          paidTruncated,
+          canEdit: privileged,
+          attachments: await attachmentsOf(ctx, row.id)
+        },
         related: published.filter((a) => a.id !== row.id && a.category === row.category).sort((a, b) => b.views - a.views).slice(0, 3).map(toSummary),
         seriesArticles,
         prevArticle: prevArticle ? toSummary(prevArticle) : null,
         nextArticle: nextArticle ? toSummary(nextArticle) : null,
         redirectTo: null,
-        polls: await pollStatesFor(ctx, row.id, row.body, visitorHash)
+        polls: await pollStatesFor(ctx, row.id, visibleBody, visitorHash)
       };
     }
   }),
@@ -32108,7 +32242,7 @@ var Actions = {
       if (scopedBlogId === null || (article.blogId ?? 1) !== scopedBlogId) {
         throw new Error("\u8A18\u4E8B\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
       }
-      const polls = parsePolls(article.body);
+      const polls = parsePolls(paidFreePart(article.body, article.paid));
       const poll = polls[args.pollIndex];
       if (!poll || args.optionIndex >= poll.options.length) {
         throw new Error("\u30A2\u30F3\u30B1\u30FC\u30C8\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
@@ -32134,7 +32268,7 @@ var Actions = {
           });
         }
       }
-      const states = await pollStatesFor(ctx, args.id, article.body, visitorHash);
+      const states = await pollStatesFor(ctx, args.id, paidFreePart(article.body, article.paid), visitorHash);
       const state = states[args.pollIndex];
       if (!state)
         throw new Error("\u30A2\u30F3\u30B1\u30FC\u30C8\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
@@ -32527,7 +32661,7 @@ ${hubUrls.join(`
       <link>${escapeXml(base)}/article/${a.slug}</link>
       <guid>${escapeXml(base)}/article/${a.slug}</guid>
       <pubDate>${pub}</pubDate>
-      <description>${escapeXml(a.excerpt)}</description>
+      <description>${escapeXml(safeExcerpt(a))}</description>
     </item>`;
       }).join(`
 `);
@@ -33113,7 +33247,7 @@ Sitemap: ${base}/sitemap.xml`;
       const eligibleIds = new Set(eligible.map((b) => b.id));
       const blogById = new Map(eligible.map((b) => [b.id, b]));
       const q = args.q.toLowerCase();
-      const rows = (await db.select().from(articles).where(eq(articles.status, "published"))).filter((a) => !a.deletedAt && eligibleIds.has(a.blogId ?? 1) && (a.title.toLowerCase().includes(q) || a.body.toLowerCase().includes(q) || a.category.toLowerCase().includes(q) || parseTags(a.tags).some((t) => t.toLowerCase().includes(q)))).sort((x, y) => {
+      const rows = (await db.select().from(articles).where(eq(articles.status, "published"))).filter((a) => !a.deletedAt && eligibleIds.has(a.blogId ?? 1) && (a.title.toLowerCase().includes(q) || paidFreePart(a.body, a.paid).toLowerCase().includes(q) || a.category.toLowerCase().includes(q) || parseTags(a.tags).some((t) => t.toLowerCase().includes(q)))).sort((x, y) => {
         const dx = x.publishedAt?.getTime() ?? x.createdAt.getTime();
         const dy = y.publishedAt?.getTime() ?? y.createdAt.getTime();
         return dy - dx || y.id - x.id;
@@ -33386,6 +33520,84 @@ Sitemap: ${base}/sitemap.xml`;
       return { id: inserted.id, url };
     }
   }),
+  uploadAttachment: defineAction({
+    description: "Attaches a document/archive/font file to an article (poster role required). Extension allowlist + magic-byte verification; 5 MB per file, 10 files per article.",
+    request: object({
+      token: string2().max(200).default(""),
+      articleId: number2().int().positive(),
+      name: string2().min(1).max(200),
+      dataBase64: string2().min(1).max(ATTACHMENT_MAX_BASE64)
+    }),
+    response: object({
+      id: number2(),
+      name: string2(),
+      mime: string2(),
+      size: number2()
+    }),
+    async handler(ctx, args) {
+      await requireAdminOrArticle(ctx, args.token, args.articleId, "poster");
+      const name = sanitizeAttachmentName(args.name);
+      const ext = name.includes(".") ? name.split(".").pop().toLowerCase() : "";
+      const spec = ATTACHMENT_TYPES[ext];
+      if (!spec) {
+        throw httpError(400, "\u6DFB\u4ED8\u3067\u304D\u308B\u306E\u306F PDF / ZIP / tar / gzip / \u30C6\u30AD\u30B9\u30C8\uFF08txt\u30FBcsv\u30FBmd\u30FBjson\uFF09/ Office\u6587\u66F8\uFF08docx\u30FBxlsx\u30FBpptx\uFF09/ EPUB / \u30D5\u30A9\u30F3\u30C8\uFF08woff\u30FBwoff2\u30FBttf\u30FBotf\uFF09\u306E\u307F\u3067\u3059\u3002");
+      }
+      let bytes;
+      try {
+        bytes = new Uint8Array(Buffer.from(args.dataBase64, "base64"));
+      } catch {
+        throw httpError(400, "\u30D5\u30A1\u30A4\u30EB\u30C7\u30FC\u30BF\u304C\u6B63\u3057\u304F\u8AAD\u307F\u53D6\u308C\u307E\u305B\u3093\u3067\u3057\u305F\u3002");
+      }
+      if (bytes.length === 0)
+        throw httpError(400, "\u7A7A\u306E\u30D5\u30A1\u30A4\u30EB\u306F\u6DFB\u4ED8\u3067\u304D\u307E\u305B\u3093\u3002");
+      if (bytes.length > ATTACHMENT_MAX_BYTES) {
+        throw httpError(400, "\u30D5\u30A1\u30A4\u30EB\u30B5\u30A4\u30BA\u306F5MB\u307E\u3067\u3067\u3059\u3002");
+      }
+      if (!attachmentMagicOk(bytes, spec.family)) {
+        throw httpError(400, "\u30D5\u30A1\u30A4\u30EB\u306E\u5185\u5BB9\u304C\u62E1\u5F35\u5B50\u3068\u4E00\u81F4\u3057\u307E\u305B\u3093\u3067\u3057\u305F\u3002");
+      }
+      const db = ctx.db();
+      const existing = await db.select().from(articleAttachments).where(eq(articleAttachments.articleId, args.articleId));
+      if (existing.length >= ATTACHMENT_MAX_PER_ARTICLE) {
+        throw httpError(400, "\u6DFB\u4ED8\u30D5\u30A1\u30A4\u30EB\u306F1\u8A18\u4E8B\u306B\u3064\u304D10\u4EF6\u307E\u3067\u3067\u3059\u3002");
+      }
+      const blobKey = `attachments/${args.articleId}/${Date.now().toString(36)}-${randomToken(6)}.${ext}`;
+      await ctx.blobs.put(blobKey, bytes, { contentType: spec.mime });
+      const [inserted] = await db.insert(articleAttachments).values({
+        articleId: args.articleId,
+        name,
+        blobKey,
+        mime: spec.mime,
+        size: bytes.length
+      }).returning();
+      if (!inserted)
+        throw new Error("\u6DFB\u4ED8\u30D5\u30A1\u30A4\u30EB\u306E\u4FDD\u5B58\u306B\u5931\u6557\u3057\u307E\u3057\u305F\u3002");
+      ctx.invalidateQueries();
+      return { id: inserted.id, name: inserted.name, mime: inserted.mime, size: inserted.size };
+    }
+  }),
+  deleteAttachment: defineAction({
+    description: "Removes one attachment from an article (poster role required); deletes the blob.",
+    request: object({
+      token: string2().max(200).default(""),
+      attachmentId: number2().int().positive()
+    }),
+    response: object({ ok: literal(true) }),
+    async handler(ctx, args) {
+      const db = ctx.db();
+      const rows = await db.select().from(articleAttachments).where(eq(articleAttachments.id, args.attachmentId));
+      const row = rows[0];
+      if (!row)
+        throw httpError(404, "\u6DFB\u4ED8\u30D5\u30A1\u30A4\u30EB\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+      await requireAdminOrArticle(ctx, args.token, row.articleId, "poster");
+      await db.delete(articleAttachments).where(eq(articleAttachments.id, row.id));
+      await ctx.blobs.delete(row.blobKey).catch(() => {
+        return;
+      });
+      ctx.invalidateQueries();
+      return { ok: true };
+    }
+  }),
   listMedia: defineAction({
     description: "Lists media-library images with their display URLs, newest first. SEC-09: the legacy passcode admin sees everything; a signed-in user sees only their own media; anonymous callers are refused (the old all-public listing is abolished).",
     request: object({ token: string2().max(200).default("") }),
@@ -33419,6 +33631,50 @@ Sitemap: ${base}/sitemap.xml`;
         createdAt: r.createdAt.toISOString()
       })));
       return { media: media2 };
+    }
+  }),
+  getPublicMediaUrls: defineAction({
+    description: "Public id\u2192URL map for media referenced by public content (avatars, logos, published covers/body images); see publicMediaUrls module comment.",
+    request: object({}),
+    response: object({ urls: record(string2(), string2()) }),
+    async handler(ctx) {
+      const now = Date.now();
+      if (publicMediaCache && now - publicMediaCache.at < PUBLIC_MEDIA_TTL_MS) {
+        return { urls: publicMediaCache.urls };
+      }
+      const db = ctx.db();
+      const referenced = new Set;
+      const takeKey = (key) => {
+        if (key?.startsWith("media:")) {
+          const id = Number(key.slice("media:".length));
+          if (Number.isInteger(id) && id > 0)
+            referenced.add(id);
+        }
+      };
+      for (const a of await db.select().from(accounts)) {
+        takeKey(a.avatarKey);
+      }
+      for (const b of await db.select().from(blogs)) {
+        takeKey(b.logoKey);
+      }
+      const published = (await db.select().from(articles).where(eq(articles.status, "published"))).filter((a) => !a.deletedAt);
+      for (const a of published) {
+        takeKey(a.coverKey);
+        for (const m of a.body.matchAll(/media:(\d+)/g)) {
+          referenced.add(Number(m[1]));
+        }
+      }
+      const urls = {};
+      if (referenced.size > 0) {
+        const rows = await db.select().from(media);
+        for (const r of rows) {
+          if (referenced.has(r.id)) {
+            urls[String(r.id)] = await ctx.blobs.getUrl(r.blobKey);
+          }
+        }
+      }
+      publicMediaCache = { at: now, urls };
+      return { urls };
     }
   }),
   updateMediaAlt: defineAction({
@@ -35145,7 +35401,16 @@ Sitemap: ${base}/sitemap.xml`;
       const row = rows[0];
       if (!row)
         throw httpError(404, "\u8A18\u4E8B\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
-      return { article: { ...toSummary(row), body: row.body, likedByMe: false } };
+      return {
+        article: {
+          ...toSummary(row),
+          body: row.body,
+          likedByMe: false,
+          paidTruncated: false,
+          canEdit: true,
+          attachments: await attachmentsOf(ctx, row.id)
+        }
+      };
     }
   }),
   trashArticle: defineAction({
@@ -35215,6 +35480,13 @@ Sitemap: ${base}/sitemap.xml`;
       if (!row || !row.deletedAt) {
         throw httpError(400, "\u30B4\u30DF\u7BB1\u306B\u3042\u308B\u8A18\u4E8B\u3060\u3051\u3092\u5B8C\u5168\u306B\u524A\u9664\u3067\u304D\u307E\u3059\u3002");
       }
+      const atts = await db.select().from(articleAttachments).where(eq(articleAttachments.articleId, args.id));
+      for (const att of atts) {
+        await ctx.blobs.delete(att.blobKey).catch(() => {
+          return;
+        });
+      }
+      await db.delete(articleAttachments).where(eq(articleAttachments.articleId, args.id));
       await db.delete(articleRevisions).where(eq(articleRevisions.articleId, args.id));
       await db.delete(comments).where(eq(comments.articleId, args.id));
       await db.delete(articleLikes).where(eq(articleLikes.articleId, args.id));
@@ -36258,6 +36530,7 @@ Sitemap: ${base}/sitemap.xml`;
         blogCount: number2(),
         articleCount: number2(),
         lastActiveAt: string2().nullable(),
+        lastLoginAt: string2().nullable(),
         totpEnabled: boolean2()
       }))
     }),
@@ -36289,6 +36562,7 @@ Sitemap: ${base}/sitemap.xml`;
             blogCount: blogs2.filter((b) => b.ownerUserId === u.id || accIds.has(b.ownerAccountId)).length,
             articleCount: articles2.filter((a) => a.accountId !== null && accIds.has(a.accountId)).length,
             lastActiveAt: lastByUser.has(u.id) ? new Date(lastByUser.get(u.id)).toISOString() : null,
+            lastLoginAt: u.lastLoginAt ? u.lastLoginAt.toISOString() : null,
             totpEnabled: totpEnabledFor(u)
           };
         })
@@ -36312,6 +36586,7 @@ Sitemap: ${base}/sitemap.xml`;
         passwordLoginDisabled: boolean2(),
         totpEnabled: boolean2(),
         totpEnabledAt: string2().nullable(),
+        lastLoginAt: string2().nullable(),
         blogLimit: number2().nullable(),
         createdAt: string2()
       }),
@@ -36344,6 +36619,7 @@ Sitemap: ${base}/sitemap.xml`;
           totpEnabled: totpEnabledFor(u),
           totpEnabledAt: u.totpEnabledAt ? u.totpEnabledAt.toISOString() : null,
           blogLimit: u.blogLimit,
+          lastLoginAt: u.lastLoginAt ? u.lastLoginAt.toISOString() : null,
           createdAt: u.createdAt.toISOString()
         },
         blogs: blogs2.map((b) => ({ id: b.id, slug: b.slug, name: b.name, status: b.status, indexable: b.indexable })),
@@ -37635,8 +37911,10 @@ function setAdminCookie(token) {
 function clearAdminCookie() {
   return `${ADMIN_COOKIE}=; ${ADMIN_COOKIE_ATTRS}; Max-Age=0`;
 }
-var VISITOR_COOKIE = "__Host-blogvisitor";
-var VISITOR_COOKIE_ATTRS = "HttpOnly; Secure; SameSite=Lax; Path=/";
+var VISITOR_COOKIE = "__Secure-blogvisitor";
+var LEGACY_VISITOR_COOKIE = "__Host-blogvisitor";
+var COOKIE_ATTRS = "HttpOnly; Secure; SameSite=Lax; Path=/";
+var VISITOR_COOKIE_ATTRS = `${COOKIE_ATTRS}; Domain=.parumenn.com`;
 function cookieValue(req, name) {
   const header = req.headers.get("cookie");
   if (!header)
@@ -37652,7 +37930,7 @@ function cookieValue(req, name) {
   return "";
 }
 function visitorCookieToken(req) {
-  return cookieValue(req, VISITOR_COOKIE);
+  return cookieValue(req, VISITOR_COOKIE) || cookieValue(req, LEGACY_VISITOR_COOKIE);
 }
 function newVisitorToken() {
   const buf = new Uint8Array(24);
@@ -37662,10 +37940,11 @@ function newVisitorToken() {
 function setVisitorCookie(token) {
   return `${VISITOR_COOKIE}=${encodeURIComponent(token)}; ${VISITOR_COOKIE_ATTRS}; Max-Age=${365 * 24 * 60 * 60}`;
 }
-var USER_COOKIE = "__Host-blog_session";
-var USER_COOKIE_ATTRS = "HttpOnly; Secure; SameSite=Lax; Path=/";
+var USER_COOKIE = "__Secure-blog_session";
+var LEGACY_USER_COOKIE = "__Host-blog_session";
+var USER_COOKIE_ATTRS = `${COOKIE_ATTRS}; Domain=.parumenn.com`;
 function userCookieToken(req) {
-  return cookieValue(req, USER_COOKIE);
+  return cookieValue(req, USER_COOKIE) || cookieValue(req, LEGACY_USER_COOKIE);
 }
 function setUserCookie(token) {
   return `${USER_COOKIE}=${encodeURIComponent(token)}; ${USER_COOKIE_ATTRS}; Max-Age=${7 * 24 * 60 * 60}`;
@@ -37859,7 +38138,7 @@ function pageHtml(opts) {
     ${headExtras()}
   </head>
   <body>
-    <header><p><a href="/"><img src="${escapeHtml(opts.logoSrc ?? "/logo.svg")}" alt="${escapeHtml(siteName)}" style="height:44px;width:auto;max-width:80vw" /></a></p></header>
+    <header><p><a href="${PORTAL_BASE}/"><img src="${escapeHtml(opts.logoSrc ?? "/logo.svg")}" alt="\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9" style="height:44px;width:auto;max-width:80vw" /></a> <a href="/">${escapeHtml(siteName)} \u30C8\u30C3\u30D7</a></p></header>
     <main>
 ${opts.body}
     </main>
@@ -38233,18 +38512,55 @@ ${latest}
       </ul>`;
 }
 var spaHtmlCache = new Map;
-function getSpaHtml(noindex = false) {
-  const key = noindex ? "noindex" : "plain";
-  const cached = spaHtmlCache.get(key);
-  if (cached)
-    return cached;
-  const raw = readFileSync(join(STATIC_DIR, "index.html"), "utf8");
-  const extra = noindex ? `
-    <meta name="robots" content="noindex, nofollow" />` : "";
-  const html = extra ? raw.replace("</head>", `${extra}
-  </head>`) : raw;
-  spaHtmlCache.set(key, html);
+function getSpaHtml(head) {
+  const key = `${head.canonical}|${head.noindex ? 1 : 0}`;
+  const hit = spaHtmlCache.get(key);
+  if (hit && Date.now() - hit.at < 60000)
+    return hit.html;
+  let html = readFileSync(join(STATIC_DIR, "index.html"), "utf8");
+  const title = escapeHtml(head.title);
+  const desc = escapeHtml(head.description);
+  html = html.replace(/<title>[\s\S]*?<\/title>/, `<title>${title}</title>`);
+  const descTag = `<meta name="description" content="${desc}" />`;
+  if (/<meta\s+name="description"[\s\S]*?\/>/.test(html)) {
+    html = html.replace(/<meta\s+name="description"[\s\S]*?\/>/, descTag);
+  } else {
+    html = html.replace("</head>", `    ${descTag}
+  </head>`);
+  }
+  html = html.replace(/\s*<meta\s+property="og:[^"]*"[^>]*>/g, "");
+  const extra = [
+    `<meta property="og:title" content="${title}" />`,
+    `<meta property="og:description" content="${desc}" />`,
+    `<meta property="og:type" content="website" />`,
+    `<meta property="og:url" content="${escapeHtml(head.canonical)}" />`,
+    `<meta property="og:site_name" content="${escapeHtml(head.siteName)}" />`,
+    `<link rel="canonical" href="${escapeHtml(head.canonical)}" />`,
+    ...head.noindex ? [`<meta name="robots" content="noindex, nofollow" />`] : []
+  ].join(`
+    `);
+  html = html.replace("</head>", `    ${extra}
+  </head>`);
+  spaHtmlCache.set(key, { at: Date.now(), html });
   return html;
+}
+function spaHeadFor(resolution, site, noindex) {
+  if (resolution.kind === "portal") {
+    return {
+      title: resolution.name,
+      description: resolution.description || "\u500B\u4EBA\u30D6\u30ED\u30B0\u3084\u500B\u4EBA\u30CB\u30E5\u30FC\u30B9\u30B5\u30A4\u30C8\u3092\u4F5C\u308C\u308B\u30D6\u30ED\u30B0\u30D7\u30E9\u30C3\u30C8\u30D5\u30A9\u30FC\u30E0\u3002",
+      canonical: `${site.base}/`,
+      siteName: resolution.name,
+      noindex
+    };
+  }
+  return {
+    title: site.title,
+    description: site.blog?.description?.trim() || `${site.title}\u306E\u8A18\u4E8B\u4E00\u89A7\u3067\u3059\u3002`,
+    canonical: `${site.base}/`,
+    siteName: site.title,
+    noindex
+  };
 }
 var ssrHomeCache = new Map;
 async function ssrHomeHtml(blogId, site) {
@@ -38267,7 +38583,7 @@ async function ssrHomeHtml(blogId, site) {
     const authorName = (a) => accounts2.find((x) => x.id === a.accountId)?.name ?? accounts2.find((x) => x.isDefault)?.name ?? "";
     const categories = [...new Set(published.map((a) => a.category).filter(Boolean))];
     const authorIds = [...new Set(published.map((a) => a.accountId).filter((v) => !!v))];
-    const item = (a) => `        <li><a href="/article/${a.slug}">${escapeHtml(a.title)}</a>\uFF08${(a.publishedAt ?? a.createdAt).toISOString().slice(0, 10)}${a.category ? ` / ${escapeHtml(a.category)}` : ""}${authorName(a) ? ` / \u8457\u8005\uFF1A${escapeHtml(authorName(a))}` : ""}\uFF09 \u2014 ${escapeHtml(a.excerpt)}</li>`;
+    const item = (a) => `        <li><a href="/article/${a.slug}">${escapeHtml(a.title)}</a>\uFF08${(a.publishedAt ?? a.createdAt).toISOString().slice(0, 10)}${a.category ? ` / ${escapeHtml(a.category)}` : ""}${authorName(a) ? ` / \u8457\u8005\uFF1A${escapeHtml(authorName(a))}` : ""}\uFF09 \u2014 ${escapeHtml(safeExcerpt(a))}</li>`;
     const html = `<div>
       <h1>${escapeHtml(site.title)}</h1>
       <nav aria-label="\u30AB\u30C6\u30B4\u30EA">
@@ -38424,6 +38740,8 @@ function staticPages(pathname, site, logoSrc) {
       <p>\u5229\u7528\u8005\u304C\u4F5C\u6210\u3067\u304D\u308B\u30D6\u30ED\u30B0\u306E\u6570\u3001\u4FDD\u5B58\u3067\u304D\u308B\u30C7\u30FC\u30BF\uFF08\u753B\u50CF\u7B49\uFF09\u306E\u5BB9\u91CF\u7B49\u306B\u306F\u3001\u30A2\u30AB\u30A6\u30F3\u30C8\u3054\u3068\u306B\u4E0A\u9650\u304C\u3042\u308A\u307E\u3059\u3002\u4E0A\u9650\u3092\u8D85\u3048\u305F\u5834\u5408\u3001\u65B0\u898F\u306E\u4F5C\u6210\u30FB\u30A2\u30C3\u30D7\u30ED\u30FC\u30C9\u304C\u3067\u304D\u306A\u304F\u306A\u308A\u307E\u3059\u3002</p>
       <h2>\u7B2C11\u6761\uFF08\u9000\u4F1A\u3068\u30C7\u30FC\u30BF\u306E\u6271\u3044\uFF09</h2>
       <p>\u5229\u7528\u8005\u306F\u3001\u30A2\u30AB\u30A6\u30F3\u30C8\u8A2D\u5B9A\u304B\u3089\u3044\u3064\u3067\u3082\u9000\u4F1A\u3067\u304D\u307E\u3059\u3002\u9000\u4F1A\u3059\u308B\u3068\u30D6\u30ED\u30B0\u306F\u516C\u958B\u505C\u6B62\u3068\u306A\u308A\u3001\u6295\u7A3F\u30C7\u30FC\u30BF\u304A\u3088\u3073\u30A2\u30AB\u30A6\u30F3\u30C8\u30C7\u30FC\u30BF\u306F\u3001\u30D7\u30E9\u30A4\u30D0\u30B7\u30FC\u30DD\u30EA\u30B7\u30FC\u306B\u5F93\u3044\u524A\u9664\u3055\u308C\u307E\u3059\u3002\u9000\u4F1A\u5F8C\u3082\u3001\u65E2\u306B\u767A\u751F\u3057\u305F\u30A2\u30D5\u30A3\u30EA\u30A8\u30A4\u30C8\u7D39\u4ECB\u6599\u7B49\u306B\u3064\u3044\u3066\u904B\u55B6\u8005\u306F\u95A2\u4E0E\u3057\u307E\u305B\u3093\u3002</p>
+      <h2>\u7B2C11\u6761\u306E2\uFF08\u9577\u671F\u9593\u5229\u7528\u304C\u306A\u3044\u5834\u5408\u306E\u51CD\u7D50\uFF09</h2>
+      <p>\u904B\u55B6\u8005\u306F\u3001\u5229\u7528\u8005\u306B\u3064\u3044\u3066\u3001\u6700\u5F8C\u306B\u30ED\u30B0\u30A4\u30F3\u3057\u305F\u65E5\u304B\u30891\u5E74\u4EE5\u4E0A\u30ED\u30B0\u30A4\u30F3\u304C\u306A\u304F\u3001\u304B\u3064\u3001\u305D\u306E\u671F\u9593\u4E2D\u306B\u305D\u306E\u5229\u7528\u8005\u306E\u30D6\u30ED\u30B0\u3078\u306E\u6295\u7A3F\u30FB\u8A18\u4E8B\u306E\u66F4\u65B0\u7B49\u306E\u5229\u7528\u304C\u306A\u3044\u5834\u5408\u3001\u5F53\u8A72\u30A2\u30AB\u30A6\u30F3\u30C8\u306E\u5229\u7528\u3092\u4E00\u6642\u505C\u6B62\uFF08\u51CD\u7D50\uFF09\u3057\u3001\u305D\u306E\u30D6\u30ED\u30B0\u304A\u3088\u3073\u8A18\u4E8B\u306E\u516C\u958B\u3092\u505C\u6B62\u3059\u308B\u3053\u3068\u304C\u3042\u308A\u307E\u3059\u3002\u672C\u9805\u306E\u51CD\u7D50\u306F\u3001\u6761\u4EF6\u3092\u6E80\u305F\u3057\u305F\u5834\u5408\u306B\u81EA\u52D5\u7684\u306B\u884C\u308F\u308C\u308B\u3082\u306E\u3067\u306F\u306A\u304F\u3001\u904B\u55B6\u8005\u306E\u5224\u65AD\u306B\u3088\u308A\u884C\u3044\u307E\u3059\u3002\u51CD\u7D50\u3055\u308C\u305F\u5229\u7528\u8005\u306F\u3001\u904B\u55B6\u8005\u3078\u7533\u3057\u51FA\u3066\u672C\u4EBA\u78BA\u8A8D\u3092\u53D7\u3051\u308B\u3053\u3068\u306B\u3088\u308A\u3001\u51CD\u7D50\u306E\u89E3\u9664\u3092\u53D7\u3051\u3089\u308C\u308B\u3053\u3068\u304C\u3042\u308A\u307E\u3059\u3002</p>
       <h2>\u7B2C12\u6761\uFF08\u514D\u8CAC\uFF09</h2>
       <p>\u904B\u55B6\u8005\u306F\u3001\u672C\u30B5\u30FC\u30D3\u30B9\u306E\u5B8C\u5168\u6027\u3001\u6B63\u78BA\u6027\u3001\u7D99\u7D9A\u6027\u3092\u4FDD\u8A3C\u3057\u307E\u305B\u3093\u3002\u30B7\u30B9\u30C6\u30E0\u969C\u5BB3\u3001\u4ED5\u69D8\u5909\u66F4\u7B49\u306B\u3088\u308A\u3001\u6295\u7A3F\u3084\u30EA\u30F3\u30AF\u304C\u8868\u793A\u3055\u308C\u306A\u304F\u306A\u308B\u3053\u3068\u304C\u3042\u308A\u307E\u3059\u3002\u6295\u7A3F\u5185\u5BB9\u306B\u8D77\u56E0\u3057\u3066\u5229\u7528\u8005\u3068\u7B2C\u4E09\u8005\u3068\u306E\u9593\u306B\u751F\u3058\u305F\u7D1B\u4E89\u306F\u3001\u5229\u7528\u8005\u306E\u8CAC\u4EFB\u3068\u8CBB\u7528\u3067\u89E3\u6C7A\u3059\u308B\u3082\u306E\u3068\u3057\u3001\u904B\u55B6\u8005\u306F\u95A2\u4E0E\u3057\u307E\u305B\u3093\u3002\u30EA\u30F3\u30AF\u5148\u3067\u306E\u53D6\u5F15\u306F\u3001\u5229\u7528\u8005\u3068\u76F8\u624B\u65B9\u4E8B\u696D\u8005\u3068\u306E\u9593\u3067\u884C\u308F\u308C\u308B\u3082\u306E\u3067\u3042\u308A\u3001\u904B\u55B6\u8005\u306F\u95A2\u4E0E\u3057\u307E\u305B\u3093\u3002\u306A\u304A\u3001\u682A\u3084\u6295\u8CC7\u306B\u95A2\u3059\u308B\u8A18\u4E8B\u306F\u3001\u7279\u5B9A\u306E\u9298\u67C4\u306E\u58F2\u8CB7\u3092\u63A8\u5968\u3059\u308B\u3082\u306E\u3067\u306F\u3042\u308A\u307E\u305B\u3093\u3002</p>
       <h2>\u7B2C13\u6761\uFF08\u898F\u7D04\u306E\u5909\u66F4\uFF09</h2>
@@ -38659,6 +38977,64 @@ async function handleResolved(req, resolution, path) {
       headers: { "content-type": mime, "cache-control": "public, max-age=604800" }
     });
   }
+  if (path.startsWith("/attachments/")) {
+    const id = Number.parseInt(path.slice("/attachments/".length), 10);
+    const notFound = new Response("not found", { status: 404 });
+    if (!Number.isInteger(id) || id <= 0)
+      return notFound;
+    const atts = await db.select().from(articleAttachments).where(eq(articleAttachments.id, id));
+    const att = atts[0];
+    if (!att)
+      return notFound;
+    const artRows = await db.select().from(articles).where(eq(articles.id, att.articleId));
+    const art = artRows[0];
+    if (!art || art.deletedAt)
+      return notFound;
+    let allowed = art.status === "published";
+    if (!allowed) {
+      const token = userCookieToken(req);
+      if (token) {
+        const sessions = await db.select().from(userSessions).where(eq(userSessions.tokenHash, await sha256Hex2(token)));
+        const sess = sessions[0];
+        if (sess && sess.expiresAt.getTime() > Date.now()) {
+          const uRows = await db.select().from(users).where(eq(users.id, sess.userId));
+          const u = uRows[0];
+          if (u && u.status === "active" && sess.tokenVersion === u.tokenVersion) {
+            if (u.role === "admin") {
+              allowed = true;
+            } else {
+              const blogRows = await db.select().from(blogs).where(eq(blogs.id, art.blogId ?? -1));
+              const blog = blogRows[0];
+              const myAccounts = (await db.select().from(accounts)).filter((a) => a.ownerUserId === u.id);
+              const myIds = myAccounts.map((a) => a.id);
+              if (blog && (blog.ownerUserId === u.id || myIds.includes(blog.ownerAccountId))) {
+                allowed = true;
+              } else {
+                const members = await db.select().from(blogMembers).where(eq(blogMembers.blogId, art.blogId ?? -1));
+                if (members.some((m) => myIds.includes(m.accountId)))
+                  allowed = true;
+              }
+            }
+          }
+        }
+      }
+    }
+    if (!allowed)
+      return notFound;
+    const f = Bun.file(blobPath(att.blobKey));
+    if (!await f.exists())
+      return notFound;
+    const asciiName = att.name.replace(/[^\x20-\x7e]/g, "_").replace(/"/g, "_");
+    return new Response(f, {
+      headers: {
+        "content-type": att.mime,
+        "content-length": String(att.size),
+        "content-disposition": `attachment; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent(att.name)}`,
+        "x-content-type-options": "nosniff",
+        "cache-control": "private, no-store"
+      }
+    });
+  }
   if (path.startsWith("/article/")) {
     const slug = path.slice("/article/".length);
     if (resolution.kind === "portal") {
@@ -38718,7 +39094,8 @@ async function handleResolved(req, resolution, path) {
           });
         })();
         </script>`;
-      const pollDefs = parsePolls(a.body);
+      const visibleBody = paidFreePart(a.body, a.paid);
+      const pollDefs = parsePolls(visibleBody);
       let pollStates = [];
       if (pollDefs.length > 0) {
         const voteRows = await db.select().from(pollVotes).where(eq(pollVotes.articleId, a.id)).catch(() => []);
@@ -38757,7 +39134,30 @@ async function handleResolved(req, resolution, path) {
       const accountRows = await db.select().from(accounts);
       const authorAccount = accountRows.find((x) => x.id === a.accountId) ?? accountRows.find((x) => x.isDefault) ?? accountRows[0];
       const authorName = authorAccount?.name ?? "\u3053\u3053\u306B\u3083\u3059";
-      const bylineHtml = authorAccount ? `        <p>\u8457\u8005\uFF1A<a href="/author/${authorAccount.id}">${escapeHtml(authorName)}</a>\uFF08${(a.publishedAt ?? a.createdAt).toISOString().slice(0, 10)} \u516C\u958B\uFF09</p>` : `        <p>${(a.publishedAt ?? a.createdAt).toISOString().slice(0, 10)} \u516C\u958B</p>`;
+      let bylineAvatarSrc = "";
+      if (authorAccount?.avatarKey?.startsWith("url:")) {
+        bylineAvatarSrc = authorAccount.avatarKey.slice(4);
+      } else if (authorAccount?.avatarKey?.startsWith("media:")) {
+        const key = mediaKeys.get(Number(authorAccount.avatarKey.slice("media:".length)));
+        if (key)
+          bylineAvatarSrc = `/blobs/${key}`;
+      }
+      const bylineAvatarHtml = bylineAvatarSrc ? `<img src="${escapeHtml(bylineAvatarSrc)}" alt="" style="width:28px;height:28px;border-radius:50%;object-fit:cover;vertical-align:-8px;margin-right:6px" />` : "";
+      const bylineHtml = authorAccount ? `        <p>${bylineAvatarHtml}\u8457\u8005\uFF1A<a href="/author/${authorAccount.id}">${escapeHtml(authorName)}</a>\uFF08${(a.publishedAt ?? a.createdAt).toISOString().slice(0, 10)} \u516C\u958B\uFF09</p>` : `        <p>${(a.publishedAt ?? a.createdAt).toISOString().slice(0, 10)} \u516C\u958B</p>`;
+      const paywallHtml = a.paid ? `        <div style="border:2px solid #333;padding:16px;text-align:center;margin:24px 0">
+          <p><strong>\u3053\u306E\u5148\u306F\u6709\u6599\u90E8\u5206\u3067\u3059</strong></p>
+          <p>\u7D9A\u304D\u306F\u6709\u6599\u7248\u3067\u516C\u958B\u3057\u3066\u3044\u307E\u3059\u3002\u624B\u9806\u3084\u914D\u5E03\u30D5\u30A1\u30A4\u30EB\u306A\u3069\u3001\u5B9F\u52D9\u306B\u4F7F\u3046\u90E8\u5206\u306F\u305D\u3061\u3089\u306B\u307E\u3068\u3081\u3066\u3044\u307E\u3059\u3002</p>
+${/^https?:\/\//i.test(a.paidUrl) ? `          <p><a href="${escapeHtml(a.paidUrl)}" rel="noreferrer">\u6709\u6599\u7248\u3067\u7D9A\u304D\u3092\u8AAD\u3080</a></p>` : ""}
+        </div>` : "";
+      const attRows = (await db.select().from(articleAttachments).where(eq(articleAttachments.articleId, a.id))).sort((x, y) => x.id - y.id);
+      const fmtSize = (n) => n >= 1024 * 1024 ? `${(n / (1024 * 1024)).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} B`;
+      const attachmentsHtml = attRows.length ? `        <section aria-label="\u6DFB\u4ED8\u30D5\u30A1\u30A4\u30EB" style="border:1px solid #ddd;padding:16px;margin:24px 0">
+          <h2 style="font-size:18px;margin:0 0 8px">\u6DFB\u4ED8\u30D5\u30A1\u30A4\u30EB</h2>
+          <ul style="margin:0;padding-left:20px">
+${attRows.map((r) => `            <li><a href="/attachments/${r.id}">${escapeHtml(r.name)}</a>\uFF08${fmtSize(r.size)}\uFF09</li>`).join(`
+`)}
+          </ul>
+        </section>` : "";
       const breadcrumbHtml = `      <nav aria-label="\u30D1\u30F3\u304F\u305A\u30EA\u30B9\u30C8">
         <p><a href="/">\u30DB\u30FC\u30E0</a>${a.category ? ` &gt; <a href="/category/${encodeURIComponent(a.category)}">${escapeHtml(a.category)}</a>` : ""} &gt; ${escapeHtml(a.title)}</p>
       </nav>`;
@@ -38786,7 +39186,7 @@ ${approvedComments.map((c) => `          <div>
         "@context": "https://schema.org",
         "@type": "BlogPosting",
         headline: a.title,
-        description: a.excerpt,
+        description: safeExcerpt(a),
         datePublished: (a.publishedAt ?? a.createdAt).toISOString(),
         dateModified: (a.updatedAt ?? a.createdAt).toISOString(),
         author: { "@type": "Person", name: authorName },
@@ -38795,7 +39195,7 @@ ${approvedComments.map((c) => `          <div>
       const jsonLdText = JSON.stringify(jsonLd).replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/&/g, "\\u0026").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
       return new Response(pageHtml({
         title: `${a.title} | ${site.title}`,
-        description: a.excerpt || a.subtitle,
+        description: safeExcerpt(a) || a.subtitle,
         canonical: `${site.base}/article/${a.slug}`,
         ogType: "article",
         redirectHash: `#/article/${a.slug}`,
@@ -38807,7 +39207,9 @@ ${approvedComments.map((c) => `          <div>
         <h1>${escapeHtml(a.title)}</h1>
         <p>${escapeHtml(a.subtitle)}</p>
 ${bylineHtml}
-${renderArticleBody(a.body, mediaUrls, !site.blog || site.blog.slug === LEGACY_BLOG_SLUG || site.blog.linkTrusted, true, pollDefs.length ? { articleId: a.id, states: pollStates } : null)}
+${renderArticleBody(visibleBody, mediaUrls, !site.blog || site.blog.slug === LEGACY_BLOG_SLUG || site.blog.linkTrusted, true, pollDefs.length ? { articleId: a.id, states: pollStates } : null)}
+${paywallHtml}
+${attachmentsHtml}
 ${likeHtml}
 ${pollDefs.length ? pollScriptHtml(a.id) : ""}
 ${commentsHtml}
@@ -38853,7 +39255,7 @@ ${prevNextHtml}
       if (key)
         avatarSrc = `/blobs/${key}`;
     }
-    const list = mine.map((a) => `        <li><a href="/article/${a.slug}">${escapeHtml(a.title)}</a>\uFF08${(a.publishedAt ?? a.createdAt).toISOString().slice(0, 10)}\uFF09 \u2014 ${escapeHtml(a.excerpt)}</li>`).join(`
+    const list = mine.map((a) => `        <li><a href="/article/${a.slug}">${escapeHtml(a.title)}</a>\uFF08${(a.publishedAt ?? a.createdAt).toISOString().slice(0, 10)}\uFF09 \u2014 ${escapeHtml(safeExcerpt(a))}</li>`).join(`
 `);
     return new Response(pageHtml({
       title: `${account.name} \u306E\u8A18\u4E8B\u4E00\u89A7 | ${site.title}`,
@@ -38902,7 +39304,7 @@ ${list}
     const name = path.slice(isCat ? "/category/".length : "/tag/".length);
     const rows = (await db.select().from(articles).where(eq(articles.status, "published"))).filter((r) => resolution.kind !== "blog" || (r.blogId ?? 1) === resolution.blog.id);
     const items = rows.filter((a) => isCat ? a.category === name : JSON.parse(a.tags || "[]").includes(name));
-    const list = items.map((a) => `        <li><a href="/article/${a.slug}">${escapeHtml(a.title)}</a> \u2014 ${escapeHtml(a.excerpt)}</li>`).join(`
+    const list = items.map((a) => `        <li><a href="/article/${a.slug}">${escapeHtml(a.title)}</a> \u2014 ${escapeHtml(safeExcerpt(a))}</li>`).join(`
 `);
     const mediaRows = await db.select().from(media);
     const mediaKeys = new Map(mediaRows.map((m) => [m.id, m.blobKey]));
@@ -38937,7 +39339,7 @@ ${list}
       const dy = y.publishedAt?.getTime() ?? y.createdAt.getTime();
       return dy - dx;
     });
-    const list = rows.map((a) => `        <li><a href="/article/${a.slug}">${escapeHtml(a.title)}</a>\uFF08${(a.publishedAt ?? a.createdAt).toISOString().slice(0, 10)}\uFF09 \u2014 ${escapeHtml(a.excerpt)}</li>`).join(`
+    const list = rows.map((a) => `        <li><a href="/article/${a.slug}">${escapeHtml(a.title)}</a>\uFF08${(a.publishedAt ?? a.createdAt).toISOString().slice(0, 10)}\uFF09 \u2014 ${escapeHtml(safeExcerpt(a))}</li>`).join(`
 `);
     const mediaRows = await db.select().from(media);
     const mediaKeys = new Map(mediaRows.map((m) => [m.id, m.blobKey]));
@@ -38979,7 +39381,7 @@ ${list}
   }
   if (path === "/") {
     const noindex = !!site.blog && site.blog.slug !== LEGACY_BLOG_SLUG && !site.blog.indexable;
-    let html = getSpaHtml(noindex);
+    let html = getSpaHtml(spaHeadFor(resolution, site, noindex));
     if (!noindex) {
       const ssr = resolution.kind === "portal" ? await ssrPortalHtml(resolution.name, resolution.description) : await ssrHomeHtml(resolution.kind === "blog" ? resolution.blog.id : null, site);
       if (ssr) {
@@ -38990,9 +39392,18 @@ ${list}
       headers: { "content-type": "text/html; charset=utf-8" }
     });
   }
-  return new Response(getSpaHtml(!!site.blog && site.blog.slug !== LEGACY_BLOG_SLUG && !site.blog.indexable), {
-    headers: { "content-type": "text/html; charset=utf-8" }
-  });
+  const mediaRows404 = await db.select().from(media);
+  return new Response(pageHtml({
+    title: `\u30DA\u30FC\u30B8\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093 | ${site.title}`,
+    description: "\u304A\u63A2\u3057\u306E\u30DA\u30FC\u30B8\u306F\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3067\u3057\u305F\u3002",
+    canonical: `${site.base}${path}`,
+    siteName: site.title,
+    logoSrc: logoSrcFor(site.blog, new Map(mediaRows404.map((m) => [m.id, m.blobKey]))),
+    noindex: true,
+    body: `      <h1>\u30DA\u30FC\u30B8\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093</h1>
+      <p>\u304A\u63A2\u3057\u306E\u30DA\u30FC\u30B8\u306F\u3001\u524A\u9664\u3055\u308C\u305F\u304B\u3001URL\u304C\u9593\u9055\u3063\u3066\u3044\u308B\u53EF\u80FD\u6027\u304C\u3042\u308A\u307E\u3059\u3002</p>
+      <p><a href="/">\u30C8\u30C3\u30D7\u3078\u623B\u308B</a></p>`
+  }), { status: 404, headers: { "content-type": "text/html; charset=utf-8" } });
 }
 function notifyTransport() {
   const webhook = (process.env.NOTIFY_WEBHOOK_URL ?? "").trim();
@@ -39159,7 +39570,7 @@ async function drainNotifications() {
             `${blog.name} \u306E\u65B0\u3057\u3044\u8A18\u4E8B\u3092\u304A\u77E5\u3089\u305B\u3057\u307E\u3059\u3002`,
             "",
             `${article.title}`,
-            article.excerpt ? `${article.excerpt}` : "",
+            article.excerpt ? `${safeExcerpt(article)}` : "",
             "",
             `\u8A18\u4E8B\u3092\u8AAD\u3080: ${articleUrl}`,
             unsubscribeUrl ? "" : undefined,

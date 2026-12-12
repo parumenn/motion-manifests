@@ -86,9 +86,9 @@ spec:
         app: blog-app
       annotations:
         # server.mjs を差し替えたらこの値を更新して Pod をロールさせる（値は blog/server/server.mjs の sha256 先頭16桁）
-        blog/src-sha256: "8027cdbba04de429"
+        blog/src-sha256: "8ef510d190ebc03b"
         # クライアントバンドルだけ差し替えたときも Pod をロールさせる（値は blog/app/assets の JS バンドルの sha256 先頭16桁。SPA の index.html はサーバがメモリにキャッシュするため）
-        blog/client-sha256: "87cd5ba10e234573"
+        blog/client-sha256: "b813534fd6293f17"
     spec:
       containers:
       # git-sync は blog-gitsync Deployment に分離した (blog-gitsync.yaml)。
