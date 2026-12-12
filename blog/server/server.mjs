@@ -42240,7 +42240,7 @@ async function resolveHost(hostname) {
     return { kind: "raw" };
   const host = hostname.toLowerCase();
   const customBlog = blogs2.find((b) => b.status === "active" && b.customDomainStatus === "active" && b.customDomain.trim().toLowerCase() === host);
-  if (customBlog) {
+  if (customBlog && (await blogSsrExtras(customBlog)).ownerPaid) {
     return { kind: "blog", blog: customBlog, customDomain: host };
   }
   if (host === PORTAL_HOST) {
@@ -42263,7 +42263,7 @@ async function resolveHost(hostname) {
         }
         if (!blog)
           return { kind: "unknown" };
-        const cd = blog.customDomainStatus === "active" && blog.customDomain.trim() ? blog.customDomain.trim().toLowerCase() : "";
+        const cd = blog.customDomainStatus === "active" && blog.customDomain.trim() && (await blogSsrExtras(blog)).ownerPaid ? blog.customDomain.trim().toLowerCase() : "";
         return cd ? { kind: "blog", blog, canonicalCustomDomain: cd } : { kind: "blog", blog };
       }
       return { kind: "blog", blog: legacy };
@@ -42271,9 +42271,17 @@ async function resolveHost(hostname) {
   }
   return { kind: "blog", blog: legacy };
 }
+function ownerPaidKnown(blogId) {
+  const hit = blogExtrasCache.get(blogId);
+  if (!hit || Date.now() - hit.at >= 30000)
+    return null;
+  return hit.extras.ownerPaid;
+}
 function baseForBlog(blog) {
   if (blog.customDomainStatus === "active" && blog.customDomain.trim()) {
-    return `https://${blog.customDomain.trim().toLowerCase()}`;
+    if (ownerPaidKnown(blog.id) !== false) {
+      return `https://${blog.customDomain.trim().toLowerCase()}`;
+    }
   }
   if (blog.slug === LEGACY_BLOG_SLUG)
     return SITE_URL;
@@ -42382,7 +42390,11 @@ async function ssrAdSlots(blog, articleAdsDisabled) {
   };
 }
 var pathRedirectCache = new Map;
-async function blogPathRedirectTarget(blogId, path) {
+async function blogPathRedirectTarget(blog, path) {
+  const extras = await blogSsrExtras(blog);
+  if (!extras.ownerPaid)
+    return null;
+  const blogId = blog.id;
   let entry = pathRedirectCache.get(blogId);
   if (!entry || Date.now() - entry.at > 30000) {
     const map = new Map;
@@ -42416,17 +42428,317 @@ async function blogPathRedirectTarget(blogId, path) {
 function isPublicLiveRow(r) {
   return isLiveRow(r) && visibilityOf(r) === "public";
 }
-function ssrBlogIdentity(blog, mediaKeys, compact = false) {
+var SSR_UI_JA = {
+  navHome: "\u30DB\u30FC\u30E0",
+  navArchive: "\u30A2\u30FC\u30AB\u30A4\u30D6",
+  navSearch: "\u691C\u7D22",
+  categories: "\u30AB\u30C6\u30B4\u30EA",
+  latestArticles: "\u6700\u65B0\u8A18\u4E8B",
+  popularArticles: "\u4EBA\u6C17\u8A18\u4E8B",
+  authors: "\u8457\u8005",
+  author: "\u8457\u8005",
+  views: "\u95B2\u89A7",
+  archivePast: "\u904E\u53BB\u306E\u8A18\u4E8B\uFF08\u30A2\u30FC\u30AB\u30A4\u30D6\uFF09",
+  aboutBlog: "\u3053\u306E\u30D6\u30ED\u30B0\u306B\u3064\u3044\u3066",
+  blogInfoLabel: "\u30D6\u30ED\u30B0\u60C5\u5831",
+  authorLabel: "\u8457\u8005",
+  publishedWord: "\u516C\u958B",
+  likeLabel: "\u3044\u3044\u306D",
+  likeAria: "\u3053\u306E\u8A18\u4E8B\u306B\u3044\u3044\u306D\u3059\u308B",
+  paywallHeading: "\u3053\u306E\u5148\u306F\u6709\u6599\u90E8\u5206\u3067\u3059",
+  paywallBody: "\u7D9A\u304D\u306F\u6709\u6599\u7248\u3067\u516C\u958B\u3057\u3066\u3044\u307E\u3059\u3002\u624B\u9806\u3084\u914D\u5E03\u30D5\u30A1\u30A4\u30EB\u306A\u3069\u3001\u5B9F\u52D9\u306B\u4F7F\u3046\u90E8\u5206\u306F\u305D\u3061\u3089\u306B\u307E\u3068\u3081\u3066\u3044\u307E\u3059\u3002",
+  paywallCta: "\u6709\u6599\u7248\u3067\u7D9A\u304D\u3092\u8AAD\u3080",
+  tagsLabel: "\u30BF\u30B0",
+  attachments: "\u6DFB\u4ED8\u30D5\u30A1\u30A4\u30EB",
+  breadcrumbLabel: "\u30D1\u30F3\u304F\u305A\u30EA\u30B9\u30C8",
+  prevNextLabel: "\u524D\u5F8C\u306E\u8A18\u4E8B",
+  prevArticle: "\u524D\u306E\u8A18\u4E8B",
+  nextArticle: "\u6B21\u306E\u8A18\u4E8B",
+  commentsHeading: "\u30B3\u30E1\u30F3\u30C8\uFF08{n}\u4EF6\uFF09",
+  readInBlog: "\u3053\u306E\u8A18\u4E8B\u3092\u30D6\u30ED\u30B0\u3067\u8AAD\u3080",
+  tableOfContents: "\u76EE\u6B21",
+  pollTitle: "\u30A2\u30F3\u30B1\u30FC\u30C8",
+  pollClosed: "\u3053\u306E\u30A2\u30F3\u30B1\u30FC\u30C8\u306F\u7DE0\u3081\u5207\u3089\u308C\u307E\u3057\u305F",
+  pollVotesParen: "\uFF08{n}\u7968\uFF09",
+  pollVotes: "{n}\u7968",
+  pollYourVote: "\uFF08\u3042\u306A\u305F\u306E\u6295\u7968\uFF09",
+  pollChangeHint: " \u30FB \u5225\u306E\u9078\u629E\u80A2\u3092\u30BF\u30C3\u30D7\u3059\u308B\u3068\u6295\u7968\u3092\u5909\u66F4\u3067\u304D\u307E\u3059",
+  searchHeading: "\u691C\u7D22",
+  searchKeywordLabel: "\u691C\u7D22\u30AD\u30FC\u30EF\u30FC\u30C9",
+  searchButton: "\u691C\u7D22",
+  searchResultsFor: "\u300C{q}\u300D\u306E\u691C\u7D22\u7D50\u679C\uFF08{n}\u4EF6\uFF09",
+  searchTitleFor: "\u300C{q}\u300D\u306E\u691C\u7D22\u7D50\u679C",
+  searchDescFor: "\u300C{q}\u300D\u306E\u691C\u7D22\u7D50\u679C\u3067\u3059\u3002",
+  searchDesc: "{site}\u306E\u8A18\u4E8B\u691C\u7D22\u30DA\u30FC\u30B8\u3067\u3059\u3002",
+  searchNoResults: "\u8A72\u5F53\u3059\u308B\u8A18\u4E8B\u306F\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3067\u3057\u305F\u3002",
+  searchIntro: "\u30BF\u30A4\u30C8\u30EB\u30FB\u672C\u6587\u30FB\u30AB\u30C6\u30B4\u30EA\u30FB\u30BF\u30B0\u304B\u3089\u8A18\u4E8B\u3092\u691C\u7D22\u3067\u304D\u307E\u3059\u3002",
+  authorArticlesHeading: "\u3053\u306E\u8457\u8005\u306E\u8A18\u4E8B\uFF08{n}\u4EF6\uFF09",
+  authorArticlesTitle: "{name} \u306E\u8A18\u4E8B\u4E00\u89A7",
+  authorPageDesc: "{name} \u304C {site} \u306B\u66F8\u3044\u305F\u8A18\u4E8B\u306E\u4E00\u89A7\u3067\u3059\u3002",
+  authorHubDesc: "{name} \u306E\u8457\u8005\u30DA\u30FC\u30B8\u3067\u3059\u3002{site} \u3067\u516C\u958B\u4E2D\u306E\u8A18\u4E8B\u3092\u307E\u3068\u3081\u3066\u3044\u307E\u3059\u3002",
+  allBlogsAuthorPage: "\u5168\u30D6\u30ED\u30B0\u306E\u8457\u8005\u30DA\u30FC\u30B8\uFF08\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9\uFF09",
+  categoryHeading: "\u30AB\u30C6\u30B4\u30EA\uFF1A{name}",
+  tagHeading: "\u30BF\u30B0\uFF1A{name}",
+  hubDesc: "\u300C{name}\u300D\u306E\u8A18\u4E8B\u4E00\u89A7\u3067\u3059\u3002",
+  archiveTitle: "\u30A2\u30FC\u30AB\u30A4\u30D6",
+  archiveDesc: "\u6708\u5225\u30A2\u30FC\u30AB\u30A4\u30D6\u306E\u4E00\u89A7\u3067\u3059\u3002",
+  archiveCount: "\uFF08{n}\u8A18\u4E8B\uFF09",
+  monthArticlesTitle: "{month}\u306E\u8A18\u4E8B",
+  monthArticlesDesc: "{month}\u306B\u516C\u958B\u3055\u308C\u305F\u8A18\u4E8B\u306E\u4E00\u89A7\u3067\u3059\u3002",
+  monthArticlesHeading: "{month}\u306E\u8A18\u4E8B\uFF08{n}\u4EF6\uFF09",
+  notFoundTitle: "\u30DA\u30FC\u30B8\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093",
+  notFoundMetaDesc: "\u304A\u63A2\u3057\u306E\u30DA\u30FC\u30B8\u306F\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3067\u3057\u305F\u3002",
+  notFoundDesc: "\u304A\u63A2\u3057\u306E\u30DA\u30FC\u30B8\u306F\u3001\u524A\u9664\u3055\u308C\u305F\u304B\u3001URL\u304C\u9593\u9055\u3063\u3066\u3044\u308B\u53EF\u80FD\u6027\u304C\u3042\u308A\u307E\u3059\u3002",
+  backToTop: "\u30C8\u30C3\u30D7\u3078\u623B\u308B",
+  recommendedBlogsPR: "\u304A\u3059\u3059\u3081\u30D6\u30ED\u30B0\uFF08PR\uFF09",
+  blogList: "\u30D6\u30ED\u30B0\u4E00\u89A7",
+  newArrivals: "\u65B0\u7740\u8A18\u4E8B",
+  articlesCountSuffix: "\u8A18\u4E8B",
+  aboutOperator: "\u904B\u55B6\u8005\u306B\u3064\u3044\u3066",
+  privacyPolicy: "\u30D7\u30E9\u30A4\u30D0\u30B7\u30FC\u30DD\u30EA\u30B7\u30FC",
+  termsOfService: "\u5229\u7528\u898F\u7D04",
+  contentPolicy: "\u30B3\u30F3\u30C6\u30F3\u30C4\u30DD\u30EA\u30B7\u30FC",
+  takedownInfo: "\u524A\u9664\u7533\u7ACB\u3066\u306B\u3064\u3044\u3066",
+  tokushohoLabel: "\u7279\u5B9A\u5546\u53D6\u5F15\u6CD5\u306B\u57FA\u3065\u304F\u8868\u8A18",
+  apiGuideLabel: "API\u30AC\u30A4\u30C9",
+  contactLabel: "\u304A\u554F\u3044\u5408\u308F\u305B",
+  operatedBy: "\u904B\u55B6",
+  adLabel: "\u5E83\u544A"
+};
+var SSR_UI_EN = {
+  navHome: "Home",
+  navArchive: "Archive",
+  navSearch: "Search",
+  categories: "Categories",
+  latestArticles: "Latest articles",
+  popularArticles: "Popular articles",
+  authors: "Authors",
+  author: "Author",
+  views: "views",
+  archivePast: "Past articles (archive)",
+  aboutBlog: "About this blog",
+  blogInfoLabel: "Blog information",
+  authorLabel: "Author",
+  publishedWord: "Published",
+  likeLabel: "Like",
+  likeAria: "Like this article",
+  paywallHeading: "The rest of this article is paid content",
+  paywallBody: "The continuation is published in the paid edition, which collects the practical parts such as procedures and downloadable files.",
+  paywallCta: "Read the rest in the paid edition",
+  tagsLabel: "Tags",
+  attachments: "Attachments",
+  breadcrumbLabel: "Breadcrumb",
+  prevNextLabel: "Previous and next articles",
+  prevArticle: "Previous article",
+  nextArticle: "Next article",
+  commentsHeading: "Comments ({n})",
+  readInBlog: "Read this article in the blog app",
+  tableOfContents: "Contents",
+  pollTitle: "Poll",
+  pollClosed: "This poll is closed",
+  pollVotesParen: " ({n} votes)",
+  pollVotes: "{n} votes",
+  pollYourVote: " (your vote)",
+  pollChangeHint: " \xB7 Tap another option to change your vote",
+  searchHeading: "Search",
+  searchKeywordLabel: "Search keywords",
+  searchButton: "Search",
+  searchResultsFor: "Search results for \u201C{q}\u201D ({n})",
+  searchTitleFor: "Search results for \u201C{q}\u201D",
+  searchDescFor: "Search results for \u201C{q}\u201D.",
+  searchDesc: "Search articles on {site}.",
+  searchNoResults: "No articles matched your search.",
+  searchIntro: "Search articles by title, body, category, and tags.",
+  authorArticlesHeading: "Articles by this author ({n})",
+  authorArticlesTitle: "Articles by {name}",
+  authorPageDesc: "Articles written by {name} on {site}.",
+  authorHubDesc: "Author page for {name}: their published articles on {site}.",
+  allBlogsAuthorPage: "Author page across all blogs (\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9)",
+  categoryHeading: "Category: {name}",
+  tagHeading: "Tag: {name}",
+  hubDesc: "Articles in \u201C{name}\u201D.",
+  archiveTitle: "Archive",
+  archiveDesc: "Articles by month.",
+  archiveCount: " ({n} articles)",
+  monthArticlesTitle: "Articles from {month}",
+  monthArticlesDesc: "Articles published in {month}.",
+  monthArticlesHeading: "Articles from {month} ({n})",
+  notFoundTitle: "Page not found",
+  notFoundMetaDesc: "The page you requested was not found.",
+  notFoundDesc: "The page you are looking for may have been deleted, or the URL may be incorrect.",
+  backToTop: "Back to top",
+  recommendedBlogsPR: "Recommended blogs (PR)",
+  blogList: "Blogs",
+  newArrivals: "New articles",
+  articlesCountSuffix: " articles",
+  aboutOperator: "About the Operator",
+  privacyPolicy: "Privacy Policy",
+  termsOfService: "Terms of Service",
+  contentPolicy: "Content Policy",
+  takedownInfo: "Takedown Requests",
+  tokushohoLabel: "Commercial Transactions Notice",
+  apiGuideLabel: "API Guide",
+  contactLabel: "Contact",
+  operatedBy: "Operated by",
+  adLabel: "Advertisement"
+};
+var SSR_UI_ZH = {
+  navHome: "\u9996\u9875",
+  navArchive: "\u5F52\u6863",
+  navSearch: "\u641C\u7D22",
+  categories: "\u5206\u7C7B",
+  latestArticles: "\u6700\u65B0\u6587\u7AE0",
+  popularArticles: "\u70ED\u95E8\u6587\u7AE0",
+  authors: "\u4F5C\u8005",
+  author: "\u4F5C\u8005",
+  views: "\u9605\u8BFB",
+  archivePast: "\u8FC7\u5F80\u6587\u7AE0\uFF08\u5F52\u6863\uFF09",
+  aboutBlog: "\u5173\u4E8E\u672C\u535A\u5BA2",
+  blogInfoLabel: "\u535A\u5BA2\u4FE1\u606F",
+  authorLabel: "\u4F5C\u8005",
+  publishedWord: "\u53D1\u5E03",
+  likeLabel: "\u70B9\u8D5E",
+  likeAria: "\u7ED9\u672C\u6587\u70B9\u8D5E",
+  paywallHeading: "\u540E\u7EED\u5185\u5BB9\u4E3A\u4ED8\u8D39\u90E8\u5206",
+  paywallBody: "\u540E\u7EED\u5185\u5BB9\u5728\u4ED8\u8D39\u7248\u4E2D\u53D1\u5E03\uFF0C\u5176\u4E2D\u6C47\u603B\u4E86\u6B65\u9AA4\u3001\u6587\u4EF6\u7B49\u5B9E\u7528\u90E8\u5206\u3002",
+  paywallCta: "\u5728\u4ED8\u8D39\u7248\u4E2D\u7EE7\u7EED\u9605\u8BFB",
+  tagsLabel: "\u6807\u7B7E",
+  attachments: "\u9644\u4EF6",
+  breadcrumbLabel: "\u9762\u5305\u5C51\u5BFC\u822A",
+  prevNextLabel: "\u524D\u540E\u6587\u7AE0",
+  prevArticle: "\u4E0A\u4E00\u7BC7",
+  nextArticle: "\u4E0B\u4E00\u7BC7",
+  commentsHeading: "\u8BC4\u8BBA\uFF08{n}\u6761\uFF09",
+  readInBlog: "\u5728\u535A\u5BA2\u4E2D\u9605\u8BFB\u672C\u6587",
+  tableOfContents: "\u76EE\u5F55",
+  pollTitle: "\u6295\u7968",
+  pollClosed: "\u6B64\u6295\u7968\u5DF2\u7ED3\u675F",
+  pollVotesParen: "\uFF08{n}\u7968\uFF09",
+  pollVotes: "{n}\u7968",
+  pollYourVote: "\uFF08\u4F60\u7684\u6295\u7968\uFF09",
+  pollChangeHint: " \u30FB \u70B9\u6309\u5176\u4ED6\u9009\u9879\u53EF\u66F4\u6539\u6295\u7968",
+  searchHeading: "\u641C\u7D22",
+  searchKeywordLabel: "\u641C\u7D22\u5173\u952E\u8BCD",
+  searchButton: "\u641C\u7D22",
+  searchResultsFor: "\u201C{q}\u201D\u7684\u641C\u7D22\u7ED3\u679C\uFF08{n}\u7BC7\uFF09",
+  searchTitleFor: "\u201C{q}\u201D\u7684\u641C\u7D22\u7ED3\u679C",
+  searchDescFor: "\u201C{q}\u201D\u7684\u641C\u7D22\u7ED3\u679C\u3002",
+  searchDesc: "{site}\u7684\u6587\u7AE0\u641C\u7D22\u9875\u9762\u3002",
+  searchNoResults: "\u672A\u627E\u5230\u7B26\u5408\u7684\u6587\u7AE0\u3002",
+  searchIntro: "\u53EF\u6309\u6807\u9898\u3001\u6B63\u6587\u3001\u5206\u7C7B\u548C\u6807\u7B7E\u641C\u7D22\u6587\u7AE0\u3002",
+  authorArticlesHeading: "\u8FD9\u4F4D\u4F5C\u8005\u7684\u6587\u7AE0\uFF08{n}\u7BC7\uFF09",
+  authorArticlesTitle: "{name}\u7684\u6587\u7AE0\u5217\u8868",
+  authorPageDesc: "{name}\u5728{site}\u4E0A\u53D1\u8868\u7684\u6587\u7AE0\u5217\u8868\u3002",
+  authorHubDesc: "{name}\u7684\u4F5C\u8005\u9875\u9762\u3002\u6C47\u603B\u4E86\u5176\u5728{site}\u4E0A\u53D1\u5E03\u7684\u6587\u7AE0\u3002",
+  allBlogsAuthorPage: "\u5168\u90E8\u535A\u5BA2\u7684\u4F5C\u8005\u9875\u9762\uFF08\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9\uFF09",
+  categoryHeading: "\u5206\u7C7B\uFF1A{name}",
+  tagHeading: "\u6807\u7B7E\uFF1A{name}",
+  hubDesc: "\u201C{name}\u201D\u7684\u6587\u7AE0\u5217\u8868\u3002",
+  archiveTitle: "\u5F52\u6863",
+  archiveDesc: "\u6309\u6708\u67E5\u770B\u6587\u7AE0\u5217\u8868\u3002",
+  archiveCount: "\uFF08{n}\u7BC7\uFF09",
+  monthArticlesTitle: "{month}\u7684\u6587\u7AE0",
+  monthArticlesDesc: "{month}\u53D1\u5E03\u7684\u6587\u7AE0\u5217\u8868\u3002",
+  monthArticlesHeading: "{month}\u7684\u6587\u7AE0\uFF08{n}\u7BC7\uFF09",
+  notFoundTitle: "\u672A\u627E\u5230\u9875\u9762",
+  notFoundMetaDesc: "\u672A\u627E\u5230\u60A8\u8BF7\u6C42\u7684\u9875\u9762\u3002",
+  notFoundDesc: "\u60A8\u8981\u67E5\u627E\u7684\u9875\u9762\u53EF\u80FD\u5DF2\u88AB\u5220\u9664\uFF0C\u6216\u94FE\u63A5\u6709\u8BEF\u3002",
+  backToTop: "\u56DE\u5230\u9876\u90E8",
+  recommendedBlogsPR: "\u63A8\u8350\u535A\u5BA2\uFF08PR\uFF09",
+  blogList: "\u535A\u5BA2\u5217\u8868",
+  newArrivals: "\u65B0\u6587\u7AE0",
+  articlesCountSuffix: "\u7BC7\u6587\u7AE0",
+  aboutOperator: "\u5173\u4E8E\u8FD0\u8425\u8005",
+  privacyPolicy: "\u9690\u79C1\u653F\u7B56",
+  termsOfService: "\u4F7F\u7528\u6761\u6B3E",
+  contentPolicy: "\u5185\u5BB9\u653F\u7B56",
+  takedownInfo: "\u5220\u9664\u7533\u8BF7\u8BF4\u660E",
+  tokushohoLabel: "\u7279\u5B9A\u5546\u4E1A\u4EA4\u6613\u6CD5\u6807\u8BC6",
+  apiGuideLabel: "API \u6307\u5357",
+  contactLabel: "\u8054\u7CFB\u6211\u4EEC",
+  operatedBy: "\u8FD0\u8425",
+  adLabel: "\u5E7F\u544A"
+};
+var SSR_UI = {
+  ja: SSR_UI_JA,
+  en: SSR_UI_EN,
+  zh: SSR_UI_ZH
+};
+function ssrT(lang, key, vars) {
+  const code = languageDef(lang) ? lang : PLATFORM_LANG;
+  let text = SSR_UI[code]?.[key] ?? SSR_UI_JA[key] ?? key;
+  if (vars) {
+    for (const [k, v] of Object.entries(vars)) {
+      text = text.split(`{${k}}`).join(String(v));
+    }
+  }
+  return text;
+}
+function resolveSsrUiLang(req, explicit) {
+  if (explicit && languageDef(explicit))
+    return explicit;
+  const cookie = req.headers.get("cookie") ?? "";
+  const m = new RegExp(`(?:^|; )ml_lang=([^;]*)`).exec(cookie);
+  if (m) {
+    try {
+      const v = decodeURIComponent(m[1] ?? "");
+      if (languageDef(v))
+        return v;
+    } catch {}
+  }
+  const al = req.headers.get("accept-language") ?? "";
+  for (const part of al.split(",")) {
+    const code = (part.split(";")[0] ?? "").trim().split("-")[0] ?? "";
+    if (code && languageDef(code))
+      return code;
+  }
+  return PLATFORM_LANG;
+}
+var SSR_EN_MONTHS = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December"
+];
+var SSR_LOCALES = { ja: "ja-JP", en: "en-US", zh: "zh-CN" };
+var SSR_OG_LOCALES = { ja: "ja_JP", en: "en_US", zh: "zh_CN" };
+function ssrLocale(lang) {
+  return SSR_LOCALES[languageDef(lang) ? lang : PLATFORM_LANG] ?? "ja-JP";
+}
+function ssrFmtDate(d, lang) {
+  return new Intl.DateTimeFormat(ssrLocale(lang), {
+    year: "numeric",
+    month: "long",
+    day: "numeric"
+  }).format(d);
+}
+function ssrFmtNum(n, lang) {
+  return n.toLocaleString(ssrLocale(lang));
+}
+function ssrMonthLabel(lang, year, month) {
+  if (lang === "en")
+    return `${SSR_EN_MONTHS[month - 1] ?? month} ${year}`;
+  return `${year}\u5E74${month}\u6708`;
+}
+function ssrBlogIdentity(blog, mediaKeys, compact = false, lang = PLATFORM_LANG) {
   const logo = logoSrcFor(blog, mediaKeys);
   const hasOwnLogo = logo !== "/logo.svg";
   if (compact) {
     return `<p>${hasOwnLogo ? `<img src="${escapeHtml(logo)}" alt="" width="24" height="24" /> ` : ""}<a href="/">${escapeHtml(blog.name)}</a></p>`;
   }
-  return `<section aria-label="\u30D6\u30ED\u30B0\u60C5\u5831">
+  return `<section aria-label="${escapeHtml(ssrT(lang, "blogInfoLabel"))}">
     ${hasOwnLogo ? `<p><img src="${escapeHtml(logo)}" alt="" width="56" height="56" /></p>` : ""}
     <h1><a href="/">${escapeHtml(blog.name)}</a></h1>
     ${blog.description ? `<p>${escapeHtml(blog.description)}</p>` : ""}
-    <nav><a href="/">\u30DB\u30FC\u30E0</a> / <a href="/archive">\u30A2\u30FC\u30AB\u30A4\u30D6</a> / <a href="/search">\u691C\u7D22</a></nav>
+    <nav><a href="/">${ssrT(lang, "navHome")}</a> / <a href="/archive">${ssrT(lang, "navArchive")}</a> / <a href="/search">${ssrT(lang, "navSearch")}</a></nav>
   </section>`;
 }
 function isLiveRow(r) {
@@ -42496,6 +42808,7 @@ function pageHtml(opts) {
     <meta property="og:type" content="${opts.ogType ?? "website"}" />
     <meta property="og:url" content="${escapeHtml(opts.canonical)}" />
     <meta property="og:site_name" content="${escapeHtml(siteName)}" />
+    <meta property="og:locale" content="${SSR_OG_LOCALES[opts.lang ?? opts.uiLang ?? PLATFORM_LANG] ?? "ja_JP"}" />
     ${opts.ogImage ? `<meta property="og:image" content="${escapeHtml(opts.ogImage)}" />
     ` : ""}<meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="${escapeHtml(opts.title)}" />
@@ -42513,8 +42826,8 @@ function pageHtml(opts) {
 ${opts.body}
     </main>
     <footer>
-      <p><a href="/about">\u904B\u55B6\u8005\u306B\u3064\u3044\u3066</a> / <a href="/privacy">\u30D7\u30E9\u30A4\u30D0\u30B7\u30FC\u30DD\u30EA\u30B7\u30FC</a> / <a href="/terms">\u5229\u7528\u898F\u7D04</a> / <a href="/policy">\u30B3\u30F3\u30C6\u30F3\u30C4\u30DD\u30EA\u30B7\u30FC</a> / <a href="/takedown">\u524A\u9664\u7533\u7ACB\u3066\u306B\u3064\u3044\u3066</a> / <a href="/tokushoho">\u7279\u5B9A\u5546\u53D6\u5F15\u6CD5\u306B\u57FA\u3065\u304F\u8868\u8A18</a> / <a href="${PORTAL_BASE}/api-guide">API\u30AC\u30A4\u30C9</a> / <a href="/contact">\u304A\u554F\u3044\u5408\u308F\u305B</a></p>
-      <p>\u904B\u55B6: \u3053\u3053\u306B\u3083\u3059</p>
+      <p><a href="/about">${ssrT(opts.uiLang ?? PLATFORM_LANG, "aboutOperator")}</a> / <a href="/privacy">${ssrT(opts.uiLang ?? PLATFORM_LANG, "privacyPolicy")}</a> / <a href="/terms">${ssrT(opts.uiLang ?? PLATFORM_LANG, "termsOfService")}</a> / <a href="/policy">${ssrT(opts.uiLang ?? PLATFORM_LANG, "contentPolicy")}</a> / <a href="/takedown">${ssrT(opts.uiLang ?? PLATFORM_LANG, "takedownInfo")}</a> / <a href="/tokushoho">${ssrT(opts.uiLang ?? PLATFORM_LANG, "tokushohoLabel")}</a> / <a href="${PORTAL_BASE}/api-guide">${ssrT(opts.uiLang ?? PLATFORM_LANG, "apiGuideLabel")}</a> / <a href="/contact">${ssrT(opts.uiLang ?? PLATFORM_LANG, "contactLabel")}</a></p>
+      <p>${ssrT(opts.uiLang ?? PLATFORM_LANG, "operatedBy")}: \u3053\u3053\u306B\u3083\u3059</p>
     </footer>
     ${redirect}
   </body>
@@ -42655,7 +42968,7 @@ function ssrEmbedHtml(url) {
   return `<p>${ssrLinkHtml(t, t)}</p>`;
 }
 var SSR_BOX_VARIANTS = new Set(["info", "warn", "point"]);
-function ssrPollHtml(question, options, closed, state, articleId, pollIndex) {
+function ssrPollHtml(question, options, closed, state, articleId, pollIndex, lang = PLATFORM_LANG) {
   const total = state?.total ?? 0;
   const voted = !!state && state.myVote !== null;
   const showResults = closed || voted || !state || articleId === null;
@@ -42663,23 +42976,32 @@ function ssrPollHtml(question, options, closed, state, articleId, pollIndex) {
     const count = state?.counts[oi] ?? 0;
     const pct = total > 0 ? Math.round(count / total * 100) : 0;
     const mine = !!state && state.myVote === oi;
-    const label = `${escapeHtml(opt)}${mine ? "\uFF08\u3042\u306A\u305F\u306E\u6295\u7968\uFF09" : ""}`;
+    const label = `${escapeHtml(opt)}${mine ? ssrT(lang, "pollYourVote") : ""}`;
     const inner = showResults ? `<span style="position:absolute;left:0;top:0;bottom:0;width:${pct}%;background:#e8e2d6"></span><span style="position:relative">${label}</span><span style="position:relative;float:right;color:#666">${state ? `${pct}%` : ""}</span>` : `<span style="position:relative">${label}</span>`;
     const style = "display:block;width:100%;text-align:left;border:1px solid #bbb;border-radius:999px;background:#fff;padding:6px 14px;margin:6px 0;position:relative;overflow:hidden;font-size:15px" + (mine ? ";border-color:#c2410c;font-weight:700" : "");
     return state && !closed && articleId !== null ? `        <button type="button" class="poll-opt" data-option="${oi}" style="${style};cursor:pointer">${inner}</button>` : `        <div class="poll-opt" style="${style}">${inner}</div>`;
   }).join(`
 `);
-  const meta = closed ? `\u3053\u306E\u30A2\u30F3\u30B1\u30FC\u30C8\u306F\u7DE0\u3081\u5207\u3089\u308C\u307E\u3057\u305F${state ? `\uFF08${total}\u7968\uFF09` : ""}` : state ? `${total}\u7968${voted ? " \u30FB \u5225\u306E\u9078\u629E\u80A2\u3092\u30BF\u30C3\u30D7\u3059\u308B\u3068\u6295\u7968\u3092\u5909\u66F4\u3067\u304D\u307E\u3059" : ""}` : "\u30A2\u30F3\u30B1\u30FC\u30C8";
+  const meta = closed ? `${ssrT(lang, "pollClosed")}${state ? ssrT(lang, "pollVotesParen", { n: total }) : ""}` : state ? `${ssrT(lang, "pollVotes", { n: total })}${voted ? ssrT(lang, "pollChangeHint") : ""}` : ssrT(lang, "pollTitle");
   return `      <div class="md-poll" data-poll-index="${pollIndex}" style="border:1px solid #ccc;border-left:4px solid #c2410c;border-radius:8px;padding:12px 16px;margin:16px 0">
         <p style="margin:0 0 8px"><strong>${escapeHtml(question)}</strong></p>
 ${opts}
         <p style="margin:8px 0 0;color:#666;font-size:13px">${meta}</p>
       </div>`;
 }
-function pollScriptHtml(articleId) {
+function pollScriptHtml(articleId, lang = PLATFORM_LANG) {
+  const pollL = JSON.stringify({
+    yourVote: ssrT(lang, "pollYourVote"),
+    closed: ssrT(lang, "pollClosed"),
+    votesParen: ssrT(lang, "pollVotesParen"),
+    votes: ssrT(lang, "pollVotes"),
+    changeHint: ssrT(lang, "pollChangeHint")
+  });
   return `        <script nonce="${cspNonceSync()}">
         (function () {
           var ARTICLE_ID = ${articleId};
+          var POLL_L = ${pollL};
+          function votesText(tpl, n) { return tpl.split("{n}").join(String(n)); }
           function esc(t) { var d = document.createElement("div"); d.textContent = t; return d.innerHTML; }
           function renderPoll(box, s) {
             var total = s.total;
@@ -42688,7 +43010,7 @@ function pollScriptHtml(articleId) {
             var opts = s.options.map(function (opt, oi) {
               var pct = total > 0 ? Math.round((s.counts[oi] / total) * 100) : 0;
               var mine = s.myVote === oi;
-              var label = esc(opt + (mine ? "\uFF08\u3042\u306A\u305F\u306E\u6295\u7968\uFF09" : ""));
+              var label = esc(opt + (mine ? POLL_L.yourVote : ""));
               var inner = showResults
                 ? '<span style="position:absolute;left:0;top:0;bottom:0;width:' + pct + '%;background:#e8e2d6"></span><span style="position:relative">' + label + '</span><span style="position:relative;float:right;color:#666">' + pct + '%</span>'
                 : '<span style="position:relative">' + label + '</span>';
@@ -42698,8 +43020,8 @@ function pollScriptHtml(articleId) {
                 : '<button type="button" class="poll-opt" data-option="' + oi + '" style="' + style + ';cursor:pointer">' + inner + '</button>';
             }).join("");
             var meta = s.closed
-              ? "\u3053\u306E\u30A2\u30F3\u30B1\u30FC\u30C8\u306F\u7DE0\u3081\u5207\u3089\u308C\u307E\u3057\u305F\uFF08" + total + "\u7968\uFF09"
-              : total + "\u7968" + (voted ? " \u30FB \u5225\u306E\u9078\u629E\u80A2\u3092\u30BF\u30C3\u30D7\u3059\u308B\u3068\u6295\u7968\u3092\u5909\u66F4\u3067\u304D\u307E\u3059" : "");
+              ? POLL_L.closed + votesText(POLL_L.votesParen, total)
+              : votesText(POLL_L.votes, total) + (voted ? POLL_L.changeHint : "");
             box.innerHTML = '<p style="margin:0 0 8px"><strong>' + esc(s.question) + '</strong></p>' + opts + '<p style="margin:8px 0 0;color:#666;font-size:13px">' + meta + "</p>";
           }
           document.querySelectorAll(".md-poll").forEach(function (box) {
@@ -42723,7 +43045,7 @@ function pollScriptHtml(articleId) {
         })();
         </script>`;
 }
-function renderArticleBody(md, mediaUrls, linkTrusted = true, topLevel = true, pollCtx, imgState = { seen: 0 }, adInlineHtml = "") {
+function renderArticleBody(md, mediaUrls, linkTrusted = true, topLevel = true, pollCtx, imgState = { seen: 0 }, adInlineHtml = "", uiLang = PLATFORM_LANG) {
   const lines = md.split(`
 `);
   const blocks = [];
@@ -42799,7 +43121,7 @@ function renderArticleBody(md, mediaUrls, linkTrusted = true, topLevel = true, p
       }
       i += 1;
       blocks.push(`      <div class="md-box md-box-${boxOpen[1]}">${renderArticleBody(inner.join(`
-`), mediaUrls, linkTrusted, false, null, imgState)}</div>`);
+`), mediaUrls, linkTrusted, false, null, imgState, "", uiLang)}</div>`);
       continue;
     }
     const cardOpen = /^:::card\s+(\S+)\s*$/.exec(trimmed);
@@ -42842,7 +43164,7 @@ function renderArticleBody(md, mediaUrls, linkTrusted = true, topLevel = true, p
       const options = content.slice(1).filter((l) => l.startsWith("- ")).map((l) => l.slice(2).trim()).filter((l) => l !== "");
       if (question && options.length >= 2 && options.length <= 6) {
         const pollIndex = pollCursor++;
-        blocks.push(ssrPollHtml(question, options, pollOpen[1] === "closed", pollCtx?.states[pollIndex] ?? null, pollCtx?.articleId ?? null, pollIndex));
+        blocks.push(ssrPollHtml(question, options, pollOpen[1] === "closed", pollCtx?.states[pollIndex] ?? null, pollCtx?.articleId ?? null, pollIndex, uiLang));
       } else {
         for (const raw of inner)
           para.push(raw);
@@ -42910,8 +43232,8 @@ function renderArticleBody(md, mediaUrls, linkTrusted = true, topLevel = true, p
   if (topLevel && headings.length > 1) {
     const items = headings.map((h) => `        <li${h.level === 3 ? ' style="margin-left:1em"' : ""}><a href="#${h.id}">${escapeHtml(h.text)}</a></li>`).join(`
 `);
-    const nav = `      <nav aria-label="\u76EE\u6B21">
-        <p>\u76EE\u6B21</p>
+    const nav = `      <nav aria-label="${escapeHtml(ssrT(uiLang, "tableOfContents"))}">
+        <p>${ssrT(uiLang, "tableOfContents")}</p>
         <ol>
 ${items}
         </ol>
@@ -42939,6 +43261,8 @@ function rewriteBlogBase(xml, blog) {
   if (blog.customDomainStatus !== "active" || !blog.customDomain.trim())
     return xml;
   if (blog.slug === LEGACY_BLOG_SLUG)
+    return xml;
+  if (ownerPaidKnown(blog.id) === false)
     return xml;
   const from = `https://${blog.slug}.parumenn.com`;
   const to = `https://${blog.customDomain.trim().toLowerCase()}`;
@@ -43036,28 +43360,28 @@ Allow: /
 Sitemap: ${PORTAL_BASE}/sitemap.xml`;
   return { sitemap, rss, robots };
 }
-async function ssrPortalHtml(name, description) {
+async function ssrPortalHtml(name, description, lang = PLATFORM_LANG) {
   const info = await portalInfoCached();
   if (!info)
     return "";
-  const spots = (info.spots ?? []).map((b) => `        <li><span aria-label="\u5E83\u544A">PR</span> <a href="${escapeHtml(b.baseUrl)}/">${escapeHtml(b.name)}</a> \u2014 ${escapeHtml(b.description)}\uFF08${b.articleCount}\u8A18\u4E8B${b.ownerName ? ` / ${escapeHtml(b.ownerName)}` : ""}\uFF09</li>`).join(`
+  const spots = (info.spots ?? []).map((b) => `        <li><span aria-label="${escapeHtml(ssrT(lang, "adLabel"))}">PR</span> <a href="${escapeHtml(b.baseUrl)}/">${escapeHtml(b.name)}</a> \u2014 ${escapeHtml(b.description)}\uFF08${b.articleCount}${ssrT(lang, "articlesCountSuffix")}${b.ownerName ? ` / ${escapeHtml(b.ownerName)}` : ""}\uFF09</li>`).join(`
 `);
-  const spotsHtml = spots ? `      <h2>\u304A\u3059\u3059\u3081\u30D6\u30ED\u30B0\uFF08PR\uFF09</h2>
+  const spotsHtml = spots ? `      <h2>${ssrT(lang, "recommendedBlogsPR")}</h2>
       <ul>
 ${spots}
       </ul>
 ` : "";
-  const blogs2 = info.blogs.map((b) => `        <li><a href="${escapeHtml(b.baseUrl)}/">${escapeHtml(b.name)}</a> \u2014 ${escapeHtml(b.description)}\uFF08${b.articleCount}\u8A18\u4E8B${b.ownerName ? ` / ${escapeHtml(b.ownerName)}` : ""}\uFF09</li>`).join(`
+  const blogs2 = info.blogs.map((b) => `        <li><a href="${escapeHtml(b.baseUrl)}/">${escapeHtml(b.name)}</a> \u2014 ${escapeHtml(b.description)}\uFF08${b.articleCount}${ssrT(lang, "articlesCountSuffix")}${b.ownerName ? ` / ${escapeHtml(b.ownerName)}` : ""}\uFF09</li>`).join(`
 `);
   const latest = info.latest.map((a) => `        <li><a href="${escapeHtml(a.blogBaseUrl)}${escapeHtml(articlePathOf({ id: a.id ?? 0, slug: a.slug, lang: a.lang, groupId: a.groupId }))}">${escapeHtml(a.title)}</a>\uFF08<a href="${escapeHtml(a.blogBaseUrl)}/">${escapeHtml(a.blogName)}</a>\uFF09</li>`).join(`
 `);
   return `      <h1>${escapeHtml(name)}</h1>
       <p>${escapeHtml(description || info.description)}</p>
-${spotsHtml}      <h2>\u30D6\u30ED\u30B0\u4E00\u89A7</h2>
+${spotsHtml}      <h2>${ssrT(lang, "blogList")}</h2>
       <ul>
 ${blogs2}
       </ul>
-      <h2>\u65B0\u7740\u8A18\u4E8B</h2>
+      <h2>${ssrT(lang, "newArrivals")}</h2>
       <ul>
 ${latest}
       </ul>`;
@@ -43148,8 +43472,8 @@ function spaHeadFor(resolution, site, noindex) {
   };
 }
 var ssrHomeCache = new Map;
-async function ssrHomeHtml(blogId, site) {
-  const key = blogId === null ? "raw" : String(blogId);
+async function ssrHomeHtml(blogId, site, lang = PLATFORM_LANG) {
+  const key = `${blogId === null ? "raw" : String(blogId)}:${lang}`;
   const hit = ssrHomeCache.get(key);
   if (hit && Date.now() - hit.at < 60000)
     return hit.html;
@@ -43175,7 +43499,7 @@ async function ssrHomeHtml(blogId, site) {
     const authorName = (a) => accounts2.find((x) => x.id === a.accountId)?.name ?? accounts2.find((x) => x.isDefault)?.name ?? "";
     const categories = [...new Set(published.map((a) => a.category).filter(Boolean))];
     const authorIds = [...new Set(published.map((a) => a.accountId).filter((v) => !!v))];
-    const item = (a) => `        <li><a href="${escapeHtml(articlePathOf(a))}">${escapeHtml(a.title)}</a>\uFF08${(a.publishedAt ?? a.createdAt).toISOString().slice(0, 10)}${a.category ? ` / ${escapeHtml(a.category)}` : ""}${authorName(a) ? ` / \u8457\u8005\uFF1A${escapeHtml(authorName(a))}` : ""}\uFF09 \u2014 ${escapeHtml(safeExcerpt(a))}</li>`;
+    const item = (a) => `        <li><a href="${escapeHtml(articlePathOf(a))}">${escapeHtml(a.title)}</a>\uFF08${ssrFmtDate(a.publishedAt ?? a.createdAt, lang)}${a.category ? ` / ${escapeHtml(a.category)}` : ""}${authorName(a) ? ` / ${ssrT(lang, "authorLabel")}\uFF1A${escapeHtml(authorName(a))}` : ""}\uFF09 \u2014 ${escapeHtml(safeExcerpt(a))}</li>`;
     const identityMediaKeys = new Map;
     if (site.blog?.logoKey?.startsWith("media:")) {
       const mid = Number(site.blog.logoKey.slice("media:".length));
@@ -43184,36 +43508,36 @@ async function ssrHomeHtml(blogId, site) {
         identityMediaKeys.set(mrow.id, mrow.blobKey);
     }
     const html = `<div>
-      ${site.blog && site.blog.slug !== LEGACY_BLOG_SLUG ? ssrBlogIdentity(site.blog, identityMediaKeys) : `<h1>${escapeHtml(site.title)}</h1>`}
-      <nav aria-label="\u30AB\u30C6\u30B4\u30EA">
-        <h2>\u30AB\u30C6\u30B4\u30EA</h2>
+      ${site.blog && site.blog.slug !== LEGACY_BLOG_SLUG ? ssrBlogIdentity(site.blog, identityMediaKeys, false, lang) : `<h1>${escapeHtml(site.title)}</h1>`}
+      <nav aria-label="${escapeHtml(ssrT(lang, "categories"))}">
+        <h2>${ssrT(lang, "categories")}</h2>
         <ul>
 ${categories.map((c) => `          <li><a href="/category/${encodeURIComponent(c)}">${escapeHtml(c)}</a></li>`).join(`
 `)}
         </ul>
       </nav>
-      <section aria-label="\u6700\u65B0\u8A18\u4E8B">
-        <h2>\u6700\u65B0\u8A18\u4E8B</h2>
+      <section aria-label="${escapeHtml(ssrT(lang, "latestArticles"))}">
+        <h2>${ssrT(lang, "latestArticles")}</h2>
         <ul>
 ${latest.map(item).join(`
 `)}
         </ul>
       </section>
-      <section aria-label="\u4EBA\u6C17\u8A18\u4E8B">
-        <h2>\u4EBA\u6C17\u8A18\u4E8B</h2>
+      <section aria-label="${escapeHtml(ssrT(lang, "popularArticles"))}">
+        <h2>${ssrT(lang, "popularArticles")}</h2>
         <ol>
-${popular.map((a) => `          <li><a href="${escapeHtml(articlePathOf(a))}">${escapeHtml(a.title)}</a>\uFF08\u95B2\u89A7 ${totalViewsOf(a).toLocaleString()}\uFF09</li>`).join(`
+${popular.map((a) => `          <li><a href="${escapeHtml(articlePathOf(a))}">${escapeHtml(a.title)}</a>\uFF08${ssrT(lang, "views")} ${ssrFmtNum(totalViewsOf(a), lang)}\uFF09</li>`).join(`
 `)}
         </ol>
       </section>
-      <section aria-label="\u8457\u8005">
-        <h2>\u8457\u8005</h2>
+      <section aria-label="${escapeHtml(ssrT(lang, "authors"))}">
+        <h2>${ssrT(lang, "authors")}</h2>
         <ul>
 ${authorIds.map((id) => `          <li><a href="/author/${id}">${escapeHtml(accounts2.find((x) => x.id === id)?.name ?? "")}</a></li>`).join(`
 `)}
         </ul>
       </section>
-      <p><a href="/#/archive">\u904E\u53BB\u306E\u8A18\u4E8B\uFF08\u30A2\u30FC\u30AB\u30A4\u30D6\uFF09</a> / <a href="/about">\u3053\u306E\u30D6\u30ED\u30B0\u306B\u3064\u3044\u3066</a></p>
+      <p><a href="/#/archive">${ssrT(lang, "archivePast")}</a> / <a href="/about">${ssrT(lang, "aboutBlog")}</a></p>
     </div>`;
     ssrHomeCache.set(key, { at: Date.now(), html });
     return html;
@@ -43588,7 +43912,7 @@ async function handleRequest(req) {
       });
     }
     if (resolution.kind === "blog" && (req.method === "GET" || req.method === "HEAD") && !path.startsWith("/blobs/") && !path.startsWith("/attachments/")) {
-      const target = await blogPathRedirectTarget(resolution.blog.id, path);
+      const target = await blogPathRedirectTarget(resolution.blog, path);
       if (target) {
         return new Response(null, {
           status: 301,
@@ -43829,6 +44153,7 @@ async function handleResolved(req, resolution, path) {
       }
     }
     if (a && a.status === "published" && !a.noindex) {
+      const uiLang = requestedLang ?? articleLangOf(a);
       const visitor = visitorCookieToken(req);
       let likedByMe = false;
       if (visitor) {
@@ -43837,9 +44162,9 @@ async function handleResolved(req, resolution, path) {
         likedByMe = likeRows.some((r) => r.visitorHash === vh);
       }
       const likeHtml = `        <p>
-          <button id="like-btn" type="button" aria-pressed="${likedByMe}" aria-label="\u3053\u306E\u8A18\u4E8B\u306B\u3044\u3044\u306D\u3059\u308B" style="display:inline-flex;align-items:center;gap:8px;border:2px solid #c93a1a;border-radius:999px;background:${likedByMe ? "#c93a1a" : "#fff"};color:${likedByMe ? "#fff" : "#c93a1a"};padding:10px 26px;font-size:16px;font-weight:700;cursor:pointer">
+          <button id="like-btn" type="button" aria-pressed="${likedByMe}" aria-label="${escapeHtml(ssrT(uiLang, "likeAria"))}" style="display:inline-flex;align-items:center;gap:8px;border:2px solid #c93a1a;border-radius:999px;background:${likedByMe ? "#c93a1a" : "#fff"};color:${likedByMe ? "#fff" : "#c93a1a"};padding:10px 26px;font-size:16px;font-weight:700;cursor:pointer">
             <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path id="like-heart" d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" fill="${likedByMe ? "#fff" : "none"}" stroke="currentColor" stroke-width="1.8"/></svg>
-            <span>\u3044\u3044\u306D</span>
+            <span>${ssrT(uiLang, "likeLabel")}</span>
             <span id="like-count">${a.likes ?? 0}</span>
           </button>
         </p>
@@ -43920,11 +44245,12 @@ async function handleResolved(req, resolution, path) {
           bylineAvatarSrc = `/blobs/${key}`;
       }
       const bylineAvatarHtml = bylineAvatarSrc ? `<img src="${escapeHtml(bylineAvatarSrc)}" alt="" style="width:28px;height:28px;border-radius:50%;object-fit:cover;vertical-align:-8px;margin-right:6px" />` : "";
-      const bylineHtml = authorAccount ? `        <p>${bylineAvatarHtml}\u8457\u8005\uFF1A<a href="${PORTAL_BASE}/author/${authorAccount.id}">${escapeHtml(authorName)}</a>\uFF08${(a.publishedAt ?? a.createdAt).toISOString().slice(0, 10)} \u516C\u958B\uFF09</p>` : `        <p>${(a.publishedAt ?? a.createdAt).toISOString().slice(0, 10)} \u516C\u958B</p>`;
+      const bylineDate = ssrFmtDate(a.publishedAt ?? a.createdAt, uiLang);
+      const bylineHtml = authorAccount ? uiLang === "en" ? `        <p>${bylineAvatarHtml}${ssrT(uiLang, "authorLabel")}: <a href="${PORTAL_BASE}/author/${authorAccount.id}">${escapeHtml(authorName)}</a> (${ssrT(uiLang, "publishedWord")} ${bylineDate})</p>` : `        <p>${bylineAvatarHtml}${ssrT(uiLang, "authorLabel")}\uFF1A<a href="${PORTAL_BASE}/author/${authorAccount.id}">${escapeHtml(authorName)}</a>\uFF08${bylineDate} ${ssrT(uiLang, "publishedWord")}\uFF09</p>` : uiLang === "en" ? `        <p>${ssrT(uiLang, "publishedWord")} ${bylineDate}</p>` : `        <p>${bylineDate} ${ssrT(uiLang, "publishedWord")}</p>`;
       const paywallHtml = a.paid ? `        <div style="border:2px solid #333;padding:16px;text-align:center;margin:24px 0">
-          <p><strong>\u3053\u306E\u5148\u306F\u6709\u6599\u90E8\u5206\u3067\u3059</strong></p>
-          <p>\u7D9A\u304D\u306F\u6709\u6599\u7248\u3067\u516C\u958B\u3057\u3066\u3044\u307E\u3059\u3002\u624B\u9806\u3084\u914D\u5E03\u30D5\u30A1\u30A4\u30EB\u306A\u3069\u3001\u5B9F\u52D9\u306B\u4F7F\u3046\u90E8\u5206\u306F\u305D\u3061\u3089\u306B\u307E\u3068\u3081\u3066\u3044\u307E\u3059\u3002</p>
-${/^https?:\/\//i.test(a.paidUrl) ? `          <p><a href="${escapeHtml(a.paidUrl)}" rel="noreferrer">\u6709\u6599\u7248\u3067\u7D9A\u304D\u3092\u8AAD\u3080</a></p>` : ""}
+          <p><strong>${ssrT(uiLang, "paywallHeading")}</strong></p>
+          <p>${ssrT(uiLang, "paywallBody")}</p>
+${/^https?:\/\//i.test(a.paidUrl) ? `          <p><a href="${escapeHtml(a.paidUrl)}" rel="noreferrer">${ssrT(uiLang, "paywallCta")}</a></p>` : ""}
         </div>` : "";
       const attRows = a.paid ? [] : (await db.select().from(articleAttachments).where(eq(articleAttachments.articleId, a.id))).sort((x, y) => x.id - y.id);
       const fmtSize = (n) => n >= 1024 * 1024 ? `${(n / (1024 * 1024)).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} B`;
@@ -43936,17 +44262,17 @@ ${/^https?:\/\//i.test(a.paidUrl) ? `          <p><a href="${escapeHtml(a.paidUr
           return [];
         }
       })();
-      const tagsHtml = tagList.length ? `        <p>\u30BF\u30B0: ${tagList.map((t) => `<a href="/tag/${encodeURIComponent(t)}">${escapeHtml(t)}</a>`).join(" / ")}</p>
+      const tagsHtml = tagList.length ? `        <p>${ssrT(uiLang, "tagsLabel")}: ${tagList.map((t) => `<a href="/tag/${encodeURIComponent(t)}">${escapeHtml(t)}</a>`).join(" / ")}</p>
 ` : "";
-      const attachmentsHtml = attRows.length ? `        <section aria-label="\u6DFB\u4ED8\u30D5\u30A1\u30A4\u30EB" style="border:1px solid #ddd;padding:16px;margin:24px 0">
-          <h2 style="font-size:18px;margin:0 0 8px">\u6DFB\u4ED8\u30D5\u30A1\u30A4\u30EB</h2>
+      const attachmentsHtml = attRows.length ? `        <section aria-label="${escapeHtml(ssrT(uiLang, "attachments"))}" style="border:1px solid #ddd;padding:16px;margin:24px 0">
+          <h2 style="font-size:18px;margin:0 0 8px">${ssrT(uiLang, "attachments")}</h2>
           <ul style="margin:0;padding-left:20px">
 ${attRows.map((r) => `            <li><a href="/attachments/${r.id}">${escapeHtml(r.name)}</a>\uFF08${fmtSize(r.size)}\uFF09</li>`).join(`
 `)}
           </ul>
         </section>` : "";
-      const breadcrumbHtml = `      <nav aria-label="\u30D1\u30F3\u304F\u305A\u30EA\u30B9\u30C8">
-        <p><a href="/">\u30DB\u30FC\u30E0</a>${a.category ? ` &gt; <a href="/category/${encodeURIComponent(a.category)}">${escapeHtml(a.category)}</a>` : ""} &gt; ${escapeHtml(a.title)}</p>
+      const breadcrumbHtml = `      <nav aria-label="${escapeHtml(ssrT(uiLang, "breadcrumbLabel"))}">
+        <p><a href="/">${ssrT(uiLang, "navHome")}</a>${a.category ? ` &gt; <a href="/category/${encodeURIComponent(a.category)}">${escapeHtml(a.category)}</a>` : ""} &gt; ${escapeHtml(a.title)}</p>
       </nav>`;
       const blogMates = (await db.select().from(articles).where(eq(articles.status, "published"))).filter((r) => (r.blogId ?? 1) === (a.blogId ?? 1) && isLiveRow(r) && visibilityOf(r) !== "unlisted" && articleLangOf(r) === articleLangOf(a)).sort((x, y) => {
         const dx = x.publishedAt?.getTime() ?? x.createdAt.getTime();
@@ -43956,15 +44282,15 @@ ${attRows.map((r) => `            <li><a href="/attachments/${r.id}">${escapeHtm
       const myPos = blogMates.findIndex((x) => x.id === a.id);
       const prevA = myPos > 0 ? blogMates[myPos - 1] : undefined;
       const nextA = myPos >= 0 && myPos < blogMates.length - 1 ? blogMates[myPos + 1] : undefined;
-      const prevNextHtml = prevA || nextA ? `        <nav aria-label="\u524D\u5F8C\u306E\u8A18\u4E8B">
-${prevA ? `          <p>\u524D\u306E\u8A18\u4E8B\uFF1A<a href="${escapeHtml(articlePathOf(prevA))}">${escapeHtml(prevA.title)}</a></p>` : ""}
-${nextA ? `          <p>\u6B21\u306E\u8A18\u4E8B\uFF1A<a href="${escapeHtml(articlePathOf(nextA))}">${escapeHtml(nextA.title)}</a></p>` : ""}
+      const prevNextHtml = prevA || nextA ? `        <nav aria-label="${escapeHtml(ssrT(uiLang, "prevNextLabel"))}">
+${prevA ? `          <p>${ssrT(uiLang, "prevArticle")}\uFF1A<a href="${escapeHtml(articlePathOf(prevA))}">${escapeHtml(prevA.title)}</a></p>` : ""}
+${nextA ? `          <p>${ssrT(uiLang, "nextArticle")}\uFF1A<a href="${escapeHtml(articlePathOf(nextA))}">${escapeHtml(nextA.title)}</a></p>` : ""}
         </nav>` : "";
       const approvedComments = (await db.select().from(comments).where(eq(comments.articleId, a.id)).catch(() => [])).filter((c) => c.status === "approved").sort((x, y) => x.createdAt.getTime() - y.createdAt.getTime());
-      const commentsHtml = approvedComments.length ? `        <section aria-label="\u30B3\u30E1\u30F3\u30C8">
-          <h2>\u30B3\u30E1\u30F3\u30C8\uFF08${approvedComments.length}\u4EF6\uFF09</h2>
+      const commentsHtml = approvedComments.length ? `        <section aria-label="${escapeHtml(ssrT(uiLang, "commentsHeading", { n: approvedComments.length }))}">
+          <h2>${ssrT(uiLang, "commentsHeading", { n: approvedComments.length })}</h2>
 ${approvedComments.map((c) => `          <div>
-            <p><strong>${escapeHtml(c.name)}</strong>\uFF08${c.createdAt.toISOString().slice(0, 10)}\uFF09</p>
+            <p><strong>${escapeHtml(c.name)}</strong>\uFF08${ssrFmtDate(c.createdAt, uiLang)}\uFF09</p>
             <p>${escapeHtml(c.body).replace(/\n/g, "<br>")}</p>
           </div>`).join(`
 `)}
@@ -44059,10 +44385,11 @@ ${approvedComments.map((c) => `          <div>
       const adSlots = await ssrAdSlots(site.blog, a.adsDisabled);
       const adSlotHtml = (html, label) => html ? `        <div class="ad-slot" data-slot="${label}">${html}</div>
 ` : "";
-      const ogTitle = a.ogTitle?.trim() ? a.ogTitle : `${a.title} | ${site.title}`;
-      const ogDescription = a.ogDescription?.trim() ? a.ogDescription : safeExcerpt(a) || a.subtitle;
+      const ogPaid = requestSsrStorage.getStore()?.ownerPaid ?? false;
+      const ogTitle = ogPaid && a.ogTitle?.trim() ? a.ogTitle : `${a.title} | ${site.title}`;
+      const ogDescription = ogPaid && a.ogDescription?.trim() ? a.ogDescription : safeExcerpt(a) || a.subtitle;
       let ogImageOverride = "";
-      if (a.ogImageKey?.startsWith("url:"))
+      if (ogPaid && a.ogImageKey?.startsWith("url:"))
         ogImageOverride = a.ogImageKey.slice(4);
       else if (a.ogImageKey?.startsWith("media:")) {
         const key = mediaKeys.get(Number(a.ogImageKey.slice("media:".length)));
@@ -44074,27 +44401,28 @@ ${approvedComments.map((c) => `          <div>
         description: ogDescription,
         canonical: `${site.base}${articlePathOf(a)}`,
         lang: articleLangOf(a),
+        uiLang,
         headExtra: hreflangExtra || undefined,
         ogType: "article",
         ogImage: ogImageOverride || coverImage || undefined,
-        redirectHash: `#/article/${a.slug}`,
+        redirectHash: requestedLang ? `#/${requestedLang}/article/${a.slug}` : `#/article/${a.slug}`,
         siteName: site.title,
         logoSrc: logoSrcFor(site.blog, mediaKeys),
         noindex: !!site.blog && site.blog.slug !== LEGACY_BLOG_SLUG && !site.blog.indexable,
         body: `${breadcrumbHtml}
-${site.blog && site.blog.slug !== LEGACY_BLOG_SLUG ? ssrBlogIdentity(site.blog, mediaKeys, true) : ""}
+${site.blog && site.blog.slug !== LEGACY_BLOG_SLUG ? ssrBlogIdentity(site.blog, mediaKeys, true, uiLang) : ""}
       <article>
         <h1>${escapeHtml(a.title)}</h1>
         <p>${escapeHtml(a.subtitle)}</p>
 ${bylineHtml}
-${fallbackNoticeHtml}${adSlotHtml(adSlots.top, "top")}${renderArticleBody(visibleBody, mediaUrls, !site.blog || site.blog.slug === LEGACY_BLOG_SLUG || site.blog.linkTrusted, true, pollDefs.length ? { articleId: a.id, states: pollStates } : null, { seen: 0 }, adSlots.inline)}
+${fallbackNoticeHtml}${adSlotHtml(adSlots.top, "top")}${renderArticleBody(visibleBody, mediaUrls, !site.blog || site.blog.slug === LEGACY_BLOG_SLUG || site.blog.linkTrusted, true, pollDefs.length ? { articleId: a.id, states: pollStates } : null, { seen: 0 }, adSlots.inline, uiLang)}
 ${paywallHtml}
 ${adSlotHtml(adSlots.bottom, "bottom")}${adSlotHtml(adSlots.sidebar, "sidebar")}${tagsHtml}${attachmentsHtml}
 ${likeHtml}
-${pollDefs.length ? pollScriptHtml(a.id) : ""}
+${pollDefs.length ? pollScriptHtml(a.id, uiLang) : ""}
 ${commentsHtml}
 ${prevNextHtml}
-        <p><a href="/#/article/${a.slug}">\u3053\u306E\u8A18\u4E8B\u3092\u30D6\u30ED\u30B0\u3067\u8AAD\u3080</a></p>
+        <p><a href="${uiLang === PLATFORM_LANG ? `/#/article/${a.slug}` : `#/${uiLang}/article/${a.slug}`}">${ssrT(uiLang, "readInBlog")}</a></p>
       </article>
       <script type="application/ld+json">${jsonLdText}</script>`
       }), { headers: { "content-type": "text/html; charset=utf-8" } });
@@ -44113,10 +44441,11 @@ ${prevNextHtml}
   }
   if (path === "/search" || path === "/search/") {
     const q = (url.searchParams.get("q") ?? "").trim().slice(0, 200);
+    const uiLang = resolveSsrUiLang(req);
     const mediaRows = await db.select().from(media);
     const mediaKeys = new Map(mediaRows.map((m) => [m.id, m.blobKey]));
     const formHtml = `      <form method="get" action="/search" role="search">
-        <p><label>\u691C\u7D22\u30AD\u30FC\u30EF\u30FC\u30C9 <input type="search" name="q" value="${escapeHtml(q)}" maxlength="200" /></label> <button type="submit">\u691C\u7D22</button></p>
+        <p><label>${ssrT(uiLang, "searchKeywordLabel")} <input type="search" name="q" value="${escapeHtml(q)}" maxlength="200" /></label> <button type="submit">${ssrT(uiLang, "searchButton")}</button></p>
       </form>`;
     let hits = [];
     if (q) {
@@ -44144,7 +44473,7 @@ ${prevNextHtml}
           return {
             title: a.title,
             href: `${baseForBlog(b)}${articlePathOf(a)}`,
-            date: (a.publishedAt ?? a.createdAt).toISOString().slice(0, 10),
+            date: ssrFmtDate(a.publishedAt ?? a.createdAt, uiLang),
             excerpt: safeExcerpt(a),
             blogName: b.slug === LEGACY_BLOG_SLUG ? site.title : b.name
           };
@@ -44154,28 +44483,29 @@ ${prevNextHtml}
         hits = (await db.select().from(articles).where(eq(articles.status, "published"))).filter((a) => (blogId === null || (a.blogId ?? 1) === blogId) && isPublicLiveRow(a) && isDefaultEdition(a) && matches(a)).sort(byNewest).slice(0, 50).map((a) => ({
           title: a.title,
           href: articlePathOf(a),
-          date: (a.publishedAt ?? a.createdAt).toISOString().slice(0, 10),
+          date: ssrFmtDate(a.publishedAt ?? a.createdAt, uiLang),
           excerpt: safeExcerpt(a),
           blogName: ""
         }));
       }
     }
-    const resultsHtml = q ? `      <h2>\u300C${escapeHtml(q)}\u300D\u306E\u691C\u7D22\u7D50\u679C\uFF08${hits.length}\u4EF6\uFF09</h2>
+    const resultsHtml = q ? `      <h2>${escapeHtml(ssrT(uiLang, "searchResultsFor", { q, n: hits.length }))}</h2>
 ${hits.length ? hits.map((h) => `      <article>
         <h3><a href="${escapeHtml(h.href)}">${escapeHtml(h.title)}</a></h3>
         <p>${h.date}${h.blogName ? ` / ${escapeHtml(h.blogName)}` : ""}</p>
         <p>${escapeHtml(h.excerpt)}</p>
       </article>`).join(`
-`) : `      <p>\u8A72\u5F53\u3059\u308B\u8A18\u4E8B\u306F\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3067\u3057\u305F\u3002</p>`}` : `      <p>\u30BF\u30A4\u30C8\u30EB\u30FB\u672C\u6587\u30FB\u30AB\u30C6\u30B4\u30EA\u30FB\u30BF\u30B0\u304B\u3089\u8A18\u4E8B\u3092\u691C\u7D22\u3067\u304D\u307E\u3059\u3002</p>`;
+`) : `      <p>${ssrT(uiLang, "searchNoResults")}</p>`}` : `      <p>${ssrT(uiLang, "searchIntro")}</p>`;
     return new Response(pageHtml({
-      title: q ? `\u300C${q}\u300D\u306E\u691C\u7D22\u7D50\u679C | ${site.title}` : `\u691C\u7D22 | ${site.title}`,
-      description: q ? `\u300C${q}\u300D\u306E\u691C\u7D22\u7D50\u679C\u3067\u3059\u3002` : `${site.title}\u306E\u8A18\u4E8B\u691C\u7D22\u30DA\u30FC\u30B8\u3067\u3059\u3002`,
+      title: q ? `${ssrT(uiLang, "searchTitleFor", { q })} | ${site.title}` : `${ssrT(uiLang, "searchHeading")} | ${site.title}`,
+      description: q ? ssrT(uiLang, "searchDescFor", { q }) : ssrT(uiLang, "searchDesc", { site: site.title }),
       canonical: `${site.base}/search`,
       siteName: site.title,
       logoSrc: logoSrcFor(site.blog, mediaKeys),
       noindex: true,
-      body: `${site.blog && site.blog.slug !== LEGACY_BLOG_SLUG ? ssrBlogIdentity(site.blog, mediaKeys, true) : ""}
-      <h1>\u691C\u7D22</h1>
+      uiLang,
+      body: `${site.blog && site.blog.slug !== LEGACY_BLOG_SLUG ? ssrBlogIdentity(site.blog, mediaKeys, true, uiLang) : ""}
+      <h1>${ssrT(uiLang, "searchHeading")}</h1>
 ${formHtml}
 ${resultsHtml}`
     }), { headers: { "content-type": "text/html; charset=utf-8" } });
@@ -44185,6 +44515,7 @@ ${resultsHtml}`
     const account = Number.isInteger(id) && id > 0 ? (await db.select().from(accounts).where(eq(accounts.id, id)))[0] : undefined;
     if (!account)
       return new Response("not found", { status: 404 });
+    const uiLang = resolveSsrUiLang(req);
     const mediaRows = await db.select().from(media);
     const mediaKeys = new Map(mediaRows.map((m) => [m.id, m.blobKey]));
     let avatarSrc = "";
@@ -44213,18 +44544,19 @@ ${account.xHandle ? `      <p>X: <a href="https://x.com/${encodeURIComponent(acc
       const list = mine.map((a) => {
         const b = eligible.get(a.blogId ?? 1);
         const href = b ? `${baseOf(b)}${articlePathOf(a)}` : articlePathOf(a);
-        return `        <li><a href="${escapeHtml(href)}">${escapeHtml(a.title)}</a>\uFF08${(a.publishedAt ?? a.createdAt).toISOString().slice(0, 10)}${b ? ` / ${escapeHtml(b.name)}` : ""}\uFF09 \u2014 ${escapeHtml(safeExcerpt(a))}</li>`;
+        return `        <li><a href="${escapeHtml(href)}">${escapeHtml(a.title)}</a>\uFF08${ssrFmtDate(a.publishedAt ?? a.createdAt, uiLang)}${b ? ` / ${escapeHtml(b.name)}` : ""}\uFF09 \u2014 ${escapeHtml(safeExcerpt(a))}</li>`;
       }).join(`
 `);
       const portal = await portalSettings();
       return new Response(pageHtml({
         title: `${account.name} | ${portal.name}`,
-        description: account.bio ? account.bio.slice(0, 120) : `${account.name} \u306E\u8457\u8005\u30DA\u30FC\u30B8\u3067\u3059\u3002${portal.name} \u3067\u516C\u958B\u4E2D\u306E\u8A18\u4E8B\u3092\u307E\u3068\u3081\u3066\u3044\u307E\u3059\u3002`,
+        description: account.bio ? account.bio.slice(0, 120) : ssrT(uiLang, "authorHubDesc", { name: account.name, site: portal.name }),
         canonical: `${PORTAL_BASE}/author/${account.id}`,
         siteName: portal.name,
         logoSrc: "/logo.svg",
+        uiLang,
         body: `      <h1>${escapeHtml(account.name)}</h1>${profileHtml}
-      <h2>\u3053\u306E\u8457\u8005\u306E\u8A18\u4E8B\uFF08${mine.length}\u4EF6\uFF09</h2>
+      <h2>${ssrT(uiLang, "authorArticlesHeading", { n: mine.length })}</h2>
       <ul>
 ${list}
       </ul>`
@@ -44236,19 +44568,20 @@ ${list}
       const dy = y.publishedAt?.getTime() ?? y.createdAt.getTime();
       return dy - dx;
     });
-    const list = mine.map((a) => `        <li><a href="${escapeHtml(articlePathOf(a))}">${escapeHtml(a.title)}</a>\uFF08${(a.publishedAt ?? a.createdAt).toISOString().slice(0, 10)}\uFF09 \u2014 ${escapeHtml(safeExcerpt(a))}</li>`).join(`
+    const list = mine.map((a) => `        <li><a href="${escapeHtml(articlePathOf(a))}">${escapeHtml(a.title)}</a>\uFF08${ssrFmtDate(a.publishedAt ?? a.createdAt, uiLang)}\uFF09 \u2014 ${escapeHtml(safeExcerpt(a))}</li>`).join(`
 `);
     return new Response(pageHtml({
-      title: `${account.name} \u306E\u8A18\u4E8B\u4E00\u89A7 | ${site.title}`,
-      description: account.bio ? account.bio.slice(0, 120) : `${account.name} \u304C ${site.title} \u306B\u66F8\u3044\u305F\u8A18\u4E8B\u306E\u4E00\u89A7\u3067\u3059\u3002`,
+      title: `${ssrT(uiLang, "authorArticlesTitle", { name: account.name })} | ${site.title}`,
+      description: account.bio ? account.bio.slice(0, 120) : ssrT(uiLang, "authorPageDesc", { name: account.name, site: site.title }),
       canonical: `${PORTAL_BASE}/author/${account.id}`,
       redirectHash: `#/author/${account.id}`,
       siteName: site.title,
       logoSrc: logoSrcFor(site.blog, mediaKeys),
       noindex: !!site.blog && site.blog.slug !== LEGACY_BLOG_SLUG && !site.blog.indexable,
+      uiLang,
       body: `      <h1>${escapeHtml(account.name)}</h1>${profileHtml}
-      <p><a href="${PORTAL_BASE}/author/${account.id}">\u5168\u30D6\u30ED\u30B0\u306E\u8457\u8005\u30DA\u30FC\u30B8\uFF08\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9\uFF09</a></p>
-      <h2>\u3053\u306E\u8457\u8005\u306E\u8A18\u4E8B\uFF08${mine.length}\u4EF6\uFF09</h2>
+      <p><a href="${PORTAL_BASE}/author/${account.id}">${ssrT(uiLang, "allBlogsAuthorPage")}</a></p>
+      <h2>${ssrT(uiLang, "authorArticlesHeading", { n: mine.length })}</h2>
       <ul>
 ${list}
       </ul>`
@@ -44285,23 +44618,26 @@ ${list}
     const items = rows.filter((a) => isPublicLiveRow(a) && isDefaultEdition(a) && (isCat ? a.category === name : JSON.parse(a.tags || "[]").includes(name)));
     const list = items.map((a) => `        <li><a href="${escapeHtml(articlePathOf(a))}">${escapeHtml(a.title)}</a> \u2014 ${escapeHtml(safeExcerpt(a))}</li>`).join(`
 `);
+    const uiLang = resolveSsrUiLang(req);
     const mediaRows = await db.select().from(media);
     const mediaKeys = new Map(mediaRows.map((m) => [m.id, m.blobKey]));
     return new Response(pageHtml({
-      title: `${isCat ? "\u30AB\u30C6\u30B4\u30EA" : "\u30BF\u30B0"}\uFF1A${name} | ${site.title}`,
-      description: `\u300C${name}\u300D\u306E\u8A18\u4E8B\u4E00\u89A7\u3067\u3059\u3002`,
+      title: `${ssrT(uiLang, isCat ? "categoryHeading" : "tagHeading", { name })} | ${site.title}`,
+      description: ssrT(uiLang, "hubDesc", { name }),
       canonical: `${site.base}${path}`,
       siteName: site.title,
       logoSrc: logoSrcFor(site.blog, mediaKeys),
       noindex: !!site.blog && site.blog.slug !== LEGACY_BLOG_SLUG && !site.blog.indexable,
-      body: `${site.blog && site.blog.slug !== LEGACY_BLOG_SLUG ? ssrBlogIdentity(site.blog, mediaKeys, true) : ""}
-      <h1>${isCat ? "\u30AB\u30C6\u30B4\u30EA" : "\u30BF\u30B0"}\uFF1A${escapeHtml(name)}</h1>
+      uiLang,
+      body: `${site.blog && site.blog.slug !== LEGACY_BLOG_SLUG ? ssrBlogIdentity(site.blog, mediaKeys, true, uiLang) : ""}
+      <h1>${escapeHtml(ssrT(uiLang, isCat ? "categoryHeading" : "tagHeading", { name }))}</h1>
       <ul>
 ${list}
       </ul>`
     }), { headers: { "content-type": "text/html; charset=utf-8" } });
   }
   if (path === "/archive" || path === "/archive/") {
+    const uiLang = resolveSsrUiLang(req);
     const mediaRows = await db.select().from(media);
     const mediaKeys = new Map(mediaRows.map((m) => [m.id, m.blobKey]));
     if (resolution.kind === "portal") {
@@ -44323,22 +44659,23 @@ ${list}
           const b = eligible.get(blogId);
           if (!b)
             return "";
-          return `        <li><a href="${escapeHtml(b.baseUrl)}/archive/${key}">${escapeHtml(b.name)}</a>\uFF08${count}\u8A18\u4E8B\uFF09</li>`;
+          return `        <li><a href="${escapeHtml(b.baseUrl)}/archive/${key}">${escapeHtml(b.name)}</a>${ssrT(uiLang, "archiveCount", { n: count })}</li>`;
         }).join(`
 `);
-        return `      <h2>${y}\u5E74${Number(m)}\u6708</h2>
+        return `      <h2>${ssrMonthLabel(uiLang, Number(y), Number(m))}</h2>
       <ul>
 ${lines}
       </ul>`;
       }).join(`
 `);
       return new Response(pageHtml({
-        title: `\u30A2\u30FC\u30AB\u30A4\u30D6 | ${site.title}`,
-        description: "\u6708\u5225\u30A2\u30FC\u30AB\u30A4\u30D6\u306E\u4E00\u89A7\u3067\u3059\u3002",
+        title: `${ssrT(uiLang, "archiveTitle")} | ${site.title}`,
+        description: ssrT(uiLang, "archiveDesc"),
         canonical: `${site.base}/archive`,
         siteName: site.title,
         logoSrc: logoSrcFor(site.blog, mediaKeys),
-        body: `      <h1>\u30A2\u30FC\u30AB\u30A4\u30D6</h1>
+        uiLang,
+        body: `      <h1>${ssrT(uiLang, "archiveTitle")}</h1>
 ${sections}`
       }), { headers: { "content-type": "text/html; charset=utf-8" } });
     }
@@ -44354,28 +44691,29 @@ ${sections}`
     const monthIndex = [...new Set(rows.map(monthKey))].map((key) => {
       const [y, m] = key.split("-");
       const count = rows.filter((r) => monthKey(r) === key).length;
-      return `        <li><a href="/archive/${key}">${y}\u5E74${Number(m)}\u6708</a>\uFF08${count}\u8A18\u4E8B\uFF09</li>`;
+      return `        <li><a href="/archive/${key}">${ssrMonthLabel(uiLang, Number(y), Number(m))}</a>${ssrT(uiLang, "archiveCount", { n: count })}</li>`;
     }).join(`
 `);
     const sections = [...new Set(rows.map(monthKey))].map((key) => {
       const [y, m] = key.split("-");
-      const items = rows.filter((r) => monthKey(r) === key).map((a) => `        <li><a href="${escapeHtml(articlePathOf(a))}">${escapeHtml(a.title)}</a>\uFF08${(a.publishedAt ?? a.createdAt).toISOString().slice(0, 10)}\uFF09 \u2014 ${escapeHtml(safeExcerpt(a))}</li>`).join(`
+      const items = rows.filter((r) => monthKey(r) === key).map((a) => `        <li><a href="${escapeHtml(articlePathOf(a))}">${escapeHtml(a.title)}</a>\uFF08${ssrFmtDate(a.publishedAt ?? a.createdAt, uiLang)}\uFF09 \u2014 ${escapeHtml(safeExcerpt(a))}</li>`).join(`
 `);
-      return `      <h2>${y}\u5E74${Number(m)}\u6708</h2>
+      return `      <h2>${ssrMonthLabel(uiLang, Number(y), Number(m))}</h2>
       <ul>
 ${items}
       </ul>`;
     }).join(`
 `);
     return new Response(pageHtml({
-      title: `\u30A2\u30FC\u30AB\u30A4\u30D6 | ${site.title}`,
-      description: "\u6708\u5225\u30A2\u30FC\u30AB\u30A4\u30D6\u306E\u4E00\u89A7\u3067\u3059\u3002",
+      title: `${ssrT(uiLang, "archiveTitle")} | ${site.title}`,
+      description: ssrT(uiLang, "archiveDesc"),
       canonical: `${site.base}/archive`,
       siteName: site.title,
       logoSrc: logoSrcFor(site.blog, mediaKeys),
       noindex: !!site.blog && site.blog.slug !== LEGACY_BLOG_SLUG && !site.blog.indexable,
-      body: `${site.blog && site.blog.slug !== LEGACY_BLOG_SLUG ? ssrBlogIdentity(site.blog, mediaKeys, true) : ""}
-      <h1>\u30A2\u30FC\u30AB\u30A4\u30D6</h1>
+      uiLang,
+      body: `${site.blog && site.blog.slug !== LEGACY_BLOG_SLUG ? ssrBlogIdentity(site.blog, mediaKeys, true, uiLang) : ""}
+      <h1>${ssrT(uiLang, "archiveTitle")}</h1>
       <ul>
 ${monthIndex}
       </ul>
@@ -44402,20 +44740,23 @@ ${sections}`
       const dy = y.publishedAt?.getTime() ?? y.createdAt.getTime();
       return dy - dx;
     });
-    const list = rows.map((a) => `        <li><a href="${escapeHtml(articlePathOf(a))}">${escapeHtml(a.title)}</a>\uFF08${(a.publishedAt ?? a.createdAt).toISOString().slice(0, 10)}\uFF09 \u2014 ${escapeHtml(safeExcerpt(a))}</li>`).join(`
+    const uiLang = resolveSsrUiLang(req);
+    const list = rows.map((a) => `        <li><a href="${escapeHtml(articlePathOf(a))}">${escapeHtml(a.title)}</a>\uFF08${ssrFmtDate(a.publishedAt ?? a.createdAt, uiLang)}\uFF09 \u2014 ${escapeHtml(safeExcerpt(a))}</li>`).join(`
 `);
     const mediaRows = await db.select().from(media);
     const mediaKeys = new Map(mediaRows.map((m) => [m.id, m.blobKey]));
+    const monthLabel = ssrMonthLabel(uiLang, year, month);
     return new Response(pageHtml({
-      title: `${year}\u5E74${month}\u6708\u306E\u8A18\u4E8B | ${site.title}`,
-      description: `${year}\u5E74${month}\u6708\u306B\u516C\u958B\u3055\u308C\u305F\u8A18\u4E8B\u306E\u4E00\u89A7\u3067\u3059\u3002`,
+      title: `${ssrT(uiLang, "monthArticlesTitle", { month: monthLabel })} | ${site.title}`,
+      description: ssrT(uiLang, "monthArticlesDesc", { month: monthLabel }),
       canonical: `${site.base}${path}`,
       redirectHash: `#/archive/${archiveMatch[1]}-${archiveMatch[2]}`,
       siteName: site.title,
       logoSrc: logoSrcFor(site.blog, mediaKeys),
       noindex: !!site.blog && site.blog.slug !== LEGACY_BLOG_SLUG && !site.blog.indexable,
-      body: `${site.blog && site.blog.slug !== LEGACY_BLOG_SLUG ? ssrBlogIdentity(site.blog, mediaKeys, true) : ""}
-      <h1>${year}\u5E74${month}\u6708\u306E\u8A18\u4E8B\uFF08${rows.length}\u4EF6\uFF09</h1>
+      uiLang,
+      body: `${site.blog && site.blog.slug !== LEGACY_BLOG_SLUG ? ssrBlogIdentity(site.blog, mediaKeys, true, uiLang) : ""}
+      <h1>${ssrT(uiLang, "monthArticlesHeading", { month: monthLabel, n: rows.length })}</h1>
       <ul>
 ${list}
       </ul>`
@@ -44447,7 +44788,8 @@ ${list}
     const noindex = !!site.blog && site.blog.slug !== LEGACY_BLOG_SLUG && !site.blog.indexable;
     let html = getSpaHtml(spaHeadFor(resolution, site, noindex));
     if (!noindex) {
-      const ssr = resolution.kind === "portal" ? await ssrPortalHtml(resolution.name, resolution.description) : await ssrHomeHtml(resolution.kind === "blog" ? resolution.blog.id : null, site);
+      const ssrLang = resolveSsrUiLang(req);
+      const ssr = resolution.kind === "portal" ? await ssrPortalHtml(resolution.name, resolution.description, ssrLang) : await ssrHomeHtml(resolution.kind === "blog" ? resolution.blog.id : null, site, ssrLang);
       if (ssr) {
         html = html.replace(/(<div[^>]*data-generated-space-root[^>]*>)/, `$1${ssr}`);
       }
@@ -44460,16 +44802,18 @@ ${list}
     });
   }
   const mediaRows404 = await db.select().from(media);
+  const uiLang404 = resolveSsrUiLang(req);
   return new Response(pageHtml({
-    title: `\u30DA\u30FC\u30B8\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093 | ${site.title}`,
-    description: "\u304A\u63A2\u3057\u306E\u30DA\u30FC\u30B8\u306F\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3067\u3057\u305F\u3002",
+    title: `${ssrT(uiLang404, "notFoundTitle")} | ${site.title}`,
+    description: ssrT(uiLang404, "notFoundMetaDesc"),
     canonical: `${site.base}${path}`,
     siteName: site.title,
     logoSrc: logoSrcFor(site.blog, new Map(mediaRows404.map((m) => [m.id, m.blobKey]))),
     noindex: true,
-    body: `      <h1>\u30DA\u30FC\u30B8\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093</h1>
-      <p>\u304A\u63A2\u3057\u306E\u30DA\u30FC\u30B8\u306F\u3001\u524A\u9664\u3055\u308C\u305F\u304B\u3001URL\u304C\u9593\u9055\u3063\u3066\u3044\u308B\u53EF\u80FD\u6027\u304C\u3042\u308A\u307E\u3059\u3002</p>
-      <p><a href="/">\u30C8\u30C3\u30D7\u3078\u623B\u308B</a></p>`
+    uiLang: uiLang404,
+    body: `      <h1>${ssrT(uiLang404, "notFoundTitle")}</h1>
+      <p>${ssrT(uiLang404, "notFoundDesc")}</p>
+      <p><a href="/">${ssrT(uiLang404, "backToTop")}</a></p>`
   }), { status: 404, headers: { "content-type": "text/html; charset=utf-8" } });
 }
 function notifyTransport() {
