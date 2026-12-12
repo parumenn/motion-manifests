@@ -41747,6 +41747,18 @@ function actionsOriginOk(req, url) {
   }
   return true;
 }
+function headerApiKey(req) {
+  const x = req.headers.get("x-api-key");
+  if (x && x.trim())
+    return x.trim();
+  const auth = req.headers.get("authorization");
+  if (auth) {
+    const m = /^Bearer\s+(.+)$/i.exec(auth.trim());
+    if (m && m[1].trim())
+      return m[1].trim();
+  }
+  return "";
+}
 async function callAction(name, args) {
   const def = Actions[name];
   if (!def || typeof def.handler !== "function") {
@@ -43253,6 +43265,15 @@ async function handleResolved(req, resolution, path) {
       if (!body2.action) {
         return Response.json({ error: "missing action" }, { status: 400 });
       }
+      let actionArgs = body2.args ?? {};
+      if (body2.action.startsWith("api") && actionArgs !== null && typeof actionArgs === "object" && !Array.isArray(actionArgs)) {
+        const rec = actionArgs;
+        if (typeof rec.apiKey !== "string" || !rec.apiKey) {
+          const hk = headerApiKey(req);
+          if (hk)
+            actionArgs = { ...rec, apiKey: hk };
+        }
+      }
       const presentedVisitor = visitorCookieToken(req);
       const visitor = presentedVisitor || (body2.action === "toggleLike" || body2.action === "votePoll" ? newVisitorToken() : "");
       const proto = url.hostname.endsWith("parumenn.com") ? "https" : req.headers.get("x-forwarded-proto") ?? url.protocol.replace(/:$/, "");
@@ -43261,7 +43282,7 @@ async function handleResolved(req, resolution, path) {
         userAgent: req.headers.get("user-agent") ?? "",
         hostKind: resolution.kind
       };
-      const data = await requestIpStorage.run(sourceIpOf(req), () => requestAdminTokenStorage.run(adminCookieToken(req), () => requestUserTokenStorage.run(userCookieToken(req), () => requestMetaStorage.run(meta, () => requestVisitorStorage.run(visitor, () => callAction(body2.action, body2.args ?? {}))))));
+      const data = await requestIpStorage.run(sourceIpOf(req), () => requestAdminTokenStorage.run(adminCookieToken(req), () => requestUserTokenStorage.run(userCookieToken(req), () => requestMetaStorage.run(meta, () => requestVisitorStorage.run(visitor, () => callAction(body2.action, actionArgs))))));
       const headers = { "content-type": "application/json" };
       let outData = data;
       let clearLegacySessionCookie = false;
