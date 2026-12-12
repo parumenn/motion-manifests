@@ -7,6 +7,8 @@ kind: Ingress
 metadata:
   name: blog-ingress
   namespace: default
+  annotations:
+    nginx.org/client-max-body-size: "16m"
 spec:
   ingressClassName: nginx-f5
   rules:
