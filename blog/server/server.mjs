@@ -2147,6 +2147,7 @@ __export(exports_schema, {
   passkeys: () => passkeys,
   planTransitions: () => planTransitions,
   pollVotes: () => pollVotes,
+  portalSpots: () => portalSpots,
   redirects: () => redirects,
   reports: () => reports,
   settings: () => settings,
@@ -30515,6 +30516,26 @@ var planTransitions = sqliteTable("plan_transitions", {
   detail: text("detail").notNull().default(""),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date)
 }, (t) => [index("plan_transitions_user").on(t.userId)]);
+var portalSpots = sqliteTable("portal_spots", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  blogId: integer("blog_id").notNull(),
+  userId: integer("user_id").notNull(),
+  status: text("status").notNull().default("active"),
+  priceJpy: integer("price_jpy").notNull().default(0),
+  days: integer("days").notNull().default(7),
+  startsAt: integer("starts_at", { mode: "timestamp_ms" }).notNull(),
+  endsAt: integer("ends_at", { mode: "timestamp_ms" }).notNull(),
+  stripeSessionId: text("stripe_session_id").notNull().default(""),
+  stripePaymentIntent: text("stripe_payment_intent").notNull().default(""),
+  stripeEventId: text("stripe_event_id").notNull().default(""),
+  stoppedAt: integer("stopped_at", { mode: "timestamp_ms" }),
+  stoppedBy: integer("stopped_by"),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date)
+}, (t) => [
+  index("portal_spots_blog").on(t.blogId),
+  index("portal_spots_window").on(t.status, t.endsAt),
+  uniqueIndex("portal_spots_session").on(t.stripeSessionId)
+]);
 var auditLog = sqliteTable("audit_log", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   actorUserId: integer("actor_user_id"),
@@ -31566,6 +31587,19 @@ var articleSummarySchema = object({
   groupId: number2(),
   visibility: _enum(["public", "unlisted", "password"]),
   locked: boolean2()
+});
+var portalBlogEntrySchema = object({
+  id: number2(),
+  slug: string2(),
+  name: string2(),
+  description: string2(),
+  logoKey: string2(),
+  logoUrl: string2().nullable(),
+  headerUrl: string2().nullable(),
+  baseUrl: string2(),
+  ownerName: string2(),
+  articleCount: number2(),
+  latestArticleAt: string2().nullable()
 });
 var articleFullSchema = articleSummarySchema.extend({
   body: string2(),
@@ -34617,23 +34651,16 @@ Sitemap: ${base}/sitemap.xml`;
     }
   }),
   getPortalInfo: defineAction({
-    description: "Public portal payload: platform name/description, the directory of public blogs (active + indexable) with article counts and owners, and the newest published articles across those blogs.",
+    description: "Public portal payload: platform name/description, the directory of public blogs (active + indexable) with article counts and owners, the PERK-M priority-display spots currently in their window (PR-flagged, rotation order), and the newest published articles across those blogs.",
     request: object({}),
     response: object({
       name: string2(),
       description: string2(),
-      blogs: array(object({
-        id: number2(),
-        slug: string2(),
-        name: string2(),
-        description: string2(),
-        logoKey: string2(),
-        logoUrl: string2().nullable(),
-        headerUrl: string2().nullable(),
-        baseUrl: string2(),
-        ownerName: string2(),
-        articleCount: number2(),
-        latestArticleAt: string2().nullable()
+      blogs: array(portalBlogEntrySchema),
+      spots: array(portalBlogEntrySchema.extend({
+        spotId: number2(),
+        endsAt: string2(),
+        pr: literal(true)
       })),
       latest: array(articleSummarySchema.extend({
         blogSlug: string2(),
@@ -34684,6 +34711,18 @@ Sitemap: ${base}/sitemap.xml`;
       }))).sort((x, y) => y.articleCount - x.articleCount || x.id - y.id);
       const eligibleIds = new Set(eligible.map((b) => b.id));
       const blogById = new Map(eligible.map((b) => [b.id, b]));
+      const spotCfg = await portalSpotConfig(ctx);
+      const nowMs = Date.now();
+      const entryByBlog = new Map(blogs2.map((b) => [b.id, b]));
+      const liveSpots = (await db.select().from(portalSpots)).filter((s) => s.status === "active" && s.startsAt.getTime() <= nowMs && s.endsAt.getTime() > nowMs && entryByBlog.has(s.blogId)).sort((a, b) => a.id - b.id);
+      const bucket = Math.floor(nowMs / 3600000);
+      const rotated = liveSpots.length > 0 ? liveSpots.map((_, i) => liveSpots[(i + bucket) % liveSpots.length]) : [];
+      const spots = rotated.slice(0, spotCfg.maxSlots).map((s) => ({
+        ...entryByBlog.get(s.blogId),
+        spotId: s.id,
+        endsAt: s.endsAt.toISOString(),
+        pr: true
+      }));
       const latest = published.filter((a) => eligibleIds.has(a.blogId ?? 1)).sort((x, y) => {
         const dx = x.publishedAt?.getTime() ?? x.createdAt.getTime();
         const dy = y.publishedAt?.getTime() ?? y.createdAt.getTime();
@@ -34698,7 +34737,7 @@ Sitemap: ${base}/sitemap.xml`;
           blogBaseUrl: b ? blogBaseUrl(b, settings2) : settings2.siteUrl.replace(/\/$/, "")
         };
       });
-      return { name, description, blogs: blogs2, latest };
+      return { name, description, blogs: blogs2, spots, latest };
     }
   }),
   searchAllBlogs: defineAction({
@@ -39967,7 +40006,10 @@ Sitemap: ${base}/sitemap.xml`;
       turnstileSiteKey: string2(),
       turnstileSecretSet: boolean2(),
       adminIpAllowlist: string2(),
-      callerIp: string2()
+      callerIp: string2(),
+      portalSpotPriceJpy: number2(),
+      portalSpotDays: number2(),
+      portalSpotMaxSlots: number2()
     }),
     async handler(ctx, args) {
       await requirePlatformAdmin(ctx, args.token || undefined);
@@ -39983,7 +40025,10 @@ Sitemap: ${base}/sitemap.xml`;
         turnstileSiteKey: (await getRawSetting(ctx, "turnstile_site_key")).trim(),
         turnstileSecretSet: (await getRawSetting(ctx, "turnstile_secret_key")).trim().length > 0,
         adminIpAllowlist: await getRawSetting(ctx, "admin_ip_allowlist"),
-        callerIp: sourceIp()
+        callerIp: sourceIp(),
+        portalSpotPriceJpy: (await portalSpotConfig(ctx)).priceJpy,
+        portalSpotDays: (await portalSpotConfig(ctx)).days,
+        portalSpotMaxSlots: (await portalSpotConfig(ctx)).maxSlots
       };
     }
   }),
@@ -40001,7 +40046,10 @@ Sitemap: ${base}/sitemap.xml`;
       turnstileSiteKey: string2().max(200).optional(),
       turnstileSecretKey: string2().max(200).optional(),
       clearTurnstileSecret: boolean2().optional(),
-      adminIpAllowlist: string2().max(4000).optional()
+      adminIpAllowlist: string2().max(4000).optional(),
+      portalSpotPriceJpy: number2().int().min(50).max(1e6).optional(),
+      portalSpotDays: number2().int().min(1).max(90).optional(),
+      portalSpotMaxSlots: number2().int().min(1).max(10).optional()
     }),
     response: object({ ok: literal(true) }),
     async handler(ctx, args) {
@@ -40020,6 +40068,9 @@ Sitemap: ${base}/sitemap.xml`;
       await put("reserved_slugs_extra", args.reservedSlugsExtra === undefined ? undefined : args.reservedSlugsExtra.map((s) => s.trim().toLowerCase()).filter(Boolean).join(","));
       await put("maintenance_register_off", args.maintenanceRegisterOff === undefined ? undefined : args.maintenanceRegisterOff ? "1" : "0");
       await put("maintenance_post_off", args.maintenancePostOff === undefined ? undefined : args.maintenancePostOff ? "1" : "0");
+      await put("portal_spot_price_jpy", args.portalSpotPriceJpy === undefined ? undefined : String(args.portalSpotPriceJpy));
+      await put("portal_spot_days", args.portalSpotDays === undefined ? undefined : String(args.portalSpotDays));
+      await put("portal_spot_max_slots", args.portalSpotMaxSlots === undefined ? undefined : String(args.portalSpotMaxSlots));
       await put("turnstile_site_key", args.turnstileSiteKey?.trim());
       await put("admin_ip_allowlist", args.adminIpAllowlist);
       if (args.clearTurnstileSecret) {
@@ -40418,6 +40469,195 @@ Sitemap: ${base}/sitemap.xml`;
       } catch {
         return { enabled: false, reason: "stripe_error", url: "" };
       }
+    }
+  }),
+  createPortalSpotCheckout: defineAction({
+    description: "PERK-M (\xA722.2): starts a one-time Stripe Checkout (payment mode) for a portal priority-display spot for one of the caller's blogs. Owner only; the blog must be indexable. While Stripe is unconfigured this returns { enabled: false, reason: 'stripe_unconfigured' } instead of throwing, so the UI can show the honest sales-paused state; the same calm shape covers a full slot roster. Activation happens in the Stripe webhook, never here.",
+    request: object({
+      token: string2().max(200).default(""),
+      blogId: number2().int().positive()
+    }),
+    response: object({
+      enabled: boolean2(),
+      reason: string2(),
+      url: string2()
+    }),
+    async handler(ctx, args) {
+      const { user } = await requireUser(ctx, args.token || undefined);
+      const blog = await getBlogById(ctx, args.blogId);
+      if (!blog || blog.deletedAt || blog.status !== "active") {
+        throw httpError(404, "\u30D6\u30ED\u30B0\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+      }
+      if (await blogAccessRole(ctx, user, blog.id) !== "owner") {
+        throw httpError(404, "\u30D6\u30ED\u30B0\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+      }
+      if (!blog.indexable) {
+        return { enabled: false, reason: "not_indexable", url: "" };
+      }
+      const cfg = await stripeConfig(ctx);
+      if (!cfg.secretKey) {
+        return { enabled: false, reason: "stripe_unconfigured", url: "" };
+      }
+      const spotCfg = await portalSpotConfig(ctx);
+      const live = await livePortalSpots(ctx);
+      const liveBlogs = new Set(live.map((s) => s.blogId));
+      if (!liveBlogs.has(blog.id) && liveBlogs.size >= spotCfg.maxSlots) {
+        return { enabled: false, reason: "slots_full", url: "" };
+      }
+      const base = await portalBaseUrl(ctx);
+      const params = new URLSearchParams;
+      params.set("mode", "payment");
+      params.set("line_items[0][price_data][currency]", "jpy");
+      params.set("line_items[0][price_data][product_data][name]", `\u30DD\u30FC\u30BF\u30EB\u512A\u5148\u8868\u793A\u30B9\u30DD\u30C3\u30C8\uFF08${spotCfg.days}\u65E5\u9593\uFF09`);
+      params.set("line_items[0][price_data][unit_amount]", String(spotCfg.priceJpy));
+      params.set("line_items[0][quantity]", "1");
+      params.set("success_url", `${base}/#/dashboard?spot=success`);
+      params.set("cancel_url", `${base}/#/dashboard?spot=cancel`);
+      params.set("client_reference_id", String(user.id));
+      params.set("metadata[kind]", "portal_spot");
+      params.set("metadata[userId]", String(user.id));
+      params.set("metadata[blogId]", String(blog.id));
+      params.set("metadata[priceJpy]", String(spotCfg.priceJpy));
+      params.set("metadata[days]", String(spotCfg.days));
+      if (user.stripeCustomerId)
+        params.set("customer", user.stripeCustomerId);
+      else
+        params.set("customer_email", user.email);
+      try {
+        const r = await stripeApi(cfg.secretKey, "/checkout/sessions", params);
+        const url = typeof r.json.url === "string" ? r.json.url : "";
+        if (!r.ok || !url)
+          return { enabled: false, reason: "stripe_error", url: "" };
+        return { enabled: true, reason: "", url };
+      } catch {
+        return { enabled: false, reason: "stripe_error", url: "" };
+      }
+    }
+  }),
+  getPortalSpotPanel: defineAction({
+    description: "PERK-M: everything the dashboard spot panel needs for one owned blog \u2014 product parameters, whether Stripe is configured, how many blogs currently hold live spots, the blog's indexable flag, and the blog's own spot history with derived display statuses.",
+    request: object({
+      token: string2().max(200).default(""),
+      blogId: number2().int().positive()
+    }),
+    response: object({
+      configured: boolean2(),
+      priceJpy: number2(),
+      days: number2(),
+      maxSlots: number2(),
+      liveBlogCount: number2(),
+      blogIndexable: boolean2(),
+      spots: array(object({
+        id: number2(),
+        status: _enum(["displaying", "scheduled", "expired", "stopped"]),
+        priceJpy: number2(),
+        startsAt: string2(),
+        endsAt: string2(),
+        createdAt: string2()
+      }))
+    }),
+    async handler(ctx, args) {
+      const { user } = await requireUser(ctx, args.token || undefined);
+      const blog = await getBlogById(ctx, args.blogId);
+      if (!blog || blog.deletedAt) {
+        throw httpError(404, "\u30D6\u30ED\u30B0\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+      }
+      if (await blogAccessRole(ctx, user, blog.id) !== "owner") {
+        throw httpError(404, "\u30D6\u30ED\u30B0\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+      }
+      const cfg = await stripeConfig(ctx);
+      const spotCfg = await portalSpotConfig(ctx);
+      const db = ctx.db();
+      const nowMs = Date.now();
+      const live = await livePortalSpots(ctx);
+      const mine = (await db.select().from(portalSpots)).filter((s) => s.blogId === blog.id).sort((a, b) => b.id - a.id).slice(0, 20).map((s) => ({
+        id: s.id,
+        status: spotDisplayStatus(s, nowMs),
+        priceJpy: s.priceJpy,
+        startsAt: s.startsAt.toISOString(),
+        endsAt: s.endsAt.toISOString(),
+        createdAt: s.createdAt.toISOString()
+      }));
+      return {
+        configured: !!cfg.secretKey,
+        priceJpy: spotCfg.priceJpy,
+        days: spotCfg.days,
+        maxSlots: spotCfg.maxSlots,
+        liveBlogCount: new Set(live.map((s) => s.blogId)).size,
+        blogIndexable: !!blog.indexable,
+        spots: mine
+      };
+    }
+  }),
+  adminListPortalSpots: defineAction({
+    description: "Operator console (PERK-M): every portal spot with its blog, buyer, window, price and derived display status, newest first. Platform admin only.",
+    request: object({ token: string2().max(200).default("") }),
+    response: object({
+      spots: array(object({
+        id: number2(),
+        blogId: number2(),
+        blogSlug: string2(),
+        blogName: string2(),
+        buyerEmail: string2(),
+        status: _enum(["displaying", "scheduled", "expired", "stopped"]),
+        priceJpy: number2(),
+        startsAt: string2(),
+        endsAt: string2(),
+        stripeSessionId: string2(),
+        createdAt: string2()
+      }))
+    }),
+    async handler(ctx, args) {
+      await requirePlatformAdmin(ctx, args.token || undefined);
+      const db = ctx.db();
+      const nowMs = Date.now();
+      const blogRows = await db.select().from(blogs);
+      const userRows = await db.select().from(users);
+      const blogById = new Map(blogRows.map((b) => [b.id, b]));
+      const userById = new Map(userRows.map((u) => [u.id, u]));
+      const spots = (await db.select().from(portalSpots)).sort((a, b) => b.id - a.id).slice(0, 200).map((s) => ({
+        id: s.id,
+        blogId: s.blogId,
+        blogSlug: blogById.get(s.blogId)?.slug ?? "",
+        blogName: blogById.get(s.blogId)?.name ?? "",
+        buyerEmail: userById.get(s.userId)?.email ?? "",
+        status: spotDisplayStatus(s, nowMs),
+        priceJpy: s.priceJpy,
+        startsAt: s.startsAt.toISOString(),
+        endsAt: s.endsAt.toISOString(),
+        stripeSessionId: s.stripeSessionId,
+        createdAt: s.createdAt.toISOString()
+      }));
+      return { spots };
+    }
+  }),
+  adminStopPortalSpot: defineAction({
+    description: "Operator console (PERK-M): stop a portal spot immediately (problem-blog response). The spot leaves the portal at once and never resumes; the stop is written to the audit log. Platform admin + step-up required. Refund handling is an operator decision recorded outside this action.",
+    request: object({
+      token: string2().max(200).default(""),
+      spotId: number2().int().positive()
+    }),
+    response: object({ ok: literal(true) }),
+    async handler(ctx, args) {
+      const { user: actor } = await requirePlatformAdmin(ctx, args.token || undefined);
+      requireStepUp(actor);
+      const db = ctx.db();
+      const rows = await db.select().from(portalSpots).where(eq(portalSpots.id, args.spotId));
+      const spot = rows[0];
+      if (!spot)
+        throw httpError(404, "\u30B9\u30DD\u30C3\u30C8\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+      if (spot.status !== "stopped") {
+        await db.update(portalSpots).set({ status: "stopped", stoppedAt: new Date, stoppedBy: actor.id }).where(eq(portalSpots.id, args.spotId));
+        await writeAudit(ctx, {
+          actorUserId: actor.id,
+          actorKind: "admin",
+          action: "portal_spot.stop",
+          targetType: "blog",
+          targetId: spot.blogId,
+          detail: { spotId: spot.id }
+        });
+      }
+      return { ok: true };
     }
   }),
   adminSetUserPlan: defineAction({
@@ -40894,6 +41134,76 @@ Sitemap: ${base}/sitemap.xml`;
     }
   })
 };
+async function portalSpotConfig(ctx) {
+  const int = async (key, def, min, max) => {
+    const n = Number.parseInt((await getRawSetting(ctx, key)).trim(), 10);
+    return Number.isFinite(n) && n >= min && n <= max ? n : def;
+  };
+  return {
+    priceJpy: await int("portal_spot_price_jpy", 500, 50, 1e6),
+    days: await int("portal_spot_days", 7, 1, 90),
+    maxSlots: await int("portal_spot_max_slots", 3, 1, 10)
+  };
+}
+function spotDisplayStatus(spot, nowMs) {
+  if (spot.status === "stopped")
+    return "stopped";
+  if (spot.endsAt.getTime() <= nowMs)
+    return "expired";
+  if (spot.startsAt.getTime() > nowMs)
+    return "scheduled";
+  return "displaying";
+}
+async function livePortalSpots(ctx, blogId) {
+  const db = ctx.db();
+  const nowMs = Date.now();
+  return (await db.select().from(portalSpots)).filter((s) => s.status === "active" && s.endsAt.getTime() > nowMs && (blogId === undefined || s.blogId === blogId));
+}
+async function activatePortalSpot(ctx, user, obj, eventId) {
+  const db = ctx.db();
+  const meta = obj.metadata ?? {};
+  const blogId = typeof meta.blogId === "string" ? Number.parseInt(meta.blogId, 10) : NaN;
+  const sessionId = typeof obj.id === "string" ? obj.id : "";
+  if (!Number.isFinite(blogId) || blogId <= 0 || !sessionId)
+    return null;
+  const existing = (await db.select().from(portalSpots)).find((s) => s.stripeSessionId === sessionId);
+  if (existing)
+    return existing;
+  const cfg = await portalSpotConfig(ctx);
+  const metaInt = (v, def) => {
+    const n = typeof v === "string" ? Number.parseInt(v, 10) : NaN;
+    return Number.isFinite(n) && n > 0 ? n : def;
+  };
+  const priceJpy = metaInt(meta.priceJpy, cfg.priceJpy);
+  const days = metaInt(meta.days, cfg.days);
+  const nowMs = Date.now();
+  const mine = await livePortalSpots(ctx, blogId);
+  const startMs = mine.reduce((acc, s) => Math.max(acc, s.endsAt.getTime()), nowMs);
+  const [row] = await db.insert(portalSpots).values({
+    blogId,
+    userId: user.id,
+    status: "active",
+    priceJpy,
+    days,
+    startsAt: new Date(startMs),
+    endsAt: new Date(startMs + days * 86400000),
+    stripeSessionId: sessionId,
+    stripePaymentIntent: typeof obj.payment_intent === "string" ? obj.payment_intent : "",
+    stripeEventId: eventId
+  }).returning();
+  if (typeof obj.customer === "string" && obj.customer && user.stripeCustomerId !== obj.customer) {
+    await db.update(users).set({ stripeCustomerId: obj.customer, updatedAt: new Date }).where(eq(users.id, user.id));
+  }
+  await writeAudit(ctx, {
+    actorUserId: user.id,
+    actorKind: "system",
+    action: "portal_spot.activated",
+    targetType: "blog",
+    targetId: blogId,
+    detail: { spotId: row?.id ?? 0, priceJpy, days, sessionId }
+  });
+  return row ?? null;
+}
 function stripeUserIdFromObject(obj) {
   const meta = obj.metadata ?? {};
   const raw = meta.userId ?? obj.client_reference_id;
@@ -40977,6 +41287,22 @@ async function handleStripeWebhook(ctx, rawBody, signatureHeader) {
   const user = await userForStripeObject(ctx, obj);
   if (!user) {
     return { received: true, configured: true, handled: false, type, reason: "user_not_found" };
+  }
+  const objMeta = obj.metadata ?? {};
+  if ((type === "checkout.session.completed" || type === "checkout.session.async_payment_succeeded") && objMeta.kind === "portal_spot") {
+    const paidOk = type === "checkout.session.async_payment_succeeded" || obj.payment_status === "paid";
+    if (!paidOk) {
+      return { received: true, configured: true, handled: false, type, reason: "payment_pending" };
+    }
+    const spot = await activatePortalSpot(ctx, user, obj, eventId);
+    await recordPlanTransition(ctx, user.id, user.plan, user.plan, "stripe_webhook", eventId, {
+      type,
+      kind: "portal_spot",
+      spotId: spot?.id ?? 0,
+      blogId: spot?.blogId ?? 0,
+      amountJpy: spot?.priceJpy ?? 0
+    });
+    return { received: true, configured: true, handled: true, type, userId: user.id };
   }
   const fromPlan = user.plan;
   let handled = true;
@@ -42363,13 +42689,20 @@ async function ssrPortalHtml(name, description) {
   const info = await portalInfoCached();
   if (!info)
     return "";
+  const spots = (info.spots ?? []).map((b) => `        <li><span aria-label="\u5E83\u544A">PR</span> <a href="${escapeHtml(b.baseUrl)}/">${escapeHtml(b.name)}</a> \u2014 ${escapeHtml(b.description)}\uFF08${b.articleCount}\u8A18\u4E8B${b.ownerName ? ` / ${escapeHtml(b.ownerName)}` : ""}\uFF09</li>`).join(`
+`);
+  const spotsHtml = spots ? `      <h2>\u304A\u3059\u3059\u3081\u30D6\u30ED\u30B0\uFF08PR\uFF09</h2>
+      <ul>
+${spots}
+      </ul>
+` : "";
   const blogs2 = info.blogs.map((b) => `        <li><a href="${escapeHtml(b.baseUrl)}/">${escapeHtml(b.name)}</a> \u2014 ${escapeHtml(b.description)}\uFF08${b.articleCount}\u8A18\u4E8B${b.ownerName ? ` / ${escapeHtml(b.ownerName)}` : ""}\uFF09</li>`).join(`
 `);
   const latest = info.latest.map((a) => `        <li><a href="${escapeHtml(a.blogBaseUrl)}${escapeHtml(articlePathOf({ id: a.id ?? 0, slug: a.slug, lang: a.lang, groupId: a.groupId }))}">${escapeHtml(a.title)}</a>\uFF08<a href="${escapeHtml(a.blogBaseUrl)}/">${escapeHtml(a.blogName)}</a>\uFF09</li>`).join(`
 `);
   return `      <h1>${escapeHtml(name)}</h1>
       <p>${escapeHtml(description || info.description)}</p>
-      <h2>\u30D6\u30ED\u30B0\u4E00\u89A7</h2>
+${spotsHtml}      <h2>\u30D6\u30ED\u30B0\u4E00\u89A7</h2>
       <ul>
 ${blogs2}
       </ul>
