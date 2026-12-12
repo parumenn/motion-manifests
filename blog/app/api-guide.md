@@ -34,7 +34,7 @@
 | series | string / seriesOrder | | シリーズ名と並び順 |
 | blogSlug | string | | 投稿先ブログのスラッグ。省略時はアカウントの既定ブログ |
 | scheduledAt | string | | 予約投稿の日時（ISO 8601）。指定すると `publish` より優先され、ステータスは「予約」になります。**有料プラン限定**（下記） |
-| lang | string | | 記事の言語コード（例: `ja` / `en` / `zh`）。省略時はプラットフォーム既定（`ja`）。有効化されていない言語はエラーになります |
+| lang | string | | 記事の言語コード（例: `ja` / `en` / `zh` / `ko` / `zh-Hant`）。省略時はプラットフォーム既定（`ja`）。有効化されていない言語はエラーになります |
 | groupId | number | | 言語版の追加先グループID（＝その記事グループの既定版の記事ID）。指定すると新規記事ではなく言語版として作成されます |
 | sourceArticleId | number | | groupId の別名。翻訳元の記事ID（どの言語版でも可）を指定できます |
 | editionOfSlug | string | | groupId の別名。翻訳元の記事のスラッグでグループを指定できます |
@@ -68,7 +68,7 @@
 - グループと翻訳先は**同じブログ内**でなければなりません。他ブログの記事を groupId に指定すると 404 になります。
 - 1グループにつき同じ言語の版は1つだけです。既にある言語を指定するとエラーになります。
 - スラッグはブログ内で一意です（言語が違っても同じスラッグは使えません）。翻訳版には別のスラッグ（例: 元スラッグ + `-en`、中国語版なら `-zh`）を付けてください。
-- 言語コードはプラットフォームで有効化されているものだけ使えます（現在は `ja` と `en` と `zh`＝簡体字中国語）。中国語版の公開URLは `/zh/article/<slug>` になります。
+- 言語コードはプラットフォームで有効化されているものだけ使えます（現在は `ja`、`en`、`zh`＝簡体字中国語、`ko`、`zh-Hant`＝繁体字中国語、`es`、`fr`、`de`、`pt`、`ru`、`id`、`th`、`vi` の13言語）。中国語版の公開URLは `/zh/article/<slug>`、繁体字版は `/zh-hant/article/<slug>` のように、言語コードの小文字形がURLプレフィックスになります。
 - 言語版の作成時に `publish: true` や `scheduledAt` を付けると、それは**記事全体**への公開・予約として効きます（記事がまだ下書き／予約でない場合）。付けなければ記事の現在の状態をそのまま引き継ぎます。予約は有料プラン限定です。
 
 ## 3. 本文の書式（Markdown + 独自記法）
@@ -215,6 +215,9 @@
 - **ヘッダー画像（headerKey）**: ブログのトップに表示する横長のヘッダー画像です。値は **ブログ所有者本人のメディア** を指すものだけ受け付けます: `media:<mediaId>` 形式、またはそのメディアのキー（apiUploadMedia の戻り値 `key`）そのもの。他人のメディア・存在しないID・外部URLはエラーになります。`headerKey: ""` でクリアします。未設定の場合はロゴ（なければ既定のマーク）が代わりに表示されます。アップロード自体は apiUploadMedia で行い、容量チェックもそちらで済んでいます。
 - **フォント（fontHeading / fontBody）**: 無料プランで使えるのは標準フォント（明朝 `serif` / ゴシック `sans`）＋ **Noto Sans JP**（`noto-sans-jp`）までです。有料プランでは全フォント（Noto Serif JP / M PLUS Rounded 1c / 解星デコール / しっぽり明朝を含む）が使えます。無料プランで有料フォントを指定すると 403 になります。
 - apiGetBlogSettingsExtras: `{ apiKey, blogSlug }` で、設定エディタ用の生の値（カスタムCSS、各広告スロットのコード、テーマ、ヘッダー画像キー headerKey、ブログ名・説明の多言語版 nameI18n / descriptionI18n）、所有者が有料かどうか、独自ドメインの状態を返します（オーナーのみ）。
+- apiGetAccountProfile: `{ apiKey }` で、APIキー所有者**自身**の著者プロフィール（表示名 name、プロフィール文 bio、アバターキー avatarKey、Xハンドル xHandle）と、その多言語版（nameI18n / bioI18n / avatarI18n）を返します。キーがそのまま対象アカウントを指すため、他人のプロフィールは読めません。
+- apiUpdateAccountProfile: `{ apiKey, name?, bio?, avatarKey?, xHandle?, nameI18n?, bioI18n?, avatarI18n? }` で、自分の著者プロフィールを更新します。省略した項目は変更されません。多言語マップを渡した場合はマップ全体が置き換わり、ある言語を空文字にするとその言語の上書きが消えます（既定表示に戻ります）。
+- **著者プロフィールの多言語版（nameI18n / bioI18n / avatarI18n）**: ブログ名の多言語版と同じ仕組みです。`name` / `bio` / `avatarKey` が既定言語（日本語）の値で、各言語のページ（記事の著者バイライン、記事末尾の著者ボックス、著者ページ）では、その言語の上書きがあればそれが、無ければ既定の値が表示されます。アバターの上書き（avatarI18n）は任意で、値は `media:<mediaId>` または `url:<https://...>` のキー形式だけが保存されます（それ以外の値は無視されます）。未設定の言語では共通のアバターが表示されます。**著者ページや記事のURLは言語ごとに分かれず、従来どおり共通です**（言語は表示だけの層で、言語別のアカウントやURLは存在しません）。Xハンドルなどのリンクは全言語で共通です。
 - apiGetBlogAnalytics: `{ apiKey, blogSlug, days? }` で、ブログの閲覧解析を返します。合計と日別は常時返り、記事別・参照元などの詳細はブログ所有者が有料プランの場合のみ含まれます（`detailed` フラグで判別できます。ダッシュボードと同じゲートです）。
 - リダイレクトルール（有料プラン）: apiListBlogRedirects `{ apiKey, blogSlug }` / apiSaveBlogRedirect `{ apiKey, blogSlug, id?, fromPath, toPath }` / apiDeleteBlogRedirect `{ apiKey, blogSlug, id }`。パスはサイト内相対パスのみ、ループになる組み合わせはエラーになります。一覧と削除はプランに関係なく使えます。
 - メンバーと招待（共同編集は有料プラン）: apiListBlogMembers `{ apiKey, blogSlug }` / apiInviteBlogMember `{ apiKey, blogSlug, email }`（プラットフォーム登録済みユーザーを投稿者として招待）/ apiListBlogInvitations `{ apiKey, blogSlug }` / apiRevokeBlogMember `{ apiKey, blogSlug, userId }`（投稿者メンバーの解除と招待の取消し）。招待の承諾は招待された本人が行います。
@@ -238,6 +241,7 @@
 | 投稿先ブログを確認する | apiListBlogs |
 | ブログを新規作成する | apiCreateBlog |
 | ブログの名前・説明・ロゴ・フォントを変える | apiUpdateBlog |
+| 著者プロフィール（名前・紹介文・アイコン、言語別含む）を変える | apiUpdateAccountProfile（読み取りは apiGetAccountProfile） |
 | カスタムCSS・自分の広告コード・テーマを設定する | apiUpdateBlog（読み取りは apiGetBlogSettingsExtras） |
 | 下書きを作る | apiCreateArticle（publish: false） |
 | 記事を公開する | apiCreateArticle（publish: true）/ apiUpdateArticle（status: "published"） |
