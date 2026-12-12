@@ -6075,7 +6075,7 @@ function drizzle(...params) {
 })(drizzle || (drizzle = {}));
 
 // server.ts
-import { existsSync, mkdirSync, readFileSync, statSync } from "fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync } from "fs";
 import { createConnection } from "net";
 import { connect as tlsConnect } from "tls";
 import { join, normalize as normalize5 } from "path";
@@ -38334,6 +38334,19 @@ async function portalSettings() {
   portalCache = { at: Date.now(), ...out };
   return out;
 }
+var builtinCoverCache = { at: 0, files: [] };
+function builtinCoverFile(key) {
+  if (!/^[a-z0-9-]+$/i.test(key))
+    return null;
+  if (Date.now() - builtinCoverCache.at > 60000) {
+    try {
+      builtinCoverCache = { at: Date.now(), files: readdirSync(join(STATIC_DIR, "assets")) };
+    } catch {
+      builtinCoverCache = { at: Date.now(), files: [] };
+    }
+  }
+  return builtinCoverCache.files.find((f) => f.startsWith(`cover-${key}-`)) ?? null;
+}
 var faviconCache = { at: 0, href: "/favicon.svg" };
 async function refreshFaviconHref() {
   if (Date.now() - faviconCache.at < 60000)
@@ -39588,8 +39601,12 @@ ${approvedComments.map((c) => `          <div>
         const key = mediaKeys.get(Number(a.coverKey.slice("media:".length)));
         if (key)
           coverImage = `${site.base}/blobs/${key}`;
-      } else if (a.coverKey) {
+      } else if (a.coverKey && (a.coverKey.includes("/") || /\.(webp|png|jpe?g|gif|avif)$/i.test(a.coverKey))) {
         coverImage = `${site.base}/${a.coverKey.replace(/^\//, "")}`;
+      } else if (a.coverKey) {
+        const file = builtinCoverFile(a.coverKey);
+        if (file)
+          coverImage = `${site.base}/assets/${file}`;
       }
       const publishedDate = a.publishedAt ?? a.createdAt;
       const modifiedDate = a.updatedAt.getTime() >= publishedDate.getTime() ? a.updatedAt : publishedDate;
