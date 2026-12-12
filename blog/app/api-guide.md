@@ -140,10 +140,13 @@
 
 ### apiUpdateArticle（記事の更新）
 
-引数: `{ apiKey, id, slug?, title?, subtitle?, body?, excerpt?, category?, tags?, coverKey?, series?, seriesOrder?, featured?, status?, scheduledAt?, paid?, paidUrl?, noindex?, visibility?, accessPassword?, ogTitle?, ogDescription?, ogImageKey? }`。指定したフィールドだけが変わります。
+引数: `{ apiKey, id, slug?, title?, subtitle?, body?, excerpt?, category?, tags?, coverKey?, series?, seriesOrder?, featured?, status?, scheduledAt?, paid?, paidUrl?, noindex?, visibility?, accessPassword?, ogTitle?, ogDescription?, ogImageKey? }`。
 
+- **マージ方式（merge）です**: 省略したフィールドは**現在の保存値のまま**変わりません。公開後の手直しが主な用途なので、「本文だけ送って1段落直す」「カバーだけ送って差し替える」がそのままできます。タイトル・タグ・カテゴリ・有料設定など、送らなかったものは一切リセットされません（抜粋も同様で、本文だけ直しても手書きの抜粋は保持されます）。
+- **推奨フロー**: まず apiGetArticle で現在の記事を取得し、変更したいフィールドだけ書き換えて apiUpdateArticle に送ります。これが標準の編集パターンです。
+- 明示的に**空にする**こともできます（エディタの保存と同じ意味づけです）: `subtitle: ""` / `coverKey: ""` / `series: ""` / `paidUrl: ""` / `ogTitle: ""` 等の空文字でクリア、`tags: []` でタグを全消去、`excerpt: ""` は抜粋を本文から自動生成し直します。タイトルとカテゴリは空にできません。
 - Webエディタの保存と**同一の保存処理**を通ります: 更新前の版はリビジョン履歴に自動保存され、有料境界に基づく抜粋の再計算、日付の整合（公開日が未来にならない）もエディタと同一です。
-- ステータス遷移: `status: "published"` で即時公開、`"draft"` で下書きに戻す、`"scheduled"` + `scheduledAt` で予約投稿（**有料プラン限定**。無料では 403「APIからの予約投稿は有料プランで利用できます」）。`scheduledAt: null` を渡すと予約を取り消して下書きに戻ります。
+- ステータス遷移: `status: "published"` で即時公開、`"draft"` で下書きに戻す、`"scheduled"` + `scheduledAt` で予約投稿（**有料プラン限定**。無料では 403「APIからの予約投稿は有料プランで利用できます」）。`scheduledAt: null` を渡すと予約を取り消して下書きに戻ります。`status` と `scheduledAt` を**両方省略すると公開状態は一切変わりません**。有料ゲートがかかるのは「新しい scheduledAt を実際に設定するとき」だけです（予約済み記事の本文だけを直す場合にはかかりません）。
 - 有料設定（`paid` / `paidUrl`）はこのAPIで変更できます。本文中の `<!-- paid -->` が有料境界です。
 - スラッグ変更は**適用されます**。旧スラッグからは自動でリダイレクトが張られるため（エディタと同じ仕様）、既存リンクは切れません。
 - 限定公開（visibility: `unlisted` / `password`）とOGP上書き（og*）は有料プランのブログ所有者の機能で、無料では 403 になります（エディタと同じゲート）。パスワード記事にする場合は `accessPassword` も一緒に渡してください。
@@ -196,8 +199,10 @@
 
 - apiListBlogs: `{ apiKey }` で、自分が投稿できるブログの一覧（スラッグ、名前、状態、自分の役割、記事数）を返します。
 - apiCreateBlog: `{ apiKey, slug, name, description, logoKey }` で新規ブログを作成します（ブログ作成権限が必要）。スラッグがそのままサブドメイン `<slug>.parumenn.com` になります。新規ブログは**作成時点から検索エンジンに表示される（indexable）のが既定**です。この既定は運営側のサイト設定 `new_blog_indexable_default` で決まります。運営者はブログごとに表示を止めるスイッチ（キルスイッチ）をコンソールに保持しています。
-- apiUpdateBlog: `{ apiKey, blogSlug, name?, description?, logoKey?, fontHeading?, fontBody?, customCss?, adHtmlTop?, adHtmlInline?, adHtmlBottom?, adHtmlSidebar?, theme? }` で、自分がオーナーのブログの設定を変更します。カスタムCSS・広告コード・有料テーマは有料プランの機能で、エディタ（saveBlog）と同じゲートがかかります（空文字へのクリアはいつでも可）。検索表示（indexable）と運営広告の表示可否は運営者専用で、APIからは変更できません。
-- apiGetBlogSettingsExtras: `{ apiKey, blogSlug }` で、設定エディタ用の生の値（カスタムCSS、各広告スロットのコード、テーマ）、所有者が有料かどうか、独自ドメインの状態を返します（オーナーのみ）。
+- apiUpdateBlog: `{ apiKey, blogSlug, name?, description?, logoKey?, headerKey?, fontHeading?, fontBody?, customCss?, adHtmlTop?, adHtmlInline?, adHtmlBottom?, adHtmlSidebar?, theme? }` で、自分がオーナーのブログの設定を変更します。カスタムCSS・広告コード・有料テーマは有料プランの機能で、エディタ（saveBlog）と同じゲートがかかります（空文字へのクリアはいつでも可）。検索表示（indexable）と運営広告の表示可否は運営者専用で、APIからは変更できません。
+- **ヘッダー画像（headerKey）**: ブログのトップに表示する横長のヘッダー画像です。値は **ブログ所有者本人のメディア** を指すものだけ受け付けます: `media:<mediaId>` 形式、またはそのメディアのキー（apiUploadMedia の戻り値 `key`）そのもの。他人のメディア・存在しないID・外部URLはエラーになります。`headerKey: ""` でクリアします。未設定の場合はロゴ（なければ既定のマーク）が代わりに表示されます。アップロード自体は apiUploadMedia で行い、容量チェックもそちらで済んでいます。
+- **フォント（fontHeading / fontBody）**: 無料プランで使えるのは標準フォント（明朝 `serif` / ゴシック `sans`）＋ **Noto Sans JP**（`noto-sans-jp`）までです。有料プランでは全フォント（Noto Serif JP / M PLUS Rounded 1c / 解星デコール / しっぽり明朝を含む）が使えます。無料プランで有料フォントを指定すると 403 になります。
+- apiGetBlogSettingsExtras: `{ apiKey, blogSlug }` で、設定エディタ用の生の値（カスタムCSS、各広告スロットのコード、テーマ、ヘッダー画像キー headerKey）、所有者が有料かどうか、独自ドメインの状態を返します（オーナーのみ）。
 - apiGetBlogAnalytics: `{ apiKey, blogSlug, days? }` で、ブログの閲覧解析を返します。合計と日別は常時返り、記事別・参照元などの詳細はブログ所有者が有料プランの場合のみ含まれます（`detailed` フラグで判別できます。ダッシュボードと同じゲートです）。
 - リダイレクトルール（有料プラン）: apiListBlogRedirects `{ apiKey, blogSlug }` / apiSaveBlogRedirect `{ apiKey, blogSlug, id?, fromPath, toPath }` / apiDeleteBlogRedirect `{ apiKey, blogSlug, id }`。パスはサイト内相対パスのみ、ループになる組み合わせはエラーになります。一覧と削除はプランに関係なく使えます。
 - メンバーと招待（共同編集は有料プラン）: apiListBlogMembers `{ apiKey, blogSlug }` / apiInviteBlogMember `{ apiKey, blogSlug, email }`（プラットフォーム登録済みユーザーを投稿者として招待）/ apiListBlogInvitations `{ apiKey, blogSlug }` / apiRevokeBlogMember `{ apiKey, blogSlug, userId }`（投稿者メンバーの解除と招待の取消し）。招待の承諾は招待された本人が行います。
@@ -205,7 +210,7 @@
 
 ## 9. プランと容量（apiGetMyPlan）
 
-`{ apiKey }` で、APIアカウント所有者のプラン状態を返します: `{ plan: "free" | "paid", rawPlan, source, status, usageBytes, limitBytes, priceJpy, salesEnabled }`（ダッシュボードの getMyPlan と同一の内容）。無料は容量 500MB、有料は 3GB・月額200円です。アップロードはこの容量に対してチェックされます。
+`{ apiKey }` で、APIアカウント所有者のプラン状態を返します: `{ plan: "free" | "paid", rawPlan, source, status, usageBytes, limitBytes, priceJpy, salesEnabled }`（ダッシュボードの getMyPlan と同一の内容）。無料は容量 500MB、有料は 3GB・月額200円です。アップロードはこの容量に対してチェックされます。フォントは、無料＝標準（明朝/ゴシック）＋Noto Sans JP、有料＝全フォントが使えます（§8 の apiUpdateBlog のフォント説明も参照）。
 
 ## 10. X投稿キュー
 

@@ -30312,6 +30312,7 @@ var blogs = sqliteTable("blogs", {
   name: text("name").notNull(),
   description: text("description").notNull().default(""),
   logoKey: text("logo_key").notNull().default(""),
+  headerKey: text("header_key"),
   ownerAccountId: integer("owner_account_id").notNull(),
   ownerUserId: integer("owner_user_id"),
   deletedAt: integer("deleted_at", { mode: "timestamp_ms" }),
@@ -31225,6 +31226,41 @@ async function blogOwnerIsPaid(ctx, blog) {
   const ownerId = await blogOwnerUserId(ctx, blog);
   return ownerId ? userIsPaid(ctx, ownerId) : false;
 }
+async function resolveImageKeyUrl(ctx, key) {
+  const k = (key ?? "").trim();
+  if (!k)
+    return null;
+  if (k.startsWith("url:"))
+    return k.slice("url:".length) || null;
+  if (k.startsWith("media:")) {
+    const id = Number(k.slice("media:".length));
+    if (!Number.isInteger(id) || id <= 0)
+      return null;
+    const db = ctx.db();
+    const rows = await db.select().from(media).where(eq(media.id, id));
+    return rows[0] ? ctx.blobs.getUrl(rows[0].blobKey) : null;
+  }
+  return ctx.blobs.getUrl(k);
+}
+async function assertBlogHeaderKeyOwned(ctx, blog, value) {
+  const v = value.trim();
+  if (!v)
+    return;
+  const ownerUserId = await blogOwnerUserId(ctx, blog);
+  const db = ctx.db();
+  let row;
+  if (v.startsWith("media:")) {
+    const id = Number(v.slice("media:".length));
+    if (Number.isInteger(id) && id > 0) {
+      row = (await db.select().from(media).where(eq(media.id, id)))[0];
+    }
+  } else {
+    row = (await db.select().from(media).where(eq(media.blobKey, v)))[0];
+  }
+  if (!row || row.ownerUserId !== ownerUserId) {
+    throw httpError(400, "\u30D8\u30C3\u30C0\u30FC\u753B\u50CF\u306B\u306F\u3001\u30D6\u30ED\u30B0\u6240\u6709\u8005\u306E\u30E1\u30C7\u30A3\u30A2\u30E9\u30A4\u30D6\u30E9\u30EA\u306B\u3042\u308B\u753B\u50CF\u3092\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044\uFF08media:<id> \u5F62\u5F0F\u3001\u307E\u305F\u306F\u305D\u306E\u753B\u50CF\u306E\u30AD\u30FC\uFF09\u3002");
+  }
+}
 async function accountUsageBytes(ctx, userId) {
   const db = ctx.db();
   const mediaRows = await db.select().from(media).where(eq(media.ownerUserId, userId));
@@ -31279,6 +31315,16 @@ async function recordPlanTransition(ctx, userId, fromPlan, toPlan, source, event
 var FREE_THEMES = new Set(["", "default"]);
 function isPremiumTheme(theme) {
   return !FREE_THEMES.has((theme ?? "").trim());
+}
+var FREE_FONT_KEYS = new Set(["", "serif", "sans", "noto-sans-jp"]);
+var PREMIUM_FONT_KEYS = new Set([
+  "noto-serif-jp",
+  "m-plus-rounded",
+  "kaisei-decol",
+  "shippori-mincho"
+]);
+function isPremiumFont(key) {
+  return !FREE_FONT_KEYS.has((key ?? "").trim());
 }
 async function ensureAuthorAccount(ctx, user) {
   const ids = await myAuthorAccountIds(ctx, user.id);
@@ -32349,7 +32395,9 @@ var blogInfoSchema = object({
     sidebar: string2()
   }),
   theme: string2(),
-  premiumFontsAllowed: boolean2()
+  premiumFontsAllowed: boolean2(),
+  logoUrl: string2().nullable(),
+  headerUrl: string2().nullable()
 });
 async function purgeUserCascade(ctx, user) {
   const db = ctx.db();
@@ -33881,7 +33929,9 @@ var Actions = {
             sidebar: blog.adHtmlSidebar
           } : { top: "", inline: "", bottom: "", sidebar: "" },
           theme: blog.theme,
-          premiumFontsAllowed: ownerPaid
+          premiumFontsAllowed: ownerPaid,
+          logoUrl: isLegacy ? null : await resolveImageKeyUrl(ctx, blog.logoKey),
+          headerUrl: isLegacy ? null : await resolveImageKeyUrl(ctx, blog.headerKey)
         }
       };
     }
@@ -34577,6 +34627,8 @@ Sitemap: ${base}/sitemap.xml`;
         name: string2(),
         description: string2(),
         logoKey: string2(),
+        logoUrl: string2().nullable(),
+        headerUrl: string2().nullable(),
         baseUrl: string2(),
         ownerName: string2(),
         articleCount: number2(),
@@ -34606,7 +34658,7 @@ Sitemap: ${base}/sitemap.xml`;
         arr.push(a);
         byBlog.set(bid, arr);
       }
-      const blogs2 = eligible.map((b) => {
+      const blogs2 = (await Promise.all(eligible.map(async (b) => {
         const mine = byBlog.get(b.id) ?? [];
         const latest = mine.reduce((acc, a) => {
           const d = a.publishedAt ?? a.createdAt;
@@ -34621,12 +34673,14 @@ Sitemap: ${base}/sitemap.xml`;
           name: isLegacy ? settings2.siteTitle : b.name,
           description: isLegacy ? settings2.siteDescription : b.description,
           logoKey: isLegacy ? "" : b.logoKey,
+          logoUrl: isLegacy ? null : await resolveImageKeyUrl(ctx, b.logoKey),
+          headerUrl: isLegacy ? null : await resolveImageKeyUrl(ctx, b.headerKey),
           baseUrl: blogBaseUrl(b, settings2),
           ownerName: ownerAccount?.name ?? ownerUser?.displayName ?? "",
           articleCount: mine.length,
           latestArticleAt: latest ? latest.toISOString() : null
         };
-      }).sort((x, y) => y.articleCount - x.articleCount || x.id - y.id);
+      }))).sort((x, y) => y.articleCount - x.articleCount || x.id - y.id);
       const eligibleIds = new Set(eligible.map((b) => b.id));
       const blogById = new Map(eligible.map((b) => [b.id, b]));
       const latest = published.filter((a) => eligibleIds.has(a.blogId ?? 1)).sort((x, y) => {
@@ -35022,6 +35076,7 @@ Sitemap: ${base}/sitemap.xml`;
       }
       for (const b of await db.select().from(blogs)) {
         takeKey(b.logoKey);
+        takeKey(b.headerKey);
       }
       takeKey(await getRawSetting(ctx, "favicon_key"));
       const published = (await db.select().from(articles).where(eq(articles.status, "published"))).filter((a) => !a.deletedAt);
@@ -36079,13 +36134,14 @@ Sitemap: ${base}/sitemap.xml`;
     }
   }),
   apiUpdateBlog: defineAction({
-    description: "Blog API for agents: updates a blog's name, description, logo, fonts, and the PERK-C/G/L settings (customCss, per-slot adHtml, theme \u2014 paid-gated exactly like saveBlog). Only the blog's owner account may call it. Search visibility (indexable) and ad display (adsEnabled) are operator-only and cannot be changed here.",
+    description: `Blog API for agents: updates a blog's name, description, logo, header image (headerKey: "media:<id>" or the raw blob key of a media row owned by the blog owner; "" clears), fonts, and the PERK-C/G/L settings (customCss, per-slot adHtml, theme \u2014 paid-gated exactly like saveBlog). Only the blog's owner account may call it. Search visibility (indexable) and ad display (adsEnabled) are operator-only and cannot be changed here.`,
     request: object({
       apiKey: string2().min(1).max(200),
       blogSlug: string2().min(1).max(100),
       name: string2().trim().min(1).max(100).optional(),
       description: string2().max(500).optional(),
       logoKey: string2().max(500).optional(),
+      headerKey: string2().max(500).optional(),
       adsEnabled: boolean2().optional(),
       fontHeading: string2().max(20).optional(),
       fontBody: string2().max(20).optional(),
@@ -36116,6 +36172,10 @@ Sitemap: ${base}/sitemap.xml`;
         patch.description = args.description;
       if (args.logoKey !== undefined)
         patch.logoKey = args.logoKey;
+      if (args.headerKey !== undefined) {
+        await assertBlogHeaderKeyOwned(ctx, blog, args.headerKey);
+        patch.headerKey = args.headerKey.trim();
+      }
       if (args.fontHeading !== undefined)
         patch.fontHeading = args.fontHeading;
       if (args.fontBody !== undefined)
@@ -36138,6 +36198,12 @@ Sitemap: ${base}/sitemap.xml`;
         }
         if (args.theme !== undefined && isPremiumTheme(args.theme)) {
           throw httpError(403, "\u3053\u306E\u30C6\u30FC\u30DE\u306F\u6709\u6599\u30D7\u30E9\u30F3\u306E\u6A5F\u80FD\u3067\u3059\u3002");
+        }
+        if (args.fontHeading !== undefined && isPremiumFont(args.fontHeading)) {
+          throw httpError(403, "\u898B\u51FA\u3057\u30D5\u30A9\u30F3\u30C8\u306E\u305D\u306E\u9078\u629E\u306F\u6709\u6599\u30D7\u30E9\u30F3\u306E\u6A5F\u80FD\u3067\u3059\u3002");
+        }
+        if (args.fontBody !== undefined && isPremiumFont(args.fontBody)) {
+          throw httpError(403, "\u672C\u6587\u30D5\u30A9\u30F3\u30C8\u306E\u305D\u306E\u9078\u629E\u306F\u6709\u6599\u30D7\u30E9\u30F3\u306E\u6A5F\u80FD\u3067\u3059\u3002");
         }
       }
       if (args.customCss !== undefined)
@@ -36312,7 +36378,7 @@ Sitemap: ${base}/sitemap.xml`;
     }
   }),
   apiUpdateArticle: defineAction({
-    description: "Blog API for agents: updates an article of a blog the API account belongs to, through the SAME save path as the Web editor (saveArticleImpl): revision snapshot, paid-boundary excerpt handling, S-3 date clamping and publish side effects are identical. Slug changes are APPLIED and leave a redirect from the old path (same as the editor). Status transitions: published = publish now, draft = back to draft, scheduled (+ scheduledAt) = scheduled publishing, PERK-O paid-gated. Paid settings (paid/paidUrl) are writable here.",
+    description: `Blog API for agents: updates an article of a blog the API account belongs to, through the SAME save path as the Web editor (saveArticleImpl): revision snapshot, paid-boundary excerpt handling, S-3 date clamping and publish side effects are identical. MERGE semantics: every omitted field keeps its stored value (post-hoc fixes are a primary use case \u2014 resend only the body, or only the cover). Explicit clearing follows the editor's save semantics: "" clears subtitle/coverKey/series/paidUrl/og*, [] clears tags, excerpt "" regenerates the excerpt from the body. Slug changes are APPLIED and leave a redirect from the old path (same as the editor). Status transitions: published = publish now, draft = back to draft, scheduled (+ scheduledAt) = scheduled publishing; omitting status/scheduledAt leaves the publication state untouched, and the PERK-O paid gate applies only when a NEW scheduledAt is actually being set. Paid settings (paid/paidUrl) are writable here.`,
     request: object({
       apiKey: string2().min(1).max(200),
       id: number2().int().positive(),
@@ -36357,6 +36423,7 @@ Sitemap: ${base}/sitemap.xml`;
           status = "draft";
       }
       const scheduledAt = status === "scheduled" ? args.scheduledAt !== undefined ? args.scheduledAt : row.scheduledAt ? row.scheduledAt.toISOString() : null : null;
+      const settingNewSchedule = status === "scheduled" && (row.status !== "scheduled" || !row.scheduledAt || !scheduledAt || new Date(scheduledAt).getTime() !== row.scheduledAt.getTime());
       if (status === "scheduled") {
         if (!scheduledAt) {
           throw httpError(400, "\u4E88\u7D04\u6295\u7A3F\u306B\u306F scheduledAt\uFF08ISO 8601\uFF09\u3092\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044\u3002");
@@ -36364,9 +36431,11 @@ Sitemap: ${base}/sitemap.xml`;
         if (Number.isNaN(new Date(scheduledAt).getTime())) {
           throw httpError(400, "scheduledAt \u306E\u65E5\u6642\u5F62\u5F0F\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093\uFF08ISO 8601\u3067\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044\uFF09\u3002");
         }
-        const ownerPaid = account.ownerUserId ? await userIsPaid(ctx, account.ownerUserId) : await blogOwnerIsPaid(ctx, blog);
-        if (!ownerPaid) {
-          throw httpError(403, "API\u304B\u3089\u306E\u4E88\u7D04\u6295\u7A3F\u306F\u6709\u6599\u30D7\u30E9\u30F3\u3067\u5229\u7528\u3067\u304D\u307E\u3059");
+        if (settingNewSchedule) {
+          const ownerPaid = account.ownerUserId ? await userIsPaid(ctx, account.ownerUserId) : await blogOwnerIsPaid(ctx, blog);
+          if (!ownerPaid) {
+            throw httpError(403, "API\u304B\u3089\u306E\u4E88\u7D04\u6295\u7A3F\u306F\u6709\u6599\u30D7\u30E9\u30F3\u3067\u5229\u7528\u3067\u304D\u307E\u3059");
+          }
         }
       }
       const ownerUser = account.ownerUserId ? await getUserById(ctx, account.ownerUserId) : null;
@@ -36376,7 +36445,7 @@ Sitemap: ${base}/sitemap.xml`;
         title: args.title ?? row.title,
         subtitle: args.subtitle ?? row.subtitle,
         body: args.body ?? row.body,
-        excerpt: args.excerpt ?? (args.body !== undefined ? "" : row.excerpt),
+        excerpt: args.excerpt ?? row.excerpt,
         category: args.category ?? row.category,
         tags: args.tags ?? parseTags(row.tags),
         status,
@@ -36723,7 +36792,8 @@ Sitemap: ${base}/sitemap.xml`;
       customDomain: string2(),
       customDomainStatus: string2(),
       customDomainError: string2(),
-      cfConfigured: boolean2()
+      cfConfigured: boolean2(),
+      headerKey: string2()
     }),
     async handler(ctx, args) {
       const account = await apiRequireAccount(ctx, args.apiKey);
@@ -36740,7 +36810,8 @@ Sitemap: ${base}/sitemap.xml`;
         customDomain: blog.customDomain,
         customDomainStatus: blog.customDomainStatus,
         customDomainError: blog.customDomainError,
-        cfConfigured: cfg.configured
+        cfConfigured: cfg.configured,
+        headerKey: blog.headerKey ?? ""
       };
     }
   }),
@@ -37401,6 +37472,7 @@ Sitemap: ${base}/sitemap.xml`;
       name: string2().trim().min(1).max(100).optional(),
       description: string2().max(500).optional(),
       logoKey: string2().max(500).optional(),
+      headerKey: string2().max(500).optional(),
       adsEnabled: boolean2().optional(),
       fontHeading: string2().max(20).optional(),
       fontBody: string2().max(20).optional(),
@@ -37422,6 +37494,9 @@ Sitemap: ${base}/sitemap.xml`;
       const blog = await getBlogById(ctx, args.blogId);
       if (!blog)
         throw httpError(404, "\u30D6\u30ED\u30B0\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+      if (args.headerKey !== undefined) {
+        await assertBlogHeaderKeyOwned(ctx, blog, args.headerKey);
+      }
       const perkOperator = blogAccess.admin || blogAccess.user?.role === "admin";
       const ownerPaidSB = perkOperator || await blogOwnerIsPaid(ctx, blog);
       if (!ownerPaidSB) {
@@ -37442,6 +37517,12 @@ Sitemap: ${base}/sitemap.xml`;
         if (args.theme !== undefined && isPremiumTheme(args.theme)) {
           throw httpError(403, "\u3053\u306E\u30C6\u30FC\u30DE\u306F\u6709\u6599\u30D7\u30E9\u30F3\u306E\u6A5F\u80FD\u3067\u3059\u3002");
         }
+        if (args.fontHeading !== undefined && isPremiumFont(args.fontHeading)) {
+          throw httpError(403, "\u898B\u51FA\u3057\u30D5\u30A9\u30F3\u30C8\u306E\u305D\u306E\u9078\u629E\u306F\u6709\u6599\u30D7\u30E9\u30F3\u306E\u6A5F\u80FD\u3067\u3059\u3002");
+        }
+        if (args.fontBody !== undefined && isPremiumFont(args.fontBody)) {
+          throw httpError(403, "\u672C\u6587\u30D5\u30A9\u30F3\u30C8\u306E\u305D\u306E\u9078\u629E\u306F\u6709\u6599\u30D7\u30E9\u30F3\u306E\u6A5F\u80FD\u3067\u3059\u3002");
+        }
       }
       const db = ctx.db();
       const patch = { updatedAt: new Date };
@@ -37451,6 +37532,8 @@ Sitemap: ${base}/sitemap.xml`;
         patch.description = args.description;
       if (args.logoKey !== undefined)
         patch.logoKey = args.logoKey;
+      if (args.headerKey !== undefined)
+        patch.headerKey = args.headerKey.trim();
       if (args.adsEnabled !== undefined)
         patch.adsEnabled = args.adsEnabled;
       if (args.fontHeading !== undefined)
@@ -40784,7 +40867,8 @@ Sitemap: ${base}/sitemap.xml`;
       customDomain: string2(),
       customDomainStatus: string2(),
       customDomainError: string2(),
-      cfConfigured: boolean2()
+      cfConfigured: boolean2(),
+      headerKey: string2()
     }),
     async handler(ctx, args) {
       const access = await requireAdminOrBlog(ctx, args.token, args.blogId, "owner");
@@ -40803,7 +40887,8 @@ Sitemap: ${base}/sitemap.xml`;
         customDomain: blog.customDomain,
         customDomainStatus: blog.customDomainStatus,
         customDomainError: blog.customDomainError,
-        cfConfigured: cfg.configured
+        cfConfigured: cfg.configured,
+        headerKey: blog.headerKey ?? ""
       };
     }
   })
@@ -41550,12 +41635,20 @@ async function blogSsrExtras(blog) {
   const hit = blogExtrasCache.get(blog.id);
   if (hit && Date.now() - hit.at < 30000)
     return hit.extras;
-  let extras = { ownerPaid: false, customCss: "" };
+  let extras = {
+    ownerPaid: false,
+    customCss: "",
+    fonts: { heading: "serif", body: "sans" }
+  };
   try {
     const ownerPaid = await blogOwnerIsPaid(ctx, blog);
     extras = {
       ownerPaid,
-      customCss: ownerPaid && blog.customCss.trim() ? sanitizeCss(blog.customCss) : ""
+      customCss: ownerPaid && blog.customCss.trim() ? sanitizeCss(blog.customCss) : "",
+      fonts: {
+        heading: blog.fontHeading || "serif",
+        body: blog.fontBody || "sans"
+      }
     };
   } catch {}
   blogExtrasCache.set(blog.id, { at: Date.now(), extras });
@@ -41661,10 +41754,54 @@ function ssrBlogIdentity(blog, mediaKeys, compact = false) {
 function isLiveRow(r) {
   return !r.deletedAt && (r.publishedAt === null || r.publishedAt.getTime() <= Date.now());
 }
+var SSR_WEBFONT_FAMILIES = {
+  "noto-serif-jp": "Noto+Serif+JP:wght@400;700",
+  "noto-sans-jp": "Noto+Sans+JP:wght@400;500;700",
+  "m-plus-rounded": "M+PLUS+Rounded+1c:wght@400;700",
+  "kaisei-decol": "Kaisei+Decol:wght@400;700",
+  "shippori-mincho": "Shippori+Mincho:wght@400;700"
+};
+var SSR_WEBFONT_STACKS = {
+  "noto-serif-jp": `"Noto Serif JP","Hiragino Mincho ProN","Yu Mincho",serif`,
+  "noto-sans-jp": `"Noto Sans JP","Hiragino Kaku Gothic ProN","Yu Gothic",sans-serif`,
+  "m-plus-rounded": `"M PLUS Rounded 1c","Hiragino Maru Gothic ProN",sans-serif`,
+  "kaisei-decol": `"Kaisei Decol","Hiragino Mincho ProN","Yu Mincho",serif`,
+  "shippori-mincho": `"Shippori Mincho","Hiragino Mincho ProN","Yu Mincho",serif`
+};
+var SSR_PREMIUM_FONT_KEYS = new Set([
+  "noto-serif-jp",
+  "m-plus-rounded",
+  "kaisei-decol",
+  "shippori-mincho"
+]);
+function ssrFontPresentation(fonts, ownerPaid) {
+  if (!fonts)
+    return { head: "", bodyClass: "" };
+  const eff = (key, fallback) => SSR_PREMIUM_FONT_KEYS.has(key) && !ownerPaid ? fallback : key;
+  const heading = eff(fonts.heading || "serif", "serif");
+  const body2 = eff(fonts.body || "sans", "sans");
+  const used = [heading, body2].filter((k) => SSR_WEBFONT_FAMILIES[k]);
+  if (used.length === 0)
+    return { head: "", bodyClass: "" };
+  const fams = [...new Set(used)].map((k) => `family=${SSR_WEBFONT_FAMILIES[k]}`).join("&");
+  const rules = [...new Set(used)].map((k) => {
+    const stack = SSR_WEBFONT_STACKS[k];
+    return `.fonts-heading-${k} h1,.fonts-heading-${k} h2,.fonts-heading-${k} h3{font-family:${stack}} .fonts-body-${k} main{font-family:${stack}}`;
+  }).join(" ");
+  return {
+    head: `<link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?${fams}&display=swap" />
+    <style>${rules}</style>
+    `,
+    bodyClass: `fonts-heading-${heading} fonts-body-${body2}`
+  };
+}
 function pageHtml(opts) {
   const siteName = opts.siteName ?? SITE_TITLE;
   const redirect = opts.redirectHash ? `<script nonce="${cspNonceSync()}">if(!location.hash){location.replace(${JSON.stringify(`/${opts.redirectHash}`)});}</script>` : "";
   const customCss = requestSsrStorage.getStore()?.customCss ?? "";
+  const ssrFonts = ssrFontPresentation(requestSsrStorage.getStore()?.fonts, requestSsrStorage.getStore()?.ownerPaid ?? false);
   return `<!doctype html>
 <html lang="${escapeHtml(opts.lang ?? "ja")}">
   <head>
@@ -41687,16 +41824,18 @@ function pageHtml(opts) {
     <meta name="twitter:description" content="${escapeHtml(opts.description)}" />
     ${opts.ogImage ? `<meta name="twitter:image" content="${escapeHtml(opts.ogImage)}" />
     ` : ""}${opts.headExtra ? `${opts.headExtra}
-    ` : ""}${customCss ? `<style>${customCss}</style>
+    ` : ""}${ssrFonts.head}<script nonce="${cspNonceSync()}">try{var t=localStorage.getItem("blog-theme");var d=t==="dark"||(t!=="light"&&window.matchMedia&&matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.setAttribute("data-theme",d?"dark":"light")}catch(e){}</script>
+    <style>html[data-theme="dark"]{color-scheme:dark}html[data-theme="dark"] body{background:#171512;color:#f0ede6}html[data-theme="dark"] a{color:#9aa8d6}</style>
+    ${customCss ? `<style>${customCss}</style>
     ` : ""}${headExtras()}
   </head>
-  <body>
+  <body${ssrFonts.bodyClass ? ` class="${ssrFonts.bodyClass}"` : ""}>
     <header><p><a href="${PORTAL_BASE}/"><img src="/logo.svg" alt="\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9" style="height:44px;width:auto;max-width:80vw" /></a> <a href="${PORTAL_BASE}/">\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9</a></p></header>
     <main>
 ${opts.body}
     </main>
     <footer>
-      <p><a href="/about">\u904B\u55B6\u8005\u306B\u3064\u3044\u3066</a> / <a href="/privacy">\u30D7\u30E9\u30A4\u30D0\u30B7\u30FC\u30DD\u30EA\u30B7\u30FC</a> / <a href="/terms">\u5229\u7528\u898F\u7D04</a> / <a href="/policy">\u30B3\u30F3\u30C6\u30F3\u30C4\u30DD\u30EA\u30B7\u30FC</a> / <a href="/takedown">\u524A\u9664\u7533\u7ACB\u3066\u306B\u3064\u3044\u3066</a> / <a href="/tokushoho">\u7279\u5B9A\u5546\u53D6\u5F15\u6CD5\u306B\u57FA\u3065\u304F\u8868\u8A18</a> / <a href="/api-guide">API\u30AC\u30A4\u30C9</a> / <a href="/contact">\u304A\u554F\u3044\u5408\u308F\u305B</a></p>
+      <p><a href="/about">\u904B\u55B6\u8005\u306B\u3064\u3044\u3066</a> / <a href="/privacy">\u30D7\u30E9\u30A4\u30D0\u30B7\u30FC\u30DD\u30EA\u30B7\u30FC</a> / <a href="/terms">\u5229\u7528\u898F\u7D04</a> / <a href="/policy">\u30B3\u30F3\u30C6\u30F3\u30C4\u30DD\u30EA\u30B7\u30FC</a> / <a href="/takedown">\u524A\u9664\u7533\u7ACB\u3066\u306B\u3064\u3044\u3066</a> / <a href="/tokushoho">\u7279\u5B9A\u5546\u53D6\u5F15\u6CD5\u306B\u57FA\u3065\u304F\u8868\u8A18</a> / <a href="${PORTAL_BASE}/api-guide">API\u30AC\u30A4\u30C9</a> / <a href="/contact">\u304A\u554F\u3044\u5408\u308F\u305B</a></p>
       <p>\u904B\u55B6: \u3053\u3053\u306B\u3083\u3059</p>
     </footer>
     ${redirect}
@@ -42277,6 +42416,7 @@ function getSpaHtml(head) {
     `<meta name="twitter:title" content="${title}" />`,
     `<meta name="twitter:description" content="${desc}" />`,
     `<meta name="csp-nonce" content="__CSP_NONCE__" />`,
+    `<script nonce="__CSP_NONCE__">try{var t=localStorage.getItem("blog-theme");var d=t==="dark"||(t!=="light"&&window.matchMedia&&matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.setAttribute("data-theme",d?"dark":"light")}catch(e){}</script>`,
     `<link rel="canonical" href="${escapeHtml(head.canonical)}" />`,
     ...head.jsonLd ? [`<script type="application/ld+json">${head.jsonLd}</script>`] : [],
     ...head.noindex ? [`<meta name="robots" content="noindex, nofollow" />`] : []
@@ -42742,7 +42882,11 @@ async function handleRequest(req) {
   }
   const resolvedBlogId = resolution.kind === "blog" ? resolution.blog.id : null;
   const ssrExtras = resolution.kind === "blog" ? await blogSsrExtras(resolution.blog) : { customCss: "" };
-  return requestBlogStorage.run(resolvedBlogId, () => requestSsrStorage.run({ customCss: ssrExtras.customCss }, async () => {
+  return requestBlogStorage.run(resolvedBlogId, () => requestSsrStorage.run({
+    customCss: ssrExtras.customCss,
+    fonts: "fonts" in ssrExtras ? ssrExtras.fonts : undefined,
+    ownerPaid: "ownerPaid" in ssrExtras ? ssrExtras.ownerPaid : undefined
+  }, async () => {
     if (resolution.kind === "blog" && resolution.canonicalCustomDomain && (req.method === "GET" || req.method === "HEAD")) {
       return new Response(null, {
         status: 301,
