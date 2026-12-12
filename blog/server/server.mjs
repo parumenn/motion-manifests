@@ -30318,6 +30318,7 @@ var blogs = sqliteTable("blogs", {
   nameI18n: text("name_i18n").notNull().default("{}"),
   descriptionI18n: text("description_i18n").notNull().default("{}"),
   logoKey: text("logo_key").notNull().default(""),
+  logoI18n: text("logo_i18n").notNull().default("{}"),
   headerKey: text("header_key"),
   ownerAccountId: integer("owner_account_id").notNull(),
   ownerUserId: integer("owner_user_id"),
@@ -31295,6 +31296,29 @@ function sanitizeBlogI18n(input) {
 }
 var blogNameI18nArg = record(string2().max(8), string2().trim().max(100)).optional();
 var blogDescriptionI18nArg = record(string2().max(8), string2().trim().max(500)).optional();
+function blogLogoKeyFor(blog, lang) {
+  if (lang) {
+    const v = parseBlogI18n(blog.logoI18n)[lang]?.trim();
+    if (v)
+      return v;
+  }
+  return blog.logoKey ?? "";
+}
+function sanitizeBlogLogoI18n(input) {
+  const out = {};
+  if (!input)
+    return out;
+  for (const [k, v] of Object.entries(input)) {
+    if (k === PLATFORM_LANG || !languageDef(k))
+      continue;
+    const t = typeof v === "string" ? v.trim() : "";
+    if (t && t.length <= 500 && (t.startsWith("media:") || t.startsWith("url:"))) {
+      out[k] = t;
+    }
+  }
+  return out;
+}
+var blogLogoI18nArg = record(string2().max(8), string2().trim().max(500)).optional();
 function parseAccountI18n(raw) {
   return parseBlogI18n(raw);
 }
@@ -31832,12 +31856,14 @@ var portalBlogEntrySchema = object({
   description: string2(),
   nameI18n: record(string2(), string2()),
   descriptionI18n: record(string2(), string2()),
+  logoI18n: record(string2(), string2()),
   logoKey: string2(),
   logoUrl: string2().nullable(),
   headerUrl: string2().nullable(),
   baseUrl: string2(),
   ownerName: string2(),
   articleCount: number2(),
+  views7d: number2(),
   latestArticleAt: string2().nullable()
 });
 var articleFullSchema = articleSummarySchema.extend({
@@ -32672,6 +32698,7 @@ var blogInfoSchema = object({
   description: string2(),
   nameI18n: record(string2(), string2()),
   descriptionI18n: record(string2(), string2()),
+  logoI18n: record(string2(), string2()),
   logoKey: string2(),
   adsEnabled: boolean2(),
   fontHeading: string2(),
@@ -34344,6 +34371,7 @@ var Actions = {
           description: isLegacy ? settings2.siteDescription : blog.description,
           nameI18n: parseBlogI18n(blog.nameI18n),
           descriptionI18n: parseBlogI18n(blog.descriptionI18n),
+          logoI18n: parseBlogI18n(blog.logoI18n),
           logoKey: isLegacy ? "" : blog.logoKey,
           adsEnabled: operatorAds,
           fontHeading: blog.fontHeading,
@@ -35066,6 +35094,7 @@ Sitemap: ${base}/sitemap.xml`;
       name: string2(),
       description: string2(),
       blogs: array(portalBlogEntrySchema),
+      popular: array(portalBlogEntrySchema),
       spots: array(portalBlogEntrySchema.extend({
         spotId: number2(),
         endsAt: string2(),
@@ -35096,6 +35125,17 @@ Sitemap: ${base}/sitemap.xml`;
         arr.push(a);
         byBlog.set(bid, arr);
       }
+      const since7d = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+      const articleBlogRows = await db.select({ id: articles.id, blogId: articles.blogId }).from(articles);
+      const blogOfArticle = new Map(articleBlogRows.map((a) => [a.id, a.blogId ?? 1]));
+      const events7d = await db.select({ articleId: viewEvents.articleId }).from(viewEvents).where(gte(viewEvents.createdAt, since7d));
+      const views7dByBlog = new Map;
+      for (const e of events7d) {
+        const bid = blogOfArticle.get(e.articleId);
+        if (bid !== undefined) {
+          views7dByBlog.set(bid, (views7dByBlog.get(bid) ?? 0) + 1);
+        }
+      }
       const blogs2 = (await Promise.all(eligible.map(async (b) => {
         const mine = byBlog.get(b.id) ?? [];
         const latest = mine.reduce((acc, a) => {
@@ -35112,15 +35152,18 @@ Sitemap: ${base}/sitemap.xml`;
           description: isLegacy ? settings2.siteDescription : b.description,
           nameI18n: parseBlogI18n(b.nameI18n),
           descriptionI18n: parseBlogI18n(b.descriptionI18n),
+          logoI18n: parseBlogI18n(b.logoI18n),
           logoKey: isLegacy ? "" : b.logoKey,
           logoUrl: isLegacy ? null : await resolveImageKeyUrl(ctx, b.logoKey),
           headerUrl: isLegacy ? null : await resolveImageKeyUrl(ctx, b.headerKey),
           baseUrl: blogBaseUrl(b, settings2),
           ownerName: ownerAccount?.name ?? ownerUser?.displayName ?? "",
           articleCount: mine.length,
+          views7d: views7dByBlog.get(b.id) ?? 0,
           latestArticleAt: latest ? latest.toISOString() : null
         };
       }))).sort((x, y) => y.articleCount - x.articleCount || x.id - y.id);
+      const popular = [...blogs2].sort((x, y) => y.views7d - x.views7d || y.articleCount - x.articleCount || x.id - y.id).slice(0, 3);
       const eligibleIds = new Set(eligible.map((b) => b.id));
       const blogById = new Map(eligible.map((b) => [b.id, b]));
       const spotCfg = await portalSpotConfig(ctx);
@@ -35150,7 +35193,7 @@ Sitemap: ${base}/sitemap.xml`;
           blogBaseUrl: b ? blogBaseUrl(b, settings2) : settings2.siteUrl.replace(/\/$/, "")
         };
       });
-      return { name, description, blogs: blogs2, spots, latest };
+      return { name, description, blogs: blogs2, popular, spots, latest };
     }
   }),
   searchAllBlogs: defineAction({
@@ -35549,6 +35592,8 @@ Sitemap: ${base}/sitemap.xml`;
       }
       for (const b of await db.select().from(blogs)) {
         takeKey(b.logoKey);
+        for (const v of Object.values(parseBlogI18n(b.logoI18n)))
+          takeKey(v);
         takeKey(b.headerKey);
       }
       takeKey(await getRawSetting(ctx, "favicon_key"));
@@ -36646,7 +36691,7 @@ Sitemap: ${base}/sitemap.xml`;
     }
   }),
   apiUpdateBlog: defineAction({
-    description: `Blog API for agents: updates a blog's name, description, logo, header image (headerKey: "media:<id>" or the raw blob key of a media row owned by the blog owner; "" clears), fonts, and the PERK-C/G/L settings (customCss, per-slot adHtml, theme \u2014 paid-gated exactly like saveBlog). J-114: nameI18n/descriptionI18n set per-language identity overrides ({lang: text}, e.g. {"en": "..."}); a language mapped to "" drops its override. Only the blog's owner account may call it. Search visibility (indexable) and ad display (adsEnabled) are operator-only and cannot be changed here.`,
+    description: `Blog API for agents: updates a blog's name, description, logo, header image (headerKey: "media:<id>" or the raw blob key of a media row owned by the blog owner; "" clears), fonts, and the PERK-C/G/L settings (customCss, per-slot adHtml, theme \u2014 paid-gated exactly like saveBlog). J-114: nameI18n/descriptionI18n set per-language identity overrides ({lang: text}, e.g. {"en": "..."}); a language mapped to "" drops its override. J-125: logoI18n sets the per-language logo override ({lang: image key}); only "media:<id>" / "url:<https://...>" values are stored, anything else drops the override. Only the blog's owner account may call it. Search visibility (indexable) and ad display (adsEnabled) are operator-only and cannot be changed here.`,
     request: object({
       apiKey: string2().min(1).max(200),
       blogSlug: string2().min(1).max(100),
@@ -36654,6 +36699,7 @@ Sitemap: ${base}/sitemap.xml`;
       description: string2().max(500).optional(),
       nameI18n: blogNameI18nArg,
       descriptionI18n: blogDescriptionI18nArg,
+      logoI18n: blogLogoI18nArg,
       logoKey: string2().max(500).optional(),
       headerKey: string2().max(500).optional(),
       adsEnabled: boolean2().optional(),
@@ -36689,6 +36735,9 @@ Sitemap: ${base}/sitemap.xml`;
       }
       if (args.descriptionI18n !== undefined) {
         patch.descriptionI18n = JSON.stringify(sanitizeBlogI18n(args.descriptionI18n));
+      }
+      if (args.logoI18n !== undefined) {
+        patch.logoI18n = JSON.stringify(sanitizeBlogLogoI18n(args.logoI18n));
       }
       if (args.logoKey !== undefined)
         patch.logoKey = args.logoKey;
@@ -37345,7 +37394,8 @@ Sitemap: ${base}/sitemap.xml`;
       cfConfigured: boolean2(),
       headerKey: string2(),
       nameI18n: record(string2(), string2()),
-      descriptionI18n: record(string2(), string2())
+      descriptionI18n: record(string2(), string2()),
+      logoI18n: record(string2(), string2())
     }),
     async handler(ctx, args) {
       const account = await apiRequireAccount(ctx, args.apiKey);
@@ -37365,7 +37415,8 @@ Sitemap: ${base}/sitemap.xml`;
         cfConfigured: cfg.configured,
         headerKey: blog.headerKey ?? "",
         nameI18n: parseBlogI18n(blog.nameI18n),
-        descriptionI18n: parseBlogI18n(blog.descriptionI18n)
+        descriptionI18n: parseBlogI18n(blog.descriptionI18n),
+        logoI18n: parseBlogI18n(blog.logoI18n)
       };
     }
   }),
@@ -38102,6 +38153,7 @@ Sitemap: ${base}/sitemap.xml`;
       description: string2().max(500).optional(),
       nameI18n: blogNameI18nArg,
       descriptionI18n: blogDescriptionI18nArg,
+      logoI18n: blogLogoI18nArg,
       logoKey: string2().max(500).optional(),
       headerKey: string2().max(500).optional(),
       adsEnabled: boolean2().optional(),
@@ -38166,6 +38218,9 @@ Sitemap: ${base}/sitemap.xml`;
       }
       if (args.descriptionI18n !== undefined) {
         patch.descriptionI18n = JSON.stringify(sanitizeBlogI18n(args.descriptionI18n));
+      }
+      if (args.logoI18n !== undefined) {
+        patch.logoI18n = JSON.stringify(sanitizeBlogLogoI18n(args.logoI18n));
       }
       if (args.logoKey !== undefined)
         patch.logoKey = args.logoKey;
@@ -41721,7 +41776,8 @@ Sitemap: ${base}/sitemap.xml`;
       cfConfigured: boolean2(),
       headerKey: string2(),
       nameI18n: record(string2(), string2()),
-      descriptionI18n: record(string2(), string2())
+      descriptionI18n: record(string2(), string2()),
+      logoI18n: record(string2(), string2())
     }),
     async handler(ctx, args) {
       const access = await requireAdminOrBlog(ctx, args.token, args.blogId, "owner");
@@ -41743,7 +41799,8 @@ Sitemap: ${base}/sitemap.xml`;
         cfConfigured: cfg.configured,
         headerKey: blog.headerKey ?? "",
         nameI18n: parseBlogI18n(blog.nameI18n),
-        descriptionI18n: parseBlogI18n(blog.descriptionI18n)
+        descriptionI18n: parseBlogI18n(blog.descriptionI18n),
+        logoI18n: parseBlogI18n(blog.logoI18n)
       };
     }
   })
@@ -42624,6 +42681,9 @@ var ja_default = {
   backToTop: "\u30C8\u30C3\u30D7\u3078\u623B\u308B",
   blogInfoLabel: "\u30D6\u30ED\u30B0\u60C5\u5831",
   blogList: "\u30D6\u30ED\u30B0\u4E00\u89A7",
+  popularBlogs: "\u4EBA\u6C17\u30D6\u30ED\u30B0",
+  viewAllBlogs: "\u3059\u3079\u3066\u306E\u30D6\u30ED\u30B0\u3092\u898B\u308B",
+  blogsPageDesc: "{site}\u3067\u516C\u958B\u3055\u308C\u3066\u3044\u308B\u30D6\u30ED\u30B0\u306E\u4E00\u89A7\u3067\u3059\u3002",
   blogMetaDesc: "{name}\u306E\u8A18\u4E8B\u4E00\u89A7\u3067\u3059\u3002",
   blogNavLabel: "\u30D6\u30ED\u30B0\u6848\u5185",
   breadcrumbLabel: "\u30D1\u30F3\u304F\u305A\u30EA\u30B9\u30C8",
@@ -42901,6 +42961,8 @@ var ja_default = {
   dashIssue: "\u767A\u884C\u3059\u308B",
   dashLoginRequired: "\u30C0\u30C3\u30B7\u30E5\u30DC\u30FC\u30C9\u3092\u4F7F\u3046\u306B\u306F\u30ED\u30B0\u30A4\u30F3\u304C\u5FC5\u8981\u3067\u3059\u3002",
   dashLogo: "\u30ED\u30B4",
+  dashLogoI18nHint: "\u3053\u306E\u8A00\u8A9E\u306E\u30DA\u30FC\u30B8\u3067\u306E\u307F\u4F7F\u3046\u30ED\u30B4\u3067\u3059\u3002\u672A\u8A2D\u5B9A\u306E\u5834\u5408\u306F\u4E0A\u306E\u5171\u901A\u30ED\u30B4\u304C\u8868\u793A\u3055\u308C\u307E\u3059\u3002",
+  dashLogoInLangOptional: "\u30ED\u30B4\uFF08{name}\u30FB\u4EFB\u610F\uFF09",
   dashMarkPosted: "\u6295\u7A3F\u6E08\u307F\u306B\u3059\u308B",
   dashMedia: "\u30E1\u30C7\u30A3\u30A2",
   dashMediaSizeLine: "#{id} {name}\uFF08{size} \u30D0\u30A4\u30C8\uFF09",
@@ -43938,6 +44000,9 @@ var en_default2 = {
   backToTop: "Back to top",
   blogInfoLabel: "Blog information",
   blogList: "Blogs",
+  popularBlogs: "Popular blogs",
+  viewAllBlogs: "View all blogs",
+  blogsPageDesc: "All public blogs on {site}.",
   blogMetaDesc: "Articles from {name}.",
   blogNavLabel: "Blog navigation",
   breadcrumbLabel: "Breadcrumb",
@@ -44215,6 +44280,8 @@ var en_default2 = {
   dashIssue: "Issue",
   dashLoginRequired: "You need to log in to use the dashboard.",
   dashLogo: "Logo",
+  dashLogoI18nHint: "A logo used only on pages in this language. If unset, the shared logo above is shown.",
+  dashLogoInLangOptional: "Logo ({name}, optional)",
   dashMarkPosted: "Mark as posted",
   dashMedia: "Media",
   dashMediaSizeLine: "#{id} {name} ({size} bytes)",
@@ -45252,6 +45319,9 @@ var zh_default = {
   backToTop: "\u56DE\u5230\u9876\u90E8",
   blogInfoLabel: "\u535A\u5BA2\u4FE1\u606F",
   blogList: "\u535A\u5BA2\u5217\u8868",
+  popularBlogs: "\u70ED\u95E8\u535A\u5BA2",
+  viewAllBlogs: "\u67E5\u770B\u5168\u90E8\u535A\u5BA2",
+  blogsPageDesc: "{site} \u4E0A\u516C\u5F00\u7684\u5168\u90E8\u535A\u5BA2\u3002",
   blogMetaDesc: "{name}\u7684\u6587\u7AE0\u5217\u8868\u3002",
   blogNavLabel: "\u535A\u5BA2\u5BFC\u822A",
   breadcrumbLabel: "\u9762\u5305\u5C51\u5BFC\u822A",
@@ -45529,6 +45599,8 @@ var zh_default = {
   dashIssue: "\u53D1\u884C",
   dashLoginRequired: "\u4F7F\u7528\u4EEA\u8868\u76D8\u9700\u8981\u767B\u5F55\u3002",
   dashLogo: "\u5FBD\u6807",
+  dashLogoI18nHint: "\u4EC5\u5728\u6B64\u8BED\u8A00\u9875\u9762\u4F7F\u7528\u7684\u5FBD\u6807\u3002\u672A\u8BBE\u7F6E\u65F6\u663E\u793A\u4E0A\u65B9\u7684\u901A\u7528\u5FBD\u6807\u3002",
+  dashLogoInLangOptional: "\u5FBD\u6807\uFF08{name}\uFF0C\u53EF\u9009\uFF09",
   dashMarkPosted: "\u6807\u8BB0\u4E3A\u5DF2\u53D1\u5E03",
   dashMedia: "\u5A92\u4F53",
   dashMediaSizeLine: "#{id} {name}\uFF08{size} \u5B57\u8282\uFF09",
@@ -46647,13 +46719,16 @@ function siteOf(res) {
 function ssrSiteTitle(site, lang) {
   return site.blog ? blogNameFor(site.blog, lang, site.title) : site.title;
 }
-function logoSrcFor(blog, mediaKeys) {
-  if (!blog || blog.slug === LEGACY_BLOG_SLUG || !blog.logoKey)
+function logoSrcFor(blog, mediaKeys, lang) {
+  if (!blog || blog.slug === LEGACY_BLOG_SLUG)
     return "/logo.svg";
-  if (blog.logoKey.startsWith("url:"))
-    return blog.logoKey.slice(4);
-  if (blog.logoKey.startsWith("media:")) {
-    const key = mediaKeys.get(Number(blog.logoKey.slice("media:".length)));
+  const logoKey = blogLogoKeyFor(blog, lang);
+  if (!logoKey)
+    return "/logo.svg";
+  if (logoKey.startsWith("url:"))
+    return logoKey.slice(4);
+  if (logoKey.startsWith("media:")) {
+    const key = mediaKeys.get(Number(logoKey.slice("media:".length)));
     if (key)
       return `/blobs/${key}`;
   }
@@ -46927,7 +47002,7 @@ function ssrMonthLabel(lang, year, month) {
   }).format(new Date(year, month - 1, 1));
 }
 function ssrBlogIdentity(blog, mediaKeys, compact = false, lang = PLATFORM_LANG) {
-  const logo = logoSrcFor(blog, mediaKeys);
+  const logo = logoSrcFor(blog, mediaKeys, lang);
   const hasOwnLogo = logo !== "/logo.svg";
   const name = blogNameFor(blog, lang);
   const description = blogDescriptionFor(blog, lang);
@@ -47493,7 +47568,7 @@ async function portalSeoFiles() {
   const info = await portalInfoCached();
   const name = info?.name ?? "\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9";
   const description = info?.description ?? "";
-  const staticPaths = ["/", "/about", "/privacy", "/terms", "/policy", "/takedown", "/contact", "/tokushoho", "/api-guide"];
+  const staticPaths = ["/", "/blogs", "/about", "/privacy", "/terms", "/policy", "/takedown", "/contact", "/tokushoho", "/api-guide"];
   let editionUrls = "";
   try {
     const blogRows = await db.select().from(blogs);
@@ -47575,16 +47650,18 @@ async function ssrPortalHtml(name, description, lang = PLATFORM_LANG) {
 ${spots}
       </ul>
 ` : "";
-  const blogs2 = info.blogs.map((b) => `        <li><a href="${escapeHtml(b.baseUrl)}/">${escapeHtml(portalLocText(b.nameI18n, b.name, lang))}</a> \u2014 ${escapeHtml(portalLocText(b.descriptionI18n, b.description, lang))}\uFF08${b.articleCount}${ssrT(lang, "articlesCountSuffix")}${b.ownerName ? ` / ${escapeHtml(b.ownerName)}` : ""}\uFF09</li>`).join(`
+  const popular = (info.popular ?? []).map((b) => `        <li><a href="${escapeHtml(b.baseUrl)}/">${escapeHtml(portalLocText(b.nameI18n, b.name, lang))}</a> \u2014 ${escapeHtml(portalLocText(b.descriptionI18n, b.description, lang))}\uFF08${b.articleCount}${ssrT(lang, "articlesCountSuffix")}${b.ownerName ? ` / ${escapeHtml(b.ownerName)}` : ""}\uFF09</li>`).join(`
 `);
+  const blogsHref = lang === PLATFORM_LANG ? "/blogs" : `/${langUrlPrefix(lang)}/blogs`;
   const latest = info.latest.map((a) => `        <li><a href="${escapeHtml(a.blogBaseUrl)}${escapeHtml(articlePathOf({ id: a.id ?? 0, slug: a.slug, lang: a.lang, groupId: a.groupId }))}">${escapeHtml(a.title)}</a>\uFF08<a href="${escapeHtml(a.blogBaseUrl)}/">${escapeHtml(portalLocText(a.blogNameI18n, a.blogName, lang))}</a>\uFF09</li>`).join(`
 `);
   return `      <h1>${escapeHtml(name)}</h1>
       <p>${escapeHtml(portalDescriptionFor(description || info.description, lang))}</p>
-${spotsHtml}      <h2>${ssrT(lang, "blogList")}</h2>
-      <ul>
-${blogs2}
-      </ul>
+${spotsHtml}      <h2>${ssrT(lang, "popularBlogs")}</h2>
+      <ol>
+${popular}
+      </ol>
+      <p><a href="${blogsHref}">${ssrT(lang, "viewAllBlogs")}</a></p>
       <h2>${ssrT(lang, "newArrivals")}</h2>
       <ul>
 ${latest}
@@ -47721,11 +47798,16 @@ async function ssrHomeHtml(blogId, site, lang = PLATFORM_LANG) {
     const authorIds = [...new Set(published.map((a) => a.accountId).filter((v) => !!v))];
     const item = (a) => `        <li><a href="${escapeHtml(articlePathOf(a))}">${escapeHtml(a.title)}</a>\uFF08${ssrFmtDate(a.publishedAt ?? a.createdAt, lang)}${a.category ? ` / ${escapeHtml(a.category)}` : ""}${authorName(a) ? ` / ${ssrT(lang, "authorLabel")}\uFF1A${escapeHtml(authorName(a))}` : ""}\uFF09 \u2014 ${escapeHtml(safeExcerpt(a))}</li>`;
     const identityMediaKeys = new Map;
-    if (site.blog?.logoKey?.startsWith("media:")) {
-      const mid = Number(site.blog.logoKey.slice("media:".length));
-      const mrow = (await db.select().from(media).where(eq(media.id, mid)))[0];
-      if (mrow)
-        identityMediaKeys.set(mrow.id, mrow.blobKey);
+    const identityLogoKeys = site.blog ? [site.blog.logoKey, blogLogoKeyFor(site.blog, lang)] : [];
+    for (const lk of identityLogoKeys) {
+      if (lk?.startsWith("media:")) {
+        const mid = Number(lk.slice("media:".length));
+        if (!identityMediaKeys.has(mid)) {
+          const mrow = (await db.select().from(media).where(eq(media.id, mid)))[0];
+          if (mrow)
+            identityMediaKeys.set(mrow.id, mrow.blobKey);
+        }
+      }
     }
     const html = `<div>
       ${site.blog && site.blog.slug !== LEGACY_BLOG_SLUG ? ssrBlogIdentity(site.blog, identityMediaKeys, false, lang) : `<h1>${escapeHtml(ssrSiteTitle(site, lang))}</h1>`}
@@ -48170,7 +48252,8 @@ var SSR_READER_HEADS = new Set([
   "takedown",
   "contact",
   "tokushoho",
-  "api-guide"
+  "api-guide",
+  "blogs"
 ]);
 function isReaderPathRest(rest) {
   if (rest === "/")
@@ -48683,7 +48766,7 @@ ${approvedComments.map((c) => `          <div>
         ogImage: ogImageOverride || coverImage || undefined,
         redirectHash: requestedLang ? `#/${langUrlPrefix(requestedLang)}/article/${a.slug}` : `#/article/${a.slug}`,
         siteName: ssrSiteTitle(site, uiLang),
-        logoSrc: logoSrcFor(site.blog, mediaKeys),
+        logoSrc: logoSrcFor(site.blog, mediaKeys, uiLang),
         noindex: !!site.blog && site.blog.slug !== LEGACY_BLOG_SLUG && !site.blog.indexable,
         body: `${breadcrumbHtml}
 ${site.blog && site.blog.slug !== LEGACY_BLOG_SLUG ? ssrBlogIdentity(site.blog, mediaKeys, true, uiLang) : ""}
@@ -48777,7 +48860,7 @@ ${hits.length ? hits.map((h) => `      <article>
       description: q ? ssrT(uiLang, "searchDescFor", { q }) : ssrT(uiLang, "searchDesc", { site: ssrSiteTitle(site, uiLang) }),
       canonical: `${site.base}/search`,
       siteName: ssrSiteTitle(site, uiLang),
-      logoSrc: logoSrcFor(site.blog, mediaKeys),
+      logoSrc: logoSrcFor(site.blog, mediaKeys, uiLang),
       noindex: true,
       uiLang,
       lang: uiLang,
@@ -48785,6 +48868,35 @@ ${hits.length ? hits.map((h) => `      <article>
       <h1>${ssrT(uiLang, "searchHeading")}</h1>
 ${formHtml}
 ${resultsHtml}`
+    }), { headers: { "content-type": "text/html; charset=utf-8" } });
+  }
+  if ((path === "/blogs" || path === "/blogs/") && resolution.kind === "portal") {
+    const uiLang = resolveSsrUiLang(req);
+    const info = await portalInfoCached();
+    if (!info)
+      return new Response("not found", { status: 404 });
+    const portal = await portalSettings();
+    const rows = [...info.blogs].sort((x, y) => {
+      const dx = x.latestArticleAt ? Date.parse(x.latestArticleAt) : 0;
+      const dy = y.latestArticleAt ? Date.parse(y.latestArticleAt) : 0;
+      return dy - dx || x.id - y.id;
+    });
+    const list = rows.map((b) => `        <li><a href="${escapeHtml(b.baseUrl)}/">${escapeHtml(portalLocText(b.nameI18n, b.name, uiLang))}</a> \u2014 ${escapeHtml(portalLocText(b.descriptionI18n, b.description, uiLang))}\uFF08${b.articleCount}${ssrT(uiLang, "articlesCountSuffix")}${b.ownerName ? ` / ${escapeHtml(b.ownerName)}` : ""}\uFF09</li>`).join(`
+`);
+    return new Response(pageHtml({
+      title: `${ssrT(uiLang, "blogList")} | ${portal.name}`,
+      description: ssrT(uiLang, "blogsPageDesc", { site: portal.name }),
+      canonical: `${PORTAL_BASE}/blogs`,
+      redirectHash: hashForLang("#/blogs"),
+      siteName: portal.name,
+      logoSrc: "/logo.svg",
+      uiLang,
+      lang: uiLang,
+      body: `      <h1>${ssrT(uiLang, "blogList")}</h1>
+      <p>${escapeHtml(ssrT(uiLang, "blogsPageDesc", { site: portal.name }))}</p>
+      <ul>
+${list}
+      </ul>`
     }), { headers: { "content-type": "text/html; charset=utf-8" } });
   }
   if (path.startsWith("/author/")) {
@@ -48858,7 +48970,7 @@ ${list}
       canonical: `${PORTAL_BASE}/author/${account.id}`,
       redirectHash: hashForLang(`#/author/${account.id}`),
       siteName: ssrSiteTitle(site, uiLang),
-      logoSrc: logoSrcFor(site.blog, mediaKeys),
+      logoSrc: logoSrcFor(site.blog, mediaKeys, uiLang),
       noindex: !!site.blog && site.blog.slug !== LEGACY_BLOG_SLUG && !site.blog.indexable,
       uiLang,
       body: `      <h1>${escapeHtml(displayName)}</h1>${profileHtml}
@@ -48884,7 +48996,7 @@ ${list}
       description: ssrT(unsubLang, "unsubMetaDesc"),
       canonical: `${site.base}/unsubscribe`,
       siteName: ssrSiteTitle(site, unsubLang),
-      logoSrc: logoSrcFor(site.blog, mediaKeys),
+      logoSrc: logoSrcFor(site.blog, mediaKeys, unsubLang),
       noindex: true,
       uiLang: unsubLang,
       body: `      <h1>${ssrT(unsubLang, "unsubHeading")}</h1>
@@ -48910,7 +49022,7 @@ ${list}
       description: ssrT(uiLang, "hubDesc", { name }),
       canonical: `${site.base}${path}`,
       siteName: ssrSiteTitle(site, uiLang),
-      logoSrc: logoSrcFor(site.blog, mediaKeys),
+      logoSrc: logoSrcFor(site.blog, mediaKeys, uiLang),
       noindex: !!site.blog && site.blog.slug !== LEGACY_BLOG_SLUG && !site.blog.indexable,
       uiLang,
       body: `${site.blog && site.blog.slug !== LEGACY_BLOG_SLUG ? ssrBlogIdentity(site.blog, mediaKeys, true, uiLang) : ""}
@@ -48957,7 +49069,7 @@ ${lines}
         description: ssrT(uiLang, "archiveDesc"),
         canonical: `${site.base}/archive`,
         siteName: site.title,
-        logoSrc: logoSrcFor(site.blog, mediaKeys),
+        logoSrc: logoSrcFor(site.blog, mediaKeys, uiLang),
         uiLang,
         body: `      <h1>${ssrT(uiLang, "archiveTitle")}</h1>
 ${sections}`
@@ -48993,7 +49105,7 @@ ${items}
       description: ssrT(uiLang, "archiveDesc"),
       canonical: `${site.base}/archive`,
       siteName: ssrSiteTitle(site, uiLang),
-      logoSrc: logoSrcFor(site.blog, mediaKeys),
+      logoSrc: logoSrcFor(site.blog, mediaKeys, uiLang),
       noindex: !!site.blog && site.blog.slug !== LEGACY_BLOG_SLUG && !site.blog.indexable,
       uiLang,
       body: `${site.blog && site.blog.slug !== LEGACY_BLOG_SLUG ? ssrBlogIdentity(site.blog, mediaKeys, true, uiLang) : ""}
@@ -49036,7 +49148,7 @@ ${sections}`
       canonical: `${site.base}${path}`,
       redirectHash: hashForLang(`#/archive/${archiveMatch[1]}-${archiveMatch[2]}`),
       siteName: ssrSiteTitle(site, uiLang),
-      logoSrc: logoSrcFor(site.blog, mediaKeys),
+      logoSrc: logoSrcFor(site.blog, mediaKeys, uiLang),
       noindex: !!site.blog && site.blog.slug !== LEGACY_BLOG_SLUG && !site.blog.indexable,
       uiLang,
       body: `${site.blog && site.blog.slug !== LEGACY_BLOG_SLUG ? ssrBlogIdentity(site.blog, mediaKeys, true, uiLang) : ""}
@@ -49050,7 +49162,7 @@ ${list}
   if (path === "/about" || path === "/privacy" || path === "/terms" || path === "/policy" || path === "/takedown" || path === "/contact" || path === "/tokushoho" || path === "/api-guide") {
     const mediaRowsForStatic = await db.select().from(media);
     const staticUiLang = resolveSsrUiLang(req);
-    staticPage = staticPages(path, { ...site, title: ssrSiteTitle(site, staticUiLang) }, logoSrcFor(site.blog, new Map(mediaRowsForStatic.map((m) => [m.id, m.blobKey]))), staticUiLang);
+    staticPage = staticPages(path, { ...site, title: ssrSiteTitle(site, staticUiLang) }, logoSrcFor(site.blog, new Map(mediaRowsForStatic.map((m) => [m.id, m.blobKey])), staticUiLang), staticUiLang);
   }
   if (staticPage) {
     return new Response(staticPage, {
@@ -49093,7 +49205,7 @@ ${list}
     description: ssrT(uiLang404, "notFoundMetaDesc"),
     canonical: `${site.base}${path}`,
     siteName: ssrSiteTitle(site, uiLang404),
-    logoSrc: logoSrcFor(site.blog, new Map(mediaRows404.map((m) => [m.id, m.blobKey]))),
+    logoSrc: logoSrcFor(site.blog, new Map(mediaRows404.map((m) => [m.id, m.blobKey])), uiLang404),
     noindex: true,
     uiLang: uiLang404,
     body: `      <h1>${ssrT(uiLang404, "notFoundTitle")}</h1>
