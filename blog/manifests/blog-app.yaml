@@ -90,13 +90,14 @@ spec:
         # クライアントバンドルだけ差し替えたときも Pod をロールさせる（値は blog/app/assets の JS バンドルの sha256 先頭16桁。SPA の index.html はサーバがメモリにキャッシュするため）
         blog/client-sha256: "b813534fd6293f17"
     spec:
+      automountServiceAccountToken: false
       containers:
       # git-sync は blog-gitsync Deployment に分離した (blog-gitsync.yaml)。
       # ここにサイドカーを戻してはいけない: ローリング更新時に新旧 Pod の
       # git-sync が同じ PVC を同時書きすると blogcurrent の切替先が不完全に
       # なりトップが 500 になる (2026-12-11 に実際に発生)。
       - name: app
-        image: oven/bun:1-alpine
+        image: oven/bun:1-alpine@sha256:da816670775f4c2b4e990b6b1847cf5540dcdc721a42033dd331ce7a88ba6a3b
         command:
         - sh
         - -c
