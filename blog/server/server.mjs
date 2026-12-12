@@ -30578,6 +30578,7 @@ function cookieUserToken() {
   return requestUserTokenStorage.getStore() ?? "";
 }
 var requestMetaStorage = new AsyncLocalStorage;
+var requestApiKeyCandidatesStorage = new AsyncLocalStorage;
 function requestOrigin() {
   return requestMetaStorage.getStore()?.origin ?? "https://blog.parumenn.com";
 }
@@ -31012,7 +31013,7 @@ async function isAdmin(ctx, token) {
     return false;
   }
 }
-async function accountByApiKey(ctx, apiKey) {
+async function accountByApiKeyHash(ctx, apiKey) {
   if (!apiKey)
     return null;
   const hash = await sha256Hex(apiKey);
@@ -31023,6 +31024,25 @@ async function accountByApiKey(ctx, apiKey) {
     await db.update(accounts).set({ apiKeyLastUsedAt: new Date }).where(eq(accounts.id, account.id));
   }
   return account;
+}
+async function accountByApiKey(ctx, apiKey) {
+  const presented = requestApiKeyCandidatesStorage.getStore();
+  const candidates = [];
+  const add = (k) => {
+    if (k && !candidates.includes(k))
+      candidates.push(k);
+  };
+  if (presented && presented.length > 0) {
+    for (const k of presented)
+      add(k);
+  }
+  add(apiKey);
+  for (const candidate of candidates) {
+    const account = await accountByApiKeyHash(ctx, candidate);
+    if (account)
+      return account;
+  }
+  return null;
 }
 var requestBlogStorage = new AsyncLocalStorage;
 function ctxBlogId() {
@@ -41747,17 +41767,18 @@ function actionsOriginOk(req, url) {
   }
   return true;
 }
-function headerApiKey(req) {
+function headerApiKeys(req) {
+  const keys = [];
   const x = req.headers.get("x-api-key");
   if (x && x.trim())
-    return x.trim();
+    keys.push(x.trim());
   const auth = req.headers.get("authorization");
   if (auth) {
     const m = /^Bearer\s+(.+)$/i.exec(auth.trim());
     if (m && m[1].trim())
-      return m[1].trim();
+      keys.push(m[1].trim());
   }
-  return "";
+  return keys;
 }
 async function callAction(name, args) {
   const def = Actions[name];
@@ -43266,12 +43287,14 @@ async function handleResolved(req, resolution, path) {
         return Response.json({ error: "missing action" }, { status: 400 });
       }
       let actionArgs = body2.args ?? {};
+      let apiKeyCandidates = [];
       if (body2.action.startsWith("api") && actionArgs !== null && typeof actionArgs === "object" && !Array.isArray(actionArgs)) {
         const rec = actionArgs;
-        if (typeof rec.apiKey !== "string" || !rec.apiKey) {
-          const hk = headerApiKey(req);
-          if (hk)
-            actionArgs = { ...rec, apiKey: hk };
+        const bodyKey = typeof rec.apiKey === "string" && rec.apiKey ? rec.apiKey : "";
+        const headerKeys = headerApiKeys(req);
+        apiKeyCandidates = bodyKey ? [bodyKey, ...headerKeys.filter((k) => k !== bodyKey)] : headerKeys;
+        if (!bodyKey && headerKeys.length > 0) {
+          actionArgs = { ...rec, apiKey: headerKeys[0] };
         }
       }
       const presentedVisitor = visitorCookieToken(req);
@@ -43282,7 +43305,7 @@ async function handleResolved(req, resolution, path) {
         userAgent: req.headers.get("user-agent") ?? "",
         hostKind: resolution.kind
       };
-      const data = await requestIpStorage.run(sourceIpOf(req), () => requestAdminTokenStorage.run(adminCookieToken(req), () => requestUserTokenStorage.run(userCookieToken(req), () => requestMetaStorage.run(meta, () => requestVisitorStorage.run(visitor, () => callAction(body2.action, actionArgs))))));
+      const data = await requestIpStorage.run(sourceIpOf(req), () => requestAdminTokenStorage.run(adminCookieToken(req), () => requestUserTokenStorage.run(userCookieToken(req), () => requestMetaStorage.run(meta, () => requestVisitorStorage.run(visitor, () => requestApiKeyCandidatesStorage.run(apiKeyCandidates, () => callAction(body2.action, actionArgs)))))));
       const headers = { "content-type": "application/json" };
       let outData = data;
       let clearLegacySessionCookie = false;
