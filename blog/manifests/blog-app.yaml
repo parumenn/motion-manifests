@@ -71,7 +71,7 @@ metadata:
   labels:
     app: blog-app
 spec:
-  replicas: 1
+  replicas: 2
   strategy:
     type: RollingUpdate
     rollingUpdate:
