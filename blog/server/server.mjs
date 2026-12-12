@@ -31139,7 +31139,8 @@ async function articleBaseUrl(ctx, article, settings2) {
 var PLATFORM_LANG = "ja";
 var LANGUAGE_REGISTRY = [
   { code: "ja", label: "\u65E5\u672C\u8A9E" },
-  { code: "en", label: "English" }
+  { code: "en", label: "English" },
+  { code: "zh", label: "\u4E2D\u6587\uFF08\u7B80\u4F53\uFF09" }
 ];
 function languageDef(code) {
   return LANGUAGE_REGISTRY.find((l) => l.code === code) ?? null;
@@ -43347,7 +43348,11 @@ ${approvedComments.map((c) => `          <div>
     `);
         }
       } catch {}
-      const fallbackNoticeHtml = mlFallback ? `        <p role="note" style="border:1px solid #c93a1a;padding:10px 14px">${requestedLang === "en" ? "This article is available in Japanese only." : "\u3053\u306E\u8A18\u4E8B\u306F\u65E5\u672C\u8A9E\u3067\u306E\u307F\u63D0\u4F9B\u3055\u308C\u3066\u3044\u307E\u3059"}</p>
+      const mlServedLang = articleLangOf(a);
+      const mlServedNameEn = { ja: "Japanese", en: "English", zh: "Chinese" };
+      const mlServedNameZh = { ja: "\u65E5\u8BED", en: "\u82F1\u8BED", zh: "\u4E2D\u6587" };
+      const fallbackNoticeText = requestedLang === "en" ? `This article is available in ${mlServedNameEn[mlServedLang] ?? mlServedLang} only.` : requestedLang === "zh" ? `\u8FD9\u7BC7\u6587\u7AE0\u76EE\u524D\u53EA\u6709${mlServedNameZh[mlServedLang] ?? mlServedLang}\u7248\u672C\u3002` : `\u3053\u306E\u8A18\u4E8B\u306F${languageDef(mlServedLang)?.label ?? mlServedLang}\u3067\u306E\u307F\u63D0\u4F9B\u3055\u308C\u3066\u3044\u307E\u3059`;
+      const fallbackNoticeHtml = mlFallback ? `        <p role="note" style="border:1px solid #c93a1a;padding:10px 14px">${fallbackNoticeText}</p>
 ` : "";
       const adSlots = await ssrAdSlots(site.blog, a.adsDisabled);
       const adSlotHtml = (html, label) => html ? `        <div class="ad-slot" data-slot="${label}">${html}</div>
