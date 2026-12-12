@@ -38549,7 +38549,7 @@ Sitemap: ${base}/sitemap.xml`;
     }
   }),
   listMyAccounts: defineAction({
-    description: "The logged-in user's author profiles with API key state (\xA75.1 API\u30AD\u30FC). J-115: each entry also carries the per-language profile overrides (nameI18n / bioI18n / avatarI18n) so the account settings card seeds its per-language rows from this same payload.",
+    description: "The logged-in user's author profiles with API key state (\xA75.1 API\u30AD\u30FC). J-115: each entry also carries the per-language profile overrides (nameI18n / bioI18n / avatarI18n) so the account settings card seeds its per-language rows from this same payload. J-132: a user with no author account yet gets one provisioned on demand (same rule as createUserBlog), so an API key can be issued from the very first step \u2014 before any blog or article exists.",
     request: object({}),
     response: object({
       accounts: array(object({
@@ -38574,6 +38574,7 @@ Sitemap: ${base}/sitemap.xml`;
     async handler(ctx) {
       const { user } = await requireUser(ctx);
       const db = ctx.db();
+      await ensureAuthorAccount(ctx, user);
       const rows = await db.select().from(accounts).where(eq(accounts.ownerUserId, user.id));
       return {
         accounts: rows.map((a) => ({
