@@ -31229,6 +31229,25 @@ async function editionsOfGroup(ctx, row) {
     return articleLangOf(a).localeCompare(articleLangOf(b));
   });
 }
+function pickGroupRepresentatives(rows, displayLang) {
+  const want = displayLang && languageDef(displayLang) ? displayLang : null;
+  const groups = new Map;
+  for (const r of rows) {
+    const key = `${r.blogId ?? 1}:${articleGroupIdOf(r)}`;
+    const arr = groups.get(key);
+    if (arr)
+      arr.push(r);
+    else
+      groups.set(key, [r]);
+  }
+  const out = [];
+  for (const members of groups.values()) {
+    const rep = (want ? members.find((m) => articleLangOf(m) === want) : undefined) ?? members.find((m) => isDefaultEdition(m));
+    if (rep)
+      out.push(rep);
+  }
+  return out;
+}
 var PLAN_FREE_BYTES = 500 * 1024 * 1024;
 var PLAN_PAID_BYTES = 3 * 1024 * 1024 * 1024;
 var PLAN_PRICE_JPY = 200;
@@ -33408,6 +33427,8 @@ var Actions = {
       blogId: number2().int().positive().optional(),
       trashed: boolean2().default(false),
       lang: string2().max(8).optional(),
+      publicView: boolean2().default(false),
+      displayLang: string2().max(8).optional(),
       token: string2().max(200).default("")
     }),
     response: object({
@@ -33425,13 +33446,14 @@ var Actions = {
       if (!admin && scopedBlogId !== undefined) {
         admin = await sessionBlogAccess(ctx, scopedBlogId) !== null;
       }
-      const allRows = (await db.select().from(articles)).filter((a) => (scopedBlogId === undefined || (a.blogId ?? 1) === scopedBlogId) && (args.trashed ? admin && a.deletedAt !== null : a.deletedAt === null));
-      let all = admin ? allRows : allRows.filter((a) => isListedInBlog(a));
+      const listingAdmin = admin && !args.publicView;
+      const allRows = (await db.select().from(articles)).filter((a) => (scopedBlogId === undefined || (a.blogId ?? 1) === scopedBlogId) && (args.trashed ? listingAdmin && a.deletedAt !== null : a.deletedAt === null));
+      let all = listingAdmin ? allRows : allRows.filter((a) => isListedInBlog(a));
       if (args.lang) {
         const lang = args.lang;
         all = all.filter((a) => articleLangOf(a) === lang);
-      } else if (!admin) {
-        all = all.filter((a) => isDefaultEdition(a));
+      } else if (!listingAdmin) {
+        all = args.publicView ? pickGroupRepresentatives(all, args.displayLang) : all.filter((a) => isDefaultEdition(a));
       }
       const published = all.filter((a) => a.status === "published");
       const catCount = new Map;
@@ -33455,7 +33477,7 @@ var Actions = {
       if (args.search) {
         const searchText = args.search;
         const q = searchText.toLowerCase();
-        rows = rows.filter((a) => (admin || visibilityOf(a) === "public") && (a.title.toLowerCase().includes(q) || paidFreePart(a.body, a.paid).toLowerCase().includes(q) || a.category.toLowerCase().includes(q) || parseTags(a.tags).some((t) => t.toLowerCase().includes(q))));
+        rows = rows.filter((a) => (listingAdmin || visibilityOf(a) === "public") && (a.title.toLowerCase().includes(q) || paidFreePart(a.body, a.paid).toLowerCase().includes(q) || a.category.toLowerCase().includes(q) || parseTags(a.tags).some((t) => t.toLowerCase().includes(q))));
       }
       rows = args.sort === "popular" ? [...rows].sort((a, b) => b.views - a.views || b.id - a.id) : [...rows].sort((a, b) => {
         const da = a.publishedAt?.getTime() ?? a.createdAt.getTime();
