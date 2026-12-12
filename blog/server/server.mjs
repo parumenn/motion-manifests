@@ -6080,7 +6080,7 @@ import { createConnection } from "net";
 import { connect as tlsConnect } from "tls";
 import { join, normalize as normalize5 } from "path";
 import { AsyncLocalStorage as AsyncLocalStorage2 } from "async_hooks";
-import { randomBytes as randomBytes2 } from "crypto";
+import { createHash, randomBytes as randomBytes2 } from "crypto";
 
 // ../ts-spaces/burogusaito-2/node_modules/zod/v4/core/util.js
 function getEnumValues(entries) {
@@ -38501,6 +38501,13 @@ async function refreshFaviconHref() {
       }
     }
   } catch {}
+  if (href === "/favicon.svg") {
+    try {
+      const bytes = readFileSync(join(STATIC_DIR, "favicon.svg"));
+      const v = createHash("sha256").update(bytes).digest("hex").slice(0, 10);
+      href = `/favicon.svg?v=${v}`;
+    } catch {}
+  }
   faviconCache = { at: Date.now(), href };
 }
 function faviconHrefSync() {
@@ -40075,6 +40082,87 @@ ${list}
       </ul>`
     }), { headers: { "content-type": "text/html; charset=utf-8" } });
   }
+  if (path === "/archive" || path === "/archive/") {
+    const mediaRows = await db.select().from(media);
+    const mediaKeys = new Map(mediaRows.map((m) => [m.id, m.blobKey]));
+    if (resolution.kind === "portal") {
+      const info = await portalInfoCached();
+      const eligible = new Map((info?.blogs ?? []).map((b) => [b.id, b]));
+      const rows = (await db.select().from(articles).where(eq(articles.status, "published"))).filter((r) => isLiveRow(r) && eligible.has(r.blogId ?? 1));
+      const byMonth = new Map;
+      for (const r of rows) {
+        const d = r.publishedAt ?? r.createdAt;
+        const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+        const per = byMonth.get(key) ?? new Map;
+        per.set(r.blogId ?? 1, (per.get(r.blogId ?? 1) ?? 0) + 1);
+        byMonth.set(key, per);
+      }
+      const months = [...byMonth.entries()].sort((a, b) => a[0] < b[0] ? 1 : -1);
+      const sections = months.map(([key, per]) => {
+        const [y, m] = key.split("-");
+        const lines = [...per.entries()].map(([blogId, count]) => {
+          const b = eligible.get(blogId);
+          if (!b)
+            return "";
+          return `        <li><a href="${escapeHtml(b.baseUrl)}/archive/${key}">${escapeHtml(b.name)}</a>\uFF08${count}\u8A18\u4E8B\uFF09</li>`;
+        }).join(`
+`);
+        return `      <h2>${y}\u5E74${Number(m)}\u6708</h2>
+      <ul>
+${lines}
+      </ul>`;
+      }).join(`
+`);
+      return new Response(pageHtml({
+        title: `\u30A2\u30FC\u30AB\u30A4\u30D6 | ${site.title}`,
+        description: "\u6708\u5225\u30A2\u30FC\u30AB\u30A4\u30D6\u306E\u4E00\u89A7\u3067\u3059\u3002",
+        canonical: `${site.base}/archive`,
+        siteName: site.title,
+        logoSrc: logoSrcFor(site.blog, mediaKeys),
+        body: `      <h1>\u30A2\u30FC\u30AB\u30A4\u30D6</h1>
+${sections}`
+      }), { headers: { "content-type": "text/html; charset=utf-8" } });
+    }
+    const rows = (await db.select().from(articles).where(eq(articles.status, "published"))).filter((r) => isLiveRow(r) && (resolution.kind !== "blog" || (r.blogId ?? 1) === resolution.blog.id)).sort((x, y) => {
+      const dx = x.publishedAt?.getTime() ?? x.createdAt.getTime();
+      const dy = y.publishedAt?.getTime() ?? y.createdAt.getTime();
+      return dy - dx;
+    });
+    const monthKey = (r) => {
+      const d = r.publishedAt ?? r.createdAt;
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+    };
+    const monthIndex = [...new Set(rows.map(monthKey))].map((key) => {
+      const [y, m] = key.split("-");
+      const count = rows.filter((r) => monthKey(r) === key).length;
+      return `        <li><a href="/archive/${key}">${y}\u5E74${Number(m)}\u6708</a>\uFF08${count}\u8A18\u4E8B\uFF09</li>`;
+    }).join(`
+`);
+    const sections = [...new Set(rows.map(monthKey))].map((key) => {
+      const [y, m] = key.split("-");
+      const items = rows.filter((r) => monthKey(r) === key).map((a) => `        <li><a href="/article/${a.slug}">${escapeHtml(a.title)}</a>\uFF08${(a.publishedAt ?? a.createdAt).toISOString().slice(0, 10)}\uFF09 \u2014 ${escapeHtml(safeExcerpt(a))}</li>`).join(`
+`);
+      return `      <h2>${y}\u5E74${Number(m)}\u6708</h2>
+      <ul>
+${items}
+      </ul>`;
+    }).join(`
+`);
+    return new Response(pageHtml({
+      title: `\u30A2\u30FC\u30AB\u30A4\u30D6 | ${site.title}`,
+      description: "\u6708\u5225\u30A2\u30FC\u30AB\u30A4\u30D6\u306E\u4E00\u89A7\u3067\u3059\u3002",
+      canonical: `${site.base}/archive`,
+      siteName: site.title,
+      logoSrc: logoSrcFor(site.blog, mediaKeys),
+      noindex: !!site.blog && site.blog.slug !== LEGACY_BLOG_SLUG && !site.blog.indexable,
+      body: `${site.blog && site.blog.slug !== LEGACY_BLOG_SLUG ? ssrBlogIdentity(site.blog, mediaKeys, true) : ""}
+      <h1>\u30A2\u30FC\u30AB\u30A4\u30D6</h1>
+      <ul>
+${monthIndex}
+      </ul>
+${sections}`
+    }), { headers: { "content-type": "text/html; charset=utf-8" } });
+  }
   const archiveMatch = /^\/archive\/(\d{4})-(\d{2})$/.exec(path);
   if (archiveMatch) {
     if (resolution.kind === "portal") {
@@ -40131,7 +40219,7 @@ ${list}
       const f = Bun.file(filePath);
       if (f.size > 0 || await f.exists()) {
         return new Response(f, {
-          headers: path.startsWith("/assets/") ? { "cache-control": "public, max-age=31536000, immutable" } : {}
+          headers: path.startsWith("/assets/") ? { "cache-control": "public, max-age=31536000, immutable" } : { "cache-control": "public, max-age=300" }
         });
       }
     }
