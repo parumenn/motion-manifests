@@ -32728,6 +32728,569 @@ async function fetchLinkMetaImpl(rawUrl) {
   }
   throw httpError(400, "\u30DA\u30FC\u30B8\u3092\u53D6\u5F97\u3067\u304D\u307E\u305B\u3093\u3067\u3057\u305F\u3002");
 }
+async function saveArticleImpl(ctx, args, access, authBlogId) {
+  if (!access.admin && access.user) {
+    const mine = await myAuthorAccountIds(ctx, access.user.id);
+    if (!args.accountId || !mine.includes(args.accountId)) {
+      const blogRow = await getBlogById(ctx, authBlogId);
+      args.accountId = blogRow && mine.includes(blogRow.ownerAccountId) ? blogRow.ownerAccountId : mine[0] ?? null;
+    }
+  }
+  if ((args.status === "published" || args.status === "scheduled") && !access.admin && access.user?.role !== "admin" && await getRawSetting(ctx, "maintenance_post_off") === "1") {
+    throw httpError(503, "\u73FE\u5728\u30E1\u30F3\u30C6\u30CA\u30F3\u30B9\u306E\u305F\u3081\u8A18\u4E8B\u306E\u516C\u958B\u306F\u505C\u6B62\u3057\u3066\u3044\u307E\u3059\u3002\u4E0B\u66F8\u304D\u3068\u3057\u3066\u4FDD\u5B58\u3057\u3066\u304F\u3060\u3055\u3044\u3002");
+  }
+  const operatorAds = access.admin || access.user?.role === "admin";
+  const db = ctx.db();
+  const now = new Date;
+  const slug = args.slug?.trim() || `post-${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}-${Date.now().toString(36)}`;
+  if (args.slug?.trim()) {
+    const slugError = validateArticleSlug(slug);
+    if (slugError)
+      throw new Error(slugError);
+  }
+  const scheduledAt = args.scheduledAt ? new Date(args.scheduledAt) : null;
+  const excerpt = args.excerpt.trim() || makeExcerpt(args.body, args.paid);
+  const gateBlog = await getBlogById(ctx, authBlogId);
+  const existingRow = args.id ? (await db.select().from(articles).where(eq(articles.id, args.id)))[0] : undefined;
+  const ownerPaidForGate = operatorAds || (gateBlog ? await blogOwnerIsPaid(ctx, gateBlog) : false);
+  const visibilityToSet = args.visibility ?? (existingRow ? visibilityOf(existingRow) : "public");
+  const ogTitleToSet = (args.ogTitle ?? existingRow?.ogTitle ?? "").trim();
+  const ogDescriptionToSet = (args.ogDescription ?? existingRow?.ogDescription ?? "").trim();
+  const ogImageKeyToSet = (args.ogImageKey ?? existingRow?.ogImageKey ?? "").trim();
+  if (visibilityToSet !== "public" && !ownerPaidForGate) {
+    throw httpError(403, "\u9650\u5B9A\u516C\u958B\u30FB\u30D1\u30B9\u30EF\u30FC\u30C9\u4ED8\u304D\u8A18\u4E8B\u306F\u6709\u6599\u30D7\u30E9\u30F3\u306E\u6A5F\u80FD\u3067\u3059\u3002");
+  }
+  if ((ogTitleToSet || ogDescriptionToSet || ogImageKeyToSet) && !ownerPaidForGate) {
+    throw httpError(403, "OGP\u306E\u8A73\u7D30\u8A2D\u5B9A\u306F\u6709\u6599\u30D7\u30E9\u30F3\u306E\u6A5F\u80FD\u3067\u3059\u3002");
+  }
+  let accessPasswordHash = existingRow?.accessPasswordHash ?? "";
+  if (args.accessPassword) {
+    accessPasswordHash = await hashPasscode(args.accessPassword);
+  }
+  if (visibilityToSet === "password" && !accessPasswordHash) {
+    throw new Error("\u30D1\u30B9\u30EF\u30FC\u30C9\u4ED8\u304D\u8A18\u4E8B\u306B\u306F\u30D1\u30B9\u30EF\u30FC\u30C9\u3092\u8A2D\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044\u3002");
+  }
+  let accessTokenValue = existingRow?.accessToken ?? "";
+  if (visibilityToSet === "unlisted" && !accessTokenValue) {
+    accessTokenValue = randomToken(24);
+  }
+  const values = {
+    slug,
+    title: args.title,
+    subtitle: args.subtitle,
+    body: args.body,
+    excerpt,
+    category: args.category,
+    tags: JSON.stringify(args.tags),
+    status: args.status,
+    featured: args.featured,
+    coverKey: args.coverKey,
+    accountId: args.accountId,
+    adsDisabled: operatorAds ? args.adsDisabled : false,
+    series: args.series,
+    seriesOrder: args.seriesOrder,
+    paid: args.paid,
+    paidUrl: args.paidUrl,
+    noindex: args.noindex,
+    publishedAt: args.status === "published" ? now : null,
+    scheduledAt: args.status === "scheduled" ? scheduledAt : null,
+    visibility: visibilityToSet,
+    accessToken: accessTokenValue,
+    accessPasswordHash,
+    ogTitle: ogTitleToSet,
+    ogDescription: ogDescriptionToSet,
+    ogImageKey: ogImageKeyToSet,
+    updatedAt: now
+  };
+  if (args.id) {
+    const existing = await db.select().from(articles).where(eq(articles.id, args.id));
+    if (!existing[0])
+      throw new Error("\u8A18\u4E8B\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+    const prev = existing[0];
+    if (!operatorAds)
+      values.adsDisabled = prev.adsDisabled;
+    if (args.baseUpdatedAt && prev.updatedAt.getTime() !== new Date(args.baseUpdatedAt).getTime()) {
+      throw httpError(409, `\u4ED6\u306E\u5834\u6240\u3067\u66F4\u65B0\u3055\u308C\u3066\u3044\u307E\u3059\uFF08\u4FDD\u5B58\u6642\u523B: ${prev.updatedAt.toISOString()}\uFF09\u3002\u5185\u5BB9\u3092\u78BA\u8A8D\u3057\u3066\u304B\u3089\u4FDD\u5B58\u3057\u3066\u304F\u3060\u3055\u3044\u3002`);
+    }
+    const clash = (await db.select().from(articles).where(eq(articles.slug, slug))).filter((c) => (c.blogId ?? 1) === (prev.blogId ?? 1));
+    if (clash.some((c) => c.id !== args.id))
+      throw new Error("\u305D\u306E\u30B9\u30E9\u30C3\u30B0\u306F\u5225\u306E\u8A18\u4E8B\u3067\u4F7F\u308F\u308C\u3066\u3044\u307E\u3059\u3002");
+    await db.insert(articleRevisions).values({
+      articleId: prev.id,
+      title: prev.title,
+      subtitle: prev.subtitle,
+      body: prev.body,
+      excerpt: prev.excerpt,
+      category: prev.category,
+      tags: prev.tags
+    });
+    const keepPublished = args.status === "published" && prev.status === "published" ? prev.publishedAt && prev.publishedAt.getTime() > now.getTime() ? now : prev.publishedAt : values.publishedAt;
+    await db.update(articles).set({ ...values, publishedAt: keepPublished }).where(eq(articles.id, args.id));
+    if (prev.slug !== slug) {
+      await db.insert(redirects).values({ blogId: prev.blogId ?? 1, fromSlug: prev.slug, toSlug: slug }).onConflictDoUpdate({
+        target: [redirects.blogId, redirects.fromSlug],
+        set: { toSlug: slug }
+      });
+      await db.update(redirects).set({ toSlug: slug }).where(and(eq(redirects.blogId, prev.blogId ?? 1), eq(redirects.toSlug, prev.slug)));
+    }
+    if (args.status === "published" && prev.status !== "published") {
+      const [fresh] = await db.select().from(articles).where(eq(articles.id, args.id));
+      if (fresh) {
+        await queueXPostForArticle(ctx, fresh);
+        await queueSubscriberNotifications(ctx, fresh);
+        await queueIndexNow(ctx, fresh);
+      }
+    } else if (args.status === "published" && prev.status === "published") {
+      const [fresh] = await db.select().from(articles).where(eq(articles.id, args.id));
+      if (fresh)
+        await queueIndexNow(ctx, fresh);
+    }
+    ctx.invalidateQueries();
+    return { id: args.id, slug, updatedAt: now.toISOString() };
+  }
+  checkRateLimit(`artcreate:${access.user ? `u${access.user.id}` : sourceIp()}`, 30, 60 * 60000);
+  const targetBlogId = await resolveBlogId(ctx, { blogId: args.blogId });
+  const langs = await enabledLanguages(ctx);
+  const createLang = args.lang?.trim() || PLATFORM_LANG;
+  if (!langs.some((l) => l.code === createLang)) {
+    throw new Error(`\u8A00\u8A9E\u300C${createLang}\u300D\u306F\u73FE\u5728\u6709\u52B9\u306B\u306A\u3063\u3066\u3044\u307E\u305B\u3093\u3002`);
+  }
+  let createGroupId = null;
+  if (args.groupId) {
+    const anchor = await db.select().from(articles).where(eq(articles.id, args.groupId));
+    const anchorRow = anchor[0];
+    if (!anchorRow || !isDefaultEdition(anchorRow) || (anchorRow.blogId ?? 1) !== targetBlogId) {
+      throw new Error("\u8A00\u8A9E\u7248\u306E\u8FFD\u52A0\u5148\u306E\u8A18\u4E8B\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+    }
+    const siblings = await editionsOfGroup(ctx, anchorRow);
+    if (siblings.some((a) => !a.deletedAt && articleLangOf(a) === createLang)) {
+      throw new Error(`\u3053\u306E\u8A18\u4E8B\u306B\u306F\u65E2\u306B${languageDef(createLang)?.label ?? createLang}\u7248\u304C\u3042\u308A\u307E\u3059\u3002`);
+    }
+    createGroupId = anchorRow.id;
+  }
+  const clash = (await db.select().from(articles).where(eq(articles.slug, slug))).filter((c) => (c.blogId ?? 1) === targetBlogId);
+  if (clash.length > 0)
+    throw new Error("\u305D\u306E\u30B9\u30E9\u30C3\u30B0\u306F\u5225\u306E\u8A18\u4E8B\u3067\u4F7F\u308F\u308C\u3066\u3044\u307E\u3059\u3002");
+  const [inserted] = await db.insert(articles).values({ ...values, blogId: targetBlogId, lang: createLang, groupId: createGroupId }).returning();
+  if (!inserted)
+    throw new Error("\u8A18\u4E8B\u306E\u4FDD\u5B58\u306B\u5931\u6557\u3057\u307E\u3057\u305F\u3002");
+  if (createGroupId === null) {
+    await db.update(articles).set({ groupId: inserted.id }).where(eq(articles.id, inserted.id));
+    inserted.groupId = inserted.id;
+  }
+  if (args.status === "published") {
+    await queueXPostForArticle(ctx, inserted);
+    await queueSubscriberNotifications(ctx, inserted);
+    await queueIndexNow(ctx, inserted);
+  }
+  ctx.invalidateQueries();
+  return { id: inserted.id, slug, updatedAt: inserted.updatedAt.toISOString() };
+}
+async function uploadMediaImpl(ctx, args, mediaOwnerUserId) {
+  const binary = atob(args.dataBase64);
+  const raw = new Uint8Array(binary.length);
+  for (let i = 0;i < binary.length; i += 1)
+    raw[i] = binary.charCodeAt(i);
+  const sniffed = sniffImage(raw);
+  if (!sniffed) {
+    throw httpError(400, "\u753B\u50CF\u30D5\u30A1\u30A4\u30EB\uFF08PNG / JPEG / GIF / WebP\uFF09\u3068\u3057\u3066\u8AAD\u307F\u53D6\u308C\u307E\u305B\u3093\u3067\u3057\u305F\u3002");
+  }
+  if (sniffed.width > 8192 || sniffed.height > 8192 || sniffed.width > 0 && sniffed.height > 0 && sniffed.width * sniffed.height > 50000000) {
+    throw httpError(400, "\u753B\u50CF\u306E\u5BF8\u6CD5\u304C\u5927\u304D\u3059\u304E\u307E\u3059\uFF08\u5404\u8FBA 8192px \u4EE5\u4E0B\uFF09\u3002");
+  }
+  const bytes = stripImageMetadata(raw, sniffed.mime);
+  if (!bytes) {
+    throw httpError(400, "\u753B\u50CF\u30D5\u30A1\u30A4\u30EB\u306E\u5F62\u5F0F\u304C\u6B63\u3057\u304F\u8AAD\u307F\u53D6\u308C\u307E\u305B\u3093\u3067\u3057\u305F\u3002\u5225\u306E\u30D5\u30A1\u30A4\u30EB\u3067\u304A\u8A66\u3057\u304F\u3060\u3055\u3044\u3002");
+  }
+  const verifiedMime = sniffed.mime;
+  if (mediaOwnerUserId !== null) {
+    await assertUploadQuota(ctx, mediaOwnerUserId, bytes.length);
+  }
+  if (mediaOwnerUserId !== null) {
+    const quotaMb = Number.parseInt(await getRawSetting(ctx, "media_quota_mb") || "0", 10) || 0;
+    if (quotaMb > 0) {
+      const dbq = ctx.db();
+      const mine = await dbq.select().from(media).where(eq(media.ownerUserId, mediaOwnerUserId));
+      const used = mine.reduce((s, m) => s + m.size, 0);
+      if (used + bytes.length > quotaMb * 1024 * 1024) {
+        throw httpError(403, `\u30E1\u30C7\u30A3\u30A2\u5BB9\u91CF\u306E\u4E0A\u9650\uFF08${quotaMb} MB\uFF09\u306B\u9054\u3057\u3066\u3044\u307E\u3059\u3002`);
+      }
+    }
+  }
+  const blobKey = `media/${Date.now().toString(36)}-${randomToken(6)}`;
+  await ctx.blobs.put(blobKey, bytes, { contentType: verifiedMime });
+  const db = ctx.db();
+  const [inserted] = await db.insert(media).values({
+    name: args.name,
+    blobKey,
+    mime: verifiedMime,
+    size: bytes.length,
+    alt: args.alt,
+    blogId: ctxBlogId(),
+    ownerUserId: mediaOwnerUserId
+  }).returning();
+  if (!inserted)
+    throw new Error("\u753B\u50CF\u306E\u4FDD\u5B58\u306B\u5931\u6557\u3057\u307E\u3057\u305F\u3002");
+  const url = await ctx.blobs.getUrl(blobKey);
+  ctx.invalidateQueries();
+  return { id: inserted.id, url, key: blobKey };
+}
+async function uploadAttachmentImpl(ctx, args, quotaUserId) {
+  const name = sanitizeAttachmentName(args.name);
+  const ext = name.includes(".") ? name.split(".").pop().toLowerCase() : "";
+  const spec = ATTACHMENT_TYPES[ext];
+  if (!spec) {
+    throw httpError(400, "\u6DFB\u4ED8\u3067\u304D\u308B\u306E\u306F PDF / ZIP / tar / gzip / \u30C6\u30AD\u30B9\u30C8\uFF08txt\u30FBcsv\u30FBmd\u30FBjson\uFF09/ Office\u6587\u66F8\uFF08docx\u30FBxlsx\u30FBpptx\uFF09/ EPUB / \u30D5\u30A9\u30F3\u30C8\uFF08woff\u30FBwoff2\u30FBttf\u30FBotf\uFF09\u306E\u307F\u3067\u3059\u3002");
+  }
+  let bytes;
+  try {
+    bytes = new Uint8Array(Buffer.from(args.dataBase64, "base64"));
+  } catch {
+    throw httpError(400, "\u30D5\u30A1\u30A4\u30EB\u30C7\u30FC\u30BF\u304C\u6B63\u3057\u304F\u8AAD\u307F\u53D6\u308C\u307E\u305B\u3093\u3067\u3057\u305F\u3002");
+  }
+  if (bytes.length === 0)
+    throw httpError(400, "\u7A7A\u306E\u30D5\u30A1\u30A4\u30EB\u306F\u6DFB\u4ED8\u3067\u304D\u307E\u305B\u3093\u3002");
+  if (bytes.length > ATTACHMENT_MAX_BYTES) {
+    throw httpError(400, "\u30D5\u30A1\u30A4\u30EB\u30B5\u30A4\u30BA\u306F5MB\u307E\u3067\u3067\u3059\u3002");
+  }
+  if (!attachmentMagicOk(bytes, spec.family)) {
+    throw httpError(400, "\u30D5\u30A1\u30A4\u30EB\u306E\u5185\u5BB9\u304C\u62E1\u5F35\u5B50\u3068\u4E00\u81F4\u3057\u307E\u305B\u3093\u3067\u3057\u305F\u3002");
+  }
+  const db = ctx.db();
+  const existing = await db.select().from(articleAttachments).where(eq(articleAttachments.articleId, args.articleId));
+  if (existing.length >= ATTACHMENT_MAX_PER_ARTICLE) {
+    throw httpError(400, "\u6DFB\u4ED8\u30D5\u30A1\u30A4\u30EB\u306F1\u8A18\u4E8B\u306B\u3064\u304D10\u4EF6\u307E\u3067\u3067\u3059\u3002");
+  }
+  if (quotaUserId)
+    await assertUploadQuota(ctx, quotaUserId, bytes.length);
+  const blobKey = `attachments/${args.articleId}/${Date.now().toString(36)}-${randomToken(6)}.${ext}`;
+  await ctx.blobs.put(blobKey, bytes, { contentType: spec.mime });
+  const [inserted] = await db.insert(articleAttachments).values({
+    articleId: args.articleId,
+    name,
+    blobKey,
+    mime: spec.mime,
+    size: bytes.length
+  }).returning();
+  if (!inserted)
+    throw new Error("\u6DFB\u4ED8\u30D5\u30A1\u30A4\u30EB\u306E\u4FDD\u5B58\u306B\u5931\u6557\u3057\u307E\u3057\u305F\u3002");
+  ctx.invalidateQueries();
+  return { id: inserted.id, name: inserted.name, mime: inserted.mime, size: inserted.size };
+}
+async function blogAnalyticsImpl(ctx, blogId, days, detailed) {
+  const db = ctx.db();
+  const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+  const arts = (await db.select().from(articles)).filter((a) => (a.blogId ?? 1) === blogId);
+  const titleOf = new Map(arts.map((a) => [a.id, a.title]));
+  const ids = new Set(arts.map((a) => a.id));
+  const events = (await db.select().from(viewEvents).where(gte(viewEvents.createdAt, since))).filter((e) => ids.has(e.articleId));
+  const byDay = new Map;
+  for (let i = days - 1;i >= 0; i -= 1) {
+    const d = new Date(Date.now() - i * 24 * 60 * 60 * 1000);
+    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    byDay.set(key, 0);
+  }
+  for (const e of events) {
+    const d = e.createdAt;
+    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    if (byDay.has(key))
+      byDay.set(key, (byDay.get(key) ?? 0) + 1);
+  }
+  const perDay = [...byDay.entries()].map(([date, views]) => ({ date, views }));
+  if (!detailed) {
+    return { totalViews: events.length, perDay, detailed: false, perArticle: [], referrers: [] };
+  }
+  const perArticleMap = new Map;
+  const refMap = new Map;
+  for (const e of events) {
+    perArticleMap.set(e.articleId, (perArticleMap.get(e.articleId) ?? 0) + 1);
+    const host = e.referrerHost ?? "";
+    refMap.set(host, (refMap.get(host) ?? 0) + 1);
+  }
+  const perArticle = [...perArticleMap.entries()].map(([articleId, views]) => ({ articleId, title: titleOf.get(articleId) ?? "", views })).sort((a, b) => b.views - a.views || a.articleId - b.articleId);
+  const referrers = [...refMap.entries()].map(([host, views]) => ({ host, views })).sort((a, b) => b.views - a.views || a.host.localeCompare(b.host)).slice(0, 20);
+  return { totalViews: events.length, perDay, detailed: true, perArticle, referrers };
+}
+async function saveBlogRedirectImpl(ctx, blogId, args) {
+  const fromPath = args.fromPath.trim();
+  const toPath = args.toPath.trim();
+  const pathOk = (p) => p.startsWith("/") && !p.startsWith("//") && !p.includes("://") && !p.includes("..") && !/\s/.test(p);
+  if (!pathOk(fromPath) || !pathOk(toPath)) {
+    throw httpError(400, "\u30D1\u30B9\u306F\u30B5\u30A4\u30C8\u5185\u306E\u76F8\u5BFE\u30D1\u30B9\uFF08/ \u3067\u59CB\u307E\u308B\u5F62\u5F0F\uFF09\u3067\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044\u3002");
+  }
+  if (fromPath === toPath) {
+    throw httpError(400, "\u8EE2\u9001\u5143\u3068\u8EE2\u9001\u5148\u306B\u540C\u3058\u30D1\u30B9\u306F\u6307\u5B9A\u3067\u304D\u307E\u305B\u3093\u3002");
+  }
+  const db = ctx.db();
+  const existing = await db.select().from(blogPathRedirects).where(eq(blogPathRedirects.blogId, blogId));
+  const map = new Map;
+  for (const r of existing) {
+    if (args.id && r.id === args.id)
+      continue;
+    if (r.fromPath === fromPath && (!args.id || r.id !== args.id)) {
+      throw httpError(409, "\u305D\u306E\u8EE2\u9001\u5143\u30D1\u30B9\u306F\u65E2\u306B\u767B\u9332\u3055\u308C\u3066\u3044\u307E\u3059\u3002");
+    }
+    map.set(r.fromPath, r.toPath);
+  }
+  map.set(fromPath, toPath);
+  let cursor = toPath;
+  for (let hop = 0;hop <= existing.length + 1; hop += 1) {
+    if (cursor === fromPath) {
+      throw httpError(400, "\u30EA\u30C0\u30A4\u30EC\u30AF\u30C8\u306E\u30EB\u30FC\u30D7\u306B\u306A\u308B\u7D44\u307F\u5408\u308F\u305B\u3067\u3059\u3002");
+    }
+    const next = map.get(cursor);
+    if (!next)
+      break;
+    cursor = next;
+  }
+  if (args.id) {
+    const row = existing.find((r) => r.id === args.id);
+    if (!row)
+      throw httpError(404, "\u30EA\u30C0\u30A4\u30EC\u30AF\u30C8\u30EB\u30FC\u30EB\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+    await db.update(blogPathRedirects).set({ fromPath, toPath }).where(eq(blogPathRedirects.id, args.id));
+    ctx.invalidateQueries();
+    return { ok: true, id: args.id };
+  }
+  const [inserted] = await db.insert(blogPathRedirects).values({ blogId, fromPath, toPath }).returning();
+  if (!inserted)
+    throw new Error("\u30EA\u30C0\u30A4\u30EC\u30AF\u30C8\u30EB\u30FC\u30EB\u306E\u4FDD\u5B58\u306B\u5931\u6557\u3057\u307E\u3057\u305F\u3002");
+  ctx.invalidateQueries();
+  return { ok: true, id: inserted.id };
+}
+async function inviteBlogMemberImpl(ctx, user, blogId, email) {
+  const role = await blogAccessRole(ctx, user, blogId);
+  if (role !== "owner") {
+    throw httpError(403, "\u30E1\u30F3\u30D0\u30FC\u306E\u62DB\u5F85\u306F\u30D6\u30ED\u30B0\u306E\u6240\u6709\u8005\u306E\u307F\u53EF\u80FD\u3067\u3059\u3002");
+  }
+  const blog = await getBlogById(ctx, blogId);
+  if (!blog)
+    throw httpError(404, "\u30D6\u30ED\u30B0\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+  if (user.role !== "admin" && !await blogOwnerIsPaid(ctx, blog)) {
+    throw httpError(403, "\u5171\u540C\u7DE8\u96C6\uFF08\u30E1\u30F3\u30D0\u30FC\u306E\u62DB\u5F85\uFF09\u306F\u6709\u6599\u30D7\u30E9\u30F3\u306E\u6A5F\u80FD\u3067\u3059\u3002");
+  }
+  const invitee = await userByEmail(ctx, normalizeEmail(email));
+  if (!invitee || invitee.status !== "active") {
+    throw httpError(404, "\u305D\u306E\u30E1\u30FC\u30EB\u30A2\u30C9\u30EC\u30B9\u306E\u30E6\u30FC\u30B6\u30FC\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002\u5148\u306B\u30D7\u30E9\u30C3\u30C8\u30D5\u30A9\u30FC\u30E0\u3078\u767B\u9332\u3057\u3066\u3082\u3089\u3063\u3066\u304F\u3060\u3055\u3044\u3002");
+  }
+  if (invitee.id === user.id) {
+    throw httpError(400, "\u81EA\u5206\u81EA\u8EAB\u306F\u62DB\u5F85\u3067\u304D\u307E\u305B\u3093\u3002");
+  }
+  const inviteeRole = await blogAccessRole(ctx, invitee, blogId);
+  if (inviteeRole) {
+    throw httpError(409, "\u305D\u306E\u30E6\u30FC\u30B6\u30FC\u306F\u65E2\u306B\u3053\u306E\u30D6\u30ED\u30B0\u306E\u30E1\u30F3\u30D0\u30FC\u3067\u3059\u3002");
+  }
+  const db = ctx.db();
+  const pending = (await db.select().from(blogInvitations).where(eq(blogInvitations.blogId, blogId))).filter((i) => i.inviteeUserId === invitee.id && i.status === "pending");
+  if (pending.length > 0) {
+    throw httpError(409, "\u305D\u306E\u30E6\u30FC\u30B6\u30FC\u3078\u306E\u62DB\u5F85\u306F\u65E2\u306B\u9001\u4FE1\u3055\u308C\u3066\u3044\u307E\u3059\u3002");
+  }
+  const [inserted] = await db.insert(blogInvitations).values({ blogId, inviterUserId: user.id, inviteeUserId: invitee.id, status: "pending" }).returning();
+  if (!inserted)
+    throw new Error("\u62DB\u5F85\u306E\u4F5C\u6210\u306B\u5931\u6557\u3057\u307E\u3057\u305F\u3002");
+  await writeAudit(ctx, {
+    actorUserId: user.id,
+    actorKind: "user",
+    action: "blog.member_invite",
+    targetType: "blog",
+    targetId: blogId,
+    detail: { inviteeUserId: invitee.id, invitationId: inserted.id }
+  });
+  ctx.invalidateQueries();
+  return { ok: true, invitationId: inserted.id };
+}
+async function setCustomDomainImpl(ctx, blog, domainRaw) {
+  const v = validateCustomDomain(domainRaw);
+  if ("error" in v)
+    throw httpError(400, v.error);
+  const domain = v.domain;
+  const db = ctx.db();
+  const clash = (await db.select().from(blogs)).filter((b) => b.id !== blog.id && b.customDomain === domain);
+  if (clash.length > 0) {
+    throw httpError(409, "\u305D\u306E\u30C9\u30E1\u30A4\u30F3\u306F\u65E2\u306B\u4ED6\u306E\u30D6\u30ED\u30B0\u3067\u4F7F\u308F\u308C\u3066\u3044\u307E\u3059\u3002");
+  }
+  const cfg = await cfConfig(ctx);
+  let status = "pending_dns";
+  let error = "";
+  let cfHostnameId = "";
+  let txtName = "";
+  let txtValue = "";
+  if (cfg.configured) {
+    try {
+      const r = await cfApi(cfg, "POST", "/custom_hostnames", {
+        hostname: domain,
+        ssl: { method: "http", type: "dv", settings: { http2: "on", min_tls_version: "1.2" } }
+      });
+      const result = cfResultOf(r.json);
+      if (r.ok && typeof result.id === "string") {
+        cfHostnameId = result.id;
+        const mapped = mapCfHostnameStatus(result);
+        status = mapped.status;
+        const ownership = result.ownership_verification ?? {};
+        if (typeof ownership.name === "string")
+          txtName = ownership.name;
+        if (typeof ownership.value === "string")
+          txtValue = ownership.value;
+        const ssl = result.ssl ?? {};
+        const methods = ssl.validation_methods;
+        if (Array.isArray(methods) && methods.length > 0) {
+          const m0 = methods[0];
+          if (!txtName && typeof m0.txt_name === "string")
+            txtName = m0.txt_name;
+          if (!txtValue && typeof m0.txt_value === "string")
+            txtValue = m0.txt_value;
+        }
+      } else {
+        error = `Cloudflare\u3078\u306E\u767B\u9332\u306B\u5931\u6557\u3057\u307E\u3057\u305F\uFF08${cfErrorText(r.json) || `HTTP ${r.status}`}\uFF09\u3002\u30C9\u30E1\u30A4\u30F3\u306F\u4FDD\u7559\u72B6\u614B\u3067\u4FDD\u5B58\u3055\u308C\u307E\u3057\u305F\u3002`;
+      }
+    } catch {
+      error = "Cloudflare\u3078\u306E\u767B\u9332\u306B\u5931\u6557\u3057\u307E\u3057\u305F\uFF08\u901A\u4FE1\u30A8\u30E9\u30FC\uFF09\u3002\u30C9\u30E1\u30A4\u30F3\u306F\u4FDD\u7559\u72B6\u614B\u3067\u4FDD\u5B58\u3055\u308C\u307E\u3057\u305F\u3002";
+    }
+  } else {
+    error = "\u904B\u55B6\u5074\u306E\u521D\u671F\u8A2D\u5B9A\u304C\u672A\u5B8C\u4E86\u3067\u3059\uFF08Cloudflare for SaaS \u304C\u672A\u8A2D\u5B9A\u306E\u305F\u3081\u3001DNS\u78BA\u8A8D\u306F\u307E\u3060\u958B\u59CB\u3055\u308C\u3066\u3044\u307E\u305B\u3093\uFF09\u3002";
+  }
+  await db.update(blogs).set({
+    customDomain: domain,
+    customDomainStatus: status,
+    customDomainError: error,
+    cfHostnameId,
+    updatedAt: new Date
+  }).where(eq(blogs.id, blog.id));
+  ctx.invalidateQueries();
+  return {
+    ok: true,
+    domain,
+    status,
+    configured: cfg.configured,
+    dns: { cnameTarget: cfg.fallbackOrigin, txtName, txtValue },
+    error
+  };
+}
+async function refreshCustomDomainImpl(ctx, blog) {
+  const cfg = await cfConfig(ctx);
+  const dns = { cnameTarget: cfg.fallbackOrigin, txtName: "", txtValue: "" };
+  if (!blog.customDomain) {
+    return { domain: "", status: "", configured: cfg.configured, dns, error: "" };
+  }
+  if (!cfg.configured || !blog.cfHostnameId) {
+    return {
+      domain: blog.customDomain,
+      status: blog.customDomainStatus || "pending_dns",
+      configured: cfg.configured,
+      dns,
+      error: cfg.configured ? blog.customDomainError : "\u904B\u55B6\u5074\u306E\u521D\u671F\u8A2D\u5B9A\u304C\u672A\u5B8C\u4E86\u3067\u3059\uFF08Cloudflare for SaaS \u304C\u672A\u8A2D\u5B9A\u306E\u305F\u3081\u3001DNS\u78BA\u8A8D\u306F\u307E\u3060\u958B\u59CB\u3055\u308C\u3066\u3044\u307E\u305B\u3093\uFF09\u3002"
+    };
+  }
+  let status = blog.customDomainStatus || "pending_dns";
+  let error = blog.customDomainError;
+  try {
+    const r = await cfApi(cfg, "GET", `/custom_hostnames/${blog.cfHostnameId}`);
+    const result = cfResultOf(r.json);
+    if (r.ok && result.id) {
+      const mapped = mapCfHostnameStatus(result);
+      status = mapped.status;
+      error = mapped.error;
+      if (status === "pending_dns") {
+        error = `DNS\u306E\u5411\u5148\u304C\u307E\u3060\u78BA\u8A8D\u3067\u304D\u307E\u305B\u3093\u3002${blog.customDomain} \u306ECNAME\u306B ${cfg.fallbackOrigin || "\uFF08\u904B\u55B6\u6307\u5B9A\u306E\u5411\u5148\uFF09"} \u3092\u8A2D\u5B9A\u3057\u3001\u3057\u3070\u3089\u304F\u5F85\u3063\u3066\u304B\u3089\u518D\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044\u3002`;
+      } else if (status === "pending_cert") {
+        error = "";
+      }
+      const ownership = result.ownership_verification ?? {};
+      if (typeof ownership.name === "string")
+        dns.txtName = ownership.name;
+      if (typeof ownership.value === "string")
+        dns.txtValue = ownership.value;
+    } else {
+      error = `Cloudflare\u306E\u72B6\u614B\u53D6\u5F97\u306B\u5931\u6557\u3057\u307E\u3057\u305F\uFF08${cfErrorText(r.json) || `HTTP ${r.status}`}\uFF09\u3002`;
+    }
+  } catch {
+    error = "Cloudflare\u306E\u72B6\u614B\u53D6\u5F97\u306B\u5931\u6557\u3057\u307E\u3057\u305F\uFF08\u901A\u4FE1\u30A8\u30E9\u30FC\uFF09\u3002";
+  }
+  const db = ctx.db();
+  await db.update(blogs).set({ customDomainStatus: status, customDomainError: error, updatedAt: new Date }).where(eq(blogs.id, blog.id));
+  ctx.invalidateQueries();
+  return { domain: blog.customDomain, status, configured: true, dns, error };
+}
+async function removeCustomDomainImpl(ctx, blog) {
+  const cfg = await cfConfig(ctx);
+  if (cfg.configured && blog.cfHostnameId) {
+    try {
+      await cfApi(cfg, "DELETE", `/custom_hostnames/${blog.cfHostnameId}`);
+    } catch {}
+  }
+  const db = ctx.db();
+  await db.update(blogs).set({ customDomain: "", customDomainStatus: "", customDomainError: "", cfHostnameId: "", updatedAt: new Date }).where(eq(blogs.id, blog.id));
+  ctx.invalidateQueries();
+  return { ok: true };
+}
+async function apiRequireAccount(ctx, apiKey) {
+  const account = await accountByApiKey(ctx, apiKey);
+  if (!account)
+    throw httpError(401, "API\u30AD\u30FC\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093\u3002");
+  return account;
+}
+async function apiScopedBlogIds(ctx, account) {
+  const db = ctx.db();
+  const rows = await db.select().from(blogMembers).where(eq(blogMembers.accountId, account.id));
+  return rows.map((r) => r.blogId);
+}
+async function apiBlogScope(ctx, account, blogSlug, need) {
+  const blog = await getBlogBySlug(ctx, blogSlug);
+  if (!blog)
+    throw httpError(404, "\u30D6\u30ED\u30B0\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+  const role = await blogMemberRole(ctx, blog.id, account.id);
+  if (!role || need === "owner" && role !== "owner") {
+    throw httpError(404, "\u30D6\u30ED\u30B0\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+  }
+  return { blog, role };
+}
+async function apiArticleScope(ctx, account, articleId, opts = {}) {
+  const db = ctx.db();
+  const rows = await db.select().from(articles).where(eq(articles.id, articleId));
+  const row = rows[0];
+  if (!row || row.deletedAt && !opts.includeTrashed) {
+    throw httpError(404, "\u8A18\u4E8B\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+  }
+  const role = await blogMemberRole(ctx, row.blogId ?? 1, account.id);
+  if (!role)
+    throw httpError(404, "\u8A18\u4E8B\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+  const blog = await getBlogById(ctx, row.blogId ?? 1);
+  if (!blog)
+    throw httpError(404, "\u8A18\u4E8B\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+  return { row, blog, role };
+}
+async function apiCommentScope(ctx, account, commentId) {
+  const db = ctx.db();
+  const crows = await db.select().from(comments).where(eq(comments.id, commentId));
+  const comment = crows[0];
+  if (!comment)
+    throw httpError(404, "\u30B3\u30E1\u30F3\u30C8\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+  const arows = await db.select().from(articles).where(eq(articles.id, comment.articleId));
+  const article = arows[0];
+  if (!article)
+    throw httpError(404, "\u30B3\u30E1\u30F3\u30C8\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+  const role = await blogMemberRole(ctx, article.blogId ?? 1, account.id);
+  if (role !== "owner" && article.accountId !== account.id) {
+    throw httpError(404, "\u30B3\u30E1\u30F3\u30C8\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+  }
+  return { comment, article };
+}
+async function myPlanPayload(ctx, user) {
+  const paid = isPaidEffective(user);
+  return {
+    plan: paid ? "paid" : "free",
+    rawPlan: user.plan,
+    source: user.planSource,
+    status: user.planStatus,
+    usageBytes: await accountUsageBytes(ctx, user.id),
+    limitBytes: planLimitBytes(paid),
+    priceJpy: PLAN_PRICE_JPY,
+    salesEnabled: await getRawSetting(ctx, "paid_sales_enabled") === "1"
+  };
+}
+async function newBlogIndexableDefault(ctx) {
+  const v = (await getRawSetting(ctx, "new_blog_indexable_default")).trim().toLowerCase();
+  return v !== "0" && v !== "false" && v !== "off";
+}
 var Actions = {
   listArticles: defineAction({
     description: "Lists articles, newest first, optionally filtered by status, category, tag, or search text.",
@@ -33213,162 +33776,7 @@ var Actions = {
         }
         throw e;
       }
-      if (!access.admin && access.user) {
-        const mine = await myAuthorAccountIds(ctx, access.user.id);
-        if (!args.accountId || !mine.includes(args.accountId)) {
-          const blogRow = await getBlogById(ctx, authBlogId);
-          args.accountId = blogRow && mine.includes(blogRow.ownerAccountId) ? blogRow.ownerAccountId : mine[0] ?? null;
-        }
-      }
-      if ((args.status === "published" || args.status === "scheduled") && !access.admin && access.user?.role !== "admin" && await getRawSetting(ctx, "maintenance_post_off") === "1") {
-        throw httpError(503, "\u73FE\u5728\u30E1\u30F3\u30C6\u30CA\u30F3\u30B9\u306E\u305F\u3081\u8A18\u4E8B\u306E\u516C\u958B\u306F\u505C\u6B62\u3057\u3066\u3044\u307E\u3059\u3002\u4E0B\u66F8\u304D\u3068\u3057\u3066\u4FDD\u5B58\u3057\u3066\u304F\u3060\u3055\u3044\u3002");
-      }
-      const operatorAds = access.admin || access.user?.role === "admin";
-      const db = ctx.db();
-      const now = new Date;
-      const slug = args.slug?.trim() || `post-${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}-${Date.now().toString(36)}`;
-      if (args.slug?.trim()) {
-        const slugError = validateArticleSlug(slug);
-        if (slugError)
-          throw new Error(slugError);
-      }
-      const scheduledAt = args.scheduledAt ? new Date(args.scheduledAt) : null;
-      const excerpt = args.excerpt.trim() || makeExcerpt(args.body, args.paid);
-      const gateBlog = await getBlogById(ctx, authBlogId);
-      const existingRow = args.id ? (await db.select().from(articles).where(eq(articles.id, args.id)))[0] : undefined;
-      const ownerPaidForGate = operatorAds || (gateBlog ? await blogOwnerIsPaid(ctx, gateBlog) : false);
-      const visibilityToSet = args.visibility ?? (existingRow ? visibilityOf(existingRow) : "public");
-      const ogTitleToSet = (args.ogTitle ?? existingRow?.ogTitle ?? "").trim();
-      const ogDescriptionToSet = (args.ogDescription ?? existingRow?.ogDescription ?? "").trim();
-      const ogImageKeyToSet = (args.ogImageKey ?? existingRow?.ogImageKey ?? "").trim();
-      if (visibilityToSet !== "public" && !ownerPaidForGate) {
-        throw httpError(403, "\u9650\u5B9A\u516C\u958B\u30FB\u30D1\u30B9\u30EF\u30FC\u30C9\u4ED8\u304D\u8A18\u4E8B\u306F\u6709\u6599\u30D7\u30E9\u30F3\u306E\u6A5F\u80FD\u3067\u3059\u3002");
-      }
-      if ((ogTitleToSet || ogDescriptionToSet || ogImageKeyToSet) && !ownerPaidForGate) {
-        throw httpError(403, "OGP\u306E\u8A73\u7D30\u8A2D\u5B9A\u306F\u6709\u6599\u30D7\u30E9\u30F3\u306E\u6A5F\u80FD\u3067\u3059\u3002");
-      }
-      let accessPasswordHash = existingRow?.accessPasswordHash ?? "";
-      if (args.accessPassword) {
-        accessPasswordHash = await hashPasscode(args.accessPassword);
-      }
-      if (visibilityToSet === "password" && !accessPasswordHash) {
-        throw new Error("\u30D1\u30B9\u30EF\u30FC\u30C9\u4ED8\u304D\u8A18\u4E8B\u306B\u306F\u30D1\u30B9\u30EF\u30FC\u30C9\u3092\u8A2D\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044\u3002");
-      }
-      let accessTokenValue = existingRow?.accessToken ?? "";
-      if (visibilityToSet === "unlisted" && !accessTokenValue) {
-        accessTokenValue = randomToken(24);
-      }
-      const values = {
-        slug,
-        title: args.title,
-        subtitle: args.subtitle,
-        body: args.body,
-        excerpt,
-        category: args.category,
-        tags: JSON.stringify(args.tags),
-        status: args.status,
-        featured: args.featured,
-        coverKey: args.coverKey,
-        accountId: args.accountId,
-        adsDisabled: operatorAds ? args.adsDisabled : false,
-        series: args.series,
-        seriesOrder: args.seriesOrder,
-        paid: args.paid,
-        paidUrl: args.paidUrl,
-        noindex: args.noindex,
-        publishedAt: args.status === "published" ? now : null,
-        scheduledAt: args.status === "scheduled" ? scheduledAt : null,
-        visibility: visibilityToSet,
-        accessToken: accessTokenValue,
-        accessPasswordHash,
-        ogTitle: ogTitleToSet,
-        ogDescription: ogDescriptionToSet,
-        ogImageKey: ogImageKeyToSet,
-        updatedAt: now
-      };
-      if (args.id) {
-        const existing = await db.select().from(articles).where(eq(articles.id, args.id));
-        if (!existing[0])
-          throw new Error("\u8A18\u4E8B\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
-        const prev = existing[0];
-        if (!operatorAds)
-          values.adsDisabled = prev.adsDisabled;
-        if (args.baseUpdatedAt && prev.updatedAt.getTime() !== new Date(args.baseUpdatedAt).getTime()) {
-          throw httpError(409, `\u4ED6\u306E\u5834\u6240\u3067\u66F4\u65B0\u3055\u308C\u3066\u3044\u307E\u3059\uFF08\u4FDD\u5B58\u6642\u523B: ${prev.updatedAt.toISOString()}\uFF09\u3002\u5185\u5BB9\u3092\u78BA\u8A8D\u3057\u3066\u304B\u3089\u4FDD\u5B58\u3057\u3066\u304F\u3060\u3055\u3044\u3002`);
-        }
-        const clash = (await db.select().from(articles).where(eq(articles.slug, slug))).filter((c) => (c.blogId ?? 1) === (prev.blogId ?? 1));
-        if (clash.some((c) => c.id !== args.id))
-          throw new Error("\u305D\u306E\u30B9\u30E9\u30C3\u30B0\u306F\u5225\u306E\u8A18\u4E8B\u3067\u4F7F\u308F\u308C\u3066\u3044\u307E\u3059\u3002");
-        await db.insert(articleRevisions).values({
-          articleId: prev.id,
-          title: prev.title,
-          subtitle: prev.subtitle,
-          body: prev.body,
-          excerpt: prev.excerpt,
-          category: prev.category,
-          tags: prev.tags
-        });
-        const keepPublished = args.status === "published" && prev.status === "published" ? prev.publishedAt && prev.publishedAt.getTime() > now.getTime() ? now : prev.publishedAt : values.publishedAt;
-        await db.update(articles).set({ ...values, publishedAt: keepPublished }).where(eq(articles.id, args.id));
-        if (prev.slug !== slug) {
-          await db.insert(redirects).values({ blogId: prev.blogId ?? 1, fromSlug: prev.slug, toSlug: slug }).onConflictDoUpdate({
-            target: [redirects.blogId, redirects.fromSlug],
-            set: { toSlug: slug }
-          });
-          await db.update(redirects).set({ toSlug: slug }).where(and(eq(redirects.blogId, prev.blogId ?? 1), eq(redirects.toSlug, prev.slug)));
-        }
-        if (args.status === "published" && prev.status !== "published") {
-          const [fresh] = await db.select().from(articles).where(eq(articles.id, args.id));
-          if (fresh) {
-            await queueXPostForArticle(ctx, fresh);
-            await queueSubscriberNotifications(ctx, fresh);
-            await queueIndexNow(ctx, fresh);
-          }
-        } else if (args.status === "published" && prev.status === "published") {
-          const [fresh] = await db.select().from(articles).where(eq(articles.id, args.id));
-          if (fresh)
-            await queueIndexNow(ctx, fresh);
-        }
-        ctx.invalidateQueries();
-        return { id: args.id, slug, updatedAt: now.toISOString() };
-      }
-      checkRateLimit(`artcreate:${access.user ? `u${access.user.id}` : sourceIp()}`, 30, 60 * 60000);
-      const targetBlogId = await resolveBlogId(ctx, { blogId: args.blogId });
-      const langs = await enabledLanguages(ctx);
-      const createLang = args.lang?.trim() || PLATFORM_LANG;
-      if (!langs.some((l) => l.code === createLang)) {
-        throw new Error(`\u8A00\u8A9E\u300C${createLang}\u300D\u306F\u73FE\u5728\u6709\u52B9\u306B\u306A\u3063\u3066\u3044\u307E\u305B\u3093\u3002`);
-      }
-      let createGroupId = null;
-      if (args.groupId) {
-        const anchor = await db.select().from(articles).where(eq(articles.id, args.groupId));
-        const anchorRow = anchor[0];
-        if (!anchorRow || !isDefaultEdition(anchorRow) || (anchorRow.blogId ?? 1) !== targetBlogId) {
-          throw new Error("\u8A00\u8A9E\u7248\u306E\u8FFD\u52A0\u5148\u306E\u8A18\u4E8B\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
-        }
-        const siblings = await editionsOfGroup(ctx, anchorRow);
-        if (siblings.some((a) => !a.deletedAt && articleLangOf(a) === createLang)) {
-          throw new Error(`\u3053\u306E\u8A18\u4E8B\u306B\u306F\u65E2\u306B${languageDef(createLang)?.label ?? createLang}\u7248\u304C\u3042\u308A\u307E\u3059\u3002`);
-        }
-        createGroupId = anchorRow.id;
-      }
-      const clash = (await db.select().from(articles).where(eq(articles.slug, slug))).filter((c) => (c.blogId ?? 1) === targetBlogId);
-      if (clash.length > 0)
-        throw new Error("\u305D\u306E\u30B9\u30E9\u30C3\u30B0\u306F\u5225\u306E\u8A18\u4E8B\u3067\u4F7F\u308F\u308C\u3066\u3044\u307E\u3059\u3002");
-      const [inserted] = await db.insert(articles).values({ ...values, blogId: targetBlogId, lang: createLang, groupId: createGroupId }).returning();
-      if (!inserted)
-        throw new Error("\u8A18\u4E8B\u306E\u4FDD\u5B58\u306B\u5931\u6557\u3057\u307E\u3057\u305F\u3002");
-      if (createGroupId === null) {
-        await db.update(articles).set({ groupId: inserted.id }).where(eq(articles.id, inserted.id));
-        inserted.groupId = inserted.id;
-      }
-      if (args.status === "published") {
-        await queueXPostForArticle(ctx, inserted);
-        await queueSubscriberNotifications(ctx, inserted);
-        await queueIndexNow(ctx, inserted);
-      }
-      ctx.invalidateQueries();
-      return { id: inserted.id, slug, updatedAt: inserted.updatedAt.toISOString() };
+      return saveArticleImpl(ctx, args, access, authBlogId);
     }
   }),
   setArticleStatus: defineAction({
@@ -34489,53 +34897,8 @@ Sitemap: ${base}/sitemap.xml`;
       }
       checkRateLimit(`upload:${mediaOwnerUserId ?? "admin"}`, 60, 60 * 60000);
       checkRateLimit(`uploadip:${sourceIp()}`, 120, 60 * 60000);
-      const binary = atob(args.dataBase64);
-      const raw = new Uint8Array(binary.length);
-      for (let i = 0;i < binary.length; i += 1)
-        raw[i] = binary.charCodeAt(i);
-      const sniffed = sniffImage(raw);
-      if (!sniffed) {
-        throw httpError(400, "\u753B\u50CF\u30D5\u30A1\u30A4\u30EB\uFF08PNG / JPEG / GIF / WebP\uFF09\u3068\u3057\u3066\u8AAD\u307F\u53D6\u308C\u307E\u305B\u3093\u3067\u3057\u305F\u3002");
-      }
-      if (sniffed.width > 8192 || sniffed.height > 8192 || sniffed.width > 0 && sniffed.height > 0 && sniffed.width * sniffed.height > 50000000) {
-        throw httpError(400, "\u753B\u50CF\u306E\u5BF8\u6CD5\u304C\u5927\u304D\u3059\u304E\u307E\u3059\uFF08\u5404\u8FBA 8192px \u4EE5\u4E0B\uFF09\u3002");
-      }
-      const bytes = stripImageMetadata(raw, sniffed.mime);
-      if (!bytes) {
-        throw httpError(400, "\u753B\u50CF\u30D5\u30A1\u30A4\u30EB\u306E\u5F62\u5F0F\u304C\u6B63\u3057\u304F\u8AAD\u307F\u53D6\u308C\u307E\u305B\u3093\u3067\u3057\u305F\u3002\u5225\u306E\u30D5\u30A1\u30A4\u30EB\u3067\u304A\u8A66\u3057\u304F\u3060\u3055\u3044\u3002");
-      }
-      const verifiedMime = sniffed.mime;
-      if (mediaOwnerUserId !== null) {
-        await assertUploadQuota(ctx, mediaOwnerUserId, bytes.length);
-      }
-      if (mediaOwnerUserId !== null) {
-        const quotaMb = Number.parseInt(await getRawSetting(ctx, "media_quota_mb") || "0", 10) || 0;
-        if (quotaMb > 0) {
-          const dbq = ctx.db();
-          const mine = await dbq.select().from(media).where(eq(media.ownerUserId, mediaOwnerUserId));
-          const used = mine.reduce((s, m) => s + m.size, 0);
-          if (used + bytes.length > quotaMb * 1024 * 1024) {
-            throw httpError(403, `\u30E1\u30C7\u30A3\u30A2\u5BB9\u91CF\u306E\u4E0A\u9650\uFF08${quotaMb} MB\uFF09\u306B\u9054\u3057\u3066\u3044\u307E\u3059\u3002`);
-          }
-        }
-      }
-      const blobKey = `media/${Date.now().toString(36)}-${randomToken(6)}`;
-      await ctx.blobs.put(blobKey, bytes, { contentType: verifiedMime });
-      const db = ctx.db();
-      const [inserted] = await db.insert(media).values({
-        name: args.name,
-        blobKey,
-        mime: verifiedMime,
-        size: bytes.length,
-        alt: args.alt,
-        blogId: ctxBlogId(),
-        ownerUserId: mediaOwnerUserId
-      }).returning();
-      if (!inserted)
-        throw new Error("\u753B\u50CF\u306E\u4FDD\u5B58\u306B\u5931\u6557\u3057\u307E\u3057\u305F\u3002");
-      const url = await ctx.blobs.getUrl(blobKey);
-      ctx.invalidateQueries();
-      return { id: inserted.id, url };
+      const r = await uploadMediaImpl(ctx, args, mediaOwnerUserId);
+      return { id: r.id, url: r.url };
     }
   }),
   fetchLinkMeta: defineAction({
@@ -34570,51 +34933,13 @@ Sitemap: ${base}/sitemap.xml`;
     }),
     async handler(ctx, args) {
       const attachAccess = await requireAdminOrArticle(ctx, args.token, args.articleId, "poster");
-      const name = sanitizeAttachmentName(args.name);
-      const ext = name.includes(".") ? name.split(".").pop().toLowerCase() : "";
-      const spec = ATTACHMENT_TYPES[ext];
-      if (!spec) {
-        throw httpError(400, "\u6DFB\u4ED8\u3067\u304D\u308B\u306E\u306F PDF / ZIP / tar / gzip / \u30C6\u30AD\u30B9\u30C8\uFF08txt\u30FBcsv\u30FBmd\u30FBjson\uFF09/ Office\u6587\u66F8\uFF08docx\u30FBxlsx\u30FBpptx\uFF09/ EPUB / \u30D5\u30A9\u30F3\u30C8\uFF08woff\u30FBwoff2\u30FBttf\u30FBotf\uFF09\u306E\u307F\u3067\u3059\u3002");
-      }
-      let bytes;
-      try {
-        bytes = new Uint8Array(Buffer.from(args.dataBase64, "base64"));
-      } catch {
-        throw httpError(400, "\u30D5\u30A1\u30A4\u30EB\u30C7\u30FC\u30BF\u304C\u6B63\u3057\u304F\u8AAD\u307F\u53D6\u308C\u307E\u305B\u3093\u3067\u3057\u305F\u3002");
-      }
-      if (bytes.length === 0)
-        throw httpError(400, "\u7A7A\u306E\u30D5\u30A1\u30A4\u30EB\u306F\u6DFB\u4ED8\u3067\u304D\u307E\u305B\u3093\u3002");
-      if (bytes.length > ATTACHMENT_MAX_BYTES) {
-        throw httpError(400, "\u30D5\u30A1\u30A4\u30EB\u30B5\u30A4\u30BA\u306F5MB\u307E\u3067\u3067\u3059\u3002");
-      }
-      if (!attachmentMagicOk(bytes, spec.family)) {
-        throw httpError(400, "\u30D5\u30A1\u30A4\u30EB\u306E\u5185\u5BB9\u304C\u62E1\u5F35\u5B50\u3068\u4E00\u81F4\u3057\u307E\u305B\u3093\u3067\u3057\u305F\u3002");
-      }
-      const db = ctx.db();
-      const existing = await db.select().from(articleAttachments).where(eq(articleAttachments.articleId, args.articleId));
-      if (existing.length >= ATTACHMENT_MAX_PER_ARTICLE) {
-        throw httpError(400, "\u6DFB\u4ED8\u30D5\u30A1\u30A4\u30EB\u306F1\u8A18\u4E8B\u306B\u3064\u304D10\u4EF6\u307E\u3067\u3067\u3059\u3002");
-      }
+      let quotaUserId = null;
       if (!attachAccess.admin) {
         const attachBlogId = await articleBlogId(ctx, args.articleId);
         const attachBlog = await getBlogById(ctx, attachBlogId);
-        const quotaUserId = (attachBlog ? await blogOwnerUserId(ctx, attachBlog) : null) ?? attachAccess.user?.id ?? null;
-        if (quotaUserId)
-          await assertUploadQuota(ctx, quotaUserId, bytes.length);
+        quotaUserId = (attachBlog ? await blogOwnerUserId(ctx, attachBlog) : null) ?? attachAccess.user?.id ?? null;
       }
-      const blobKey = `attachments/${args.articleId}/${Date.now().toString(36)}-${randomToken(6)}.${ext}`;
-      await ctx.blobs.put(blobKey, bytes, { contentType: spec.mime });
-      const [inserted] = await db.insert(articleAttachments).values({
-        articleId: args.articleId,
-        name,
-        blobKey,
-        mime: spec.mime,
-        size: bytes.length
-      }).returning();
-      if (!inserted)
-        throw new Error("\u6DFB\u4ED8\u30D5\u30A1\u30A4\u30EB\u306E\u4FDD\u5B58\u306B\u5931\u6557\u3057\u307E\u3057\u305F\u3002");
-      ctx.invalidateQueries();
-      return { id: inserted.id, name: inserted.name, mime: inserted.mime, size: inserted.size };
+      return uploadAttachmentImpl(ctx, args, quotaUserId);
     }
   }),
   deleteAttachment: defineAction({
@@ -35639,7 +35964,7 @@ Sitemap: ${base}/sitemap.xml`;
     }
   }),
   apiCreateBlog: defineAction({
-    description: "Blog API for agents: creates a new blog owned by the account that owns the API key. Requires the account's blog-creation permission (granted by the operator). The slug becomes the blog's subdomain (<slug>.parumenn.com); no further setup is needed. New blogs start non-indexable until the operator enables search visibility.",
+    description: "Blog API for agents: creates a new blog owned by the account that owns the API key. Requires the account's blog-creation permission (granted by the operator). The slug becomes the blog's subdomain (<slug>.parumenn.com); no further setup is needed. New blogs start indexable according to the operator's site setting new_blog_indexable_default (shipped default: indexable from creation); the operator keeps a per-blog kill switch in the console.",
     request: object({
       apiKey: string2().min(1).max(200),
       slug: string2().min(1).max(100),
@@ -35687,7 +36012,7 @@ Sitemap: ${base}/sitemap.xml`;
         adsEnabled: true,
         fontHeading: "",
         fontBody: "",
-        indexable: false,
+        indexable: await newBlogIndexableDefault(ctx),
         status: "active"
       }).returning();
       if (!inserted)
@@ -35754,7 +36079,7 @@ Sitemap: ${base}/sitemap.xml`;
     }
   }),
   apiUpdateBlog: defineAction({
-    description: "Blog API for agents: updates a blog's name, description, logo, and fonts. Only the blog's owner account may call it. Search visibility (indexable) and ad display (adsEnabled) are operator-only and cannot be changed here.",
+    description: "Blog API for agents: updates a blog's name, description, logo, fonts, and the PERK-C/G/L settings (customCss, per-slot adHtml, theme \u2014 paid-gated exactly like saveBlog). Only the blog's owner account may call it. Search visibility (indexable) and ad display (adsEnabled) are operator-only and cannot be changed here.",
     request: object({
       apiKey: string2().min(1).max(200),
       blogSlug: string2().min(1).max(100),
@@ -35763,7 +36088,13 @@ Sitemap: ${base}/sitemap.xml`;
       logoKey: string2().max(500).optional(),
       adsEnabled: boolean2().optional(),
       fontHeading: string2().max(20).optional(),
-      fontBody: string2().max(20).optional()
+      fontBody: string2().max(20).optional(),
+      customCss: string2().max(50000).optional(),
+      adHtmlTop: string2().max(20000).optional(),
+      adHtmlInline: string2().max(20000).optional(),
+      adHtmlBottom: string2().max(20000).optional(),
+      adHtmlSidebar: string2().max(20000).optional(),
+      theme: string2().max(50).optional()
     }),
     response: object({ ok: literal(true), blogId: number2(), slug: string2(), url: string2() }),
     async handler(ctx, args) {
@@ -35789,6 +36120,38 @@ Sitemap: ${base}/sitemap.xml`;
         patch.fontHeading = args.fontHeading;
       if (args.fontBody !== undefined)
         patch.fontBody = args.fontBody;
+      const ownerPaidUB = await blogOwnerIsPaid(ctx, blog);
+      if (!ownerPaidUB) {
+        if (args.customCss !== undefined && args.customCss.trim() !== "") {
+          throw httpError(403, "\u30AB\u30B9\u30BF\u30E0CSS\u306F\u6709\u6599\u30D7\u30E9\u30F3\u306E\u6A5F\u80FD\u3067\u3059\u3002");
+        }
+        const adFieldsUB = [
+          ["\u4E0A\u90E8", args.adHtmlTop],
+          ["\u672C\u6587\u4E2D", args.adHtmlInline],
+          ["\u4E0B\u90E8", args.adHtmlBottom],
+          ["\u30B5\u30A4\u30C9\u30D0\u30FC", args.adHtmlSidebar]
+        ];
+        for (const [label, v] of adFieldsUB) {
+          if (v !== undefined && v.trim() !== "") {
+            throw httpError(403, `\u5E83\u544A\u30B3\u30FC\u30C9\uFF08${label}\uFF09\u306E\u8A2D\u5B9A\u306F\u6709\u6599\u30D7\u30E9\u30F3\u306E\u6A5F\u80FD\u3067\u3059\u3002`);
+          }
+        }
+        if (args.theme !== undefined && isPremiumTheme(args.theme)) {
+          throw httpError(403, "\u3053\u306E\u30C6\u30FC\u30DE\u306F\u6709\u6599\u30D7\u30E9\u30F3\u306E\u6A5F\u80FD\u3067\u3059\u3002");
+        }
+      }
+      if (args.customCss !== undefined)
+        patch.customCss = args.customCss;
+      if (args.adHtmlTop !== undefined)
+        patch.adHtmlTop = args.adHtmlTop;
+      if (args.adHtmlInline !== undefined)
+        patch.adHtmlInline = args.adHtmlInline;
+      if (args.adHtmlBottom !== undefined)
+        patch.adHtmlBottom = args.adHtmlBottom;
+      if (args.adHtmlSidebar !== undefined)
+        patch.adHtmlSidebar = args.adHtmlSidebar;
+      if (args.theme !== undefined)
+        patch.theme = args.theme;
       await db.update(blogs).set(patch).where(eq(blogs.id, blog.id));
       await recordBlogEvent(ctx, blog.id, account.id, "api", "update", {
         fields: Object.keys(patch).filter((k) => k !== "updatedAt")
@@ -35796,6 +36159,1098 @@ Sitemap: ${base}/sitemap.xml`;
       ctx.invalidateQueries();
       const settings2 = await loadSettings(ctx);
       return { ok: true, blogId: blog.id, slug: blog.slug, url: blogBaseUrl(blog, settings2) };
+    }
+  }),
+  apiGetArticle: defineAction({
+    description: "Blog API for agents: returns the FULL article (body Markdown unabridged, paid parts included) for an article of a blog the API account belongs to. Address it by id, or by blogSlug + slug (lang picks that language edition of the group). Out-of-scope and trashed articles return the uniform 404.",
+    request: object({
+      apiKey: string2().min(1).max(200),
+      id: number2().int().positive().optional(),
+      blogSlug: string2().max(100).optional(),
+      slug: string2().max(200).optional(),
+      lang: string2().max(8).optional()
+    }),
+    response: object({
+      article: object({
+        id: number2(),
+        blogId: number2(),
+        blogSlug: string2(),
+        slug: string2(),
+        title: string2(),
+        subtitle: string2(),
+        body: string2(),
+        excerpt: string2(),
+        category: string2(),
+        tags: array(string2()),
+        status: _enum(STATUS),
+        featured: boolean2(),
+        coverKey: string2(),
+        series: string2(),
+        seriesOrder: number2(),
+        paid: boolean2(),
+        paidUrl: string2(),
+        noindex: boolean2(),
+        visibility: _enum(["public", "unlisted", "password"]),
+        scheduledAt: string2().nullable(),
+        publishedAt: string2().nullable(),
+        createdAt: string2(),
+        updatedAt: string2(),
+        url: string2(),
+        attachments: array(object({ id: number2(), name: string2(), mime: string2(), size: number2() })),
+        edition: object({
+          lang: string2(),
+          groupId: number2(),
+          isDefault: boolean2(),
+          editions: array(object({
+            articleId: number2(),
+            lang: string2(),
+            slug: string2(),
+            status: _enum(STATUS)
+          }))
+        })
+      })
+    }),
+    async handler(ctx, args) {
+      const account = await apiRequireAccount(ctx, args.apiKey);
+      const db = ctx.db();
+      let row;
+      if (args.id) {
+        row = (await db.select().from(articles).where(eq(articles.id, args.id)))[0];
+      } else if (args.blogSlug && args.slug) {
+        const blog = await getBlogBySlug(ctx, args.blogSlug);
+        if (!blog)
+          throw httpError(404, "\u8A18\u4E8B\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+        row = (await db.select().from(articles).where(eq(articles.slug, args.slug))).filter((a) => (a.blogId ?? 1) === blog.id)[0];
+        if (row && args.lang && articleLangOf(row) !== args.lang) {
+          const siblings = await editionsOfGroup(ctx, row);
+          row = siblings.find((a) => articleLangOf(a) === args.lang && !a.deletedAt) ?? undefined;
+        }
+      } else {
+        throw httpError(400, "id\u3001\u307E\u305F\u306F blogSlug \u3068 slug \u306E\u7D44\u307F\u5408\u308F\u305B\u3092\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044\u3002");
+      }
+      if (!row || row.deletedAt)
+        throw httpError(404, "\u8A18\u4E8B\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+      const role = await blogMemberRole(ctx, row.blogId ?? 1, account.id);
+      if (!role)
+        throw httpError(404, "\u8A18\u4E8B\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+      const blog = await getBlogById(ctx, row.blogId ?? 1);
+      if (!blog)
+        throw httpError(404, "\u8A18\u4E8B\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+      const settings2 = await loadSettings(ctx);
+      const group = (await editionsOfGroup(ctx, row)).filter((a) => !a.deletedAt);
+      return {
+        article: {
+          id: row.id,
+          blogId: blog.id,
+          blogSlug: blog.slug,
+          slug: row.slug,
+          title: row.title,
+          subtitle: row.subtitle,
+          body: row.body,
+          excerpt: row.excerpt,
+          category: row.category,
+          tags: parseTags(row.tags),
+          status: row.status,
+          featured: row.featured,
+          coverKey: row.coverKey,
+          series: row.series,
+          seriesOrder: row.seriesOrder,
+          paid: row.paid,
+          paidUrl: row.paidUrl,
+          noindex: row.noindex,
+          visibility: visibilityOf(row),
+          scheduledAt: row.scheduledAt ? row.scheduledAt.toISOString() : null,
+          publishedAt: row.publishedAt ? row.publishedAt.toISOString() : null,
+          createdAt: row.createdAt.toISOString(),
+          updatedAt: row.updatedAt.toISOString(),
+          url: `${blogBaseUrl(blog, settings2)}${articlePathOf(row)}`,
+          attachments: await attachmentsOf(ctx, row.id),
+          edition: {
+            lang: articleLangOf(row),
+            groupId: articleGroupIdOf(row),
+            isDefault: isDefaultEdition(row),
+            editions: group.map((a) => ({
+              articleId: a.id,
+              lang: articleLangOf(a),
+              slug: a.slug,
+              status: a.status
+            }))
+          }
+        }
+      };
+    }
+  }),
+  apiListArticles: defineAction({
+    description: "Blog API for agents: lists articles of the blogs the API account belongs to (summaries, any status except trashed), newest first. Optionally scoped to one blogSlug and/or one status.",
+    request: object({
+      apiKey: string2().min(1).max(200),
+      blogSlug: string2().max(100).optional(),
+      status: _enum(STATUS).optional(),
+      limit: number2().int().positive().max(100).default(50),
+      offset: number2().int().min(0).default(0)
+    }),
+    response: object({
+      articles: array(articleSummarySchema),
+      total: number2()
+    }),
+    async handler(ctx, args) {
+      const account = await apiRequireAccount(ctx, args.apiKey);
+      const db = ctx.db();
+      const blogIds = await apiScopedBlogIds(ctx, account);
+      let wanted = blogIds;
+      if (args.blogSlug) {
+        const blog = await getBlogBySlug(ctx, args.blogSlug);
+        if (!blog || !blogIds.includes(blog.id))
+          throw httpError(404, "\u30D6\u30ED\u30B0\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+        wanted = [blog.id];
+      }
+      const rows = (await db.select().from(articles)).filter((a) => wanted.includes(a.blogId ?? 1) && !a.deletedAt && (!args.status || a.status === args.status)).sort((a, b) => b.id - a.id);
+      return {
+        articles: rows.slice(args.offset, args.offset + args.limit).map(toSummary),
+        total: rows.length
+      };
+    }
+  }),
+  apiUpdateArticle: defineAction({
+    description: "Blog API for agents: updates an article of a blog the API account belongs to, through the SAME save path as the Web editor (saveArticleImpl): revision snapshot, paid-boundary excerpt handling, S-3 date clamping and publish side effects are identical. Slug changes are APPLIED and leave a redirect from the old path (same as the editor). Status transitions: published = publish now, draft = back to draft, scheduled (+ scheduledAt) = scheduled publishing, PERK-O paid-gated. Paid settings (paid/paidUrl) are writable here.",
+    request: object({
+      apiKey: string2().min(1).max(200),
+      id: number2().int().positive(),
+      slug: string2().max(200).optional(),
+      title: string2().trim().min(1).max(200).optional(),
+      subtitle: string2().max(300).optional(),
+      body: string2().trim().min(1).max(200000).optional(),
+      excerpt: string2().max(500).optional(),
+      category: string2().trim().min(1).max(100).optional(),
+      tags: array(string2().trim().min(1).max(50)).max(20).optional(),
+      coverKey: string2().max(500).optional(),
+      series: string2().max(100).optional(),
+      seriesOrder: number2().int().min(0).max(9999).optional(),
+      featured: boolean2().optional(),
+      status: _enum(STATUS).optional(),
+      scheduledAt: string2().max(40).nullable().optional(),
+      paid: boolean2().optional(),
+      paidUrl: string2().max(500).optional(),
+      noindex: boolean2().optional(),
+      visibility: _enum(["public", "unlisted", "password"]).optional(),
+      accessPassword: string2().max(200).optional(),
+      ogTitle: string2().max(200).optional(),
+      ogDescription: string2().max(500).optional(),
+      ogImageKey: string2().max(500).optional()
+    }),
+    response: object({
+      id: number2(),
+      slug: string2(),
+      updatedAt: string2(),
+      url: string2()
+    }),
+    async handler(ctx, args) {
+      const account = await apiRequireAccount(ctx, args.apiKey);
+      const { row, blog, role } = await apiArticleScope(ctx, account, args.id);
+      const paidUrl = args.paidUrl ?? row.paidUrl;
+      assertHttpUrlOrEmpty(paidUrl, "\u6709\u6599\u7248URL");
+      let status = args.status ?? row.status;
+      if (args.status === undefined && args.scheduledAt !== undefined) {
+        if (args.scheduledAt)
+          status = "scheduled";
+        else if (row.status === "scheduled")
+          status = "draft";
+      }
+      const scheduledAt = status === "scheduled" ? args.scheduledAt !== undefined ? args.scheduledAt : row.scheduledAt ? row.scheduledAt.toISOString() : null : null;
+      if (status === "scheduled") {
+        if (!scheduledAt) {
+          throw httpError(400, "\u4E88\u7D04\u6295\u7A3F\u306B\u306F scheduledAt\uFF08ISO 8601\uFF09\u3092\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044\u3002");
+        }
+        if (Number.isNaN(new Date(scheduledAt).getTime())) {
+          throw httpError(400, "scheduledAt \u306E\u65E5\u6642\u5F62\u5F0F\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093\uFF08ISO 8601\u3067\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044\uFF09\u3002");
+        }
+        const ownerPaid = account.ownerUserId ? await userIsPaid(ctx, account.ownerUserId) : await blogOwnerIsPaid(ctx, blog);
+        if (!ownerPaid) {
+          throw httpError(403, "API\u304B\u3089\u306E\u4E88\u7D04\u6295\u7A3F\u306F\u6709\u6599\u30D7\u30E9\u30F3\u3067\u5229\u7528\u3067\u304D\u307E\u3059");
+        }
+      }
+      const ownerUser = account.ownerUserId ? await getUserById(ctx, account.ownerUserId) : null;
+      const saveArgs = {
+        id: row.id,
+        slug: args.slug ?? row.slug,
+        title: args.title ?? row.title,
+        subtitle: args.subtitle ?? row.subtitle,
+        body: args.body ?? row.body,
+        excerpt: args.excerpt ?? (args.body !== undefined ? "" : row.excerpt),
+        category: args.category ?? row.category,
+        tags: args.tags ?? parseTags(row.tags),
+        status,
+        featured: args.featured ?? row.featured,
+        coverKey: args.coverKey ?? row.coverKey,
+        accountId: account.id,
+        adsDisabled: row.adsDisabled,
+        series: args.series ?? row.series,
+        seriesOrder: args.seriesOrder ?? row.seriesOrder,
+        paid: args.paid ?? row.paid,
+        paidUrl,
+        noindex: args.noindex ?? row.noindex,
+        scheduledAt,
+        visibility: args.visibility,
+        accessPassword: args.accessPassword,
+        ogTitle: args.ogTitle,
+        ogDescription: args.ogDescription,
+        ogImageKey: args.ogImageKey
+      };
+      const saved = await saveArticleImpl(ctx, saveArgs, { admin: false, user: ownerUser ?? undefined, role }, blog.id);
+      const settings2 = await loadSettings(ctx);
+      const fresh = (await ctx.db().select().from(articles).where(eq(articles.id, row.id)))[0] ?? row;
+      return {
+        id: saved.id,
+        slug: saved.slug,
+        updatedAt: saved.updatedAt,
+        url: `${blogBaseUrl(blog, settings2)}${articlePathOf(fresh)}`
+      };
+    }
+  }),
+  apiDeleteArticle: defineAction({
+    description: "Blog API for agents: deletes an article of a blog the API account belongs to. This is the editor's TRASH (soft delete): deleted_at is set, the status is forced to draft and the article disappears from every public surface immediately; it can be restored from the dashboard trash, and permanent purge also stays in the dashboard.",
+    request: object({
+      apiKey: string2().min(1).max(200),
+      id: number2().int().positive()
+    }),
+    response: object({ ok: literal(true) }),
+    async handler(ctx, args) {
+      const account = await apiRequireAccount(ctx, args.apiKey);
+      const { row } = await apiArticleScope(ctx, account, args.id);
+      const db = ctx.db();
+      await db.update(articles).set({
+        deletedAt: new Date,
+        preTrashStatus: row.status,
+        status: "draft",
+        updatedAt: new Date
+      }).where(eq(articles.id, row.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    }
+  }),
+  apiUploadMedia: defineAction({
+    description: "Blog API for agents: uploads one image (PNG/JPEG/GIF/WebP, about 5 MB max) into the API account owner's media library, through the same path as the session upload (magic-byte validation, metadata stripping, P-3 plan quota against the owner user). Returns mediaId and key; reference it as media:<mediaId> (e.g. as coverKey).",
+    request: object({
+      apiKey: string2().min(1).max(200),
+      filename: string2().trim().min(1).max(200).default("upload"),
+      dataBase64: string2().min(1).max(7000000),
+      alt: string2().max(300).default("")
+    }),
+    response: object({ mediaId: number2(), key: string2(), url: string2() }),
+    async handler(ctx, args) {
+      const account = await apiRequireAccount(ctx, args.apiKey);
+      if (!account.ownerUserId) {
+        throw httpError(403, "\u3053\u306EAPI\u30A2\u30AB\u30A6\u30F3\u30C8\u306B\u306F\u6240\u6709\u8005\u30E6\u30FC\u30B6\u30FC\u304C\u7D10\u3065\u3044\u3066\u3044\u306A\u3044\u305F\u3081\u3001\u30E1\u30C7\u30A3\u30A2\u3092\u30A2\u30C3\u30D7\u30ED\u30FC\u30C9\u3067\u304D\u307E\u305B\u3093\u3002");
+      }
+      checkRateLimit(`upload:${account.ownerUserId}`, 60, 60 * 60000);
+      checkRateLimit(`uploadip:${sourceIp()}`, 120, 60 * 60000);
+      const r = await uploadMediaImpl(ctx, { name: args.filename, dataBase64: args.dataBase64, alt: args.alt }, account.ownerUserId);
+      return { mediaId: r.id, key: r.key, url: r.url };
+    }
+  }),
+  apiListMedia: defineAction({
+    description: "Blog API for agents: lists the API account owner's media-library images, newest first.",
+    request: object({
+      apiKey: string2().min(1).max(200),
+      limit: number2().int().positive().max(100).default(50)
+    }),
+    response: object({
+      media: array(object({
+        id: number2(),
+        name: string2(),
+        mime: string2(),
+        size: number2(),
+        alt: string2(),
+        key: string2(),
+        url: string2(),
+        createdAt: string2()
+      }))
+    }),
+    async handler(ctx, args) {
+      const account = await apiRequireAccount(ctx, args.apiKey);
+      if (!account.ownerUserId) {
+        throw httpError(403, "\u3053\u306EAPI\u30A2\u30AB\u30A6\u30F3\u30C8\u306B\u306F\u6240\u6709\u8005\u30E6\u30FC\u30B6\u30FC\u304C\u7D10\u3065\u3044\u3066\u3044\u307E\u305B\u3093\u3002");
+      }
+      const db = ctx.db();
+      const rows = (await db.select().from(media).where(eq(media.ownerUserId, account.ownerUserId))).sort((a, b) => b.id - a.id).slice(0, args.limit);
+      const out = [];
+      for (const m of rows) {
+        out.push({
+          id: m.id,
+          name: m.name,
+          mime: m.mime,
+          size: m.size,
+          alt: m.alt,
+          key: m.blobKey,
+          url: await ctx.blobs.getUrl(m.blobKey),
+          createdAt: m.createdAt.toISOString()
+        });
+      }
+      return { media: out };
+    }
+  }),
+  apiDeleteMedia: defineAction({
+    description: "Blog API for agents: deletes one of the API account owner's media-library images (row + blob). Media of other users returns the uniform 404.",
+    request: object({
+      apiKey: string2().min(1).max(200),
+      mediaId: number2().int().positive()
+    }),
+    response: object({ ok: literal(true) }),
+    async handler(ctx, args) {
+      const account = await apiRequireAccount(ctx, args.apiKey);
+      const db = ctx.db();
+      const rows = await db.select().from(media).where(eq(media.id, args.mediaId));
+      const row = rows[0];
+      if (!row || !account.ownerUserId || row.ownerUserId !== account.ownerUserId) {
+        throw httpError(404, "\u30E1\u30C7\u30A3\u30A2\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+      }
+      await db.delete(media).where(eq(media.id, row.id));
+      await ctx.blobs.delete(row.blobKey).catch(() => {
+        return;
+      });
+      ctx.invalidateQueries();
+      return { ok: true };
+    }
+  }),
+  apiUploadAttachment: defineAction({
+    description: "Blog API for agents: attaches a document/archive/font file to an article of a blog the API account belongs to, through the same path as the session upload (extension allowlist + magic bytes, 5 MB per file, 10 per article, P-3 quota against the blog owner).",
+    request: object({
+      apiKey: string2().min(1).max(200),
+      articleId: number2().int().positive(),
+      filename: string2().min(1).max(200),
+      dataBase64: string2().min(1).max(ATTACHMENT_MAX_BASE64)
+    }),
+    response: object({
+      attachmentId: number2(),
+      name: string2(),
+      mime: string2(),
+      size: number2()
+    }),
+    async handler(ctx, args) {
+      const account = await apiRequireAccount(ctx, args.apiKey);
+      const { blog } = await apiArticleScope(ctx, account, args.articleId);
+      const quotaUserId = await blogOwnerUserId(ctx, blog) ?? account.ownerUserId ?? null;
+      const r = await uploadAttachmentImpl(ctx, { articleId: args.articleId, name: args.filename, dataBase64: args.dataBase64 }, quotaUserId);
+      return { attachmentId: r.id, name: r.name, mime: r.mime, size: r.size };
+    }
+  }),
+  apiListComments: defineAction({
+    description: "Blog API for agents: lists reader comments for moderation across the blogs the API account owns (plus comments on articles this account authored), newest first, optionally filtered by status (pending/approved) and/or blogSlug.",
+    request: object({
+      apiKey: string2().min(1).max(200),
+      blogSlug: string2().max(100).optional(),
+      status: _enum(["pending", "approved"]).optional(),
+      limit: number2().int().positive().max(100).default(50)
+    }),
+    response: object({
+      comments: array(object({
+        id: number2(),
+        articleId: number2(),
+        articleTitle: string2(),
+        blogId: number2(),
+        blogSlug: string2(),
+        name: string2(),
+        body: string2(),
+        status: _enum(["pending", "approved"]),
+        createdAt: string2()
+      }))
+    }),
+    async handler(ctx, args) {
+      const account = await apiRequireAccount(ctx, args.apiKey);
+      const db = ctx.db();
+      const memberships = await db.select().from(blogMembers).where(eq(blogMembers.accountId, account.id));
+      const ownedBlogIds = new Set(memberships.filter((m) => m.role === "owner").map((m) => m.blogId));
+      let restrictBlogId = null;
+      if (args.blogSlug) {
+        const blog = await getBlogBySlug(ctx, args.blogSlug);
+        if (!blog || !memberships.some((m) => m.blogId === blog.id)) {
+          throw httpError(404, "\u30D6\u30ED\u30B0\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+        }
+        restrictBlogId = blog.id;
+      }
+      const rows = (await db.select().from(comments).orderBy(desc(comments.id)).limit(200)).filter((c) => !args.status || c.status === args.status);
+      const articles2 = await db.select().from(articles);
+      const byId = new Map(articles2.map((a) => [a.id, a]));
+      const blogs2 = await db.select().from(blogs);
+      const slugOf = new Map(blogs2.map((b) => [b.id, b.slug]));
+      const scoped = rows.filter((c) => {
+        const art = byId.get(c.articleId);
+        if (!art)
+          return false;
+        if (restrictBlogId !== null && (art.blogId ?? 1) !== restrictBlogId)
+          return false;
+        return ownedBlogIds.has(art.blogId ?? 1) || art.accountId === account.id;
+      });
+      return {
+        comments: scoped.slice(0, args.limit).map((c) => {
+          const art = byId.get(c.articleId);
+          return {
+            id: c.id,
+            articleId: c.articleId,
+            articleTitle: art?.title ?? "\uFF08\u524A\u9664\u3055\u308C\u305F\u8A18\u4E8B\uFF09",
+            blogId: art?.blogId ?? 1,
+            blogSlug: slugOf.get(art?.blogId ?? 1) ?? "",
+            name: c.name,
+            body: c.body,
+            status: c.status,
+            createdAt: c.createdAt.toISOString()
+          };
+        })
+      };
+    }
+  }),
+  apiSetCommentStatus: defineAction({
+    description: "Blog API for agents: approves a reader comment (status=approved, becomes public) or hides it again (status=pending, the product's only non-public state besides deletion). Scope: comments on blogs the API account owns, or on articles this account authored; anything else is the uniform 404.",
+    request: object({
+      apiKey: string2().min(1).max(200),
+      id: number2().int().positive(),
+      status: _enum(["approved", "pending"])
+    }),
+    response: object({ ok: literal(true) }),
+    async handler(ctx, args) {
+      const account = await apiRequireAccount(ctx, args.apiKey);
+      await apiCommentScope(ctx, account, args.id);
+      const db = ctx.db();
+      await db.update(comments).set({ status: args.status }).where(eq(comments.id, args.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    }
+  }),
+  apiDeleteComment: defineAction({
+    description: "Blog API for agents: permanently deletes one reader comment. Same scope as apiSetCommentStatus; out-of-scope is the uniform 404.",
+    request: object({
+      apiKey: string2().min(1).max(200),
+      id: number2().int().positive()
+    }),
+    response: object({ ok: literal(true) }),
+    async handler(ctx, args) {
+      const account = await apiRequireAccount(ctx, args.apiKey);
+      await apiCommentScope(ctx, account, args.id);
+      const db = ctx.db();
+      await db.delete(comments).where(eq(comments.id, args.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    }
+  }),
+  apiGetPollResults: defineAction({
+    description: "Blog API for agents: poll tallies (question/options/counts/total/closed) for one article of a blog the API account belongs to \u2014 the same numbers the author dashboard shows.",
+    request: object({
+      apiKey: string2().min(1).max(200),
+      articleId: number2().int().positive()
+    }),
+    response: object({ polls: array(pollStateSchema) }),
+    async handler(ctx, args) {
+      const account = await apiRequireAccount(ctx, args.apiKey);
+      const { row } = await apiArticleScope(ctx, account, args.articleId, { includeTrashed: true });
+      return { polls: await pollStatesFor(ctx, row.id, row.body, null) };
+    }
+  }),
+  apiListTaxonomy: defineAction({
+    description: "Blog API for agents: the categories, tags and series actually in use on the API account's blogs (non-trashed articles), each with its article count. Optionally scoped to one blogSlug.",
+    request: object({
+      apiKey: string2().min(1).max(200),
+      blogSlug: string2().max(100).optional()
+    }),
+    response: object({
+      categories: array(object({ name: string2(), count: number2() })),
+      tags: array(object({ name: string2(), count: number2() })),
+      series: array(object({ name: string2(), count: number2() }))
+    }),
+    async handler(ctx, args) {
+      const account = await apiRequireAccount(ctx, args.apiKey);
+      const db = ctx.db();
+      const blogIds = await apiScopedBlogIds(ctx, account);
+      let wanted = blogIds;
+      if (args.blogSlug) {
+        const blog = await getBlogBySlug(ctx, args.blogSlug);
+        if (!blog || !blogIds.includes(blog.id))
+          throw httpError(404, "\u30D6\u30ED\u30B0\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+        wanted = [blog.id];
+      }
+      const rows = (await db.select().from(articles)).filter((a) => wanted.includes(a.blogId ?? 1) && !a.deletedAt);
+      const tally = (names) => {
+        const map = new Map;
+        for (const n of names)
+          if (n)
+            map.set(n, (map.get(n) ?? 0) + 1);
+        return [...map.entries()].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+      };
+      return {
+        categories: tally(rows.map((a) => a.category)),
+        tags: tally(rows.flatMap((a) => parseTags(a.tags))),
+        series: tally(rows.map((a) => a.series))
+      };
+    }
+  }),
+  apiGetMyPlan: defineAction({
+    description: "Blog API for agents: the API account owner's plan state and storage usage \u2014 the same payload as the session getMyPlan (effective plan, source/status, usage vs limit, price, sales flag).",
+    request: object({ apiKey: string2().min(1).max(200) }),
+    response: object({
+      plan: _enum(["free", "paid"]),
+      rawPlan: string2(),
+      source: string2(),
+      status: string2(),
+      usageBytes: number2(),
+      limitBytes: number2(),
+      priceJpy: number2(),
+      salesEnabled: boolean2()
+    }),
+    async handler(ctx, args) {
+      const account = await apiRequireAccount(ctx, args.apiKey);
+      if (!account.ownerUserId) {
+        throw httpError(403, "\u3053\u306EAPI\u30A2\u30AB\u30A6\u30F3\u30C8\u306B\u306F\u6240\u6709\u8005\u30E6\u30FC\u30B6\u30FC\u304C\u7D10\u3065\u3044\u3066\u3044\u307E\u305B\u3093\u3002");
+      }
+      const user = await getUserById(ctx, account.ownerUserId);
+      if (!user)
+        throw httpError(403, "\u3053\u306EAPI\u30A2\u30AB\u30A6\u30F3\u30C8\u306B\u306F\u6240\u6709\u8005\u30E6\u30FC\u30B6\u30FC\u304C\u7D10\u3065\u3044\u3066\u3044\u307E\u305B\u3093\u3002");
+      return myPlanPayload(ctx, user);
+    }
+  }),
+  apiGetBlogSettingsExtras: defineAction({
+    description: "Blog API for agents: the blog-settings editor payload (PERK-C/G/J/L + custom domain): RAW stored custom CSS / ad code per slot / theme, whether the owner is paid, and the custom-domain state. Blog owner only; out-of-scope is the uniform 404.",
+    request: object({
+      apiKey: string2().min(1).max(200),
+      blogSlug: string2().min(1).max(100)
+    }),
+    response: object({
+      customCss: string2(),
+      adHtmlTop: string2(),
+      adHtmlInline: string2(),
+      adHtmlBottom: string2(),
+      adHtmlSidebar: string2(),
+      theme: string2(),
+      ownerPaid: boolean2(),
+      customDomain: string2(),
+      customDomainStatus: string2(),
+      customDomainError: string2(),
+      cfConfigured: boolean2()
+    }),
+    async handler(ctx, args) {
+      const account = await apiRequireAccount(ctx, args.apiKey);
+      const { blog } = await apiBlogScope(ctx, account, args.blogSlug, "owner");
+      const cfg = await cfConfig(ctx);
+      return {
+        customCss: blog.customCss,
+        adHtmlTop: blog.adHtmlTop,
+        adHtmlInline: blog.adHtmlInline,
+        adHtmlBottom: blog.adHtmlBottom,
+        adHtmlSidebar: blog.adHtmlSidebar,
+        theme: blog.theme,
+        ownerPaid: await blogOwnerIsPaid(ctx, blog),
+        customDomain: blog.customDomain,
+        customDomainStatus: blog.customDomainStatus,
+        customDomainError: blog.customDomainError,
+        cfConfigured: cfg.configured
+      };
+    }
+  }),
+  apiGetBlogAnalytics: defineAction({
+    description: "Blog API for agents: per-blog view analytics (same core as getBlogAnalytics). Totals and per-day are always returned; the detailed breakdown (per-article, referrers) follows the blog OWNER's effective plan, exactly like the dashboard.",
+    request: object({
+      apiKey: string2().min(1).max(200),
+      blogSlug: string2().min(1).max(100),
+      days: number2().int().min(1).max(90).default(30)
+    }),
+    response: object({
+      totalViews: number2(),
+      perDay: array(object({ date: string2(), views: number2() })),
+      detailed: boolean2(),
+      perArticle: array(object({ articleId: number2(), title: string2(), views: number2() })),
+      referrers: array(object({ host: string2(), views: number2() }))
+    }),
+    async handler(ctx, args) {
+      const account = await apiRequireAccount(ctx, args.apiKey);
+      const { blog } = await apiBlogScope(ctx, account, args.blogSlug, "poster");
+      return blogAnalyticsImpl(ctx, blog.id, args.days, await blogOwnerIsPaid(ctx, blog));
+    }
+  }),
+  apiListBlogRedirects: defineAction({
+    description: "Blog API for agents: lists a blog's owner-managed path redirect rules (PERK-J). Blog owner only; readable regardless of plan (mirrors listBlogRedirects).",
+    request: object({
+      apiKey: string2().min(1).max(200),
+      blogSlug: string2().min(1).max(100)
+    }),
+    response: object({
+      redirects: array(object({
+        id: number2(),
+        fromPath: string2(),
+        toPath: string2(),
+        createdAt: string2()
+      }))
+    }),
+    async handler(ctx, args) {
+      const account = await apiRequireAccount(ctx, args.apiKey);
+      const { blog } = await apiBlogScope(ctx, account, args.blogSlug, "owner");
+      const db = ctx.db();
+      const rows = (await db.select().from(blogPathRedirects).where(eq(blogPathRedirects.blogId, blog.id))).sort((a, b) => a.id - b.id);
+      return {
+        redirects: rows.map((r) => ({
+          id: r.id,
+          fromPath: r.fromPath,
+          toPath: r.toPath,
+          createdAt: r.createdAt.toISOString()
+        }))
+      };
+    }
+  }),
+  apiSaveBlogRedirect: defineAction({
+    description: "Blog API for agents: creates or updates one path redirect rule of a blog (PERK-J, paid blogs \u2014 same gate and validation as saveBlogRedirect, via the shared core). Blog owner only.",
+    request: object({
+      apiKey: string2().min(1).max(200),
+      blogSlug: string2().min(1).max(100),
+      id: number2().int().positive().optional(),
+      fromPath: string2().min(1).max(200),
+      toPath: string2().min(1).max(200)
+    }),
+    response: object({ ok: literal(true), id: number2() }),
+    async handler(ctx, args) {
+      const account = await apiRequireAccount(ctx, args.apiKey);
+      const { blog } = await apiBlogScope(ctx, account, args.blogSlug, "owner");
+      if (!await blogOwnerIsPaid(ctx, blog)) {
+        throw httpError(403, "\u30EA\u30C0\u30A4\u30EC\u30AF\u30C8\u8A2D\u5B9A\u306F\u6709\u6599\u30D7\u30E9\u30F3\u306E\u6A5F\u80FD\u3067\u3059\u3002");
+      }
+      return saveBlogRedirectImpl(ctx, blog.id, args);
+    }
+  }),
+  apiDeleteBlogRedirect: defineAction({
+    description: "Blog API for agents: deletes one path redirect rule of a blog. Blog owner only; intentionally NOT plan-gated (mirrors deleteBlogRedirect).",
+    request: object({
+      apiKey: string2().min(1).max(200),
+      blogSlug: string2().min(1).max(100),
+      id: number2().int().positive()
+    }),
+    response: object({ ok: literal(true) }),
+    async handler(ctx, args) {
+      const account = await apiRequireAccount(ctx, args.apiKey);
+      const { blog } = await apiBlogScope(ctx, account, args.blogSlug, "owner");
+      const db = ctx.db();
+      const rows = await db.select().from(blogPathRedirects).where(eq(blogPathRedirects.id, args.id));
+      if (!rows[0] || rows[0].blogId !== blog.id) {
+        throw httpError(404, "\u30EA\u30C0\u30A4\u30EC\u30AF\u30C8\u30EB\u30FC\u30EB\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+      }
+      await db.delete(blogPathRedirects).where(eq(blogPathRedirects.id, args.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    }
+  }),
+  apiListBlogMembers: defineAction({
+    description: "Blog API for agents: lists a blog's members (account name + role + linked user id). Any member of the blog may read it (mirrors listBlogMembers).",
+    request: object({
+      apiKey: string2().min(1).max(200),
+      blogSlug: string2().min(1).max(100)
+    }),
+    response: object({
+      members: array(object({
+        accountId: number2(),
+        name: string2(),
+        role: _enum(["owner", "poster"]),
+        userId: number2().nullable()
+      }))
+    }),
+    async handler(ctx, args) {
+      const account = await apiRequireAccount(ctx, args.apiKey);
+      const { blog } = await apiBlogScope(ctx, account, args.blogSlug, "poster");
+      const db = ctx.db();
+      const rows = await db.select().from(blogMembers).where(eq(blogMembers.blogId, blog.id));
+      const accounts2 = await db.select().from(accounts);
+      const byId = new Map(accounts2.map((a) => [a.id, a]));
+      return {
+        members: rows.sort((a, b) => a.role === b.role ? a.accountId - b.accountId : a.role === "owner" ? -1 : 1).map((m) => ({
+          accountId: m.accountId,
+          name: byId.get(m.accountId)?.name ?? "\uFF08\u524A\u9664\u3055\u308C\u305F\u30A2\u30AB\u30A6\u30F3\u30C8\uFF09",
+          role: m.role,
+          userId: byId.get(m.accountId)?.ownerUserId ?? null
+        }))
+      };
+    }
+  }),
+  apiInviteBlogMember: defineAction({
+    description: "Blog API for agents: invites an existing platform user (by email) to post to a blog (PERK-P) \u2014 the same core as inviteBlogMember, with the API account's owner user as the inviter. Blog owner only, paid-gated inside the shared core.",
+    request: object({
+      apiKey: string2().min(1).max(200),
+      blogSlug: string2().min(1).max(100),
+      email: string2().trim().min(3).max(200)
+    }),
+    response: object({ ok: literal(true), invitationId: number2() }),
+    async handler(ctx, args) {
+      const account = await apiRequireAccount(ctx, args.apiKey);
+      const { blog } = await apiBlogScope(ctx, account, args.blogSlug, "owner");
+      if (!account.ownerUserId) {
+        throw httpError(403, "\u3053\u306EAPI\u30A2\u30AB\u30A6\u30F3\u30C8\u306B\u306F\u6240\u6709\u8005\u30E6\u30FC\u30B6\u30FC\u304C\u7D10\u3065\u3044\u3066\u3044\u306A\u3044\u305F\u3081\u3001\u62DB\u5F85\u3067\u304D\u307E\u305B\u3093\u3002");
+      }
+      const inviter = await getUserById(ctx, account.ownerUserId);
+      if (!inviter) {
+        throw httpError(403, "\u3053\u306EAPI\u30A2\u30AB\u30A6\u30F3\u30C8\u306B\u306F\u6240\u6709\u8005\u30E6\u30FC\u30B6\u30FC\u304C\u7D10\u3065\u3044\u3066\u3044\u307E\u305B\u3093\u3002");
+      }
+      return inviteBlogMemberImpl(ctx, inviter, blog.id, args.email);
+    }
+  }),
+  apiListBlogInvitations: defineAction({
+    description: "Blog API for agents: lists a blog's member invitations (all statuses, newest first). Blog owner only (mirrors the blogId branch of listBlogInvitations).",
+    request: object({
+      apiKey: string2().min(1).max(200),
+      blogSlug: string2().min(1).max(100)
+    }),
+    response: object({
+      invitations: array(object({
+        id: number2(),
+        blogId: number2(),
+        blogSlug: string2(),
+        blogName: string2(),
+        inviterUserId: number2(),
+        inviteeUserId: number2(),
+        inviteeEmail: string2(),
+        status: string2(),
+        createdAt: string2()
+      }))
+    }),
+    async handler(ctx, args) {
+      const account = await apiRequireAccount(ctx, args.apiKey);
+      const { blog } = await apiBlogScope(ctx, account, args.blogSlug, "owner");
+      const db = ctx.db();
+      const rows = (await db.select().from(blogInvitations)).filter((i) => i.blogId === blog.id).sort((a, b) => b.id - a.id).slice(0, 50);
+      const out = [];
+      for (const i of rows) {
+        const invitee = await userById(ctx, i.inviteeUserId);
+        out.push({
+          id: i.id,
+          blogId: i.blogId,
+          blogSlug: blog.slug,
+          blogName: blog.name,
+          inviterUserId: i.inviterUserId,
+          inviteeUserId: i.inviteeUserId,
+          inviteeEmail: invitee?.email ?? "",
+          status: i.status,
+          createdAt: i.createdAt.toISOString()
+        });
+      }
+      return { invitations: out };
+    }
+  }),
+  apiSetCustomDomain: defineAction({
+    description: "Blog API for agents: sets a blog's custom domain (owner only, paid blogs) through the same core as setCustomDomain. Without operator Cloudflare configuration the domain is stored as pending_dns with the operator-setup note \u2014 it never pretends to be active.",
+    request: object({
+      apiKey: string2().min(1).max(200),
+      blogSlug: string2().min(1).max(100),
+      domain: string2().min(1).max(253)
+    }),
+    response: object({
+      ok: literal(true),
+      domain: string2(),
+      status: string2(),
+      configured: boolean2(),
+      dns: object({
+        cnameTarget: string2(),
+        txtName: string2(),
+        txtValue: string2()
+      }),
+      error: string2()
+    }),
+    async handler(ctx, args) {
+      const account = await apiRequireAccount(ctx, args.apiKey);
+      const { blog } = await apiBlogScope(ctx, account, args.blogSlug, "owner");
+      if (!await blogOwnerIsPaid(ctx, blog)) {
+        throw httpError(403, "\u72EC\u81EA\u30C9\u30E1\u30A4\u30F3\u306F\u6709\u6599\u30D7\u30E9\u30F3\u306E\u6A5F\u80FD\u3067\u3059\u3002");
+      }
+      return setCustomDomainImpl(ctx, blog, args.domain);
+    }
+  }),
+  apiRefreshCustomDomainStatus: defineAction({
+    description: "Blog API for agents: re-reads a blog's custom-domain state (owner only) through the same core as refreshCustomDomainStatus. Without Cloudflare configuration it returns the stored state with the operator-setup note and makes NO live Cloudflare call.",
+    request: object({
+      apiKey: string2().min(1).max(200),
+      blogSlug: string2().min(1).max(100)
+    }),
+    response: object({
+      domain: string2(),
+      status: string2(),
+      configured: boolean2(),
+      dns: object({
+        cnameTarget: string2(),
+        txtName: string2(),
+        txtValue: string2()
+      }),
+      error: string2()
+    }),
+    async handler(ctx, args) {
+      const account = await apiRequireAccount(ctx, args.apiKey);
+      const { blog } = await apiBlogScope(ctx, account, args.blogSlug, "owner");
+      return refreshCustomDomainImpl(ctx, blog);
+    }
+  }),
+  apiRemoveCustomDomain: defineAction({
+    description: "Blog API for agents: removes a blog's custom domain (owner only), through the same core as removeCustomDomain.",
+    request: object({
+      apiKey: string2().min(1).max(200),
+      blogSlug: string2().min(1).max(100)
+    }),
+    response: object({ ok: literal(true) }),
+    async handler(ctx, args) {
+      const account = await apiRequireAccount(ctx, args.apiKey);
+      const { blog } = await apiBlogScope(ctx, account, args.blogSlug, "owner");
+      return removeCustomDomainImpl(ctx, blog);
+    }
+  }),
+  apiGetNotifications: defineAction({
+    description: "Blog API for agents: notification aggregates for the API account's blogs \u2014 pending (unmoderated) comment counts and subscriber COUNTS per blog, plus totals. Aggregates only: subscriber email addresses are never exposed through the API (privacy).",
+    request: object({ apiKey: string2().min(1).max(200) }),
+    response: object({
+      blogs: array(object({
+        blogId: number2(),
+        blogSlug: string2(),
+        pendingCommentCount: number2(),
+        subscriberCount: number2()
+      })),
+      totalPendingComments: number2(),
+      totalSubscribers: number2()
+    }),
+    async handler(ctx, args) {
+      const account = await apiRequireAccount(ctx, args.apiKey);
+      const db = ctx.db();
+      const memberships = await db.select().from(blogMembers).where(eq(blogMembers.accountId, account.id));
+      const articles2 = await db.select().from(articles);
+      const blogOfArticle = new Map(articles2.map((a) => [a.id, a.blogId ?? 1]));
+      const pending = await db.select().from(comments).where(eq(comments.status, "pending"));
+      const subs = await db.select().from(subscribers);
+      const blogs2 = [];
+      let totalPending = 0;
+      let totalSubs = 0;
+      for (const m of memberships) {
+        const blog = await getBlogById(ctx, m.blogId);
+        if (!blog)
+          continue;
+        const pendingCount = pending.filter((c) => blogOfArticle.get(c.articleId) === blog.id).length;
+        const subCount = subs.filter((s) => s.blogId === blog.id).length;
+        blogs2.push({
+          blogId: blog.id,
+          blogSlug: blog.slug,
+          pendingCommentCount: pendingCount,
+          subscriberCount: subCount
+        });
+        totalPending += pendingCount;
+        totalSubs += subCount;
+      }
+      return {
+        blogs: blogs2,
+        totalPendingComments: totalPending,
+        totalSubscribers: totalSubs
+      };
+    }
+  }),
+  apiListRevisions: defineAction({
+    description: "Blog API for agents: lists an article's saved revisions (newest first, title + preview), mirroring listRevisions. Scope: blogs the API account belongs to.",
+    request: object({
+      apiKey: string2().min(1).max(200),
+      articleId: number2().int().positive()
+    }),
+    response: object({
+      revisions: array(object({
+        id: number2(),
+        title: string2(),
+        bodyPreview: string2(),
+        savedAt: string2()
+      }))
+    }),
+    async handler(ctx, args) {
+      const account = await apiRequireAccount(ctx, args.apiKey);
+      await apiArticleScope(ctx, account, args.articleId, { includeTrashed: true });
+      const db = ctx.db();
+      const rows = await db.select().from(articleRevisions).where(eq(articleRevisions.articleId, args.articleId)).orderBy(desc(articleRevisions.id)).limit(30);
+      return {
+        revisions: rows.map((r) => ({
+          id: r.id,
+          title: r.title,
+          bodyPreview: r.body.replace(/\s+/g, " ").slice(0, 120),
+          savedAt: r.savedAt.toISOString()
+        }))
+      };
+    }
+  }),
+  apiRestoreRevision: defineAction({
+    description: "Blog API for agents: restores an article's title/subtitle/body/excerpt/category/tags from one saved revision; the current version is snapshotted first (mirrors restoreRevision).",
+    request: object({
+      apiKey: string2().min(1).max(200),
+      revisionId: number2().int().positive()
+    }),
+    response: object({ ok: literal(true), articleId: number2() }),
+    async handler(ctx, args) {
+      const account = await apiRequireAccount(ctx, args.apiKey);
+      const db = ctx.db();
+      const revRows = await db.select().from(articleRevisions).where(eq(articleRevisions.id, args.revisionId));
+      const rev = revRows[0];
+      if (!rev)
+        throw httpError(404, "\u30EA\u30D3\u30B8\u30E7\u30F3\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+      const { row: cur } = await apiArticleScope(ctx, account, rev.articleId, {
+        includeTrashed: true
+      }).catch(() => {
+        throw httpError(404, "\u30EA\u30D3\u30B8\u30E7\u30F3\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+      });
+      await db.insert(articleRevisions).values({
+        articleId: cur.id,
+        title: cur.title,
+        subtitle: cur.subtitle,
+        body: cur.body,
+        excerpt: cur.excerpt,
+        category: cur.category,
+        tags: cur.tags
+      });
+      await db.update(articles).set({
+        title: rev.title,
+        subtitle: rev.subtitle,
+        body: rev.body,
+        excerpt: rev.excerpt,
+        category: rev.category,
+        tags: rev.tags,
+        updatedAt: new Date
+      }).where(eq(articles.id, cur.id));
+      ctx.invalidateQueries();
+      return { ok: true, articleId: cur.id };
+    }
+  }),
+  apiRestoreArticle: defineAction({
+    description: "Blog API for agents: restores a trashed article to its pre-trash status (mirrors restoreFromTrash). Articles that are not in the trash return the uniform 404.",
+    request: object({
+      apiKey: string2().min(1).max(200),
+      id: number2().int().positive()
+    }),
+    response: object({ ok: literal(true), status: _enum(STATUS) }),
+    async handler(ctx, args) {
+      const account = await apiRequireAccount(ctx, args.apiKey);
+      const { row } = await apiArticleScope(ctx, account, args.id, { includeTrashed: true });
+      if (!row.deletedAt)
+        throw httpError(404, "\u30B4\u30DF\u7BB1\u306B\u305D\u306E\u8A18\u4E8B\u306F\u3042\u308A\u307E\u305B\u3093\u3002");
+      const restoreStatus = row.preTrashStatus === "published" || row.preTrashStatus === "scheduled" ? row.preTrashStatus : "draft";
+      const db = ctx.db();
+      await db.update(articles).set({
+        deletedAt: null,
+        preTrashStatus: null,
+        status: restoreStatus,
+        updatedAt: new Date
+      }).where(eq(articles.id, row.id));
+      ctx.invalidateQueries();
+      return { ok: true, status: restoreStatus };
+    }
+  }),
+  apiUpdateMediaAlt: defineAction({
+    description: "Blog API for agents: updates the name and alt text of one of the API account owner's media items (mirrors updateMediaAlt). Other users' media returns the uniform 404.",
+    request: object({
+      apiKey: string2().min(1).max(200),
+      mediaId: number2().int().positive(),
+      name: string2().trim().min(1).max(200),
+      alt: string2().max(300).default("")
+    }),
+    response: object({ ok: literal(true) }),
+    async handler(ctx, args) {
+      const account = await apiRequireAccount(ctx, args.apiKey);
+      const db = ctx.db();
+      const rows = await db.select().from(media).where(eq(media.id, args.mediaId));
+      const row = rows[0];
+      if (!row || !account.ownerUserId || row.ownerUserId !== account.ownerUserId) {
+        throw httpError(404, "\u30E1\u30C7\u30A3\u30A2\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+      }
+      await db.update(media).set({ name: args.name, alt: args.alt }).where(eq(media.id, row.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    }
+  }),
+  apiDeleteAttachment: defineAction({
+    description: "Blog API for agents: removes one attachment from an article of a blog the API account belongs to (row + blob, mirrors deleteAttachment). Out-of-scope attachments return the uniform 404.",
+    request: object({
+      apiKey: string2().min(1).max(200),
+      attachmentId: number2().int().positive()
+    }),
+    response: object({ ok: literal(true) }),
+    async handler(ctx, args) {
+      const account = await apiRequireAccount(ctx, args.apiKey);
+      const db = ctx.db();
+      const rows = await db.select().from(articleAttachments).where(eq(articleAttachments.id, args.attachmentId));
+      const row = rows[0];
+      if (!row)
+        throw httpError(404, "\u6DFB\u4ED8\u30D5\u30A1\u30A4\u30EB\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+      await apiArticleScope(ctx, account, row.articleId).catch(() => {
+        throw httpError(404, "\u6DFB\u4ED8\u30D5\u30A1\u30A4\u30EB\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+      });
+      await db.delete(articleAttachments).where(eq(articleAttachments.id, row.id));
+      await ctx.blobs.delete(row.blobKey).catch(() => {
+        return;
+      });
+      ctx.invalidateQueries();
+      return { ok: true };
+    }
+  }),
+  apiGetRevision: defineAction({
+    description: "Blog API for agents: the full body of one saved revision (mirrors getRevision, for diffing). Out-of-scope revisions return the uniform 404.",
+    request: object({
+      apiKey: string2().min(1).max(200),
+      revisionId: number2().int().positive()
+    }),
+    response: object({
+      id: number2(),
+      articleId: number2(),
+      title: string2(),
+      body: string2(),
+      savedAt: string2()
+    }),
+    async handler(ctx, args) {
+      const account = await apiRequireAccount(ctx, args.apiKey);
+      const db = ctx.db();
+      const rows = await db.select().from(articleRevisions).where(eq(articleRevisions.id, args.revisionId));
+      const rev = rows[0];
+      if (!rev)
+        throw httpError(404, "\u30EA\u30D3\u30B8\u30E7\u30F3\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+      await apiArticleScope(ctx, account, rev.articleId, { includeTrashed: true }).catch(() => {
+        throw httpError(404, "\u30EA\u30D3\u30B8\u30E7\u30F3\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+      });
+      return {
+        id: rev.id,
+        articleId: rev.articleId,
+        title: rev.title,
+        body: rev.body,
+        savedAt: rev.savedAt.toISOString()
+      };
+    }
+  }),
+  apiRevokeBlogMember: defineAction({
+    description: "Blog API for agents: removes a user's poster membership from a blog and revokes their invitations on it (mirrors revokeBlogMember). Blog owner only; the blog owner's own membership can never be revoked.",
+    request: object({
+      apiKey: string2().min(1).max(200),
+      blogSlug: string2().min(1).max(100),
+      userId: number2().int().positive()
+    }),
+    response: object({ ok: literal(true) }),
+    async handler(ctx, args) {
+      const account = await apiRequireAccount(ctx, args.apiKey);
+      const { blog } = await apiBlogScope(ctx, account, args.blogSlug, "owner");
+      const ownerId = await blogOwnerUserId(ctx, blog);
+      if (ownerId === args.userId) {
+        throw httpError(400, "\u30D6\u30ED\u30B0\u306E\u6240\u6709\u8005\u306E\u30E1\u30F3\u30D0\u30FC\u30B7\u30C3\u30D7\u306F\u89E3\u9664\u3067\u304D\u307E\u305B\u3093\u3002");
+      }
+      if (!account.ownerUserId) {
+        throw httpError(403, "\u3053\u306EAPI\u30A2\u30AB\u30A6\u30F3\u30C8\u306B\u306F\u6240\u6709\u8005\u30E6\u30FC\u30B6\u30FC\u304C\u7D10\u3065\u3044\u3066\u3044\u307E\u305B\u3093\u3002");
+      }
+      const actor = await getUserById(ctx, account.ownerUserId);
+      if (!actor) {
+        throw httpError(403, "\u3053\u306EAPI\u30A2\u30AB\u30A6\u30F3\u30C8\u306B\u306F\u6240\u6709\u8005\u30E6\u30FC\u30B6\u30FC\u304C\u7D10\u3065\u3044\u3066\u3044\u307E\u305B\u3093\u3002");
+      }
+      const db = ctx.db();
+      const accountIds = await myAuthorAccountIds(ctx, args.userId);
+      for (const accountId of accountIds) {
+        await db.delete(blogMembers).where(and(eq(blogMembers.blogId, blog.id), eq(blogMembers.accountId, accountId), eq(blogMembers.role, "poster")));
+      }
+      const invs = (await db.select().from(blogInvitations).where(eq(blogInvitations.blogId, blog.id))).filter((i) => i.inviteeUserId === args.userId && i.status !== "revoked");
+      for (const inv of invs) {
+        await db.update(blogInvitations).set({ status: "revoked", respondedAt: new Date }).where(eq(blogInvitations.id, inv.id));
+      }
+      await writeAudit(ctx, {
+        actorUserId: actor.id,
+        actorKind: "user",
+        action: "blog.member_revoke",
+        targetType: "blog",
+        targetId: blog.id,
+        detail: { revokedUserId: args.userId, via: "api" }
+      });
+      ctx.invalidateQueries();
+      return { ok: true };
     }
   }),
   listBlogs: defineAction({
@@ -35919,7 +37374,7 @@ Sitemap: ${base}/sitemap.xml`;
         adsEnabled: true,
         fontHeading: "",
         fontBody: "",
-        indexable: false,
+        indexable: await newBlogIndexableDefault(ctx),
         status: "active"
       }).returning();
       if (!inserted)
@@ -36107,7 +37562,7 @@ Sitemap: ${base}/sitemap.xml`;
     }
   }),
   createUserBlog: defineAction({
-    description: "Creates a blog for the logged-in user (S-05). Starts indexable=false (search visibility is the operator's gate); the blog's own ads setting starts ON like every creation path \u2014 whether ads actually render is governed by that per-blog setting AND the global ads state, never by indexable (2026-12-12 decoupling ruling). Limits come from \xA73.3 (per-user count, one per day, optional global cap).",
+    description: "Creates a blog for the logged-in user (S-05). Starts indexable per the site setting new_blog_indexable_default (Amendment #4: shipped default is indexable=true; the operator keeps a per-blog kill switch); the blog's own ads setting starts ON like every creation path \u2014 whether ads actually render is governed by that per-blog setting AND the global ads state, never by indexable (2026-12-12 decoupling ruling). Limits come from \xA73.3 (per-user count, one per day, optional global cap).",
     request: object({
       name: string2().trim().min(1).max(100),
       slug: string2().min(1).max(100),
@@ -36174,7 +37629,7 @@ Sitemap: ${base}/sitemap.xml`;
         adsEnabled: true,
         fontHeading: "",
         fontBody: "",
-        indexable: false,
+        indexable: await newBlogIndexableDefault(ctx),
         status: "active"
       }).returning();
       if (!inserted)
@@ -38798,17 +40253,7 @@ Sitemap: ${base}/sitemap.xml`;
     }),
     async handler(ctx, args) {
       const { user } = await requireUser(ctx, args.token || undefined);
-      const paid = isPaidEffective(user);
-      return {
-        plan: paid ? "paid" : "free",
-        rawPlan: user.plan,
-        source: user.planSource,
-        status: user.planStatus,
-        usageBytes: await accountUsageBytes(ctx, user.id),
-        limitBytes: planLimitBytes(paid),
-        priceJpy: PLAN_PRICE_JPY,
-        salesEnabled: await getRawSetting(ctx, "paid_sales_enabled") === "1"
-      };
+      return myPlanPayload(ctx, user);
     }
   }),
   createPlanCheckout: defineAction({
@@ -38962,38 +40407,7 @@ Sitemap: ${base}/sitemap.xml`;
       if (!blog)
         throw httpError(404, "\u30D6\u30ED\u30B0\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
       const detailed = access.admin || access.user?.role === "admin" || await blogOwnerIsPaid(ctx, blog);
-      const db = ctx.db();
-      const since = new Date(Date.now() - args.days * 24 * 60 * 60 * 1000);
-      const arts = (await db.select().from(articles)).filter((a) => (a.blogId ?? 1) === args.blogId);
-      const titleOf = new Map(arts.map((a) => [a.id, a.title]));
-      const ids = new Set(arts.map((a) => a.id));
-      const events = (await db.select().from(viewEvents).where(gte(viewEvents.createdAt, since))).filter((e) => ids.has(e.articleId));
-      const byDay = new Map;
-      for (let i = args.days - 1;i >= 0; i -= 1) {
-        const d = new Date(Date.now() - i * 24 * 60 * 60 * 1000);
-        const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-        byDay.set(key, 0);
-      }
-      for (const e of events) {
-        const d = e.createdAt;
-        const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-        if (byDay.has(key))
-          byDay.set(key, (byDay.get(key) ?? 0) + 1);
-      }
-      const perDay = [...byDay.entries()].map(([date, views]) => ({ date, views }));
-      if (!detailed) {
-        return { totalViews: events.length, perDay, detailed: false, perArticle: [], referrers: [] };
-      }
-      const perArticleMap = new Map;
-      const refMap = new Map;
-      for (const e of events) {
-        perArticleMap.set(e.articleId, (perArticleMap.get(e.articleId) ?? 0) + 1);
-        const host = e.referrerHost ?? "";
-        refMap.set(host, (refMap.get(host) ?? 0) + 1);
-      }
-      const perArticle = [...perArticleMap.entries()].map(([articleId, views]) => ({ articleId, title: titleOf.get(articleId) ?? "", views })).sort((a, b) => b.views - a.views || a.articleId - b.articleId);
-      const referrers = [...refMap.entries()].map(([host, views]) => ({ host, views })).sort((a, b) => b.views - a.views || a.host.localeCompare(b.host)).slice(0, 20);
-      return { totalViews: events.length, perDay, detailed: true, perArticle, referrers };
+      return blogAnalyticsImpl(ctx, args.blogId, args.days, detailed);
     }
   }),
   listBlogRedirects: defineAction({
@@ -39043,50 +40457,7 @@ Sitemap: ${base}/sitemap.xml`;
       if (!operator && !await blogOwnerIsPaid(ctx, blog)) {
         throw httpError(403, "\u30EA\u30C0\u30A4\u30EC\u30AF\u30C8\u8A2D\u5B9A\u306F\u6709\u6599\u30D7\u30E9\u30F3\u306E\u6A5F\u80FD\u3067\u3059\u3002");
       }
-      const fromPath = args.fromPath.trim();
-      const toPath = args.toPath.trim();
-      const pathOk = (p) => p.startsWith("/") && !p.startsWith("//") && !p.includes("://") && !p.includes("..") && !/\s/.test(p);
-      if (!pathOk(fromPath) || !pathOk(toPath)) {
-        throw httpError(400, "\u30D1\u30B9\u306F\u30B5\u30A4\u30C8\u5185\u306E\u76F8\u5BFE\u30D1\u30B9\uFF08/ \u3067\u59CB\u307E\u308B\u5F62\u5F0F\uFF09\u3067\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044\u3002");
-      }
-      if (fromPath === toPath) {
-        throw httpError(400, "\u8EE2\u9001\u5143\u3068\u8EE2\u9001\u5148\u306B\u540C\u3058\u30D1\u30B9\u306F\u6307\u5B9A\u3067\u304D\u307E\u305B\u3093\u3002");
-      }
-      const db = ctx.db();
-      const existing = await db.select().from(blogPathRedirects).where(eq(blogPathRedirects.blogId, args.blogId));
-      const map = new Map;
-      for (const r of existing) {
-        if (args.id && r.id === args.id)
-          continue;
-        if (r.fromPath === fromPath && (!args.id || r.id !== args.id)) {
-          throw httpError(409, "\u305D\u306E\u8EE2\u9001\u5143\u30D1\u30B9\u306F\u65E2\u306B\u767B\u9332\u3055\u308C\u3066\u3044\u307E\u3059\u3002");
-        }
-        map.set(r.fromPath, r.toPath);
-      }
-      map.set(fromPath, toPath);
-      let cursor = toPath;
-      for (let hop = 0;hop <= existing.length + 1; hop += 1) {
-        if (cursor === fromPath) {
-          throw httpError(400, "\u30EA\u30C0\u30A4\u30EC\u30AF\u30C8\u306E\u30EB\u30FC\u30D7\u306B\u306A\u308B\u7D44\u307F\u5408\u308F\u305B\u3067\u3059\u3002");
-        }
-        const next = map.get(cursor);
-        if (!next)
-          break;
-        cursor = next;
-      }
-      if (args.id) {
-        const row = existing.find((r) => r.id === args.id);
-        if (!row)
-          throw httpError(404, "\u30EA\u30C0\u30A4\u30EC\u30AF\u30C8\u30EB\u30FC\u30EB\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
-        await db.update(blogPathRedirects).set({ fromPath, toPath }).where(eq(blogPathRedirects.id, args.id));
-        ctx.invalidateQueries();
-        return { ok: true, id: args.id };
-      }
-      const [inserted] = await db.insert(blogPathRedirects).values({ blogId: args.blogId, fromPath, toPath }).returning();
-      if (!inserted)
-        throw new Error("\u30EA\u30C0\u30A4\u30EC\u30AF\u30C8\u30EB\u30FC\u30EB\u306E\u4FDD\u5B58\u306B\u5931\u6557\u3057\u307E\u3057\u305F\u3002");
-      ctx.invalidateQueries();
-      return { ok: true, id: inserted.id };
+      return saveBlogRedirectImpl(ctx, args.blogId, args);
     }
   }),
   deleteBlogRedirect: defineAction({
@@ -39170,45 +40541,7 @@ Sitemap: ${base}/sitemap.xml`;
     response: object({ ok: literal(true), invitationId: number2() }),
     async handler(ctx, args) {
       const { user } = await requireUser(ctx);
-      const role = await blogAccessRole(ctx, user, args.blogId);
-      if (role !== "owner") {
-        throw httpError(403, "\u30E1\u30F3\u30D0\u30FC\u306E\u62DB\u5F85\u306F\u30D6\u30ED\u30B0\u306E\u6240\u6709\u8005\u306E\u307F\u53EF\u80FD\u3067\u3059\u3002");
-      }
-      const blog = await getBlogById(ctx, args.blogId);
-      if (!blog)
-        throw httpError(404, "\u30D6\u30ED\u30B0\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
-      if (user.role !== "admin" && !await blogOwnerIsPaid(ctx, blog)) {
-        throw httpError(403, "\u5171\u540C\u7DE8\u96C6\uFF08\u30E1\u30F3\u30D0\u30FC\u306E\u62DB\u5F85\uFF09\u306F\u6709\u6599\u30D7\u30E9\u30F3\u306E\u6A5F\u80FD\u3067\u3059\u3002");
-      }
-      const invitee = await userByEmail(ctx, normalizeEmail(args.email));
-      if (!invitee || invitee.status !== "active") {
-        throw httpError(404, "\u305D\u306E\u30E1\u30FC\u30EB\u30A2\u30C9\u30EC\u30B9\u306E\u30E6\u30FC\u30B6\u30FC\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002\u5148\u306B\u30D7\u30E9\u30C3\u30C8\u30D5\u30A9\u30FC\u30E0\u3078\u767B\u9332\u3057\u3066\u3082\u3089\u3063\u3066\u304F\u3060\u3055\u3044\u3002");
-      }
-      if (invitee.id === user.id) {
-        throw httpError(400, "\u81EA\u5206\u81EA\u8EAB\u306F\u62DB\u5F85\u3067\u304D\u307E\u305B\u3093\u3002");
-      }
-      const inviteeRole = await blogAccessRole(ctx, invitee, args.blogId);
-      if (inviteeRole) {
-        throw httpError(409, "\u305D\u306E\u30E6\u30FC\u30B6\u30FC\u306F\u65E2\u306B\u3053\u306E\u30D6\u30ED\u30B0\u306E\u30E1\u30F3\u30D0\u30FC\u3067\u3059\u3002");
-      }
-      const db = ctx.db();
-      const pending = (await db.select().from(blogInvitations).where(eq(blogInvitations.blogId, args.blogId))).filter((i) => i.inviteeUserId === invitee.id && i.status === "pending");
-      if (pending.length > 0) {
-        throw httpError(409, "\u305D\u306E\u30E6\u30FC\u30B6\u30FC\u3078\u306E\u62DB\u5F85\u306F\u65E2\u306B\u9001\u4FE1\u3055\u308C\u3066\u3044\u307E\u3059\u3002");
-      }
-      const [inserted] = await db.insert(blogInvitations).values({ blogId: args.blogId, inviterUserId: user.id, inviteeUserId: invitee.id, status: "pending" }).returning();
-      if (!inserted)
-        throw new Error("\u62DB\u5F85\u306E\u4F5C\u6210\u306B\u5931\u6557\u3057\u307E\u3057\u305F\u3002");
-      await writeAudit(ctx, {
-        actorUserId: user.id,
-        actorKind: "user",
-        action: "blog.member_invite",
-        targetType: "blog",
-        targetId: args.blogId,
-        detail: { inviteeUserId: invitee.id, invitationId: inserted.id }
-      });
-      ctx.invalidateQueries();
-      return { ok: true, invitationId: inserted.id };
+      return inviteBlogMemberImpl(ctx, user, args.blogId, args.email);
     }
   }),
   listBlogInvitations: defineAction({
@@ -39391,71 +40724,7 @@ Sitemap: ${base}/sitemap.xml`;
       if (!operator && !await blogOwnerIsPaid(ctx, blog)) {
         throw httpError(403, "\u72EC\u81EA\u30C9\u30E1\u30A4\u30F3\u306F\u6709\u6599\u30D7\u30E9\u30F3\u306E\u6A5F\u80FD\u3067\u3059\u3002");
       }
-      const v = validateCustomDomain(args.domain);
-      if ("error" in v)
-        throw httpError(400, v.error);
-      const domain = v.domain;
-      const db = ctx.db();
-      const clash = (await db.select().from(blogs)).filter((b) => b.id !== blog.id && b.customDomain === domain);
-      if (clash.length > 0) {
-        throw httpError(409, "\u305D\u306E\u30C9\u30E1\u30A4\u30F3\u306F\u65E2\u306B\u4ED6\u306E\u30D6\u30ED\u30B0\u3067\u4F7F\u308F\u308C\u3066\u3044\u307E\u3059\u3002");
-      }
-      const cfg = await cfConfig(ctx);
-      let status = "pending_dns";
-      let error = "";
-      let cfHostnameId = "";
-      let txtName = "";
-      let txtValue = "";
-      if (cfg.configured) {
-        try {
-          const r = await cfApi(cfg, "POST", "/custom_hostnames", {
-            hostname: domain,
-            ssl: { method: "http", type: "dv", settings: { http2: "on", min_tls_version: "1.2" } }
-          });
-          const result = cfResultOf(r.json);
-          if (r.ok && typeof result.id === "string") {
-            cfHostnameId = result.id;
-            const mapped = mapCfHostnameStatus(result);
-            status = mapped.status;
-            const ownership = result.ownership_verification ?? {};
-            if (typeof ownership.name === "string")
-              txtName = ownership.name;
-            if (typeof ownership.value === "string")
-              txtValue = ownership.value;
-            const ssl = result.ssl ?? {};
-            const methods = ssl.validation_methods;
-            if (Array.isArray(methods) && methods.length > 0) {
-              const m0 = methods[0];
-              if (!txtName && typeof m0.txt_name === "string")
-                txtName = m0.txt_name;
-              if (!txtValue && typeof m0.txt_value === "string")
-                txtValue = m0.txt_value;
-            }
-          } else {
-            error = `Cloudflare\u3078\u306E\u767B\u9332\u306B\u5931\u6557\u3057\u307E\u3057\u305F\uFF08${cfErrorText(r.json) || `HTTP ${r.status}`}\uFF09\u3002\u30C9\u30E1\u30A4\u30F3\u306F\u4FDD\u7559\u72B6\u614B\u3067\u4FDD\u5B58\u3055\u308C\u307E\u3057\u305F\u3002`;
-          }
-        } catch {
-          error = "Cloudflare\u3078\u306E\u767B\u9332\u306B\u5931\u6557\u3057\u307E\u3057\u305F\uFF08\u901A\u4FE1\u30A8\u30E9\u30FC\uFF09\u3002\u30C9\u30E1\u30A4\u30F3\u306F\u4FDD\u7559\u72B6\u614B\u3067\u4FDD\u5B58\u3055\u308C\u307E\u3057\u305F\u3002";
-        }
-      } else {
-        error = "\u904B\u55B6\u5074\u306E\u521D\u671F\u8A2D\u5B9A\u304C\u672A\u5B8C\u4E86\u3067\u3059\uFF08Cloudflare for SaaS \u304C\u672A\u8A2D\u5B9A\u306E\u305F\u3081\u3001DNS\u78BA\u8A8D\u306F\u307E\u3060\u958B\u59CB\u3055\u308C\u3066\u3044\u307E\u305B\u3093\uFF09\u3002";
-      }
-      await db.update(blogs).set({
-        customDomain: domain,
-        customDomainStatus: status,
-        customDomainError: error,
-        cfHostnameId,
-        updatedAt: new Date
-      }).where(eq(blogs.id, blog.id));
-      ctx.invalidateQueries();
-      return {
-        ok: true,
-        domain,
-        status,
-        configured: cfg.configured,
-        dns: { cnameTarget: cfg.fallbackOrigin, txtName, txtValue },
-        error
-      };
+      return setCustomDomainImpl(ctx, blog, args.domain);
     }
   }),
   refreshCustomDomainStatus: defineAction({
@@ -39480,49 +40749,7 @@ Sitemap: ${base}/sitemap.xml`;
       const blog = await getBlogById(ctx, args.blogId);
       if (!blog)
         throw httpError(404, "\u30D6\u30ED\u30B0\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
-      const cfg = await cfConfig(ctx);
-      const dns = { cnameTarget: cfg.fallbackOrigin, txtName: "", txtValue: "" };
-      if (!blog.customDomain) {
-        return { domain: "", status: "", configured: cfg.configured, dns, error: "" };
-      }
-      if (!cfg.configured || !blog.cfHostnameId) {
-        return {
-          domain: blog.customDomain,
-          status: blog.customDomainStatus || "pending_dns",
-          configured: cfg.configured,
-          dns,
-          error: cfg.configured ? blog.customDomainError : "\u904B\u55B6\u5074\u306E\u521D\u671F\u8A2D\u5B9A\u304C\u672A\u5B8C\u4E86\u3067\u3059\uFF08Cloudflare for SaaS \u304C\u672A\u8A2D\u5B9A\u306E\u305F\u3081\u3001DNS\u78BA\u8A8D\u306F\u307E\u3060\u958B\u59CB\u3055\u308C\u3066\u3044\u307E\u305B\u3093\uFF09\u3002"
-        };
-      }
-      let status = blog.customDomainStatus || "pending_dns";
-      let error = blog.customDomainError;
-      try {
-        const r = await cfApi(cfg, "GET", `/custom_hostnames/${blog.cfHostnameId}`);
-        const result = cfResultOf(r.json);
-        if (r.ok && result.id) {
-          const mapped = mapCfHostnameStatus(result);
-          status = mapped.status;
-          error = mapped.error;
-          if (status === "pending_dns") {
-            error = `DNS\u306E\u5411\u5148\u304C\u307E\u3060\u78BA\u8A8D\u3067\u304D\u307E\u305B\u3093\u3002${blog.customDomain} \u306ECNAME\u306B ${cfg.fallbackOrigin || "\uFF08\u904B\u55B6\u6307\u5B9A\u306E\u5411\u5148\uFF09"} \u3092\u8A2D\u5B9A\u3057\u3001\u3057\u3070\u3089\u304F\u5F85\u3063\u3066\u304B\u3089\u518D\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044\u3002`;
-          } else if (status === "pending_cert") {
-            error = "";
-          }
-          const ownership = result.ownership_verification ?? {};
-          if (typeof ownership.name === "string")
-            dns.txtName = ownership.name;
-          if (typeof ownership.value === "string")
-            dns.txtValue = ownership.value;
-        } else {
-          error = `Cloudflare\u306E\u72B6\u614B\u53D6\u5F97\u306B\u5931\u6557\u3057\u307E\u3057\u305F\uFF08${cfErrorText(r.json) || `HTTP ${r.status}`}\uFF09\u3002`;
-        }
-      } catch {
-        error = "Cloudflare\u306E\u72B6\u614B\u53D6\u5F97\u306B\u5931\u6557\u3057\u307E\u3057\u305F\uFF08\u901A\u4FE1\u30A8\u30E9\u30FC\uFF09\u3002";
-      }
-      const db = ctx.db();
-      await db.update(blogs).set({ customDomainStatus: status, customDomainError: error, updatedAt: new Date }).where(eq(blogs.id, blog.id));
-      ctx.invalidateQueries();
-      return { domain: blog.customDomain, status, configured: true, dns, error };
+      return refreshCustomDomainImpl(ctx, blog);
     }
   }),
   removeCustomDomain: defineAction({
@@ -39537,16 +40764,7 @@ Sitemap: ${base}/sitemap.xml`;
       const blog = await getBlogById(ctx, args.blogId);
       if (!blog)
         throw httpError(404, "\u30D6\u30ED\u30B0\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
-      const cfg = await cfConfig(ctx);
-      if (cfg.configured && blog.cfHostnameId) {
-        try {
-          await cfApi(cfg, "DELETE", `/custom_hostnames/${blog.cfHostnameId}`);
-        } catch {}
-      }
-      const db = ctx.db();
-      await db.update(blogs).set({ customDomain: "", customDomainStatus: "", customDomainError: "", cfHostnameId: "", updatedAt: new Date }).where(eq(blogs.id, blog.id));
-      ctx.invalidateQueries();
-      return { ok: true };
+      return removeCustomDomainImpl(ctx, blog);
     }
   }),
   getBlogSettingsExtras: defineAction({
@@ -40478,7 +41696,7 @@ function pageHtml(opts) {
 ${opts.body}
     </main>
     <footer>
-      <p><a href="/about">\u904B\u55B6\u8005\u306B\u3064\u3044\u3066</a> / <a href="/privacy">\u30D7\u30E9\u30A4\u30D0\u30B7\u30FC\u30DD\u30EA\u30B7\u30FC</a> / <a href="/terms">\u5229\u7528\u898F\u7D04</a> / <a href="/policy">\u30B3\u30F3\u30C6\u30F3\u30C4\u30DD\u30EA\u30B7\u30FC</a> / <a href="/takedown">\u524A\u9664\u7533\u7ACB\u3066\u306B\u3064\u3044\u3066</a> / <a href="/tokushoho">\u7279\u5B9A\u5546\u53D6\u5F15\u6CD5\u306B\u57FA\u3065\u304F\u8868\u8A18</a> / <a href="/contact">\u304A\u554F\u3044\u5408\u308F\u305B</a></p>
+      <p><a href="/about">\u904B\u55B6\u8005\u306B\u3064\u3044\u3066</a> / <a href="/privacy">\u30D7\u30E9\u30A4\u30D0\u30B7\u30FC\u30DD\u30EA\u30B7\u30FC</a> / <a href="/terms">\u5229\u7528\u898F\u7D04</a> / <a href="/policy">\u30B3\u30F3\u30C6\u30F3\u30C4\u30DD\u30EA\u30B7\u30FC</a> / <a href="/takedown">\u524A\u9664\u7533\u7ACB\u3066\u306B\u3064\u3044\u3066</a> / <a href="/tokushoho">\u7279\u5B9A\u5546\u53D6\u5F15\u6CD5\u306B\u57FA\u3065\u304F\u8868\u8A18</a> / <a href="/api-guide">API\u30AC\u30A4\u30C9</a> / <a href="/contact">\u304A\u554F\u3044\u5408\u308F\u305B</a></p>
       <p>\u904B\u55B6: \u3053\u3053\u306B\u3083\u3059</p>
     </footer>
     ${redirect}
@@ -40488,16 +41706,17 @@ ${opts.body}
 function slugifyHeading(text) {
   return `h-${text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "").slice(0, 60)}`;
 }
-function parseImgWidth(title) {
+function parseImgSpec(title) {
   if (!title)
-    return;
-  const m = /^w(\d{1,3})(?:\s|$)/.exec(title.trim());
+    return { rest: "" };
+  const t = title.trim();
+  const m = /^w(\d{1,3})(?:\s+(.*))?$/.exec(t);
   if (m) {
     const w = Number(m[1]);
     if (w >= 10 && w <= 100)
-      return w;
+      return { width: w, rest: (m[2] ?? "").trim() };
   }
-  return;
+  return { rest: t };
 }
 function ssrSafeImage(src) {
   const t = src.trim();
@@ -40567,9 +41786,11 @@ function ssrImgHtml(alt, src, title, mediaUrls, imgState) {
   if (src.startsWith("media:")) {
     resolved = mediaUrls[src.slice("media:".length)] ?? "";
   }
+  const spec = parseImgSpec(title);
+  const width = spec.width;
+  const effAlt = spec.rest || alt;
   if (!resolved || !ssrSafeImage(resolved))
-    return escapeHtml(alt);
-  const width = parseImgWidth(title);
+    return escapeHtml(effAlt);
   const style = width ? ` style="width:${width}%"` : "";
   let dimsAttr = "";
   if (resolved.startsWith("/blobs/")) {
@@ -40581,7 +41802,7 @@ function ssrImgHtml(alt, src, title, mediaUrls, imgState) {
   if (imgState)
     imgState.seen += 1;
   const loading = isFirst ? ` loading="eager" fetchpriority="high"` : ` loading="lazy"`;
-  return `<img src="${escapeHtml(resolved)}" alt="${escapeHtml(alt)}"${loading}${dimsAttr}${style} />`;
+  return `<img src="${escapeHtml(resolved)}" alt="${escapeHtml(effAlt)}"${loading}${dimsAttr}${style} />`;
 }
 function plainText(mdText) {
   return mdText.replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*`>]/g, "").trim();
@@ -40725,6 +41946,29 @@ function renderArticleBody(md, mediaUrls, linkTrusted = true, topLevel = true, p
       blocks.push(`      <pre><code>${escapeHtml(code.join(`
 `))}</code></pre>`);
       i += 1;
+      continue;
+    }
+    if (trimmed.startsWith("|") && i + 1 < lines.length && /^\|?[\s:|-]+\|?$/.test((lines[i + 1] ?? "").trim()) && (lines[i + 1] ?? "").includes("---")) {
+      flushPara();
+      const splitRow = (row) => row.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+      const cellHtml = (raw) => {
+        const frags = [];
+        const protectedCell = raw.replace(/\[([^\]]+)\]\(([^)\s]+)(?:\s+"([^"]*)")?\)/g, (_m, t, u, title) => {
+          frags.push(ssrLinkHtml(t, u, title, linkTrusted));
+          return `\x01${frags.length - 1}\x02`;
+        });
+        return escapeHtml(protectedCell.replace(/[*`]/g, "")).replace(/\u0001(\d+)\u0002/g, (_m, n) => frags[Number(n)] ?? "");
+      };
+      const head = splitRow(trimmed);
+      i += 2;
+      const rows = [];
+      while (i < lines.length && (lines[i] ?? "").trim().startsWith("|")) {
+        rows.push(splitRow((lines[i] ?? "").trim()));
+        i += 1;
+      }
+      const thead = head.map((c) => `<th>${cellHtml(c)}</th>`).join("");
+      const tbody = rows.map((r) => `<tr>${head.map((_h, ci) => `<td>${cellHtml(r[ci] ?? "")}</td>`).join("")}</tr>`).join("");
+      blocks.push(`      <div class="md-table-wrap"><table class="md-table"><thead><tr>${thead}</tr></thead><tbody>${tbody}</tbody></table></div>`);
       continue;
     }
     const boxOpen = /^:::box\s+([a-z]+)\s*$/.exec(trimmed);
@@ -40904,7 +42148,7 @@ async function portalSeoFiles() {
   const info = await portalInfoCached();
   const name = info?.name ?? "\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9";
   const description = info?.description ?? "";
-  const staticPaths = ["/", "/about", "/privacy", "/terms", "/policy", "/takedown", "/contact"];
+  const staticPaths = ["/", "/about", "/privacy", "/terms", "/policy", "/takedown", "/contact", "/tokushoho", "/api-guide"];
   let editionUrls = "";
   try {
     const blogRows = await db.select().from(blogs);
@@ -41271,6 +42515,22 @@ function staticPages(pathname, site, logoSrc) {
       <p>\u904B\u55B6\u8005\u306F\u3001\u5FC5\u8981\u306B\u5FDC\u3058\u3066\u672C\u898F\u7D04\u3092\u5909\u66F4\u3059\u308B\u3053\u3068\u304C\u3042\u308A\u307E\u3059\u3002\u5909\u66F4\u5F8C\u306E\u898F\u7D04\u306F\u3001\u672C\u30B5\u30FC\u30D3\u30B9\u306B\u63B2\u8F09\u3057\u305F\u6642\u70B9\u304B\u3089\u52B9\u529B\u3092\u751F\u3058\u307E\u3059\u3002\u91CD\u8981\u306A\u5909\u66F4\u306B\u3064\u3044\u3066\u306F\u3001\u672C\u30B5\u30FC\u30D3\u30B9\u4E0A\u3067\u306E\u544A\u77E5\u306B\u52AA\u3081\u307E\u3059\u3002</p>
       <h2>\u7B2C14\u6761\uFF08\u6E96\u62E0\u6CD5\u30FB\u7BA1\u8F44\uFF09</h2>
       <p>\u672C\u898F\u7D04\u306F\u65E5\u672C\u6CD5\u306B\u6E96\u62E0\u3057\u307E\u3059\u3002\u672C\u898F\u7D04\u307E\u305F\u306F\u672C\u30B5\u30FC\u30D3\u30B9\u306B\u95A2\u3057\u3066\u7D1B\u4E89\u304C\u751F\u3058\u305F\u5834\u5408\u306F\u3001\u904B\u55B6\u8005\u306E\u6240\u5728\u5730\u3092\u7BA1\u8F44\u3059\u308B\u88C1\u5224\u6240\u3092\u7B2C\u4E00\u5BE9\u306E\u5C02\u5C5E\u7684\u5408\u610F\u7BA1\u8F44\u88C1\u5224\u6240\u3068\u3057\u307E\u3059\u3002</p>`
+    });
+  }
+  if (pathname === "/api-guide") {
+    let guideMd = "";
+    try {
+      guideMd = readFileSync(join(STATIC_DIR, "api-guide.md"), "utf8");
+    } catch {
+      return null;
+    }
+    return pageHtml({
+      title: `API\u30AC\u30A4\u30C9 | ${SITE_TITLE}`,
+      description: `${SITE_TITLE}\u306E\u8A18\u4E8BAPI\u30AC\u30A4\u30C9\u3002API\u30AD\u30FC\u3067\u30D6\u30ED\u30B0\u30FB\u8A18\u4E8B\u306E\u4F5C\u6210\u3001\u7DE8\u96C6\u3001\u516C\u958B\u3001\u8A00\u8A9E\u7248\u306E\u8FFD\u52A0\u307E\u3067\u3092\u884C\u3046\u305F\u3081\u306E\u4ED5\u69D8\u3002`,
+      canonical: `${PORTAL_BASE}/api-guide`,
+      siteName: SITE_TITLE,
+      logoSrc,
+      body: renderArticleBody(guideMd, {})
     });
   }
   if (pathname === "/tokushoho") {
@@ -42311,7 +43571,7 @@ ${list}
     }), { headers: { "content-type": "text/html; charset=utf-8" } });
   }
   let staticPage = null;
-  if (path === "/about" || path === "/privacy" || path === "/terms" || path === "/policy" || path === "/takedown" || path === "/contact" || path === "/tokushoho") {
+  if (path === "/about" || path === "/privacy" || path === "/terms" || path === "/policy" || path === "/takedown" || path === "/contact" || path === "/tokushoho" || path === "/api-guide") {
     const mediaRowsForStatic = await db.select().from(media);
     staticPage = staticPages(path, site, logoSrcFor(site.blog, new Map(mediaRowsForStatic.map((m) => [m.id, m.blobKey]))));
   }
