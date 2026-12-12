@@ -30533,6 +30533,7 @@ var portalSpots = sqliteTable("portal_spots", {
   stripeSessionId: text("stripe_session_id").notNull().default(""),
   stripePaymentIntent: text("stripe_payment_intent").notNull().default(""),
   stripeEventId: text("stripe_event_id").notNull().default(""),
+  stripeRefundId: text("stripe_refund_id").notNull().default(""),
   stoppedAt: integer("stopped_at", { mode: "timestamp_ms" }),
   stoppedBy: integer("stopped_by"),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date)
@@ -31056,7 +31057,6 @@ function ctxBlogId() {
 var LEGACY_BLOG_SLUG = "__legacy__";
 var MAX_BLOGS_PER_ACCOUNT = 5;
 var MAX_BLOGS_TOTAL = 50;
-var BLOG_CREATE_INTERVAL_MS = 60 * 60 * 1000;
 var RESERVED_BLOG_SLUGS = new Set([
   "www",
   "motion",
@@ -36570,10 +36570,6 @@ Sitemap: ${base}/sitemap.xml`;
       if (allBlogs.length >= MAX_BLOGS_TOTAL) {
         throw httpError(403, "\u30D6\u30ED\u30B0\u7DCF\u6570\u306E\u4E0A\u9650\u306B\u9054\u3057\u3066\u3044\u307E\u3059\u3002\u904B\u55B6\u8005\u306B\u304A\u554F\u3044\u5408\u308F\u305B\u304F\u3060\u3055\u3044\u3002");
       }
-      const recent = await db.select().from(blogEvents).where(and(eq(blogEvents.accountId, account.id), eq(blogEvents.action, "create"), gte(blogEvents.createdAt, new Date(Date.now() - BLOG_CREATE_INTERVAL_MS))));
-      if (recent.length > 0) {
-        throw httpError(429, "\u30D6\u30ED\u30B0\u306E\u4F5C\u6210\u306F1\u6642\u9593\u306B1\u4EF6\u307E\u3067\u3067\u3059\u3002\u3057\u3070\u3089\u304F\u5F85\u3063\u3066\u304B\u3089\u304A\u8A66\u3057\u304F\u3060\u3055\u3044\u3002");
-      }
       const [inserted] = await db.insert(blogs).values({
         slug: args.slug,
         name: args.name,
@@ -38286,7 +38282,7 @@ Sitemap: ${base}/sitemap.xml`;
     }
   }),
   createUserBlog: defineAction({
-    description: "Creates a blog for the logged-in user (S-05). Starts indexable per the site setting new_blog_indexable_default (Amendment #4: shipped default is indexable=true; the operator keeps a per-blog kill switch); the blog's own ads setting starts ON like every creation path \u2014 whether ads actually render is governed by that per-blog setting AND the global ads state, never by indexable (2026-12-12 decoupling ruling). Limits come from \xA73.3 (per-user count, one per day, optional global cap).",
+    description: "Creates a blog for the logged-in user (S-05). Starts indexable per the site setting new_blog_indexable_default (Amendment #4: shipped default is indexable=true; the operator keeps a per-blog kill switch); the blog's own ads setting starts ON like every creation path \u2014 whether ads actually render is governed by that per-blog setting AND the global ads state, never by indexable (2026-12-12 decoupling ruling). Limits come from \xA73.3 (per-user plan count cap, optional global cap; the former one-per-day gate was abolished 2026-12-13).",
     request: object({
       name: string2().trim().min(1).max(100),
       slug: string2().min(1).max(100),
@@ -38318,12 +38314,6 @@ Sitemap: ${base}/sitemap.xml`;
       const limit = user.blogLimit ?? (Number.isFinite(parsedLimit) && parsedLimit > 0 ? parsedLimit : limitDefault);
       if (owned.filter((m) => !m.blog.deletedAt).length >= limit) {
         throw httpError(403, paidOwner ? `\u6240\u6709\u3067\u304D\u308B\u30D6\u30ED\u30B0\u306E\u4E0A\u9650\uFF08${limit}\u4EF6\uFF09\u306B\u9054\u3057\u3066\u3044\u307E\u3059\u3002` : `\u7121\u6599\u30D7\u30E9\u30F3\u3067\u6240\u6709\u3067\u304D\u308B\u30D6\u30ED\u30B0\u306F${limit}\u4EF6\u307E\u3067\u3067\u3059\uFF08\u73FE\u5728${owned.filter((m) => !m.blog.deletedAt).length}\u4EF6\uFF09\u3002\u6709\u6599\u30D7\u30E9\u30F3\u3067\u306F\u4E0A\u9650\u304C\u5E83\u304C\u308A\u307E\u3059\u3002`);
-      }
-      const startOfToday = new Date;
-      startOfToday.setHours(0, 0, 0, 0);
-      const createdToday = owned.filter((m) => m.blog.createdAt.getTime() >= startOfToday.getTime()).length;
-      if (createdToday >= 1) {
-        throw httpError(403, "\u30D6\u30ED\u30B0\u306E\u4F5C\u6210\u306F1\u65E51\u4EF6\u307E\u3067\u3067\u3059\u3002\u660E\u65E5\u4EE5\u964D\u306B\u518D\u5EA6\u304A\u8A66\u3057\u304F\u3060\u3055\u3044\u3002");
       }
       const globalCap = Number.parseInt(await getRawSetting(ctx, "blog_global_limit") || "0", 10);
       if (Number.isFinite(globalCap) && globalCap > 0) {
@@ -38407,8 +38397,7 @@ Sitemap: ${base}/sitemap.xml`;
         views30d: number2(),
         createdAt: string2()
       })),
-      blogLimit: number2(),
-      createdToday: boolean2()
+      blogLimit: number2()
     }),
     async handler(ctx) {
       const { user } = await requireUser(ctx);
@@ -38426,8 +38415,6 @@ Sitemap: ${base}/sitemap.xml`;
         if (b !== undefined)
           viewsByBlog.set(b, (viewsByBlog.get(b) ?? 0) + 1);
       }
-      const startOfToday = new Date;
-      startOfToday.setHours(0, 0, 0, 0);
       const defaultLimit = Number.parseInt(await getRawSetting(ctx, "blog_default_limit") || "3", 10);
       return {
         blogs: mine.map(({ blog, role }) => {
@@ -38452,8 +38439,7 @@ Sitemap: ${base}/sitemap.xml`;
             createdAt: blog.createdAt.toISOString()
           };
         }),
-        blogLimit: user.blogLimit ?? (Number.isFinite(defaultLimit) ? defaultLimit : 3),
-        createdToday: mine.some((m) => m.role === "owner" && m.blog.createdAt.getTime() >= startOfToday.getTime())
+        blogLimit: user.blogLimit ?? (Number.isFinite(defaultLimit) ? defaultLimit : 3)
       };
     }
   }),
@@ -41093,7 +41079,7 @@ Sitemap: ${base}/sitemap.xml`;
     }
   }),
   createPortalSpotCheckout: defineAction({
-    description: "PERK-M (\xA722.2): starts a one-time Stripe Checkout (payment mode) for a portal priority-display spot for one of the caller's blogs. Owner only; the blog must be indexable. While Stripe is unconfigured this returns { enabled: false, reason: 'stripe_unconfigured' } instead of throwing, so the UI can show the honest sales-paused state; the same calm shape covers a full slot roster. Activation happens in the Stripe webhook, never here.",
+    description: "PERK-M (\xA722.2): starts a one-time Stripe Checkout (payment mode) for a portal priority-display spot for one of the caller's blogs. Owner only; the blog must be indexable. While Stripe is unconfigured this returns { enabled: false, reason: 'stripe_unconfigured' } instead of throwing, so the UI can show the honest sales-paused state; the same calm shape covers a full slot roster ('slots_full') and a blog that is already displaying ('already_active' \u2014 no extension purchases). This creation-time check is a pre-check only: the webhook re-checks atomically at fulfillment and auto-refunds a purchase that lost the race. Activation happens in the Stripe webhook, never here.",
     request: object({
       token: string2().max(200).default(""),
       blogId: number2().int().positive()
@@ -41122,7 +41108,10 @@ Sitemap: ${base}/sitemap.xml`;
       const spotCfg = await portalSpotConfig(ctx);
       const live = await livePortalSpots(ctx);
       const liveBlogs = new Set(live.map((s) => s.blogId));
-      if (!liveBlogs.has(blog.id) && liveBlogs.size >= spotCfg.maxSlots) {
+      if (liveBlogs.has(blog.id)) {
+        return { enabled: false, reason: "already_active", url: "" };
+      }
+      if (liveBlogs.size >= spotCfg.maxSlots) {
         return { enabled: false, reason: "slots_full", url: "" };
       }
       const base = await portalBaseUrl(ctx);
@@ -41170,7 +41159,7 @@ Sitemap: ${base}/sitemap.xml`;
       blogIndexable: boolean2(),
       spots: array(object({
         id: number2(),
-        status: _enum(["displaying", "scheduled", "expired", "stopped"]),
+        status: _enum(["displaying", "scheduled", "expired", "stopped", "refunded"]),
         priceJpy: number2(),
         startsAt: string2(),
         endsAt: string2(),
@@ -41220,7 +41209,7 @@ Sitemap: ${base}/sitemap.xml`;
         blogSlug: string2(),
         blogName: string2(),
         buyerEmail: string2(),
-        status: _enum(["displaying", "scheduled", "expired", "stopped"]),
+        status: _enum(["displaying", "scheduled", "expired", "stopped", "refunded"]),
         priceJpy: number2(),
         startsAt: string2(),
         endsAt: string2(),
@@ -41253,7 +41242,7 @@ Sitemap: ${base}/sitemap.xml`;
     }
   }),
   adminStopPortalSpot: defineAction({
-    description: "Operator console (PERK-M): stop a portal spot immediately (problem-blog response). The spot leaves the portal at once and never resumes; the stop is written to the audit log. Platform admin + step-up required. Refund handling is an operator decision recorded outside this action.",
+    description: "Operator console (PERK-M): stop a portal spot immediately (problem-blog response). The spot leaves the portal at once and never resumes; the stop is written to the audit log. Platform admin + step-up required. Refund handling follows the published policy (\xA722.2): no refund for buyer-caused stops; platform-caused undisplayed days are compensated by the documented manual step (pro-rata refund or extension).",
     request: object({
       token: string2().max(200).default(""),
       spotId: number2().int().positive()
@@ -41773,6 +41762,8 @@ async function portalSpotConfig(ctx) {
 function spotDisplayStatus(spot, nowMs) {
   if (spot.status === "stopped")
     return "stopped";
+  if (spot.status === "refunded")
+    return "refunded";
   if (spot.endsAt.getTime() <= nowMs)
     return "expired";
   if (spot.startsAt.getTime() > nowMs)
@@ -41784,6 +41775,50 @@ async function livePortalSpots(ctx, blogId) {
   const nowMs = Date.now();
   return (await db.select().from(portalSpots)).filter((s) => s.status === "active" && s.endsAt.getTime() > nowMs && (blogId === undefined || s.blogId === blogId));
 }
+async function findSpotRefund(secretKey, paymentIntent) {
+  try {
+    const r = await stripeApi(secretKey, `/refunds?payment_intent=${encodeURIComponent(paymentIntent)}&limit=10`);
+    if (!r.ok)
+      return null;
+    const data = Array.isArray(r.json.data) ? r.json.data : [];
+    const hit = data.find((d) => d.status === "succeeded" || d.status === "pending");
+    return hit && typeof hit.id === "string" ? { id: hit.id } : null;
+  } catch {
+    return null;
+  }
+}
+async function recordRefundedSpot(ctx, user, args) {
+  const db = ctx.db();
+  const [row] = await db.insert(portalSpots).values({
+    blogId: args.blogId,
+    userId: user.id,
+    status: "refunded",
+    priceJpy: args.priceJpy,
+    days: args.days,
+    startsAt: new Date(args.nowMs),
+    endsAt: new Date(args.nowMs),
+    stripeSessionId: args.sessionId,
+    stripePaymentIntent: args.paymentIntent,
+    stripeEventId: args.eventId,
+    stripeRefundId: args.refundId
+  }).returning();
+  await writeAudit(ctx, {
+    actorUserId: user.id,
+    actorKind: "system",
+    action: "portal_spot.auto_refunded",
+    targetType: "blog",
+    targetId: args.blogId,
+    detail: {
+      spotId: row?.id ?? 0,
+      priceJpy: args.priceJpy,
+      days: args.days,
+      sessionId: args.sessionId,
+      refundId: args.refundId,
+      reason: args.reason
+    }
+  });
+  return row ?? null;
+}
 async function activatePortalSpot(ctx, user, obj, eventId) {
   const db = ctx.db();
   const meta = obj.metadata ?? {};
@@ -41794,40 +41829,86 @@ async function activatePortalSpot(ctx, user, obj, eventId) {
   const existing = (await db.select().from(portalSpots)).find((s) => s.stripeSessionId === sessionId);
   if (existing)
     return existing;
-  const cfg = await portalSpotConfig(ctx);
+  const spotCfg = await portalSpotConfig(ctx);
   const metaInt = (v, def) => {
     const n = typeof v === "string" ? Number.parseInt(v, 10) : NaN;
     return Number.isFinite(n) && n > 0 ? n : def;
   };
-  const priceJpy = metaInt(meta.priceJpy, cfg.priceJpy);
-  const days = metaInt(meta.days, cfg.days);
+  const priceJpy = metaInt(meta.priceJpy, spotCfg.priceJpy);
+  const days = metaInt(meta.days, spotCfg.days);
+  const paymentIntent = typeof obj.payment_intent === "string" ? obj.payment_intent : "";
   const nowMs = Date.now();
-  const mine = await livePortalSpots(ctx, blogId);
-  const startMs = mine.reduce((acc, s) => Math.max(acc, s.endsAt.getTime()), nowMs);
-  const [row] = await db.insert(portalSpots).values({
+  const stripe = await stripeConfig(ctx);
+  if (paymentIntent && stripe.secretKey) {
+    const prior = await findSpotRefund(stripe.secretKey, paymentIntent);
+    if (prior) {
+      return recordRefundedSpot(ctx, user, {
+        blogId,
+        priceJpy,
+        days,
+        sessionId,
+        paymentIntent,
+        eventId,
+        refundId: prior.id,
+        reason: "already_refunded",
+        nowMs
+      });
+    }
+  }
+  const claim = await db.run(sql`
+    INSERT INTO portal_spots (blog_id, user_id, status, price_jpy, days, starts_at, ends_at, stripe_session_id, stripe_payment_intent, stripe_event_id, stripe_refund_id, created_at)
+    SELECT ${blogId}, ${user.id}, 'active', ${priceJpy}, ${days}, ${nowMs}, ${nowMs + days * 86400000}, ${sessionId}, ${paymentIntent}, ${eventId}, '', ${nowMs}
+    WHERE NOT EXISTS (
+      SELECT 1 FROM portal_spots
+      WHERE blog_id = ${blogId} AND status = 'active' AND ends_at > ${nowMs}
+    ) AND (
+      SELECT COUNT(DISTINCT blog_id) FROM portal_spots
+      WHERE status = 'active' AND ends_at > ${nowMs}
+    ) < ${spotCfg.maxSlots}
+  `);
+  if ((claim.changes ?? 0) > 0) {
+    const row = (await db.select().from(portalSpots)).find((s) => s.stripeSessionId === sessionId) ?? null;
+    if (typeof obj.customer === "string" && obj.customer && user.stripeCustomerId !== obj.customer) {
+      await db.update(users).set({ stripeCustomerId: obj.customer, updatedAt: new Date }).where(eq(users.id, user.id));
+    }
+    await writeAudit(ctx, {
+      actorUserId: user.id,
+      actorKind: "system",
+      action: "portal_spot.activated",
+      targetType: "blog",
+      targetId: blogId,
+      detail: { spotId: row?.id ?? 0, priceJpy, days, sessionId }
+    });
+    return row;
+  }
+  const raced = (await db.select().from(portalSpots)).find((s) => s.stripeSessionId === sessionId);
+  if (raced)
+    return raced;
+  const mineNow = await livePortalSpots(ctx, blogId);
+  const reason = mineNow.length > 0 ? "duplicate" : "slots_full";
+  if (!paymentIntent || !stripe.secretKey) {
+    throw httpError(500, "\u30DD\u30FC\u30BF\u30EB\u30B9\u30DD\u30C3\u30C8\u306E\u81EA\u52D5\u8FD4\u91D1\u306B\u5FC5\u8981\u306A\u6C7A\u6E08\u60C5\u5831\u304C\u4E0D\u8DB3\u3057\u3066\u3044\u307E\u3059\u3002");
+  }
+  const params = new URLSearchParams;
+  params.set("payment_intent", paymentIntent);
+  if (reason === "duplicate")
+    params.set("reason", "duplicate");
+  const r = await stripeApi(stripe.secretKey, "/refunds", params);
+  const refundId = typeof r.json.id === "string" ? r.json.id : "";
+  if (!r.ok || !refundId) {
+    throw httpError(500, "\u30DD\u30FC\u30BF\u30EB\u30B9\u30DD\u30C3\u30C8\u306E\u81EA\u52D5\u8FD4\u91D1\u306B\u5931\u6557\u3057\u307E\u3057\u305F\u3002");
+  }
+  return recordRefundedSpot(ctx, user, {
     blogId,
-    userId: user.id,
-    status: "active",
     priceJpy,
     days,
-    startsAt: new Date(startMs),
-    endsAt: new Date(startMs + days * 86400000),
-    stripeSessionId: sessionId,
-    stripePaymentIntent: typeof obj.payment_intent === "string" ? obj.payment_intent : "",
-    stripeEventId: eventId
-  }).returning();
-  if (typeof obj.customer === "string" && obj.customer && user.stripeCustomerId !== obj.customer) {
-    await db.update(users).set({ stripeCustomerId: obj.customer, updatedAt: new Date }).where(eq(users.id, user.id));
-  }
-  await writeAudit(ctx, {
-    actorUserId: user.id,
-    actorKind: "system",
-    action: "portal_spot.activated",
-    targetType: "blog",
-    targetId: blogId,
-    detail: { spotId: row?.id ?? 0, priceJpy, days, sessionId }
+    sessionId,
+    paymentIntent,
+    eventId,
+    refundId,
+    reason,
+    nowMs
   });
-  return row ?? null;
 }
 function stripeUserIdFromObject(obj) {
   const meta = obj.metadata ?? {};
@@ -41925,7 +42006,8 @@ async function handleStripeWebhook(ctx, rawBody, signatureHeader) {
       kind: "portal_spot",
       spotId: spot?.id ?? 0,
       blogId: spot?.blogId ?? 0,
-      amountJpy: spot?.priceJpy ?? 0
+      amountJpy: spot?.priceJpy ?? 0,
+      spotStatus: spot?.status ?? ""
     });
     return { received: true, configured: true, handled: true, type, userId: user.id };
   }
@@ -42686,6 +42768,7 @@ var ja_default = {
   consSpotDisplaying: "\u8868\u793A\u4E2D",
   consSpotExpired: "\u7D42\u4E86",
   consSpotMaxSlotsLabel: "\u540C\u6642\u8868\u793A\u306E\u6700\u5927\u30D6\u30ED\u30B0\u6570",
+  consSpotRefundedLabel: "\u8FD4\u91D1\u6E08\u307F",
   consSpotScheduled: "\u8868\u793A\u4E88\u5B9A\uFF08\u671F\u9593\u5EF6\u9577\uFF09",
   consSpotSettingsNote: "\u90FD\u5EA6\u8CFC\u5165\u306E\u512A\u5148\u8868\u793A\u67A0\u306E\u5546\u54C1\u30D1\u30E9\u30E1\u30FC\u30BF\u3067\u3059\u3002\u5909\u66F4\u306F\u6B21\u56DE\u306E\u8CFC\u5165\u304B\u3089\u9069\u7528\u3055\u308C\u307E\u3059\uFF08\u8CA9\u58F2\u4E2D\u306E\u30B9\u30DD\u30C3\u30C8\u306E\u6761\u4EF6\u306F\u5909\u308F\u308A\u307E\u305B\u3093\uFF09\u3002",
   consSpotSettingsTitle: "\u30DD\u30FC\u30BF\u30EB\u512A\u5148\u8868\u793A\u30B9\u30DD\u30C3\u30C8\uFF08PERK-M\uFF09",
@@ -43325,6 +43408,8 @@ var ja_default = {
   planSelectedPremiumTheme: "\u9078\u629E\u4E2D: \u30D7\u30EC\u30DF\u30A2\u30E0\u30C6\u30FC\u30DE",
   planSeoDetailedLabel: "SEO\u8A73\u7D30\u8A2D\u5B9A\uFF08OGP\u4E0A\u66F8\u304D\u30FB\u30EA\u30C0\u30A4\u30EC\u30AF\u30C8\uFF09",
   planSetButton: "\u8A2D\u5B9A\u3059\u308B",
+  planSpotAlreadyActive: "\u3053\u306E\u30D6\u30ED\u30B0\u306F\u73FE\u5728\u30DD\u30FC\u30BF\u30EB\u306B\u512A\u5148\u8868\u793A\u4E2D\u3067\u3059\u3002\u8868\u793A\u671F\u9593\u304C\u7D42\u4E86\u3057\u305F\u5F8C\u306B\u3001\u518D\u5EA6\u8CFC\u5165\u3067\u304D\u307E\u3059\u3002",
+  planSpotAlreadyActiveShort: "\u73FE\u5728\u512A\u5148\u8868\u793A\u4E2D\u3067\u3059\u3002\u8868\u793A\u671F\u9593\u304C\u7D42\u4E86\u3057\u305F\u5F8C\u306B\u3001\u518D\u5EA6\u8CFC\u5165\u3067\u304D\u307E\u3059\u3002",
   planSpotBuy: "\u512A\u5148\u8868\u793A\u3092\u8CFC\u5165\u3059\u308B",
   planSpotCheckoutFailed: "\u6C7A\u6E08\u30DA\u30FC\u30B8\u3092\u958B\u3051\u307E\u305B\u3093\u3067\u3057\u305F\u3002\u6642\u9593\u3092\u304A\u3044\u3066\u518D\u5EA6\u304A\u8A66\u3057\u304F\u3060\u3055\u3044\u3002",
   planSpotDesc: "\u30DD\u30FC\u30BF\u30EB\u306E\u30C8\u30C3\u30D7\u306B\u3001\u3053\u306E\u30D6\u30ED\u30B0\u3092\u512A\u5148\u8868\u793A\u3059\u308B\u67A0\u3067\u3059\u3002\u8868\u793A\u306B\u306F\u5FC5\u305A\u300CPR\u300D\u8868\u8A18\u304C\u4ED8\u304D\u307E\u3059\u3002",
@@ -43340,6 +43425,7 @@ var ja_default = {
   planSpotSlotsFullNoMax: "\u73FE\u5728\u3001\u512A\u5148\u8868\u793A\u67A0\u304C\u6E80\u5E2D\u3067\u3059\u3002\u7A7A\u304D\u304C\u51FA\u308B\u307E\u3067\u304A\u5F85\u3061\u304F\u3060\u3055\u3044\u3002",
   planSpotStatusDisplaying: "\u8868\u793A\u4E2D",
   planSpotStatusExpired: "\u7D42\u4E86",
+  planSpotStatusRefunded: "\u8FD4\u91D1\u6E08\u307F",
   planSpotStatusScheduled: "\u8868\u793A\u4E88\u5B9A\uFF08\u671F\u9593\u5EF6\u9577\uFF09",
   planSpotStatusStopped: "\u904B\u55B6\u306B\u3088\u308A\u505C\u6B62",
   planSpotTerms: "{days}\u65E5\u9593\u30FB{price}\u5186\uFF08\u90FD\u5EA6\u8CFC\u5165\uFF09\u3002\u540C\u6642\u306B\u8868\u793A\u3055\u308C\u308B\u306E\u306F\u6700\u5927{max}\u30D6\u30ED\u30B0\u307E\u3067\u3067\u3001\u8868\u793A\u4E2D\u306E\u8CFC\u5165\u306F\u671F\u9593\u5EF6\u9577\u3068\u3057\u3066\u5F8C\u306B\u7D9A\u304D\u307E\u3059\u3002",
@@ -43996,6 +44082,7 @@ var en_default2 = {
   consSpotDisplaying: "Displaying",
   consSpotExpired: "Ended",
   consSpotMaxSlotsLabel: "Maximum blogs displayed at once",
+  consSpotRefundedLabel: "Refunded",
   consSpotScheduled: "Scheduled (period extended)",
   consSpotSettingsNote: "Product parameters for the pay-per-purchase priority display slots. Changes apply from the next purchase (terms of spots already on sale do not change).",
   consSpotSettingsTitle: "Portal priority-display spots (PERK-M)",
@@ -44635,6 +44722,8 @@ var en_default2 = {
   planSelectedPremiumTheme: "Selected: premium theme",
   planSeoDetailedLabel: "Detailed SEO settings (OGP overrides and redirects)",
   planSetButton: "Set",
+  planSpotAlreadyActive: "This blog is currently featured on the portal. You can purchase again after the current display period ends.",
+  planSpotAlreadyActiveShort: "Currently featured on the portal. You can purchase again after the display period ends.",
   planSpotBuy: "Buy priority display",
   planSpotCheckoutFailed: "Could not open the checkout page. Please try again later.",
   planSpotDesc: 'A slot that displays this blog with priority at the top of the portal. The placement always carries a "PR" label.',
@@ -44650,6 +44739,7 @@ var en_default2 = {
   planSpotSlotsFullNoMax: "Priority display slots are currently full. Please wait until a slot opens.",
   planSpotStatusDisplaying: "Live",
   planSpotStatusExpired: "Ended",
+  planSpotStatusRefunded: "Refunded",
   planSpotStatusScheduled: "Scheduled (extension)",
   planSpotStatusStopped: "Stopped by the operator",
   planSpotTerms: "{days} days, \xA5{price} (one-time purchase). At most {max} blogs are displayed at once, and buying while yours is live extends the period.",
@@ -45306,6 +45396,7 @@ var zh_default = {
   consSpotDisplaying: "\u5C55\u793A\u4E2D",
   consSpotExpired: "\u5DF2\u7ED3\u675F",
   consSpotMaxSlotsLabel: "\u540C\u65F6\u5C55\u793A\u7684\u6700\u5927\u535A\u5BA2\u6570",
+  consSpotRefundedLabel: "\u5DF2\u9000\u6B3E",
   consSpotScheduled: "\u8BA1\u5212\u5C55\u793A\uFF08\u671F\u95F4\u5EF6\u957F\uFF09",
   consSpotSettingsNote: "\u6309\u6B21\u8D2D\u4E70\u7684\u4F18\u5148\u5C55\u793A\u4F4D\u7684\u5546\u54C1\u53C2\u6570\u3002\u66F4\u6539\u5C06\u4ECE\u4E0B\u4E00\u6B21\u8D2D\u4E70\u8D77\u751F\u6548\uFF08\u5728\u552E\u5C55\u793A\u4F4D\u7684\u6761\u4EF6\u4E0D\u53D8\uFF09\u3002",
   consSpotSettingsTitle: "\u95E8\u6237\u4F18\u5148\u5C55\u793A\u4F4D\uFF08PERK-M\uFF09",
@@ -45945,6 +46036,8 @@ var zh_default = {
   planSelectedPremiumTheme: "\u5F53\u524D\u9009\u62E9\uFF1A\u9AD8\u7EA7\u4E3B\u9898",
   planSeoDetailedLabel: "SEO\u8BE6\u7EC6\u8BBE\u7F6E\uFF08OGP\u8986\u76D6\u548C\u91CD\u5B9A\u5411\uFF09",
   planSetButton: "\u8BBE\u7F6E",
+  planSpotAlreadyActive: "\u8BE5\u535A\u5BA2\u5F53\u524D\u6B63\u5728\u95E8\u6237\u4F18\u5148\u5C55\u793A\u4E2D\u3002\u5C55\u793A\u671F\u7ED3\u675F\u540E\u53EF\u518D\u6B21\u8D2D\u4E70\u3002",
+  planSpotAlreadyActiveShort: "\u5F53\u524D\u6B63\u5728\u4F18\u5148\u5C55\u793A\u3002\u5C55\u793A\u671F\u7ED3\u675F\u540E\u53EF\u518D\u6B21\u8D2D\u4E70\u3002",
   planSpotBuy: "\u8D2D\u4E70\u4F18\u5148\u5C55\u793A",
   planSpotCheckoutFailed: "\u65E0\u6CD5\u6253\u5F00\u652F\u4ED8\u9875\u9762\u3002\u8BF7\u7A0D\u540E\u518D\u8BD5\u3002",
   planSpotDesc: "\u5728\u95E8\u6237\u9876\u90E8\u4F18\u5148\u5C55\u793A\u6B64\u535A\u5BA2\u7684\u5E7F\u544A\u4F4D\uFF0C\u5C55\u793A\u65F6\u5FC5\u5B9A\u5E26\u6709\u201CPR\u201D\u6807\u8BC6\u3002",
@@ -45960,6 +46053,7 @@ var zh_default = {
   planSpotSlotsFullNoMax: "\u4F18\u5148\u5C55\u793A\u4F4D\u76EE\u524D\u5DF2\u6EE1\uFF0C\u8BF7\u7B49\u5F85\u7A7A\u4F4D\u3002",
   planSpotStatusDisplaying: "\u663E\u793A\u4E2D",
   planSpotStatusExpired: "\u5DF2\u7ED3\u675F",
+  planSpotStatusRefunded: "\u5DF2\u9000\u6B3E",
   planSpotStatusScheduled: "\u9884\u5B9A\u663E\u793A\uFF08\u5EF6\u671F\uFF09",
   planSpotStatusStopped: "\u5DF2\u88AB\u8FD0\u8425\u65B9\u505C\u6B62",
   planSpotTerms: "{days}\u5929\u30FB{price}\u65E5\u5143\uFF08\u5355\u6B21\u8D2D\u4E70\uFF09\u3002\u540C\u65F6\u6700\u591A\u5C55\u793A{max}\u4E2A\u535A\u5BA2\uFF0C\u5C55\u793A\u671F\u95F4\u8D2D\u4E70\u5C06\u4F5C\u4E3A\u5EF6\u671F\u987A\u5EF6\u3002",
@@ -47834,7 +47928,7 @@ function staticPages(pathname, site, logoSrc, uiLang = PLATFORM_LANG) {
         <tr><th>\u6240\u5728\u5730</th><td>\u3054\u8ACB\u6C42\u3044\u305F\u3060\u3051\u308C\u3070\u9045\u6EDE\u306A\u304F\u958B\u793A\u3044\u305F\u3057\u307E\u3059</td></tr>
         <tr><th>\u96FB\u8A71\u756A\u53F7</th><td>\u3054\u8ACB\u6C42\u3044\u305F\u3060\u3051\u308C\u3070\u9045\u6EDE\u306A\u304F\u958B\u793A\u3044\u305F\u3057\u307E\u3059</td></tr>
         <tr><th>\u304A\u554F\u3044\u5408\u308F\u305B\u5148</th><td><a href="/contact">\u304A\u554F\u3044\u5408\u308F\u305B\u30D5\u30A9\u30FC\u30E0</a></td></tr>
-        <tr><th>\u8CA9\u58F2\u4FA1\u683C</th><td>\u6709\u6599\u30D7\u30E9\u30F3 \u6708\u984D 200 \u5186\uFF08\u7A0E\u8FBC\uFF09</td></tr>
+        <tr><th>\u8CA9\u58F2\u4FA1\u683C</th><td>\u6709\u6599\u30D7\u30E9\u30F3 \u6708\u984D 200 \u5186\uFF08\u7A0E\u8FBC\uFF09\uFF0F\u30DD\u30FC\u30BF\u30EB\u512A\u5148\u8868\u793A\u30B9\u30DD\u30C3\u30C8 500 \u5186\uFF08\u7A0E\u8FBC\uFF09\u30FB1\u56DE\uFF08\u8868\u793A\u671F\u9593 7 \u65E5\u9593\uFF09</td></tr>
         <tr><th>\u5546\u54C1\u4EE3\u91D1\u4EE5\u5916\u306E\u5FC5\u8981\u6599\u91D1</th><td>\u30A4\u30F3\u30BF\u30FC\u30CD\u30C3\u30C8\u63A5\u7D9A\u306B\u4FC2\u308B\u901A\u4FE1\u6599\u91D1\u7B49\u306F\u304A\u5BA2\u69D8\u306E\u3054\u8CA0\u62C5\u3068\u306A\u308A\u307E\u3059</td></tr>
         <tr><th>\u652F\u6255\u65B9\u6CD5</th><td>\u30AF\u30EC\u30B8\u30C3\u30C8\u30AB\u30FC\u30C9\uFF08\u6C7A\u6E08\u4EE3\u884C: Stripe\uFF09</td></tr>
         <tr><th>\u652F\u6255\u6642\u671F</th><td>\u304A\u7533\u3057\u8FBC\u307F\u6642\u306B\u521D\u56DE\u5206\u3092\u6C7A\u6E08\u3057\u3001\u4EE5\u5F8C\u306F\u6BCE\u6708\u3001\u7533\u8FBC\u65E5\u306B\u5FDC\u5F53\u3059\u308B\u65E5\u306B\u81EA\u52D5\u3067\u6C7A\u6E08\u3057\u307E\u3059\uFF08\u81EA\u52D5\u66F4\u65B0\uFF09</td></tr>
@@ -47842,6 +47936,10 @@ function staticPages(pathname, site, logoSrc, uiLang = PLATFORM_LANG) {
         <tr><th>\u89E3\u7D04</th><td>\u3044\u3064\u3067\u3082\u30B5\u30A4\u30C8\u5185\u306E\u8A2D\u5B9A\u753B\u9762\u304B\u3089\u89E3\u7D04\u3067\u304D\u307E\u3059\u3002\u89E3\u7D04\u306E\u52B9\u529B\u306F\u5F53\u8A72\u8ACB\u6C42\u671F\u9593\u306E\u7D42\u4E86\u6642\u306B\u767A\u751F\u3057\u3001\u671F\u9593\u9014\u4E2D\u306E\u89E3\u7D04\u306B\u3088\u308B\u65E5\u5272\u308A\u8FD4\u91D1\u306F\u3044\u305F\u3057\u307E\u305B\u3093\u3002\u89E3\u7D04\u5F8C\u3082\u8ACB\u6C42\u671F\u9593\u306E\u7D42\u4E86\u307E\u3067\u306F\u6709\u6599\u30D7\u30E9\u30F3\u306E\u6A5F\u80FD\u3092\u5229\u7528\u3067\u304D\u307E\u3059</td></tr>
         <tr><th>\u8FD4\u54C1\u30FB\u8FD4\u91D1</th><td>\u30C7\u30B8\u30BF\u30EB\u30B5\u30FC\u30D3\u30B9\u306E\u6027\u8CEA\u4E0A\u3001\u30B5\u30FC\u30D3\u30B9\u63D0\u4F9B\u958B\u59CB\u5F8C\u306E\u8FD4\u54C1\u30FB\u8FD4\u91D1\u306F\u539F\u5247\u3068\u3057\u3066\u304A\u53D7\u3051\u3057\u3066\u304A\u308A\u307E\u305B\u3093\u3002\u5F53\u65B9\u306E\u8CAC\u3081\u306B\u5E30\u3059\u3079\u304D\u4E8B\u7531\u306B\u3088\u308A\u30B5\u30FC\u30D3\u30B9\u3092\u63D0\u4F9B\u3067\u304D\u306A\u304B\u3063\u305F\u5834\u5408\u306F\u3001\u500B\u5225\u306B\u3054\u76F8\u8AC7\u306E\u3046\u3048\u5BFE\u5FDC\u3044\u305F\u3057\u307E\u3059</td></tr>
         <tr><th>\u52D5\u4F5C\u74B0\u5883</th><td>\u6700\u65B0\u7248\u306E\u4E3B\u8981\u30D6\u30E9\u30A6\u30B6\uFF08Chrome / Safari / Firefox / Edge\uFF09\u3067\u306E\u5229\u7528\u3092\u63A8\u5968\u3057\u307E\u3059</td></tr>
+        <tr><th>\u30DD\u30FC\u30BF\u30EB\u512A\u5148\u8868\u793A\u30B9\u30DD\u30C3\u30C8\uFF08\u5546\u54C1\u5185\u5BB9\uFF09</th><td>\u30DD\u30FC\u30BF\u30EB\uFF08blog.parumenn.com\uFF09\u306E\u30C8\u30C3\u30D7\u30DA\u30FC\u30B8\u3078\u306E\u512A\u5148\u8868\u793A\u67A0\u3067\u3059\u3002\u8CFC\u5165\u3057\u305F\u30D6\u30ED\u30B0\u304C\u300CPR\u300D\u8868\u8A18\u4ED8\u304D\u3067\u8868\u793A\u3055\u308C\u307E\u3059</td></tr>
+        <tr><th>\u30DD\u30FC\u30BF\u30EB\u512A\u5148\u8868\u793A\u30B9\u30DD\u30C3\u30C8\uFF08\u63D0\u4F9B\u6642\u671F\uFF09</th><td>\u6C7A\u6E08\u304C\u5B8C\u4E86\u3057\u305F\u6642\u70B9\u304B\u3089\u76F4\u3061\u306B\u8868\u793A\u3092\u958B\u59CB\u3057\u3001\u958B\u59CB\u65E5\u304B\u3089 7 \u65E5\u9593\u8868\u793A\u3057\u307E\u3059\u3002\u8868\u793A\u67A0\u306B\u7A7A\u304D\u304C\u306A\u3044\u5834\u5408\u306F\u304A\u7533\u3057\u8FBC\u307F\u3092\u53D7\u3051\u4ED8\u3051\u307E\u305B\u3093</td></tr>
+        <tr><th>\u30DD\u30FC\u30BF\u30EB\u512A\u5148\u8868\u793A\u30B9\u30DD\u30C3\u30C8\uFF08\u652F\u6255\u65B9\u6CD5\u30FB\u652F\u6255\u6642\u671F\uFF09</th><td>\u30AF\u30EC\u30B8\u30C3\u30C8\u30AB\u30FC\u30C9\uFF08\u6C7A\u6E08\u4EE3\u884C: Stripe\uFF09\u3002\u304A\u7533\u3057\u8FBC\u307F\u6642\u306B\u6C7A\u6E08\u3057\u307E\u3059\uFF08\u81EA\u52D5\u66F4\u65B0\u306E\u306A\u3044\u5358\u767A\u6C7A\u6E08\u3067\u3059\uFF09</td></tr>
+        <tr><th>\u30DD\u30FC\u30BF\u30EB\u512A\u5148\u8868\u793A\u30B9\u30DD\u30C3\u30C8\uFF08\u89E3\u7D04\u30FB\u8FD4\u91D1\uFF09</th><td>\u6C7A\u6E08\u5B8C\u4E86\u6642\u306B\u67A0\u306E\u7AF6\u5408\u306B\u3088\u308A\u8868\u793A\u3092\u958B\u59CB\u3067\u304D\u306A\u304B\u3063\u305F\u5834\u5408\u306F\u3001\u81EA\u52D5\u7684\u306B\u5168\u984D\u3092\u8FD4\u91D1\u3044\u305F\u3057\u307E\u3059\u3002\u4E8C\u91CD\u306B\u6C7A\u6E08\u3055\u308C\u305F\u5834\u5408\u3082\u3001\u81EA\u52D5\u7684\u306B\u5168\u984D\u3092\u8FD4\u91D1\u3044\u305F\u3057\u307E\u3059\u3002\u5F53\u65B9\u306E\u8CAC\u3081\u306B\u5E30\u3059\u3079\u304D\u4E8B\u7531\u306B\u3088\u308A\u8868\u793A\u3055\u308C\u306A\u304B\u3063\u305F\u671F\u9593\u304C\u3042\u308B\u5834\u5408\u306F\u3001\u5F53\u8A72\u672A\u8868\u793A\u65E5\u6570\u5206\u3092\u65E5\u5272\u308A\u8A08\u7B97\u3057\u3066\u8FD4\u91D1\u3044\u305F\u3057\u307E\u3059\uFF08\u8CFC\u5165\u8005\u304C\u5E0C\u671B\u3059\u308B\u5834\u5408\u306F\u3001\u8868\u793A\u671F\u9593\u306E\u5EF6\u9577\u306B\u3088\u308B\u4EE3\u66FF\u3082\u53EF\u80FD\u3067\u3059\uFF09\u3002\u4E0A\u8A18\u306E\u5834\u5408\u3092\u9664\u304D\u3001\u8CFC\u5165\u8005\u90FD\u5408\u306B\u3088\u308B\u30AD\u30E3\u30F3\u30BB\u30EB\u3001\u5229\u7528\u898F\u7D04\u30FB\u30B3\u30F3\u30C6\u30F3\u30C4\u30DD\u30EA\u30B7\u30FC\u3078\u306E\u9055\u53CD\u7B49\u306B\u3088\u308B\u8868\u793A\u306E\u505C\u6B62\u3092\u542B\u3081\u3001\u8FD4\u91D1\u306F\u3044\u305F\u3057\u307E\u305B\u3093\u3002\u8FD4\u91D1\u306F\u3001\u6C7A\u6E08\u306B\u4F7F\u7528\u3055\u308C\u305F\u30AF\u30EC\u30B8\u30C3\u30C8\u30AB\u30FC\u30C9\u3078\u306E\u8FD4\u91D1\uFF08Stripe \u7D4C\u7531\uFF09\u306B\u3088\u308A\u884C\u3044\u307E\u3059</td></tr>
       </table>`
     });
   }
