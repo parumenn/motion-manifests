@@ -1,4 +1,14 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#b3543f"/>
-  <text x="32" y="44" font-family="'Hiragino Mincho ProN', 'Yu Mincho', serif" font-size="34" font-weight="bold" fill="#ffffff" text-anchor="middle">ぱ</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="28 6 120 120">
+  <!-- F-34 (batch 4): the favicon is the icon portion (paw mark) of
+       logo-dark.svg, on a dark rounded square so the cream strokes
+       stay visible in browser tabs. -->
+  <rect x="28" y="6" width="120" height="120" rx="24" fill="#23201d"/>
+  <g fill="none" stroke="#F0EDE6" stroke-width="6">
+    <circle cx="62" cy="58" r="20"/>
+    <circle cx="94" cy="50" r="24"/>
+    <circle cx="118" cy="70" r="17"/>
+    <circle cx="84" cy="82" r="22"/>
+  </g>
+  <circle cx="88" cy="66" r="5" fill="#F0EDE6"/>
+  <path d="M104 84 q14 6 12 18" fill="none" stroke="#F0EDE6" stroke-width="6" stroke-linecap="round"/>
 </svg>
