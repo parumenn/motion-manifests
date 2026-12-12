@@ -31248,6 +31248,56 @@ function pickGroupRepresentatives(rows, displayLang) {
   }
   return out;
 }
+function anchorOf(members, fallback) {
+  return members.find((m) => isDefaultEdition(m)) ?? fallback;
+}
+async function groupAnchorOf(ctx, row) {
+  if (isDefaultEdition(row))
+    return row;
+  return anchorOf(await editionsOfGroup(ctx, row), row);
+}
+async function propagateGroupState(ctx, source, patch) {
+  const db = ctx.db();
+  const members = await editionsOfGroup(ctx, source);
+  for (const m of members) {
+    if (m.id === source.id || m.deletedAt)
+      continue;
+    const set = {};
+    if (patch.status !== undefined && m.status !== patch.status)
+      set.status = patch.status;
+    if (patch.publishedAt !== undefined && (m.publishedAt?.getTime() ?? null) !== (patch.publishedAt?.getTime() ?? null)) {
+      set.publishedAt = patch.publishedAt;
+    }
+    if (patch.scheduledAt !== undefined && (m.scheduledAt?.getTime() ?? null) !== (patch.scheduledAt?.getTime() ?? null)) {
+      set.scheduledAt = patch.scheduledAt;
+    }
+    if (patch.featured !== undefined && m.featured !== patch.featured) {
+      set.featured = patch.featured;
+    }
+    if (Object.keys(set).length === 0)
+      continue;
+    await db.update(articles).set(set).where(eq(articles.id, m.id));
+  }
+}
+function groupViewsTotal(members) {
+  return members.filter((m) => !m.deletedAt).reduce((s, m) => s + (m.views ?? 0), 0);
+}
+async function groupViewsOf(ctx, row) {
+  return groupViewsTotal(await editionsOfGroup(ctx, row));
+}
+function groupKeyOf(r) {
+  return `${r.blogId ?? 1}:${articleGroupIdOf(r)}`;
+}
+function groupViewTotalsOf(rows) {
+  const map = new Map;
+  for (const r of rows) {
+    if (r.deletedAt)
+      continue;
+    const key = groupKeyOf(r);
+    map.set(key, (map.get(key) ?? 0) + (r.views ?? 0));
+  }
+  return map;
+}
 var PLAN_FREE_BYTES = 500 * 1024 * 1024;
 var PLAN_PAID_BYTES = 3 * 1024 * 1024 * 1024;
 var PLAN_PRICE_JPY = 200;
@@ -31625,7 +31675,16 @@ var articleSummarySchema = object({
   lang: string2(),
   groupId: number2(),
   visibility: _enum(["public", "unlisted", "password"]),
-  locked: boolean2()
+  locked: boolean2(),
+  groupEditions: array(object({
+    articleId: number2(),
+    lang: string2(),
+    title: string2(),
+    status: _enum(STATUS),
+    views: number2(),
+    slug: string2(),
+    isDefault: boolean2()
+  })).optional()
 });
 var portalBlogEntrySchema = object({
   id: number2(),
@@ -31746,12 +31805,29 @@ async function publishDue(ctx) {
   const db = ctx.db();
   const now = new Date;
   const due = await db.select().from(articles).where(eq(articles.status, "scheduled"));
-  const ready = due.filter((a) => a.scheduledAt && a.scheduledAt <= now);
+  const ready = due.filter((a) => a.scheduledAt && a.scheduledAt <= now && !a.deletedAt);
+  const byGroup = new Map;
   for (const a of ready) {
-    await db.update(articles).set({ status: "published", publishedAt: a.scheduledAt ?? now, updatedAt: now }).where(eq(articles.id, a.id));
-    await queueXPostForArticle(ctx, { ...a, status: "published" });
-    await queueSubscriberNotifications(ctx, { ...a, status: "published" });
-    await queueIndexNow(ctx, { ...a, status: "published" });
+    const key = groupKeyOf(a);
+    const arr = byGroup.get(key);
+    if (arr)
+      arr.push(a);
+    else
+      byGroup.set(key, [a]);
+  }
+  for (const members of byGroup.values()) {
+    const anchor = anchorOf(members, members[0]);
+    const publishedAt = anchor.scheduledAt ?? now;
+    const all = await editionsOfGroup(ctx, anchor);
+    for (const m of all) {
+      if (m.deletedAt || m.status !== "scheduled")
+        continue;
+      await db.update(articles).set({ status: "published", publishedAt, scheduledAt: null, updatedAt: now }).where(eq(articles.id, m.id));
+    }
+    const live = { ...anchor, status: "published", publishedAt, scheduledAt: null };
+    await queueXPostForArticle(ctx, live);
+    await queueSubscriberNotifications(ctx, live);
+    await queueIndexNow(ctx, live);
   }
 }
 function isLiveArticle(a) {
@@ -32947,7 +33023,15 @@ async function saveArticleImpl(ctx, args, access, authBlogId) {
       tags: prev.tags
     });
     const keepPublished = args.status === "published" && prev.status === "published" ? prev.publishedAt && prev.publishedAt.getTime() > now.getTime() ? now : prev.publishedAt : values.publishedAt;
+    const prevAnchor = await groupAnchorOf(ctx, prev);
+    const prevGroupStatus = prevAnchor.status;
     await db.update(articles).set({ ...values, publishedAt: keepPublished }).where(eq(articles.id, args.id));
+    await propagateGroupState(ctx, prev, {
+      status: args.status,
+      publishedAt: keepPublished,
+      scheduledAt: values.scheduledAt,
+      featured: args.featured
+    });
     if (prev.slug !== slug) {
       await db.insert(redirects).values({ blogId: prev.blogId ?? 1, fromSlug: prev.slug, toSlug: slug }).onConflictDoUpdate({
         target: [redirects.blogId, redirects.fromSlug],
@@ -32955,14 +33039,18 @@ async function saveArticleImpl(ctx, args, access, authBlogId) {
       });
       await db.update(redirects).set({ toSlug: slug }).where(and(eq(redirects.blogId, prev.blogId ?? 1), eq(redirects.toSlug, prev.slug)));
     }
-    if (args.status === "published" && prev.status !== "published") {
-      const [fresh] = await db.select().from(articles).where(eq(articles.id, args.id));
-      if (fresh) {
-        await queueXPostForArticle(ctx, fresh);
-        await queueSubscriberNotifications(ctx, fresh);
-        await queueIndexNow(ctx, fresh);
+    if (args.status === "published" && prevGroupStatus !== "published") {
+      const [freshSaved] = await db.select().from(articles).where(eq(articles.id, args.id));
+      const anchor = freshSaved ? await groupAnchorOf(ctx, freshSaved) : null;
+      if (anchor) {
+        const [freshAnchor] = await db.select().from(articles).where(eq(articles.id, anchor.id));
+        if (freshAnchor) {
+          await queueXPostForArticle(ctx, freshAnchor);
+          await queueSubscriberNotifications(ctx, freshAnchor);
+          await queueIndexNow(ctx, freshAnchor);
+        }
       }
-    } else if (args.status === "published" && prev.status === "published") {
+    } else if (args.status === "published" && prevGroupStatus === "published") {
       const [fresh] = await db.select().from(articles).where(eq(articles.id, args.id));
       if (fresh)
         await queueIndexNow(ctx, fresh);
@@ -32978,6 +33066,7 @@ async function saveArticleImpl(ctx, args, access, authBlogId) {
     throw new Error(`\u8A00\u8A9E\u300C${createLang}\u300D\u306F\u73FE\u5728\u6709\u52B9\u306B\u306A\u3063\u3066\u3044\u307E\u305B\u3093\u3002`);
   }
   let createGroupId = null;
+  let createAnchor;
   if (args.groupId) {
     const anchor = await db.select().from(articles).where(eq(articles.id, args.groupId));
     const anchorRow = anchor[0];
@@ -32989,6 +33078,13 @@ async function saveArticleImpl(ctx, args, access, authBlogId) {
       throw new Error(`\u3053\u306E\u8A18\u4E8B\u306B\u306F\u65E2\u306B${languageDef(createLang)?.label ?? createLang}\u7248\u304C\u3042\u308A\u307E\u3059\u3002`);
     }
     createGroupId = anchorRow.id;
+    createAnchor = anchorRow;
+  }
+  if (createAnchor) {
+    values.status = createAnchor.status;
+    values.featured = createAnchor.featured;
+    values.publishedAt = createAnchor.publishedAt ?? null;
+    values.scheduledAt = createAnchor.scheduledAt ?? null;
   }
   const clash = (await db.select().from(articles).where(eq(articles.slug, slug))).filter((c) => (c.blogId ?? 1) === targetBlogId);
   if (clash.length > 0)
@@ -33000,7 +33096,11 @@ async function saveArticleImpl(ctx, args, access, authBlogId) {
     await db.update(articles).set({ groupId: inserted.id }).where(eq(articles.id, inserted.id));
     inserted.groupId = inserted.id;
   }
-  if (args.status === "published") {
+  if (createGroupId !== null) {
+    if (values.status === "published") {
+      await queueIndexNow(ctx, inserted);
+    }
+  } else if (args.status === "published") {
     await queueXPostForArticle(ctx, inserted);
     await queueSubscriberNotifications(ctx, inserted);
     await queueIndexNow(ctx, inserted);
@@ -33429,6 +33529,7 @@ var Actions = {
       lang: string2().max(8).optional(),
       publicView: boolean2().default(false),
       displayLang: string2().max(8).optional(),
+      grouped: boolean2().default(false),
       token: string2().max(200).default("")
     }),
     response: object({
@@ -33449,11 +33550,92 @@ var Actions = {
       const listingAdmin = admin && !args.publicView;
       const allRows = (await db.select().from(articles)).filter((a) => (scopedBlogId === undefined || (a.blogId ?? 1) === scopedBlogId) && (args.trashed ? listingAdmin && a.deletedAt !== null : a.deletedAt === null));
       let all = listingAdmin ? allRows : allRows.filter((a) => isListedInBlog(a));
+      if (args.grouped && listingAdmin) {
+        const totals = groupViewTotalsOf(allRows);
+        const byGroup = new Map;
+        for (const r of all) {
+          const key = groupKeyOf(r);
+          const arr = byGroup.get(key);
+          if (arr)
+            arr.push(r);
+          else
+            byGroup.set(key, [r]);
+        }
+        const allEntries = [...byGroup.entries()].map(([key, members]) => ({
+          key,
+          members,
+          rep: anchorOf(members, members[0]),
+          total: totals.get(key) ?? members.reduce((s, m) => s + (m.views ?? 0), 0)
+        }));
+        const publishedReps = allEntries.map((e) => e.rep).filter((a) => a.status === "published");
+        const gCatCount = new Map;
+        const gTagCount = new Map;
+        for (const a of publishedReps) {
+          gCatCount.set(a.category, (gCatCount.get(a.category) ?? 0) + 1);
+          for (const t of parseTags(a.tags))
+            gTagCount.set(t, (gTagCount.get(t) ?? 0) + 1);
+        }
+        let entries = allEntries;
+        if (args.status)
+          entries = entries.filter((e) => e.rep.status === args.status);
+        if (args.category) {
+          const category = args.category;
+          entries = entries.filter((e) => e.members.some((m) => m.category === category));
+        }
+        if (args.tag) {
+          const tag = args.tag;
+          entries = entries.filter((e) => e.members.some((m) => parseTags(m.tags).includes(tag)));
+        }
+        if (args.search) {
+          const q = args.search.toLowerCase();
+          entries = entries.filter((e) => e.members.some((m) => m.title.toLowerCase().includes(q) || paidFreePart(m.body, m.paid).toLowerCase().includes(q) || m.category.toLowerCase().includes(q) || parseTags(m.tags).some((t) => t.toLowerCase().includes(q))));
+        }
+        entries = args.sort === "popular" ? [...entries].sort((a, b) => b.total - a.total || b.rep.id - a.rep.id) : [...entries].sort((a, b) => {
+          const da = a.rep.publishedAt?.getTime() ?? a.rep.createdAt.getTime();
+          const dbv = b.rep.publishedAt?.getTime() ?? b.rep.createdAt.getTime();
+          return dbv - da;
+        });
+        const gTotal = entries.length;
+        return {
+          articles: entries.slice(args.offset, args.offset + args.limit).map((e) => ({
+            ...toSummary(e.rep),
+            views: e.total,
+            groupEditions: [...e.members].sort((a, b) => {
+              if (isDefaultEdition(a))
+                return -1;
+              if (isDefaultEdition(b))
+                return 1;
+              return articleLangOf(a).localeCompare(articleLangOf(b));
+            }).map((m) => ({
+              articleId: m.id,
+              lang: articleLangOf(m),
+              title: m.title,
+              status: m.status,
+              views: m.views,
+              slug: m.slug,
+              isDefault: isDefaultEdition(m)
+            }))
+          })),
+          total: gTotal,
+          authorIds: [
+            ...new Set(publishedReps.map((a) => a.accountId).filter((v) => !!v))
+          ],
+          categories: [...gCatCount.entries()].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count),
+          tags: [...gTagCount.entries()].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count)
+        };
+      }
       if (args.lang) {
         const lang = args.lang;
         all = all.filter((a) => articleLangOf(a) === lang);
       } else if (!listingAdmin) {
         all = args.publicView ? pickGroupRepresentatives(all, args.displayLang) : all.filter((a) => isDefaultEdition(a));
+      }
+      if (!listingAdmin) {
+        const totals = groupViewTotalsOf(allRows);
+        all = all.map((a) => {
+          const t = totals.get(groupKeyOf(a));
+          return t === undefined || t === a.views ? a : { ...a, views: t };
+        });
       }
       const published = all.filter((a) => a.status === "published");
       const catCount = new Map;
@@ -33580,6 +33762,11 @@ var Actions = {
       const servedLang = articleLangOf(row);
       const published = (await db.select().from(articles).where(eq(articles.status, "published"))).filter((a) => (a.blogId ?? 1) === (row.blogId ?? 1) && articleLangOf(a) === servedLang && visibilityOf(a) === "public");
       const groupMembers = await editionsOfGroup(ctx, row);
+      const viewTotals = groupViewTotalsOf((await db.select().from(articles)).filter((a) => (a.blogId ?? 1) === (row.blogId ?? 1)));
+      const withTotal = (r) => ({
+        ...toSummary(r),
+        views: viewTotals.get(groupKeyOf(r)) ?? r.views
+      });
       const editions = groupMembers.filter((a) => privileged || isLiveArticle(a)).map((a) => ({
         lang: articleLangOf(a),
         slug: a.slug,
@@ -33589,7 +33776,7 @@ var Actions = {
         articleId: a.id,
         path: articlePathOf(a)
       }));
-      const seriesArticles = row.series ? published.filter((a) => a.series === row.series).sort((a, b) => a.seriesOrder - b.seriesOrder || a.id - b.id).map(toSummary) : [];
+      const seriesArticles = row.series ? published.filter((a) => a.series === row.series).sort((a, b) => a.seriesOrder - b.seriesOrder || a.id - b.id).map(withTotal) : [];
       const { visitorHash } = await likeIdentity();
       const myLike = await db.select().from(articleLikes).where(and(eq(articleLikes.articleId, row.id), eq(articleLikes.visitorHash, visitorHash)));
       const chronological = [...published].sort((a, b) => {
@@ -33602,7 +33789,7 @@ var Actions = {
       const nextArticle = myIdx >= 0 && myIdx < chronological.length - 1 ? chronological[myIdx + 1] : undefined;
       return {
         article: {
-          ...toSummary(row),
+          ...withTotal(row),
           body: visibleBody,
           likedByMe: myLike.length > 0,
           paidTruncated,
@@ -33617,10 +33804,10 @@ var Actions = {
           ogDescription: row.ogDescription,
           ogImageKey: row.ogImageKey
         },
-        related: published.filter((a) => a.id !== row.id && a.category === row.category).sort((a, b) => b.views - a.views).slice(0, 3).map(toSummary),
+        related: published.filter((a) => a.id !== row.id && a.category === row.category).sort((a, b) => (viewTotals.get(groupKeyOf(b)) ?? b.views) - (viewTotals.get(groupKeyOf(a)) ?? a.views)).slice(0, 3).map(withTotal),
         seriesArticles,
-        prevArticle: prevArticle ? toSummary(prevArticle) : null,
-        nextArticle: nextArticle ? toSummary(nextArticle) : null,
+        prevArticle: prevArticle ? withTotal(prevArticle) : null,
+        nextArticle: nextArticle ? withTotal(nextArticle) : null,
         redirectTo: null,
         polls: visibilityLocked ? [] : await pollStatesFor(ctx, row.id, visibleBody, visitorHash)
       };
@@ -33693,13 +33880,12 @@ var Actions = {
       const target = await db.select().from(articles).where(eq(articles.id, args.id));
       const art = target[0];
       if (!art || art.status !== "published" || art.deletedAt) {
-        return { views: art?.views ?? 0 };
+        return { views: art ? await groupViewsOf(ctx, art) : 0 };
       }
       const dedupKey = `view:${sourceIp()}:${args.id}`;
       const last = viewDedup.get(dedupKey);
       if (last !== undefined && Date.now() - last < 60000) {
-        const current = await db.select().from(articles).where(eq(articles.id, args.id));
-        return { views: current[0]?.views ?? 0 };
+        return { views: await groupViewsOf(ctx, art) };
       }
       viewDedup.set(dedupKey, Date.now());
       if (viewDedup.size > 5000) {
@@ -33710,7 +33896,7 @@ var Actions = {
       }
       const ua = requestUserAgent().toLowerCase();
       if (/(bot|crawler|spider|crawling|preview|fetch|monitor|curl|wget|python-requests|headless)/.test(ua)) {
-        return { views: art.views };
+        return { views: await groupViewsOf(ctx, art) };
       }
       let referrerHost = "";
       if (args.ref) {
@@ -33740,8 +33926,7 @@ var Actions = {
       }
       await db.update(articles).set({ views: sql`${articles.views} + 1` }).where(eq(articles.id, args.id));
       await db.insert(viewEvents).values({ articleId: args.id, referrerHost });
-      const rows = await db.select().from(articles).where(eq(articles.id, args.id));
-      return { views: rows[0]?.views ?? 0 };
+      return { views: await groupViewsOf(ctx, art) };
     }
   }),
   toggleLike: defineAction({
@@ -33905,7 +34090,7 @@ var Actions = {
     }
   }),
   setArticleStatus: defineAction({
-    description: "Changes one article's status between draft and published without touching its body. Requires an admin token.",
+    description: "Changes an article's status between draft and published without touching its body. J-109: status is article-level \u2014 the change applies to EVERY language edition of the article. Requires an admin token.",
     request: object({
       token: string2().max(200).default(""),
       id: number2().int().positive(),
@@ -33919,13 +34104,19 @@ var Actions = {
       const existing = await db.select().from(articles).where(eq(articles.id, args.id));
       if (!existing[0])
         throw new Error("\u8A18\u4E8B\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+      const anchor = await groupAnchorOf(ctx, existing[0]);
+      const publishedAt = args.status === "published" ? anchor.publishedAt ?? now : null;
       await db.update(articles).set({
         status: args.status,
-        publishedAt: args.status === "published" ? existing[0].publishedAt ?? now : null,
+        publishedAt,
         updatedAt: now
       }).where(eq(articles.id, args.id));
-      if (args.status === "published" && existing[0].status !== "published") {
-        const [fresh] = await db.select().from(articles).where(eq(articles.id, args.id));
+      await propagateGroupState(ctx, existing[0], {
+        status: args.status,
+        publishedAt
+      });
+      if (args.status === "published" && anchor.status !== "published") {
+        const [fresh] = await db.select().from(articles).where(eq(articles.id, anchor.id));
         if (fresh) {
           await queueXPostForArticle(ctx, fresh);
           await queueSubscriberNotifications(ctx, fresh);
@@ -33937,7 +34128,7 @@ var Actions = {
     }
   }),
   deleteArticle: defineAction({
-    description: "Deletes one article permanently. Requires an admin token.",
+    description: "Deletes an article permanently. J-109: the article is the entity \u2014 EVERY language edition of the group (and its dependent rows) is deleted, whichever edition id is passed. Requires an admin token.",
     request: object({
       token: string2().max(200).default(""),
       id: number2().int().positive()
@@ -33946,7 +34137,25 @@ var Actions = {
     async handler(ctx, args) {
       await requireAdminOrArticle(ctx, args.token, args.id, "poster");
       const db = ctx.db();
-      await db.delete(articles).where(eq(articles.id, args.id));
+      const rows = await db.select().from(articles).where(eq(articles.id, args.id));
+      if (!rows[0])
+        throw httpError(404, "\u8A18\u4E8B\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+      const members = await editionsOfGroup(ctx, rows[0]);
+      for (const m of members) {
+        const atts = await db.select().from(articleAttachments).where(eq(articleAttachments.articleId, m.id));
+        for (const att of atts) {
+          await ctx.blobs.delete(att.blobKey).catch(() => {
+            return;
+          });
+        }
+        await db.delete(articleAttachments).where(eq(articleAttachments.articleId, m.id));
+        await db.delete(articleRevisions).where(eq(articleRevisions.articleId, m.id));
+        await db.delete(comments).where(eq(comments.articleId, m.id));
+        await db.delete(articleLikes).where(eq(articleLikes.articleId, m.id));
+        await db.delete(pollVotes).where(eq(pollVotes.articleId, m.id));
+        await db.delete(viewEvents).where(eq(viewEvents.articleId, m.id));
+        await db.delete(articles).where(eq(articles.id, m.id));
+      }
       ctx.invalidateQueries();
       return { ok: true };
     }
@@ -35897,7 +36106,7 @@ Sitemap: ${base}/sitemap.xml`;
     }
   }),
   apiCreateArticle: defineAction({
-    description: "Posting API for agents: creates an article (draft by default, or published) under the account that owns the API key. The target blog is chosen by blogSlug, else the account's default blog, else the legacy blog; the account must be a member (owner/poster) of the target blog. X auto-posting follows the account's setting, and the post URL uses the target blog's own base URL.",
+    description: "Posting API for agents: creates an article (draft by default, or published) under the account that owns the API key. The target blog is chosen by blogSlug, else the account's default blog, else the legacy blog; the account must be a member (owner/poster) of the target blog. X auto-posting follows the account's setting, and the post URL uses the target blog's own base URL. J-109 (Article >>> Language): with groupId/editionOfSlug/sourceArticleId the new row is a language EDITION of an existing article and inherits the article's publication state \u2014 an edition of a published article is live immediately; publish/scheduledAt on an edition create act on the WHOLE article.",
     request: object({
       apiKey: string2().min(1).max(200),
       title: string2().trim().min(1).max(200),
@@ -35976,6 +36185,7 @@ Sitemap: ${base}/sitemap.xml`;
         throw new Error(`\u8A00\u8A9E\u300C${createLang}\u300D\u306F\u73FE\u5728\u6709\u52B9\u306B\u306A\u3063\u3066\u3044\u307E\u305B\u3093\u3002`);
       }
       let createGroupId = null;
+      let groupAnchor;
       if (args.groupId || args.editionOfSlug || args.sourceArticleId) {
         let anchorRow;
         if (args.groupId || args.sourceArticleId) {
@@ -35995,11 +36205,34 @@ Sitemap: ${base}/sitemap.xml`;
           throw new Error(`\u3053\u306E\u8A18\u4E8B\u306B\u306F\u65E2\u306B${languageDef(createLang)?.label ?? createLang}\u7248\u304C\u3042\u308A\u307E\u3059\u3002`);
         }
         createGroupId = anchor.id;
+        groupAnchor = anchor;
       }
       const clash = (await db.select().from(articles).where(eq(articles.slug, slug))).filter((c) => (c.blogId ?? 1) === blog.id);
       if (clash.length > 0)
         throw new Error("\u305D\u306E\u30B9\u30E9\u30C3\u30B0\u306F\u5225\u306E\u8A18\u4E8B\u3067\u4F7F\u308F\u308C\u3066\u3044\u307E\u3059\u3002");
       const excerpt = args.excerpt.trim() || makeExcerpt(args.body);
+      let insStatus = scheduledAt ? "scheduled" : args.publish ? "published" : "draft";
+      let insFeatured = args.featured;
+      let insPublishedAt = args.publish && !scheduledAt ? now : null;
+      let insScheduledAt = scheduledAt;
+      let groupTransition = null;
+      if (createGroupId !== null && groupAnchor) {
+        insStatus = groupAnchor.status;
+        insFeatured = groupAnchor.featured;
+        insPublishedAt = groupAnchor.publishedAt ?? null;
+        insScheduledAt = groupAnchor.scheduledAt ?? null;
+        if (args.publish && groupAnchor.status !== "published") {
+          insStatus = "published";
+          insPublishedAt = now;
+          insScheduledAt = null;
+          groupTransition = "publish";
+        } else if (scheduledAt && groupAnchor.status !== "scheduled") {
+          insStatus = "scheduled";
+          insScheduledAt = scheduledAt;
+          insPublishedAt = null;
+          groupTransition = "schedule";
+        }
+      }
       const [inserted] = await db.insert(articles).values({
         slug,
         title: args.title,
@@ -36008,8 +36241,8 @@ Sitemap: ${base}/sitemap.xml`;
         excerpt,
         category: args.category,
         tags: JSON.stringify(args.tags),
-        status: scheduledAt ? "scheduled" : args.publish ? "published" : "draft",
-        featured: args.featured,
+        status: insStatus,
+        featured: insFeatured,
         coverKey: args.coverKey,
         accountId: account.id,
         blogId: blog.id,
@@ -36017,8 +36250,8 @@ Sitemap: ${base}/sitemap.xml`;
         seriesOrder: args.seriesOrder,
         lang: createLang,
         groupId: createGroupId,
-        scheduledAt,
-        publishedAt: args.publish && !scheduledAt ? now : null,
+        scheduledAt: insScheduledAt,
+        publishedAt: insPublishedAt,
         createdAt: now,
         updatedAt: now
       }).returning();
@@ -36028,7 +36261,26 @@ Sitemap: ${base}/sitemap.xml`;
         await db.update(articles).set({ groupId: inserted.id }).where(eq(articles.id, inserted.id));
         inserted.groupId = inserted.id;
       }
-      if (args.publish && !scheduledAt) {
+      if (createGroupId !== null && groupAnchor) {
+        if (groupTransition) {
+          await propagateGroupState(ctx, inserted, {
+            status: insStatus,
+            publishedAt: insPublishedAt,
+            scheduledAt: insScheduledAt,
+            featured: insFeatured
+          });
+          if (groupTransition === "publish") {
+            const [freshAnchor] = await db.select().from(articles).where(eq(articles.id, groupAnchor.id));
+            if (freshAnchor) {
+              await queueXPostForArticle(ctx, freshAnchor);
+              await queueSubscriberNotifications(ctx, freshAnchor);
+              await queueIndexNow(ctx, freshAnchor);
+            }
+          }
+        } else if (insStatus === "published") {
+          await queueIndexNow(ctx, inserted);
+        }
+      } else if (args.publish && !scheduledAt) {
         await queueXPostForArticle(ctx, inserted);
         await queueSubscriberNotifications(ctx, inserted);
         await queueIndexNow(ctx, inserted);
@@ -36386,6 +36638,7 @@ Sitemap: ${base}/sitemap.xml`;
         throw httpError(404, "\u8A18\u4E8B\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
       const settings2 = await loadSettings(ctx);
       const group = (await editionsOfGroup(ctx, row)).filter((a) => !a.deletedAt);
+      const anchor = group.find((a) => isDefaultEdition(a)) ?? row;
       return {
         article: {
           id: row.id,
@@ -36398,8 +36651,8 @@ Sitemap: ${base}/sitemap.xml`;
           excerpt: row.excerpt,
           category: row.category,
           tags: parseTags(row.tags),
-          status: row.status,
-          featured: row.featured,
+          status: anchor.status,
+          featured: anchor.featured,
           coverKey: row.coverKey,
           series: row.series,
           seriesOrder: row.seriesOrder,
@@ -36421,7 +36674,7 @@ Sitemap: ${base}/sitemap.xml`;
               articleId: a.id,
               lang: articleLangOf(a),
               slug: a.slug,
-              status: a.status
+              status: anchor.status
             }))
           }
         }
@@ -36429,7 +36682,7 @@ Sitemap: ${base}/sitemap.xml`;
     }
   }),
   apiListArticles: defineAction({
-    description: "Blog API for agents: lists articles of the blogs the API account belongs to (summaries, any status except trashed), newest first. Optionally scoped to one blogSlug and/or one status.",
+    description: "Blog API for agents: lists articles of the blogs the API account belongs to (summaries, any status except trashed), newest first. Optionally scoped to one blogSlug and/or one status. J-109: rows remain per-edition for compatibility, but status/featured are the ARTICLE's (resolved through the group anchor), the status filter matches the article's status, and views are the article's total across editions.",
     request: object({
       apiKey: string2().min(1).max(200),
       blogSlug: string2().max(100).optional(),
@@ -36452,15 +36705,38 @@ Sitemap: ${base}/sitemap.xml`;
           throw httpError(404, "\u30D6\u30ED\u30B0\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
         wanted = [blog.id];
       }
-      const rows = (await db.select().from(articles)).filter((a) => wanted.includes(a.blogId ?? 1) && !a.deletedAt && (!args.status || a.status === args.status)).sort((a, b) => b.id - a.id);
+      const scoped = (await db.select().from(articles)).filter((a) => wanted.includes(a.blogId ?? 1) && !a.deletedAt);
+      const anchors = new Map;
+      for (const a of scoped) {
+        const key = groupKeyOf(a);
+        const cur = anchors.get(key);
+        if (!cur || isDefaultEdition(a))
+          anchors.set(key, a);
+      }
+      const totals = groupViewTotalsOf(scoped);
+      const rows = scoped.filter((a) => {
+        if (!args.status)
+          return true;
+        const anchor = anchors.get(groupKeyOf(a));
+        return (anchor?.status ?? a.status) === args.status;
+      }).sort((a, b) => b.id - a.id);
       return {
-        articles: rows.slice(args.offset, args.offset + args.limit).map(toSummary),
+        articles: rows.slice(args.offset, args.offset + args.limit).map((a) => {
+          const anchor = anchors.get(groupKeyOf(a));
+          const s = toSummary(a);
+          if (anchor) {
+            s.status = anchor.status;
+            s.featured = anchor.featured;
+          }
+          s.views = totals.get(groupKeyOf(a)) ?? a.views;
+          return s;
+        }),
         total: rows.length
       };
     }
   }),
   apiUpdateArticle: defineAction({
-    description: `Blog API for agents: updates an article of a blog the API account belongs to, through the SAME save path as the Web editor (saveArticleImpl): revision snapshot, paid-boundary excerpt handling, S-3 date clamping and publish side effects are identical. MERGE semantics: every omitted field keeps its stored value (post-hoc fixes are a primary use case \u2014 resend only the body, or only the cover). Explicit clearing follows the editor's save semantics: "" clears subtitle/coverKey/series/paidUrl/og*, [] clears tags, excerpt "" regenerates the excerpt from the body. Slug changes are APPLIED and leave a redirect from the old path (same as the editor). Status transitions: published = publish now, draft = back to draft, scheduled (+ scheduledAt) = scheduled publishing; omitting status/scheduledAt leaves the publication state untouched, and the PERK-O paid gate applies only when a NEW scheduledAt is actually being set. Paid settings (paid/paidUrl) are writable here.`,
+    description: `Blog API for agents: updates an article of a blog the API account belongs to, through the SAME save path as the Web editor (saveArticleImpl): revision snapshot, paid-boundary excerpt handling, S-3 date clamping and publish side effects are identical. J-109: status and featured are ARTICLE-level \u2014 setting them on any edition moves every language edition of the article at once; content fields stay per-edition. MERGE semantics: every omitted field keeps its stored value (post-hoc fixes are a primary use case \u2014 resend only the body, or only the cover). Explicit clearing follows the editor's save semantics: "" clears subtitle/coverKey/series/paidUrl/og*, [] clears tags, excerpt "" regenerates the excerpt from the body. Slug changes are APPLIED and leave a redirect from the old path (same as the editor). Status transitions: published = publish now, draft = back to draft, scheduled (+ scheduledAt) = scheduled publishing; omitting status/scheduledAt leaves the publication state untouched, and the PERK-O paid gate applies only when a NEW scheduledAt is actually being set. Paid settings (paid/paidUrl) are writable here.`,
     request: object({
       apiKey: string2().min(1).max(200),
       id: number2().int().positive(),
@@ -36559,7 +36835,7 @@ Sitemap: ${base}/sitemap.xml`;
     }
   }),
   apiDeleteArticle: defineAction({
-    description: "Blog API for agents: deletes an article of a blog the API account belongs to. This is the editor's TRASH (soft delete): deleted_at is set, the status is forced to draft and the article disappears from every public surface immediately; it can be restored from the dashboard trash, and permanent purge also stays in the dashboard.",
+    description: "Blog API for agents: deletes an article of a blog the API account belongs to. This is the editor's TRASH (soft delete): deleted_at is set, the status is forced to draft and the article disappears from every public surface immediately; it can be restored from the dashboard trash, and permanent purge also stays in the dashboard. J-109: trashing is article-level \u2014 EVERY language edition of the group is trashed together.",
     request: object({
       apiKey: string2().min(1).max(200),
       id: number2().int().positive()
@@ -36569,12 +36845,18 @@ Sitemap: ${base}/sitemap.xml`;
       const account = await apiRequireAccount(ctx, args.apiKey);
       const { row } = await apiArticleScope(ctx, account, args.id);
       const db = ctx.db();
-      await db.update(articles).set({
-        deletedAt: new Date,
-        preTrashStatus: row.status,
-        status: "draft",
-        updatedAt: new Date
-      }).where(eq(articles.id, row.id));
+      const members = await editionsOfGroup(ctx, row);
+      const now = new Date;
+      for (const m of members) {
+        if (m.deletedAt)
+          continue;
+        await db.update(articles).set({
+          deletedAt: now,
+          preTrashStatus: m.status,
+          status: "draft",
+          updatedAt: now
+        }).where(eq(articles.id, m.id));
+      }
       ctx.invalidateQueries();
       return { ok: true };
     }
@@ -38188,7 +38470,7 @@ Sitemap: ${base}/sitemap.xml`;
     }
   }),
   trashArticle: defineAction({
-    description: "Moves an article to the trash (spec \xA74.5): deleted_at is set and the status is forced to draft (the previous status is remembered for restore), so every public read path excludes it immediately.",
+    description: "Moves an article to the trash (spec \xA74.5): deleted_at is set and the status is forced to draft (the previous status is remembered for restore), so every public read path excludes it immediately. J-109: trashing is article-level \u2014 EVERY language edition of the group is trashed together, whichever edition id is passed.",
     request: object({
       token: string2().max(200).default(""),
       id: number2().int().positive()
@@ -38201,20 +38483,24 @@ Sitemap: ${base}/sitemap.xml`;
       const row = rows[0];
       if (!row)
         throw httpError(404, "\u8A18\u4E8B\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
-      if (!row.deletedAt) {
+      const members = await editionsOfGroup(ctx, row);
+      const now = new Date;
+      for (const m of members) {
+        if (m.deletedAt)
+          continue;
         await db.update(articles).set({
-          deletedAt: new Date,
-          preTrashStatus: row.status,
+          deletedAt: now,
+          preTrashStatus: m.status,
           status: "draft",
-          updatedAt: new Date
-        }).where(eq(articles.id, args.id));
+          updatedAt: now
+        }).where(eq(articles.id, m.id));
       }
       ctx.invalidateQueries();
       return { ok: true };
     }
   }),
   restoreFromTrash: defineAction({
-    description: "Restores a trashed article to its pre-trash status.",
+    description: "Restores a trashed article to its pre-trash status. J-109: EVERY trashed edition of the group is restored together, to the article's (anchor's) pre-trash status.",
     request: object({
       token: string2().max(200).default(""),
       id: number2().int().positive()
@@ -38228,19 +38514,26 @@ Sitemap: ${base}/sitemap.xml`;
       if (!row || !row.deletedAt) {
         throw httpError(404, "\u30B4\u30DF\u7BB1\u306B\u305D\u306E\u8A18\u4E8B\u306F\u3042\u308A\u307E\u305B\u3093\u3002");
       }
-      const restoreStatus = row.preTrashStatus === "published" || row.preTrashStatus === "scheduled" ? row.preTrashStatus : "draft";
-      await db.update(articles).set({
-        deletedAt: null,
-        preTrashStatus: null,
-        status: restoreStatus,
-        updatedAt: new Date
-      }).where(eq(articles.id, args.id));
+      const members = await editionsOfGroup(ctx, row);
+      const anchor = anchorOf(members, row);
+      const restoreStatus = anchor.preTrashStatus === "published" || anchor.preTrashStatus === "scheduled" ? anchor.preTrashStatus : "draft";
+      const now = new Date;
+      for (const m of members) {
+        if (!m.deletedAt)
+          continue;
+        await db.update(articles).set({
+          deletedAt: null,
+          preTrashStatus: null,
+          status: restoreStatus,
+          updatedAt: now
+        }).where(eq(articles.id, m.id));
+      }
       ctx.invalidateQueries();
       return { ok: true };
     }
   }),
   purgeArticle: defineAction({
-    description: "Permanently deletes a TRASHED article (2-step confirmation happens in the UI). Refuses articles that are not in the trash.",
+    description: "Permanently deletes a TRASHED article (2-step confirmation happens in the UI). Refuses articles that are not in the trash. J-109: EVERY trashed edition of the group is purged together.",
     request: object({
       token: string2().max(200).default(""),
       id: number2().int().positive()
@@ -38254,19 +38547,22 @@ Sitemap: ${base}/sitemap.xml`;
       if (!row || !row.deletedAt) {
         throw httpError(400, "\u30B4\u30DF\u7BB1\u306B\u3042\u308B\u8A18\u4E8B\u3060\u3051\u3092\u5B8C\u5168\u306B\u524A\u9664\u3067\u304D\u307E\u3059\u3002");
       }
-      const atts = await db.select().from(articleAttachments).where(eq(articleAttachments.articleId, args.id));
-      for (const att of atts) {
-        await ctx.blobs.delete(att.blobKey).catch(() => {
-          return;
-        });
+      const members = (await editionsOfGroup(ctx, row)).filter((m) => m.deletedAt);
+      for (const m of members) {
+        const atts = await db.select().from(articleAttachments).where(eq(articleAttachments.articleId, m.id));
+        for (const att of atts) {
+          await ctx.blobs.delete(att.blobKey).catch(() => {
+            return;
+          });
+        }
+        await db.delete(articleAttachments).where(eq(articleAttachments.articleId, m.id));
+        await db.delete(articleRevisions).where(eq(articleRevisions.articleId, m.id));
+        await db.delete(comments).where(eq(comments.articleId, m.id));
+        await db.delete(articleLikes).where(eq(articleLikes.articleId, m.id));
+        await db.delete(pollVotes).where(eq(pollVotes.articleId, m.id));
+        await db.delete(viewEvents).where(eq(viewEvents.articleId, m.id));
+        await db.delete(articles).where(eq(articles.id, m.id));
       }
-      await db.delete(articleAttachments).where(eq(articleAttachments.articleId, args.id));
-      await db.delete(articleRevisions).where(eq(articleRevisions.articleId, args.id));
-      await db.delete(comments).where(eq(comments.articleId, args.id));
-      await db.delete(articleLikes).where(eq(articleLikes.articleId, args.id));
-      await db.delete(pollVotes).where(eq(pollVotes.articleId, args.id));
-      await db.delete(viewEvents).where(eq(viewEvents.articleId, args.id));
-      await db.delete(articles).where(eq(articles.id, args.id));
       ctx.invalidateQueries();
       return { ok: true };
     }
@@ -42867,7 +43163,14 @@ async function ssrHomeHtml(blogId, site) {
       return dy - dx;
     });
     const latest = byNewest.slice(0, 10);
-    const popular = [...published].sort((x, y) => y.views - x.views).slice(0, 5);
+    const allEditions = (await db.select().from(articles)).filter((r) => (blogId === null || (r.blogId ?? 1) === blogId) && !r.deletedAt);
+    const viewTotals = new Map;
+    for (const r of allEditions) {
+      const key = `${r.blogId ?? 1}:${r.groupId ?? r.id}`;
+      viewTotals.set(key, (viewTotals.get(key) ?? 0) + (r.views ?? 0));
+    }
+    const totalViewsOf = (a) => viewTotals.get(`${a.blogId ?? 1}:${a.groupId ?? a.id}`) ?? a.views;
+    const popular = [...published].sort((x, y) => totalViewsOf(y) - totalViewsOf(x) || y.views - x.views).slice(0, 5);
     const accounts2 = await db.select().from(accounts);
     const authorName = (a) => accounts2.find((x) => x.id === a.accountId)?.name ?? accounts2.find((x) => x.isDefault)?.name ?? "";
     const categories = [...new Set(published.map((a) => a.category).filter(Boolean))];
@@ -42899,7 +43202,7 @@ ${latest.map(item).join(`
       <section aria-label="\u4EBA\u6C17\u8A18\u4E8B">
         <h2>\u4EBA\u6C17\u8A18\u4E8B</h2>
         <ol>
-${popular.map((a) => `          <li><a href="${escapeHtml(articlePathOf(a))}">${escapeHtml(a.title)}</a>\uFF08\u95B2\u89A7 ${a.views.toLocaleString()}\uFF09</li>`).join(`
+${popular.map((a) => `          <li><a href="${escapeHtml(articlePathOf(a))}">${escapeHtml(a.title)}</a>\uFF08\u95B2\u89A7 ${totalViewsOf(a).toLocaleString()}\uFF09</li>`).join(`
 `)}
         </ol>
       </section>
