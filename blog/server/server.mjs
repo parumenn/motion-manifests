@@ -30320,6 +30320,7 @@ var blogs = sqliteTable("blogs", {
   logoKey: text("logo_key").notNull().default(""),
   logoI18n: text("logo_i18n").notNull().default("{}"),
   headerKey: text("header_key"),
+  headerI18n: text("header_i18n").notNull().default("{}"),
   ownerAccountId: integer("owner_account_id").notNull(),
   ownerUserId: integer("owner_user_id"),
   deletedAt: integer("deleted_at", { mode: "timestamp_ms" }),
@@ -31319,6 +31320,17 @@ function sanitizeBlogLogoI18n(input) {
   return out;
 }
 var blogLogoI18nArg = record(string2().max(8), string2().trim().max(500)).optional();
+function sanitizeBlogHeaderI18n(input) {
+  return sanitizeBlogLogoI18n(input);
+}
+var blogHeaderI18nArg = record(string2().max(8), string2().trim().max(500)).optional();
+async function assertBlogHeaderI18nOwned(ctx, blog, map) {
+  for (const v of Object.values(map)) {
+    if (v.startsWith("url:"))
+      continue;
+    await assertBlogHeaderKeyOwned(ctx, blog, v);
+  }
+}
 function parseAccountI18n(raw) {
   return parseBlogI18n(raw);
 }
@@ -31405,7 +31417,7 @@ function pickGroupRepresentatives(rows, displayLang) {
   }
   const out = [];
   for (const members of groups.values()) {
-    const rep = (want ? members.find((m) => articleLangOf(m) === want) : undefined) ?? members.find((m) => isDefaultEdition(m));
+    const rep = (want ? members.find((m) => articleLangOf(m) === want) : undefined) ?? (want && want !== "en" ? members.find((m) => articleLangOf(m) === "en") : undefined) ?? members.find((m) => isDefaultEdition(m));
     if (rep)
       out.push(rep);
   }
@@ -31858,10 +31870,13 @@ var portalBlogEntrySchema = object({
   descriptionI18n: record(string2(), string2()),
   logoI18n: record(string2(), string2()),
   logoKey: string2(),
+  headerKey: string2(),
+  headerI18n: record(string2(), string2()),
   logoUrl: string2().nullable(),
   headerUrl: string2().nullable(),
   baseUrl: string2(),
   ownerName: string2(),
+  ownerNameI18n: record(string2(), string2()),
   articleCount: number2(),
   views7d: number2(),
   latestArticleAt: string2().nullable()
@@ -32700,6 +32715,8 @@ var blogInfoSchema = object({
   descriptionI18n: record(string2(), string2()),
   logoI18n: record(string2(), string2()),
   logoKey: string2(),
+  headerKey: string2(),
+  headerI18n: record(string2(), string2()),
   adsEnabled: boolean2(),
   fontHeading: string2(),
   fontBody: string2(),
@@ -33794,6 +33811,11 @@ var Actions = {
           tags: [...gTagCount.entries()].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count)
         };
       }
+      let searchGroups = null;
+      if (args.search && !listingAdmin && !args.lang) {
+        const q = args.search.toLowerCase();
+        searchGroups = new Set(all.filter((a) => visibilityOf(a) === "public" && (a.title.toLowerCase().includes(q) || paidFreePart(a.body, a.paid).toLowerCase().includes(q) || a.category.toLowerCase().includes(q) || parseTags(a.tags).some((t) => t.toLowerCase().includes(q)))).map((a) => groupKeyOf(a)));
+      }
       if (args.lang) {
         const lang = args.lang;
         all = all.filter((a) => articleLangOf(a) === lang);
@@ -33829,7 +33851,7 @@ var Actions = {
       if (args.search) {
         const searchText = args.search;
         const q = searchText.toLowerCase();
-        rows = rows.filter((a) => (listingAdmin || visibilityOf(a) === "public") && (a.title.toLowerCase().includes(q) || paidFreePart(a.body, a.paid).toLowerCase().includes(q) || a.category.toLowerCase().includes(q) || parseTags(a.tags).some((t) => t.toLowerCase().includes(q))));
+        rows = rows.filter((a) => (listingAdmin || visibilityOf(a) === "public") && (searchGroups ? searchGroups.has(groupKeyOf(a)) : a.title.toLowerCase().includes(q) || paidFreePart(a.body, a.paid).toLowerCase().includes(q) || a.category.toLowerCase().includes(q) || parseTags(a.tags).some((t) => t.toLowerCase().includes(q))));
       }
       rows = args.sort === "popular" ? [...rows].sort((a, b) => b.views - a.views || b.id - a.id) : [...rows].sort((a, b) => {
         const da = a.publishedAt?.getTime() ?? a.createdAt.getTime();
@@ -34373,6 +34395,8 @@ var Actions = {
           descriptionI18n: parseBlogI18n(blog.descriptionI18n),
           logoI18n: parseBlogI18n(blog.logoI18n),
           logoKey: isLegacy ? "" : blog.logoKey,
+          headerKey: isLegacy ? "" : blog.headerKey ?? "",
+          headerI18n: parseBlogI18n(blog.headerI18n),
           adsEnabled: operatorAds,
           fontHeading: blog.fontHeading,
           fontBody: blog.fontBody,
@@ -35088,8 +35112,10 @@ Sitemap: ${base}/sitemap.xml`;
     }
   }),
   getPortalInfo: defineAction({
-    description: "Public portal payload: platform name/description, the directory of public blogs (active + indexable) with article counts and owners, the PERK-M priority-display spots currently in their window (PR-flagged, rotation order), and the newest published articles across those blogs.",
-    request: object({}),
+    description: "Public portal payload: platform name/description, the directory of public blogs (active + indexable) with article counts and owners, the PERK-M priority-display spots currently in their window (PR-flagged, rotation order), and the newest published articles across those blogs. The `latest` representatives follow the edition preference order for displayLang (display language \u2192 English \u2192 default edition, J-128); without displayLang they are the default editions.",
+    request: object({
+      displayLang: string2().max(8).optional()
+    }),
     response: object({
       name: string2(),
       description: string2(),
@@ -35107,7 +35133,7 @@ Sitemap: ${base}/sitemap.xml`;
         blogBaseUrl: string2()
       }))
     }),
-    async handler(ctx) {
+    async handler(ctx, args) {
       await publishDue(ctx);
       const db = ctx.db();
       const settings2 = await loadSettings(ctx);
@@ -35117,7 +35143,8 @@ Sitemap: ${base}/sitemap.xml`;
       const eligible = blogRows.filter((b) => b.status === "active" && !b.deletedAt && (b.indexable || b.slug === LEGACY_BLOG_SLUG));
       const accountRows = await db.select().from(accounts);
       const userRows = await db.select().from(users);
-      const published = (await db.select().from(articles).where(eq(articles.status, "published"))).filter((a) => isPubliclyIndexed(a) && isDefaultEdition(a));
+      const publishedRows = (await db.select().from(articles).where(eq(articles.status, "published"))).filter((a) => isPubliclyIndexed(a));
+      const published = publishedRows.filter((a) => isDefaultEdition(a));
       const byBlog = new Map;
       for (const a of published) {
         const bid = a.blogId ?? 1;
@@ -35154,10 +35181,13 @@ Sitemap: ${base}/sitemap.xml`;
           descriptionI18n: parseBlogI18n(b.descriptionI18n),
           logoI18n: parseBlogI18n(b.logoI18n),
           logoKey: isLegacy ? "" : b.logoKey,
+          headerKey: isLegacy ? "" : b.headerKey ?? "",
+          headerI18n: parseBlogI18n(b.headerI18n),
           logoUrl: isLegacy ? null : await resolveImageKeyUrl(ctx, b.logoKey),
           headerUrl: isLegacy ? null : await resolveImageKeyUrl(ctx, b.headerKey),
           baseUrl: blogBaseUrl(b, settings2),
           ownerName: ownerAccount?.name ?? ownerUser?.displayName ?? "",
+          ownerNameI18n: ownerAccount ? parseAccountI18n(ownerAccount.nameI18n) : {},
           articleCount: mine.length,
           views7d: views7dByBlog.get(b.id) ?? 0,
           latestArticleAt: latest ? latest.toISOString() : null
@@ -35178,7 +35208,7 @@ Sitemap: ${base}/sitemap.xml`;
         endsAt: s.endsAt.toISOString(),
         pr: true
       }));
-      const latest = published.filter((a) => eligibleIds.has(a.blogId ?? 1)).sort((x, y) => {
+      const latest = pickGroupRepresentatives(publishedRows.filter((a) => eligibleIds.has(a.blogId ?? 1)), args.displayLang).sort((x, y) => {
         const dx = x.publishedAt?.getTime() ?? x.createdAt.getTime();
         const dy = y.publishedAt?.getTime() ?? y.createdAt.getTime();
         return dy - dx || y.id - x.id;
@@ -35197,11 +35227,12 @@ Sitemap: ${base}/sitemap.xml`;
     }
   }),
   searchAllBlogs: defineAction({
-    description: "Public cross-blog search over published articles of portal-eligible blogs only (active + indexable). Matches title, body, category, and tags.",
+    description: "Public cross-blog search over published articles of portal-eligible blogs only (active + indexable). Matches title, body, category, and tags across EVERY language edition of an article; each article group is ONE hit, displayed as the edition picked by the preference order for displayLang (display language \u2192 English \u2192 default edition, J-128).",
     request: object({
       q: string2().trim().min(1).max(200),
       limit: number2().int().positive().max(50).default(20),
-      offset: number2().int().min(0).default(0)
+      offset: number2().int().min(0).default(0),
+      displayLang: string2().max(8).optional()
     }),
     response: object({
       articles: array(articleSummarySchema.extend({
@@ -35221,7 +35252,9 @@ Sitemap: ${base}/sitemap.xml`;
       const eligibleIds = new Set(eligible.map((b) => b.id));
       const blogById = new Map(eligible.map((b) => [b.id, b]));
       const q = args.q.toLowerCase();
-      const rows = (await db.select().from(articles).where(eq(articles.status, "published"))).filter((a) => isPubliclyIndexed(a) && eligibleIds.has(a.blogId ?? 1) && (a.title.toLowerCase().includes(q) || paidFreePart(a.body, a.paid).toLowerCase().includes(q) || a.category.toLowerCase().includes(q) || parseTags(a.tags).some((t) => t.toLowerCase().includes(q)))).sort((x, y) => {
+      const publicRows = (await db.select().from(articles).where(eq(articles.status, "published"))).filter((a) => isPubliclyIndexed(a) && eligibleIds.has(a.blogId ?? 1));
+      const matchedGroups = new Set(publicRows.filter((a) => a.title.toLowerCase().includes(q) || paidFreePart(a.body, a.paid).toLowerCase().includes(q) || a.category.toLowerCase().includes(q) || parseTags(a.tags).some((t) => t.toLowerCase().includes(q))).map((a) => groupKeyOf(a)));
+      const rows = pickGroupRepresentatives(publicRows.filter((a) => matchedGroups.has(groupKeyOf(a))), args.displayLang).sort((x, y) => {
         const dx = x.publishedAt?.getTime() ?? x.createdAt.getTime();
         const dy = y.publishedAt?.getTime() ?? y.createdAt.getTime();
         return dy - dx || y.id - x.id;
@@ -35595,6 +35628,8 @@ Sitemap: ${base}/sitemap.xml`;
         for (const v of Object.values(parseBlogI18n(b.logoI18n)))
           takeKey(v);
         takeKey(b.headerKey);
+        for (const v of Object.values(parseBlogI18n(b.headerI18n)))
+          takeKey(v);
       }
       takeKey(await getRawSetting(ctx, "favicon_key"));
       const published = (await db.select().from(articles).where(eq(articles.status, "published"))).filter((a) => !a.deletedAt);
@@ -36691,7 +36726,7 @@ Sitemap: ${base}/sitemap.xml`;
     }
   }),
   apiUpdateBlog: defineAction({
-    description: `Blog API for agents: updates a blog's name, description, logo, header image (headerKey: "media:<id>" or the raw blob key of a media row owned by the blog owner; "" clears), fonts, and the PERK-C/G/L settings (customCss, per-slot adHtml, theme \u2014 paid-gated exactly like saveBlog). J-114: nameI18n/descriptionI18n set per-language identity overrides ({lang: text}, e.g. {"en": "..."}); a language mapped to "" drops its override. J-125: logoI18n sets the per-language logo override ({lang: image key}); only "media:<id>" / "url:<https://...>" values are stored, anything else drops the override. Only the blog's owner account may call it. Search visibility (indexable) and ad display (adsEnabled) are operator-only and cannot be changed here.`,
+    description: `Blog API for agents: updates a blog's name, description, logo, header image (headerKey: "media:<id>" or the raw blob key of a media row owned by the blog owner; "" clears), fonts, and the PERK-C/G/L settings (customCss, per-slot adHtml, theme \u2014 paid-gated exactly like saveBlog). J-114: nameI18n/descriptionI18n set per-language identity overrides ({lang: text}, e.g. {"en": "..."}); a language mapped to "" drops its override. J-125: logoI18n sets the per-language logo override ({lang: image key}); only "media:<id>" / "url:<https://...>" values are stored, anything else drops the override. J-129: headerI18n sets the per-language header image override ({lang: image key}) under the same storage rule; "media:<id>" values must name media owned by the blog owner, exactly like headerKey. Only the blog's owner account may call it. Search visibility (indexable) and ad display (adsEnabled) are operator-only and cannot be changed here.`,
     request: object({
       apiKey: string2().min(1).max(200),
       blogSlug: string2().min(1).max(100),
@@ -36702,6 +36737,7 @@ Sitemap: ${base}/sitemap.xml`;
       logoI18n: blogLogoI18nArg,
       logoKey: string2().max(500).optional(),
       headerKey: string2().max(500).optional(),
+      headerI18n: blogHeaderI18nArg,
       adsEnabled: boolean2().optional(),
       fontHeading: string2().max(20).optional(),
       fontBody: string2().max(20).optional(),
@@ -36744,6 +36780,11 @@ Sitemap: ${base}/sitemap.xml`;
       if (args.headerKey !== undefined) {
         await assertBlogHeaderKeyOwned(ctx, blog, args.headerKey);
         patch.headerKey = args.headerKey.trim();
+      }
+      if (args.headerI18n !== undefined) {
+        const cleaned = sanitizeBlogHeaderI18n(args.headerI18n);
+        await assertBlogHeaderI18nOwned(ctx, blog, cleaned);
+        patch.headerI18n = JSON.stringify(cleaned);
       }
       if (args.fontHeading !== undefined)
         patch.fontHeading = args.fontHeading;
@@ -37395,7 +37436,8 @@ Sitemap: ${base}/sitemap.xml`;
       headerKey: string2(),
       nameI18n: record(string2(), string2()),
       descriptionI18n: record(string2(), string2()),
-      logoI18n: record(string2(), string2())
+      logoI18n: record(string2(), string2()),
+      headerI18n: record(string2(), string2())
     }),
     async handler(ctx, args) {
       const account = await apiRequireAccount(ctx, args.apiKey);
@@ -37416,7 +37458,8 @@ Sitemap: ${base}/sitemap.xml`;
         headerKey: blog.headerKey ?? "",
         nameI18n: parseBlogI18n(blog.nameI18n),
         descriptionI18n: parseBlogI18n(blog.descriptionI18n),
-        logoI18n: parseBlogI18n(blog.logoI18n)
+        logoI18n: parseBlogI18n(blog.logoI18n),
+        headerI18n: parseBlogI18n(blog.headerI18n)
       };
     }
   }),
@@ -38156,6 +38199,7 @@ Sitemap: ${base}/sitemap.xml`;
       logoI18n: blogLogoI18nArg,
       logoKey: string2().max(500).optional(),
       headerKey: string2().max(500).optional(),
+      headerI18n: blogHeaderI18nArg,
       adsEnabled: boolean2().optional(),
       fontHeading: string2().max(20).optional(),
       fontBody: string2().max(20).optional(),
@@ -38179,6 +38223,9 @@ Sitemap: ${base}/sitemap.xml`;
         throw httpError(404, "\u30D6\u30ED\u30B0\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
       if (args.headerKey !== undefined) {
         await assertBlogHeaderKeyOwned(ctx, blog, args.headerKey);
+      }
+      if (args.headerI18n !== undefined) {
+        await assertBlogHeaderI18nOwned(ctx, blog, sanitizeBlogHeaderI18n(args.headerI18n));
       }
       const perkOperator = blogAccess.admin || blogAccess.user?.role === "admin";
       const ownerPaidSB = perkOperator || await blogOwnerIsPaid(ctx, blog);
@@ -38226,6 +38273,9 @@ Sitemap: ${base}/sitemap.xml`;
         patch.logoKey = args.logoKey;
       if (args.headerKey !== undefined)
         patch.headerKey = args.headerKey.trim();
+      if (args.headerI18n !== undefined) {
+        patch.headerI18n = JSON.stringify(sanitizeBlogHeaderI18n(args.headerI18n));
+      }
       if (args.adsEnabled !== undefined)
         patch.adsEnabled = args.adsEnabled;
       if (args.fontHeading !== undefined)
@@ -41777,7 +41827,8 @@ Sitemap: ${base}/sitemap.xml`;
       headerKey: string2(),
       nameI18n: record(string2(), string2()),
       descriptionI18n: record(string2(), string2()),
-      logoI18n: record(string2(), string2())
+      logoI18n: record(string2(), string2()),
+      headerI18n: record(string2(), string2())
     }),
     async handler(ctx, args) {
       const access = await requireAdminOrBlog(ctx, args.token, args.blogId, "owner");
@@ -41800,7 +41851,8 @@ Sitemap: ${base}/sitemap.xml`;
         headerKey: blog.headerKey ?? "",
         nameI18n: parseBlogI18n(blog.nameI18n),
         descriptionI18n: parseBlogI18n(blog.descriptionI18n),
-        logoI18n: parseBlogI18n(blog.logoI18n)
+        logoI18n: parseBlogI18n(blog.logoI18n),
+        headerI18n: parseBlogI18n(blog.headerI18n)
       };
     }
   })
@@ -42954,7 +43006,9 @@ var ja_default = {
   dashExportCsv: "CSV\u3067\u66F8\u304D\u51FA\u3059",
   dashExternalServicesHeading: "\u5916\u90E8\u30B5\u30FC\u30D3\u30B9\u9023\u643A",
   dashHeaderHint: "\u30D6\u30ED\u30B0\u306E\u30C8\u30C3\u30D7\u3068\u30DD\u30FC\u30BF\u30EB\u4E00\u89A7\u306E\u4E0A\u90E8\u306B\u8868\u793A\u3055\u308C\u307E\u3059\u3002\u7A7A\u6B04\u306A\u3089\u81EA\u52D5\u30C7\u30B6\u30A4\u30F3\u306B\u306A\u308A\u307E\u3059\u3002",
+  dashHeaderI18nHint: "\u3053\u306E\u8A00\u8A9E\u306E\u30DA\u30FC\u30B8\u3067\u306E\u307F\u4F7F\u3046\u30D8\u30C3\u30C0\u30FC\u753B\u50CF\u3067\u3059\u3002\u672A\u8A2D\u5B9A\u306E\u5834\u5408\u306F\u4E0A\u306E\u5171\u901A\u30D8\u30C3\u30C0\u30FC\u753B\u50CF\u304C\u8868\u793A\u3055\u308C\u307E\u3059\uFF08\u5171\u901A\u30D8\u30C3\u30C0\u30FC\u3082\u672A\u8A2D\u5B9A\u306A\u3089\u30ED\u30B4\u304C\u51FA\u307E\u3059\uFF09\u3002",
   dashHeaderImage: "\u30D8\u30C3\u30C0\u30FC\u753B\u50CF",
+  dashHeaderInLangOptional: "\u30D8\u30C3\u30C0\u30FC\u753B\u50CF\uFF08{name}\u30FB\u4EFB\u610F\uFF09",
   dashHistory: "\u5C65\u6B74",
   dashI18nFallbackNoteBlog: "\u7A7A\u6B04\u306E\u307E\u307E\u4FDD\u5B58\u3059\u308B\u3068\u3001\u305D\u306E\u8A00\u8A9E\u3067\u306F\u4E0A\u306E\u65E5\u672C\u8A9E\u306E\u30D6\u30ED\u30B0\u540D\u30FB\u8AAC\u660E\u304C\u8868\u793A\u3055\u308C\u307E\u3059\u3002",
   dashI18nFallbackNoteProfile: "\u7A7A\u6B04\u306E\u307E\u307E\u4FDD\u5B58\u3059\u308B\u3068\u3001\u305D\u306E\u8A00\u8A9E\u3067\u306F\u4E0A\u306E\u65E5\u672C\u8A9E\u306E\u8868\u793A\u540D\u30FB\u30D7\u30ED\u30D5\u30A3\u30FC\u30EB\u6587\u30FB\u30A2\u30D0\u30BF\u30FC\u304C\u8868\u793A\u3055\u308C\u307E\u3059\u3002",
@@ -44273,7 +44327,9 @@ var en_default2 = {
   dashExportCsv: "Export as CSV",
   dashExternalServicesHeading: "External service connections",
   dashHeaderHint: "Shown at the top of the blog's home page and in the portal listing. Leave blank for the automatic design.",
+  dashHeaderI18nHint: "A header image used only on pages in this language. If unset, the shared header image above is shown (or the logo when no shared header is set).",
   dashHeaderImage: "Header image",
+  dashHeaderInLangOptional: "Header image ({name}, optional)",
   dashHistory: "History",
   dashI18nFallbackNoteBlog: "If you save with this blank, the Japanese blog name and description above are shown for this language.",
   dashI18nFallbackNoteProfile: "If you save with this blank, the Japanese display name, bio, and avatar above are shown for this language.",
@@ -45592,7 +45648,9 @@ var zh_default = {
   dashExportCsv: "\u5BFC\u51FA\u4E3A CSV",
   dashExternalServicesHeading: "\u5916\u90E8\u670D\u52A1\u8FDE\u63A5",
   dashHeaderHint: "\u663E\u793A\u5728\u535A\u5BA2\u9996\u9875\u548C\u95E8\u6237\u5217\u8868\u7684\u9876\u90E8\u3002\u7559\u7A7A\u5219\u4F7F\u7528\u81EA\u52A8\u8BBE\u8BA1\u3002",
+  dashHeaderI18nHint: "\u4EC5\u5728\u6B64\u8BED\u8A00\u9875\u9762\u4F7F\u7528\u7684\u9875\u7709\u56FE\u7247\u3002\u672A\u8BBE\u7F6E\u65F6\u663E\u793A\u4E0A\u65B9\u7684\u901A\u7528\u9875\u7709\u56FE\u7247\uFF08\u901A\u7528\u9875\u7709\u4E5F\u672A\u8BBE\u7F6E\u65F6\u663E\u793A\u5FBD\u6807\uFF09\u3002",
   dashHeaderImage: "\u9875\u7709\u56FE\u7247",
+  dashHeaderInLangOptional: "\u9875\u7709\u56FE\u7247\uFF08{name}\uFF0C\u53EF\u9009\uFF09",
   dashHistory: "\u5386\u53F2\u8BB0\u5F55",
   dashI18nFallbackNoteBlog: "\u5982\u679C\u7559\u7A7A\u4FDD\u5B58\uFF0C\u8BE5\u8BED\u8A00\u5C06\u663E\u793A\u4E0A\u65B9\u7684\u65E5\u8BED\u535A\u5BA2\u540D\u79F0\u548C\u8BF4\u660E\u3002",
   dashI18nFallbackNoteProfile: "\u5982\u679C\u7559\u7A7A\u4FDD\u5B58\uFF0C\u8BE5\u8BED\u8A00\u5C06\u663E\u793A\u4E0A\u65B9\u7684\u65E5\u8BED\u663E\u793A\u540D\u79F0\u3001\u7B80\u4ECB\u548C\u5934\u50CF\u3002",
@@ -46918,10 +46976,10 @@ function resolveSsrUiLang(req, explicit) {
   if (pathLang && languageDef(pathLang))
     return pathLang;
   const cookie = req.headers.get("cookie") ?? "";
-  const m = new RegExp(`(?:^|; )ml_lang=([^;]*)`).exec(cookie);
-  if (m) {
+  const langMatches = [...cookie.matchAll(/(?:^|; )ml_lang=([^;]*)/g)];
+  for (let i = langMatches.length - 1;i >= 0; i -= 1) {
     try {
-      const v = decodeURIComponent(m[1] ?? "");
+      const v = decodeURIComponent(langMatches[i]?.[1] ?? "");
       if (languageDef(v))
         return v;
     } catch {}
@@ -47547,15 +47605,16 @@ function portalLocText(map, fallback, lang) {
   const v = map?.[lang]?.trim();
   return v ? v : fallback;
 }
-var portalCacheSeo = { at: 0, info: null };
-async function portalInfoCached() {
-  if (portalCacheSeo.info && Date.now() - portalCacheSeo.at < 60000) {
-    return portalCacheSeo.info;
+var portalInfoCacheByLang = new Map;
+async function portalInfoCached(lang) {
+  const key = lang ?? "";
+  const hit = portalInfoCacheByLang.get(key);
+  if (hit && Date.now() - hit.at < 60000) {
+    return hit.info;
   }
   try {
-    const info = await callAction("getPortalInfo", {});
-    portalCacheSeo.at = Date.now();
-    portalCacheSeo.info = info;
+    const info = await callAction("getPortalInfo", lang ? { displayLang: lang } : {});
+    portalInfoCacheByLang.set(key, { at: Date.now(), info });
     return info;
   } catch {
     return null;
@@ -47640,17 +47699,17 @@ Sitemap: ${PORTAL_BASE}/sitemap.xml`;
   return { sitemap, rss, robots };
 }
 async function ssrPortalHtml(name, description, lang = PLATFORM_LANG) {
-  const info = await portalInfoCached();
+  const info = await portalInfoCached(lang);
   if (!info)
     return "";
-  const spots = (info.spots ?? []).map((b) => `        <li><span aria-label="${escapeHtml(ssrT(lang, "adLabel"))}">PR</span> <a href="${escapeHtml(b.baseUrl)}/">${escapeHtml(portalLocText(b.nameI18n, b.name, lang))}</a> \u2014 ${escapeHtml(portalLocText(b.descriptionI18n, b.description, lang))}\uFF08${b.articleCount}${ssrT(lang, "articlesCountSuffix")}${b.ownerName ? ` / ${escapeHtml(b.ownerName)}` : ""}\uFF09</li>`).join(`
+  const spots = (info.spots ?? []).map((b) => `        <li><span aria-label="${escapeHtml(ssrT(lang, "adLabel"))}">PR</span> <a href="${escapeHtml(b.baseUrl)}/">${escapeHtml(portalLocText(b.nameI18n, b.name, lang))}</a> \u2014 ${escapeHtml(portalLocText(b.descriptionI18n, b.description, lang))}\uFF08${b.articleCount}${ssrT(lang, "articlesCountSuffix")}${b.ownerName ? ` / ${escapeHtml(portalLocText(b.ownerNameI18n, b.ownerName, lang))}` : ""}\uFF09</li>`).join(`
 `);
   const spotsHtml = spots ? `      <h2>${ssrT(lang, "recommendedBlogsPR")}</h2>
       <ul>
 ${spots}
       </ul>
 ` : "";
-  const popular = (info.popular ?? []).map((b) => `        <li><a href="${escapeHtml(b.baseUrl)}/">${escapeHtml(portalLocText(b.nameI18n, b.name, lang))}</a> \u2014 ${escapeHtml(portalLocText(b.descriptionI18n, b.description, lang))}\uFF08${b.articleCount}${ssrT(lang, "articlesCountSuffix")}${b.ownerName ? ` / ${escapeHtml(b.ownerName)}` : ""}\uFF09</li>`).join(`
+  const popular = (info.popular ?? []).map((b) => `        <li><a href="${escapeHtml(b.baseUrl)}/">${escapeHtml(portalLocText(b.nameI18n, b.name, lang))}</a> \u2014 ${escapeHtml(portalLocText(b.descriptionI18n, b.description, lang))}\uFF08${b.articleCount}${ssrT(lang, "articlesCountSuffix")}${b.ownerName ? ` / ${escapeHtml(portalLocText(b.ownerNameI18n, b.ownerName, lang))}` : ""}\uFF09</li>`).join(`
 `);
   const blogsHref = lang === PLATFORM_LANG ? "/blogs" : `/${langUrlPrefix(lang)}/blogs`;
   const latest = info.latest.map((a) => `        <li><a href="${escapeHtml(a.blogBaseUrl)}${escapeHtml(articlePathOf({ id: a.id ?? 0, slug: a.slug, lang: a.lang, groupId: a.groupId }))}">${escapeHtml(a.title)}</a>\uFF08<a href="${escapeHtml(a.blogBaseUrl)}/">${escapeHtml(portalLocText(a.blogNameI18n, a.blogName, lang))}</a>\uFF09</li>`).join(`
@@ -48824,10 +48883,16 @@ ${prevNextHtml}
         const dy = y.publishedAt?.getTime() ?? y.createdAt.getTime();
         return dy - dx || y.id - x.id;
       };
+      const groupKeyOfRow = (a) => `${a.blogId ?? 1}:${articleGroupIdOf(a)}`;
+      const repsOfMatched = (publicRows) => {
+        const matched = new Set(publicRows.filter((a) => matches(a)).map(groupKeyOfRow));
+        return pickGroupRepresentatives(publicRows.filter((a) => matched.has(groupKeyOfRow(a))), uiLang).sort(byNewest).slice(0, 50);
+      };
       if (resolution.kind === "portal") {
         const blogRows = await db.select().from(blogs);
         const eligible = new Map(blogRows.filter((b) => b.status === "active" && !b.deletedAt && (b.indexable || b.slug === LEGACY_BLOG_SLUG)).map((b) => [b.id, b]));
-        hits = (await db.select().from(articles).where(eq(articles.status, "published"))).filter((a) => isPublicLiveRow(a) && eligible.has(a.blogId ?? 1) && matches(a)).sort(byNewest).slice(0, 50).map((a) => {
+        const publicRows = (await db.select().from(articles).where(eq(articles.status, "published"))).filter((a) => isPublicLiveRow(a) && eligible.has(a.blogId ?? 1));
+        hits = repsOfMatched(publicRows).map((a) => {
           const b = eligible.get(a.blogId ?? 1);
           return {
             title: a.title,
@@ -48839,7 +48904,8 @@ ${prevNextHtml}
         });
       } else {
         const blogId = resolution.kind === "blog" ? resolution.blog.id : null;
-        hits = (await db.select().from(articles).where(eq(articles.status, "published"))).filter((a) => (blogId === null || (a.blogId ?? 1) === blogId) && isPublicLiveRow(a) && isDefaultEdition(a) && matches(a)).sort(byNewest).slice(0, 50).map((a) => ({
+        const publicRows = (await db.select().from(articles).where(eq(articles.status, "published"))).filter((a) => (blogId === null || (a.blogId ?? 1) === blogId) && isPublicLiveRow(a));
+        hits = repsOfMatched(publicRows).map((a) => ({
           title: a.title,
           href: articlePathOf(a),
           date: ssrFmtDate(a.publishedAt ?? a.createdAt, uiLang),
@@ -48881,7 +48947,7 @@ ${resultsHtml}`
       const dy = y.latestArticleAt ? Date.parse(y.latestArticleAt) : 0;
       return dy - dx || x.id - y.id;
     });
-    const list = rows.map((b) => `        <li><a href="${escapeHtml(b.baseUrl)}/">${escapeHtml(portalLocText(b.nameI18n, b.name, uiLang))}</a> \u2014 ${escapeHtml(portalLocText(b.descriptionI18n, b.description, uiLang))}\uFF08${b.articleCount}${ssrT(uiLang, "articlesCountSuffix")}${b.ownerName ? ` / ${escapeHtml(b.ownerName)}` : ""}\uFF09</li>`).join(`
+    const list = rows.map((b) => `        <li><a href="${escapeHtml(b.baseUrl)}/">${escapeHtml(portalLocText(b.nameI18n, b.name, uiLang))}</a> \u2014 ${escapeHtml(portalLocText(b.descriptionI18n, b.description, uiLang))}\uFF08${b.articleCount}${ssrT(uiLang, "articlesCountSuffix")}${b.ownerName ? ` / ${escapeHtml(portalLocText(b.ownerNameI18n, b.ownerName, uiLang))}` : ""}\uFF09</li>`).join(`
 `);
     return new Response(pageHtml({
       title: `${ssrT(uiLang, "blogList")} | ${portal.name}`,
