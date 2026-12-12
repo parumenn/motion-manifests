@@ -39563,6 +39563,16 @@ ${/^https?:\/\//i.test(a.paidUrl) ? `          <p><a href="${escapeHtml(a.paidUr
         </div>` : "";
       const attRows = a.paid ? [] : (await db.select().from(articleAttachments).where(eq(articleAttachments.articleId, a.id))).sort((x, y) => x.id - y.id);
       const fmtSize = (n) => n >= 1024 * 1024 ? `${(n / (1024 * 1024)).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} B`;
+      const tagList = (() => {
+        try {
+          const parsed = JSON.parse(a.tags || "[]");
+          return Array.isArray(parsed) ? parsed.filter((t) => typeof t === "string" && !!t) : [];
+        } catch {
+          return [];
+        }
+      })();
+      const tagsHtml = tagList.length ? `        <p>\u30BF\u30B0: ${tagList.map((t) => `<a href="/tag/${encodeURIComponent(t)}">${escapeHtml(t)}</a>`).join(" / ")}</p>
+` : "";
       const attachmentsHtml = attRows.length ? `        <section aria-label="\u6DFB\u4ED8\u30D5\u30A1\u30A4\u30EB" style="border:1px solid #ddd;padding:16px;margin:24px 0">
           <h2 style="font-size:18px;margin:0 0 8px">\u6DFB\u4ED8\u30D5\u30A1\u30A4\u30EB</h2>
           <ul style="margin:0;padding-left:20px">
@@ -39679,7 +39689,7 @@ ${approvedComments.map((c) => `          <div>
 ${bylineHtml}
 ${renderArticleBody(visibleBody, mediaUrls, !site.blog || site.blog.slug === LEGACY_BLOG_SLUG || site.blog.linkTrusted, true, pollDefs.length ? { articleId: a.id, states: pollStates } : null)}
 ${paywallHtml}
-${attachmentsHtml}
+${tagsHtml}${attachmentsHtml}
 ${likeHtml}
 ${pollDefs.length ? pollScriptHtml(a.id) : ""}
 ${commentsHtml}
