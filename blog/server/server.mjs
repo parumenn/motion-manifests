@@ -6075,7 +6075,7 @@ function drizzle(...params) {
 })(drizzle || (drizzle = {}));
 
 // server.ts
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync } from "fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, statSync } from "fs";
 import { createConnection } from "net";
 import { connect as tlsConnect } from "tls";
 import { join, normalize as normalize5 } from "path";
@@ -38496,7 +38496,60 @@ function ssrSafeImage(src) {
     return false;
   return true;
 }
-function ssrImgHtml(alt, src, title, mediaUrls) {
+var blobDimsCache = new Map;
+function blobImageDims(blobKey) {
+  const hit = blobDimsCache.get(blobKey);
+  if (hit !== undefined)
+    return hit;
+  let dims = null;
+  try {
+    const fd = openSync(join(DATA_DIR, "blobs", blobKey), "r");
+    try {
+      const buf = Buffer.alloc(65536);
+      const n = readSync(fd, buf, 0, buf.length, 0);
+      const b = buf.subarray(0, n);
+      if (b.length >= 24 && b[0] === 137 && b[1] === 80 && b[2] === 78 && b[3] === 71) {
+        dims = { w: b.readUInt32BE(16), h: b.readUInt32BE(20) };
+      } else if (b.length >= 10 && b.toString("ascii", 0, 3) === "GIF") {
+        dims = { w: b.readUInt16LE(6), h: b.readUInt16LE(8) };
+      } else if (b.length >= 30 && b.toString("ascii", 0, 4) === "RIFF" && b.toString("ascii", 8, 12) === "WEBP") {
+        const kind = b.toString("ascii", 12, 16);
+        if (kind === "VP8X") {
+          dims = { w: b.readUIntLE(24, 3) + 1, h: b.readUIntLE(27, 3) + 1 };
+        } else if (kind === "VP8L") {
+          const bits = b.readUInt32LE(21);
+          dims = { w: (bits & 16383) + 1, h: (bits >> 14 & 16383) + 1 };
+        } else if (kind === "VP8 ") {
+          dims = { w: b.readUInt16LE(26) & 16383, h: b.readUInt16LE(28) & 16383 };
+        }
+      } else if (b.length >= 4 && b[0] === 255 && b[1] === 216) {
+        let off = 2;
+        while (off + 9 < b.length) {
+          if (b[off] !== 255)
+            break;
+          const marker = b[off + 1];
+          if (marker === 192 || marker === 194) {
+            dims = { w: b.readUInt16BE(off + 7), h: b.readUInt16BE(off + 5) };
+            break;
+          }
+          const len = b.readUInt16BE(off + 2);
+          if (len < 2)
+            break;
+          off += 2 + len;
+        }
+      }
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    dims = null;
+  }
+  if (dims && (dims.w <= 0 || dims.h <= 0))
+    dims = null;
+  blobDimsCache.set(blobKey, dims);
+  return dims;
+}
+function ssrImgHtml(alt, src, title, mediaUrls, imgState) {
   let resolved = src;
   if (src.startsWith("media:")) {
     resolved = mediaUrls[src.slice("media:".length)] ?? "";
@@ -38505,7 +38558,17 @@ function ssrImgHtml(alt, src, title, mediaUrls) {
     return escapeHtml(alt);
   const width = parseImgWidth(title);
   const style = width ? ` style="width:${width}%"` : "";
-  return `<img src="${escapeHtml(resolved)}" alt="${escapeHtml(alt)}" loading="lazy"${style} />`;
+  let dimsAttr = "";
+  if (resolved.startsWith("/blobs/")) {
+    const dims = blobImageDims(resolved.slice("/blobs/".length).split(/[?#]/)[0]);
+    if (dims)
+      dimsAttr = ` width="${dims.w}" height="${dims.h}"`;
+  }
+  const isFirst = imgState ? imgState.seen === 0 : false;
+  if (imgState)
+    imgState.seen += 1;
+  const loading = isFirst ? ` loading="eager" fetchpriority="high"` : ` loading="lazy"`;
+  return `<img src="${escapeHtml(resolved)}" alt="${escapeHtml(alt)}"${loading}${dimsAttr}${style} />`;
 }
 function plainText(mdText) {
   return mdText.replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*`>]/g, "").trim();
@@ -38609,7 +38672,7 @@ function pollScriptHtml(articleId) {
         })();
         </script>`;
 }
-function renderArticleBody(md, mediaUrls, linkTrusted = true, topLevel = true, pollCtx) {
+function renderArticleBody(md, mediaUrls, linkTrusted = true, topLevel = true, pollCtx, imgState = { seen: 0 }) {
   const lines = md.split(`
 `);
   const blocks = [];
@@ -38629,7 +38692,7 @@ function renderArticleBody(md, mediaUrls, linkTrusted = true, topLevel = true, p
       frags.push(html);
       return `\x01${frags.length - 1}\x02`;
     };
-    const protectedText = chunk.replace(/!\[([^\]]*)\]\(([^)\s]+)(?:\s+"([^"]*)")?\)/g, (_m, alt, src, title) => protect(ssrImgHtml(alt, src, title, mediaUrls))).replace(/\[([^\]]+)\]\(([^)\s]+)(?:\s+"([^"]*)")?\)/g, (_m, text, url, title) => protect(ssrLinkHtml(text, url, title, linkTrusted))).replace(/https?:\/\/[^\s<>"']+/g, (u) => protect(ssrLinkHtml(u, u, undefined, linkTrusted)));
+    const protectedText = chunk.replace(/!\[([^\]]*)\]\(([^)\s]+)(?:\s+"([^"]*)")?\)/g, (_m, alt, src, title) => protect(ssrImgHtml(alt, src, title, mediaUrls, imgState))).replace(/\[([^\]]+)\]\(([^)\s]+)(?:\s+"([^"]*)")?\)/g, (_m, text, url, title) => protect(ssrLinkHtml(text, url, title, linkTrusted))).replace(/https?:\/\/[^\s<>"']+/g, (u) => protect(ssrLinkHtml(u, u, undefined, linkTrusted)));
     const text = protectedText.replace(/[*`>]/g, "").replace(/^-\s+/gm, "\u30FB");
     const html = escapeHtml(text).replace(/\n/g, "<br />").replace(/\u0001(\d+)\u0002/g, (_m, n) => frags[Number(n)] ?? "");
     blocks.push(`      <p>${html}</p>`);
@@ -38662,7 +38725,7 @@ function renderArticleBody(md, mediaUrls, linkTrusted = true, topLevel = true, p
       }
       i += 1;
       blocks.push(`      <div class="md-box md-box-${boxOpen[1]}">${renderArticleBody(inner.join(`
-`), mediaUrls, linkTrusted, false)}</div>`);
+`), mediaUrls, linkTrusted, false, null, imgState)}</div>`);
       continue;
     }
     const pollOpen = /^:::poll(?:\s+(closed))?\s*$/.exec(trimmed);
@@ -38713,7 +38776,7 @@ function renderArticleBody(md, mediaUrls, linkTrusted = true, topLevel = true, p
     const imgOnly = /^!\[([^\]]*)\]\(([^)\s]+)(?:\s+"([^"]*)")?\)$/.exec(trimmed);
     if (imgOnly) {
       flushPara();
-      blocks.push(`      <p>${ssrImgHtml(imgOnly[1] ?? "", imgOnly[2] ?? "", imgOnly[3], mediaUrls)}</p>`);
+      blocks.push(`      <p>${ssrImgHtml(imgOnly[1] ?? "", imgOnly[2] ?? "", imgOnly[3], mediaUrls, imgState)}</p>`);
       i += 1;
       continue;
     }
