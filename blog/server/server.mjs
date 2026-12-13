@@ -30321,6 +30321,7 @@ var blogs = sqliteTable("blogs", {
   logoI18n: text("logo_i18n").notNull().default("{}"),
   headerKey: text("header_key"),
   headerI18n: text("header_i18n").notNull().default("{}"),
+  xHandle: text("x_handle").notNull().default(""),
   ownerAccountId: integer("owner_account_id").notNull(),
   ownerUserId: integer("owner_user_id"),
   deletedAt: integer("deleted_at", { mode: "timestamp_ms" }),
@@ -31771,6 +31772,17 @@ function sanitizeCss(css) {
   out = out.replace(/<!--/g, "");
   return out;
 }
+function normalizeXHandle(raw) {
+  const xHandle = raw.replace(/^@/, "");
+  if (xHandle && !/^[A-Za-z0-9_]{1,15}$/.test(xHandle)) {
+    throw httpError(400, "X\u306E\u30CF\u30F3\u30C9\u30EB\u306F\u534A\u89D2\u82F1\u6570\u5B57\u3068\u30A2\u30F3\u30C0\u30FC\u30B9\u30B3\u30A2\uFF0815\u6587\u5B57\u4EE5\u5185\uFF09\u3067\u5165\u529B\u3057\u3066\u304F\u3060\u3055\u3044\u3002");
+  }
+  return xHandle;
+}
+function resolveBlogXHandle(blog, account) {
+  const own = (blog?.xHandle ?? "").trim();
+  return own !== "" ? own : account?.xHandle ?? "";
+}
 function composeXText(account, article, siteUrl) {
   const base = siteUrl.replace(/\/$/, "");
   const url = `${base}${articlePathOf(article)}`;
@@ -31791,7 +31803,10 @@ async function queueXPostForArticle(ctx, article) {
   const db = ctx.db();
   const rows = await db.select().from(accounts).where(eq(accounts.id, article.accountId));
   const account = rows[0];
-  if (!account || !account.autoX || !account.xHandle)
+  if (!account || !account.autoX)
+    return;
+  const blogRows = await db.select().from(blogs).where(eq(blogs.id, article.blogId ?? 1));
+  if (!resolveBlogXHandle(blogRows[0], account))
     return;
   const existing = await db.select().from(xPosts).where(and(eq(xPosts.articleId, article.id), eq(xPosts.accountId, account.id), eq(xPosts.status, "pending")));
   if (existing.length > 0)
@@ -32739,6 +32754,7 @@ var blogInfoSchema = object({
   logoKey: string2(),
   headerKey: string2(),
   headerI18n: record(string2(), string2()),
+  xHandle: string2(),
   adsEnabled: boolean2(),
   fontHeading: string2(),
   fontBody: string2(),
@@ -34669,6 +34685,7 @@ var Actions = {
           logoKey: isLegacy ? "" : blog.logoKey,
           headerKey: isLegacy ? "" : blog.headerKey ?? "",
           headerI18n: parseBlogI18n(blog.headerI18n),
+          xHandle: blog.xHandle ?? "",
           adsEnabled: operatorAds,
           fontHeading: blog.fontHeading,
           fontBody: blog.fontBody,
@@ -35336,7 +35353,7 @@ Sitemap: ${base}/sitemap.xml`;
     }
   }),
   getAuthorPage: defineAction({
-    description: "Returns one author's public profile plus their published articles IN THE CURRENT BLOG (host-resolved; the legacy blog without host context). The same account may write for several blogs \u2014 only this blog's articles are listed, so an author page never mixes blogs.",
+    description: "Returns one author's public profile plus their published articles IN THE CURRENT BLOG (host-resolved; the legacy blog without host context). The same account may write for several blogs \u2014 only this blog's articles are listed, so an author page never mixes blogs. J-140: the profile's xHandle is resolved FOR THIS BLOG (the blog's own handle wins over the account's).",
     request: object({ accountId: number2().int().positive() }),
     response: object({
       author: object({
@@ -35361,6 +35378,7 @@ Sitemap: ${base}/sitemap.xml`;
       const account = rows[0];
       if (!account)
         return { author: null, articles: [], total: 0 };
+      const blogRow = (await db.select().from(blogs).where(eq(blogs.id, blogId)).catch(() => []))[0];
       const mine = (await db.select().from(articles).where(and(eq(articles.accountId, account.id), eq(articles.status, "published")))).filter((a) => (a.blogId ?? 1) === blogId && isDefaultEdition(a) && visibilityOf(a) !== "unlisted").sort((a, b) => {
         const da = a.publishedAt?.getTime() ?? a.createdAt.getTime();
         const dbv = b.publishedAt?.getTime() ?? b.createdAt.getTime();
@@ -35370,7 +35388,7 @@ Sitemap: ${base}/sitemap.xml`;
         author: {
           id: account.id,
           name: account.name,
-          xHandle: account.xHandle,
+          xHandle: resolveBlogXHandle(blogRow, account),
           bio: account.bio ?? "",
           avatarKey: account.avatarKey ?? "",
           isDefault: account.isDefault,
@@ -35630,10 +35648,7 @@ Sitemap: ${base}/sitemap.xml`;
         }
       }
       const db = ctx.db();
-      const xHandle = args.xHandle.replace(/^@/, "");
-      if (xHandle && !/^[A-Za-z0-9_]{1,15}$/.test(xHandle)) {
-        throw httpError(400, "X\u306E\u30CF\u30F3\u30C9\u30EB\u306F\u534A\u89D2\u82F1\u6570\u5B57\u3068\u30A2\u30F3\u30C0\u30FC\u30B9\u30B3\u30A2\uFF0815\u6587\u5B57\u4EE5\u5185\uFF09\u3067\u5165\u529B\u3057\u3066\u304F\u3060\u3055\u3044\u3002");
-      }
+      const xHandle = normalizeXHandle(args.xHandle);
       const values = {
         name: args.name,
         note: args.note,
@@ -36366,14 +36381,16 @@ Sitemap: ${base}/sitemap.xml`;
       const visibleRows = myAccSet ? rows.filter((r) => myAccSet.has(r.accountId)) : rows;
       const accounts2 = await db.select().from(accounts);
       const articles2 = await db.select().from(articles);
+      const blogs2 = await db.select().from(blogs).catch(() => []);
       const accOf = new Map(accounts2.map((a) => [a.id, a]));
       const artOf = new Map(articles2.map((a) => [a.id, a]));
+      const blogOf = new Map(blogs2.map((b) => [b.id, b]));
       return {
         posts: visibleRows.map((r) => ({
           id: r.id,
           accountId: r.accountId,
           accountName: accOf.get(r.accountId)?.name ?? "\uFF08\u524A\u9664\u3055\u308C\u305F\u30A2\u30AB\u30A6\u30F3\u30C8\uFF09",
-          xHandle: accOf.get(r.accountId)?.xHandle ?? "",
+          xHandle: resolveBlogXHandle(blogOf.get(artOf.get(r.articleId)?.blogId ?? 1), accOf.get(r.accountId)),
           articleId: r.articleId,
           articleTitle: artOf.get(r.articleId)?.title ?? "\uFF08\u524A\u9664\u3055\u308C\u305F\u8A18\u4E8B\uFF09",
           articleSlug: artOf.get(r.articleId)?.slug ?? "",
@@ -36410,8 +36427,10 @@ Sitemap: ${base}/sitemap.xml`;
       const [account] = await db.select().from(accounts).where(eq(accounts.id, args.accountId));
       if (!account)
         throw new Error("\u30A2\u30AB\u30A6\u30F3\u30C8\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
-      if (!account.xHandle)
-        throw new Error("\u305D\u306E\u30A2\u30AB\u30A6\u30F3\u30C8\u306B\u306FX\u306E\u30CF\u30F3\u30C9\u30EB\u304C\u8A2D\u5B9A\u3055\u308C\u3066\u3044\u307E\u305B\u3093\u3002");
+      const [articleBlog] = await db.select().from(blogs).where(eq(blogs.id, article.blogId ?? 1));
+      if (!resolveBlogXHandle(articleBlog, account)) {
+        throw new Error("\u305D\u306E\u30D6\u30ED\u30B0\u306B\u3082\u30A2\u30AB\u30A6\u30F3\u30C8\u306B\u3082X\u306E\u30CF\u30F3\u30C9\u30EB\u304C\u8A2D\u5B9A\u3055\u308C\u3066\u3044\u307E\u305B\u3093\u3002");
+      }
       const settings2 = await loadSettings(ctx);
       const [inserted] = await db.insert(xPosts).values({
         accountId: account.id,
@@ -36833,12 +36852,18 @@ Sitemap: ${base}/sitemap.xml`;
     }
   }),
   apiListXPosts: defineAction({
-    description: "Posting API for agents: lists this account's pending X posts (composed text included) so the account's agent can post them from its own X account.",
+    description: "Posting API for agents: lists this account's pending X posts (composed text included) so the account's agent can post them from its own X account. J-140: each post carries its own xHandle \u2014 the article's blog handle when the blog has one, else the account's \u2014 because one account may post for blogs with different X accounts.",
     request: object({ apiKey: string2().min(1).max(200) }),
     response: object({
       accountName: string2(),
       xHandle: string2(),
-      posts: array(object({ id: number2(), articleTitle: string2(), text: string2(), createdAt: string2() }))
+      posts: array(object({
+        id: number2(),
+        articleTitle: string2(),
+        xHandle: string2(),
+        text: string2(),
+        createdAt: string2()
+      }))
     }),
     async handler(ctx, args) {
       const account = await accountByApiKey(ctx, args.apiKey);
@@ -36847,13 +36872,16 @@ Sitemap: ${base}/sitemap.xml`;
       const db = ctx.db();
       const rows = await db.select().from(xPosts).where(and(eq(xPosts.accountId, account.id), eq(xPosts.status, "pending"))).orderBy(xPosts.id);
       const articles2 = await db.select().from(articles);
-      const titleOf = new Map(articles2.map((a) => [a.id, a.title]));
+      const blogs2 = await db.select().from(blogs).catch(() => []);
+      const artOf = new Map(articles2.map((a) => [a.id, a]));
+      const blogOf = new Map(blogs2.map((b) => [b.id, b]));
       return {
         accountName: account.name,
         xHandle: account.xHandle,
         posts: rows.map((r) => ({
           id: r.id,
-          articleTitle: titleOf.get(r.articleId) ?? "",
+          articleTitle: artOf.get(r.articleId)?.title ?? "",
+          xHandle: resolveBlogXHandle(blogOf.get(artOf.get(r.articleId)?.blogId ?? 1), account),
           text: r.text,
           createdAt: r.createdAt.toISOString()
         }))
@@ -37006,7 +37034,7 @@ Sitemap: ${base}/sitemap.xml`;
     }
   }),
   apiUpdateBlog: defineAction({
-    description: `Blog API for agents: updates a blog's name, description, logo, header image (headerKey: "media:<id>" or the raw blob key of a media row owned by the blog owner; "" clears), fonts, and the PERK-C/G/L settings (customCss, per-slot adHtml, theme \u2014 paid-gated exactly like saveBlog). J-114: nameI18n/descriptionI18n set per-language identity overrides ({lang: text}, e.g. {"en": "..."}); a language mapped to "" drops its override. J-125: logoI18n sets the per-language logo override ({lang: image key}); only "media:<id>" / "url:<https://...>" values are stored, anything else drops the override. J-129: headerI18n sets the per-language header image override ({lang: image key}) under the same storage rule; "media:<id>" values must name media owned by the blog owner, exactly like headerKey. Only the blog's owner account may call it. Search visibility (indexable) and ad display (adsEnabled) are operator-only and cannot be changed here.`,
+    description: `Blog API for agents: updates a blog's name, description, logo, header image (headerKey: "media:<id>" or the raw blob key of a media row owned by the blog owner; "" clears), fonts, the blog's own X handle (xHandle, J-140: overrides the account handle for this blog; "" clears back to it), and the PERK-C/G/L settings (customCss, per-slot adHtml, theme \u2014 paid-gated exactly like saveBlog). J-114: nameI18n/descriptionI18n set per-language identity overrides ({lang: text}, e.g. {"en": "..."}); a language mapped to "" drops its override. J-125: logoI18n sets the per-language logo override ({lang: image key}); only "media:<id>" / "url:<https://...>" values are stored, anything else drops the override. J-129: headerI18n sets the per-language header image override ({lang: image key}) under the same storage rule; "media:<id>" values must name media owned by the blog owner, exactly like headerKey. Only the blog's owner account may call it. Search visibility (indexable) and ad display (adsEnabled) are operator-only and cannot be changed here.`,
     request: object({
       apiKey: string2().min(1).max(200),
       blogSlug: string2().min(1).max(100),
@@ -37018,6 +37046,7 @@ Sitemap: ${base}/sitemap.xml`;
       logoKey: string2().max(500).optional(),
       headerKey: string2().max(500).optional(),
       headerI18n: blogHeaderI18nArg,
+      xHandle: string2().trim().max(100).optional(),
       adsEnabled: boolean2().optional(),
       fontHeading: string2().max(20).optional(),
       fontBody: string2().max(20).optional(),
@@ -37066,6 +37095,8 @@ Sitemap: ${base}/sitemap.xml`;
         await assertBlogHeaderI18nOwned(ctx, blog, cleaned);
         patch.headerI18n = JSON.stringify(cleaned);
       }
+      if (args.xHandle !== undefined)
+        patch.xHandle = normalizeXHandle(args.xHandle);
       if (args.fontHeading !== undefined)
         patch.fontHeading = args.fontHeading;
       if (args.fontBody !== undefined)
@@ -37717,7 +37748,8 @@ Sitemap: ${base}/sitemap.xml`;
       nameI18n: record(string2(), string2()),
       descriptionI18n: record(string2(), string2()),
       logoI18n: record(string2(), string2()),
-      headerI18n: record(string2(), string2())
+      headerI18n: record(string2(), string2()),
+      xHandle: string2()
     }),
     async handler(ctx, args) {
       const account = await apiRequireAccount(ctx, args.apiKey);
@@ -37739,7 +37771,8 @@ Sitemap: ${base}/sitemap.xml`;
         nameI18n: parseBlogI18n(blog.nameI18n),
         descriptionI18n: parseBlogI18n(blog.descriptionI18n),
         logoI18n: parseBlogI18n(blog.logoI18n),
-        headerI18n: parseBlogI18n(blog.headerI18n)
+        headerI18n: parseBlogI18n(blog.headerI18n),
+        xHandle: blog.xHandle ?? ""
       };
     }
   }),
@@ -37816,11 +37849,7 @@ Sitemap: ${base}/sitemap.xml`;
       if (args.avatarKey !== undefined)
         patch.avatarKey = args.avatarKey;
       if (args.xHandle !== undefined) {
-        const xHandle = args.xHandle.replace(/^@/, "");
-        if (xHandle && !/^[A-Za-z0-9_]{1,15}$/.test(xHandle)) {
-          throw httpError(400, "X\u306E\u30CF\u30F3\u30C9\u30EB\u306F\u534A\u89D2\u82F1\u6570\u5B57\u3068\u30A2\u30F3\u30C0\u30FC\u30B9\u30B3\u30A2\uFF0815\u6587\u5B57\u4EE5\u5185\uFF09\u3067\u5165\u529B\u3057\u3066\u304F\u3060\u3055\u3044\u3002");
-        }
-        patch.xHandle = xHandle;
+        patch.xHandle = normalizeXHandle(args.xHandle);
       }
       if (args.nameI18n !== undefined) {
         patch.nameI18n = JSON.stringify(sanitizeAccountI18n(args.nameI18n));
@@ -38468,7 +38497,7 @@ Sitemap: ${base}/sitemap.xml`;
     }
   }),
   saveBlog: defineAction({
-    description: "Updates a blog's settings from the admin area, including search visibility (indexable) and suspension. The slug itself never changes. Requires an admin token.",
+    description: `Updates a blog's settings from the admin area, including search visibility (indexable) and suspension. The slug itself never changes. Requires an admin token. J-140: xHandle sets the blog's own X handle (overrides the author account's for this blog; "" clears).`,
     request: object({
       token: string2().max(200).default(""),
       blogId: number2().int().positive(),
@@ -38480,6 +38509,7 @@ Sitemap: ${base}/sitemap.xml`;
       logoKey: string2().max(500).optional(),
       headerKey: string2().max(500).optional(),
       headerI18n: blogHeaderI18nArg,
+      xHandle: string2().trim().max(100).optional(),
       adsEnabled: boolean2().optional(),
       fontHeading: string2().max(20).optional(),
       fontBody: string2().max(20).optional(),
@@ -38556,6 +38586,8 @@ Sitemap: ${base}/sitemap.xml`;
       if (args.headerI18n !== undefined) {
         patch.headerI18n = JSON.stringify(sanitizeBlogHeaderI18n(args.headerI18n));
       }
+      if (args.xHandle !== undefined)
+        patch.xHandle = normalizeXHandle(args.xHandle);
       if (args.adsEnabled !== undefined)
         patch.adsEnabled = args.adsEnabled;
       if (args.fontHeading !== undefined)
@@ -40959,7 +40991,7 @@ Sitemap: ${base}/sitemap.xml`;
     }
   }),
   adminListXAccounts: defineAction({
-    description: "Operator: author accounts organized by their registered X handle (J-139). Every account is returned \u2014 registered handles first (sorted by handle), unregistered accounts after \u2014 with the account's blogs (blog_members), its auto-X flag, and its owning platform user, plus summary counts and the list of handles registered on more than one account (compared case-insensitively, as X handles are).",
+    description: `Operator: author accounts organized by their registered X handle (J-139). Every account is returned \u2014 registered handles first (sorted by handle), unregistered accounts after \u2014 with the account's blogs (blog_members), its auto-X flag, and its owning platform user, plus summary counts and the list of handles registered on more than one account (compared case-insensitively, as X handles are). J-140: blogs carry their OWN xHandle too (blogs[].xHandle, "" = inherits the account's); blogHandles is the flat per-blog registry (blog + its owner account), blogRegisteredCount counts blogs with their own handle, and duplicate detection also covers blog handles \u2014 except a blog repeating its OWNER account's handle, which is one registration expressed twice, not a conflict.`,
     request: object({
       token: string2().optional().default("")
     }),
@@ -40967,6 +40999,7 @@ Sitemap: ${base}/sitemap.xml`;
       totalAccounts: number2(),
       registeredCount: number2(),
       unregisteredCount: number2(),
+      blogRegisteredCount: number2(),
       duplicateHandles: array(string2()),
       accounts: array(object({
         id: number2(),
@@ -40980,8 +41013,17 @@ Sitemap: ${base}/sitemap.xml`;
           id: number2(),
           slug: string2(),
           name: string2(),
-          role: string2()
+          role: string2(),
+          xHandle: string2()
         }))
+      })),
+      blogHandles: array(object({
+        blogId: number2(),
+        slug: string2(),
+        name: string2(),
+        xHandle: string2(),
+        ownerAccountId: number2(),
+        ownerAccountName: string2()
       }))
     }),
     async handler(ctx, args) {
@@ -40992,7 +41034,9 @@ Sitemap: ${base}/sitemap.xml`;
       const blogRows = await db.select({
         id: blogs.id,
         slug: blogs.slug,
-        name: blogs.name
+        name: blogs.name,
+        xHandle: blogs.xHandle,
+        ownerAccountId: blogs.ownerAccountId
       }).from(blogs);
       const userRows = await db.select({
         id: users.id,
@@ -41007,14 +41051,29 @@ Sitemap: ${base}/sitemap.xml`;
         if (!blog)
           continue;
         const list = blogsByAccount.get(m.accountId) ?? [];
-        list.push({ id: blog.id, slug: blog.slug, name: blog.name, role: m.role });
+        list.push({
+          id: blog.id,
+          slug: blog.slug,
+          name: blog.name,
+          role: m.role,
+          xHandle: blog.xHandle ?? ""
+        });
         blogsByAccount.set(m.accountId, list);
       }
+      const accountHandleById = new Map(accRows.map((a) => [a.id, a.xHandle.trim().toLowerCase()]));
       const handleCounts = new Map;
       for (const a of accRows) {
         const h = a.xHandle.trim().toLowerCase();
         if (h)
           handleCounts.set(h, (handleCounts.get(h) ?? 0) + 1);
+      }
+      for (const b of blogRows) {
+        const h = (b.xHandle ?? "").trim().toLowerCase();
+        if (!h)
+          continue;
+        if (accountHandleById.get(b.ownerAccountId) === h)
+          continue;
+        handleCounts.set(h, (handleCounts.get(h) ?? 0) + 1);
       }
       const duplicateHandles = [...handleCounts.entries()].filter(([, n]) => n > 1).map(([h]) => h).sort();
       const accounts2 = accRows.map((a) => {
@@ -41042,12 +41101,23 @@ Sitemap: ${base}/sitemap.xml`;
         return x.id - y.id;
       });
       const registeredCount = accounts2.filter((a) => a.xHandle.trim() !== "").length;
+      const accountNameById = new Map(accRows.map((a) => [a.id, a.name]));
+      const blogHandles = blogRows.filter((b) => (b.xHandle ?? "").trim() !== "").map((b) => ({
+        blogId: b.id,
+        slug: b.slug,
+        name: b.name,
+        xHandle: b.xHandle,
+        ownerAccountId: b.ownerAccountId,
+        ownerAccountName: accountNameById.get(b.ownerAccountId) ?? ""
+      })).sort((x, y) => x.xHandle.trim().toLowerCase().localeCompare(y.xHandle.trim().toLowerCase()) || x.blogId - y.blogId);
       return {
         totalAccounts: accounts2.length,
         registeredCount,
         unregisteredCount: accounts2.length - registeredCount,
+        blogRegisteredCount: blogHandles.length,
         duplicateHandles,
-        accounts: accounts2
+        accounts: accounts2,
+        blogHandles
       };
     }
   }),
@@ -42240,7 +42310,8 @@ Sitemap: ${base}/sitemap.xml`;
       nameI18n: record(string2(), string2()),
       descriptionI18n: record(string2(), string2()),
       logoI18n: record(string2(), string2()),
-      headerI18n: record(string2(), string2())
+      headerI18n: record(string2(), string2()),
+      xHandle: string2()
     }),
     async handler(ctx, args) {
       const access = await requireAdminOrBlog(ctx, args.token, args.blogId, "owner");
@@ -42264,7 +42335,8 @@ Sitemap: ${base}/sitemap.xml`;
         nameI18n: parseBlogI18n(blog.nameI18n),
         descriptionI18n: parseBlogI18n(blog.descriptionI18n),
         logoI18n: parseBlogI18n(blog.logoI18n),
-        headerI18n: parseBlogI18n(blog.headerI18n)
+        headerI18n: parseBlogI18n(blog.headerI18n),
+        xHandle: blog.xHandle ?? ""
       };
     }
   })
@@ -43325,6 +43397,8 @@ var ja_default = {
   consXAccountsOn: "ON",
   consXAccountsOff: "OFF",
   consXAccountsUnregisteredTitle: "X\u30CF\u30F3\u30C9\u30EB\u672A\u767B\u9332\u306E\u30A2\u30AB\u30A6\u30F3\u30C8",
+  consXBlogHandlesTitle: "\u30D6\u30ED\u30B0\u5358\u4F4D\u306EX\u30CF\u30F3\u30C9\u30EB",
+  consXBlogHandleLabel: "\u30D6\u30ED\u30B0\u5C02\u7528",
   consAnalyticsTodayTitle: "\u4ECA\u65E5\u306E\u901F\u5831",
   consAnalyticsTodayTotal: "\u672C\u65E5\u306E\u7D2F\u8A08",
   consAnalyticsLastHour: "\u76F4\u8FD11\u6642\u9593",
@@ -43548,6 +43622,8 @@ var ja_default = {
   dashWriteFirstArticle: "\u6700\u521D\u306E\u8A18\u4E8B\u3092\u66F8\u304F",
   dashXHandleHelp: "\u4F7F\u3048\u308B\u306E\u306F\u534A\u89D2\u82F1\u6570\u5B57\u3068\u30A2\u30F3\u30C0\u30FC\u30B9\u30B3\u30A2\u300115\u6587\u5B57\u307E\u3067\u3067\u3059\uFF08X \u306E\u4ED5\u69D8\uFF09\u3002",
   dashXHandleLabel: "X \u30CF\u30F3\u30C9\u30EB\uFF08@\u306A\u3057\uFF09",
+  dashBlogXHandleLabel: "X \u30CF\u30F3\u30C9\u30EB\uFF08\u3053\u306E\u30D6\u30ED\u30B0\u5C02\u7528\u30FB\u4EFB\u610F\uFF09",
+  dashBlogXHandleHelp: "\u3053\u306E\u30D6\u30ED\u30B0\u5C02\u7528\u306E X \u30A2\u30AB\u30A6\u30F3\u30C8\u304C\u3042\u308B\u5834\u5408\u3060\u3051\u5165\u529B\u3057\u307E\u3059\u3002\u7A7A\u6B04\u306A\u3089\u8457\u8005\u30A2\u30AB\u30A6\u30F3\u30C8\u306E X \u30CF\u30F3\u30C9\u30EB\u304C\u4F7F\u308F\u308C\u307E\u3059\u3002\u4F7F\u3048\u308B\u306E\u306F\u534A\u89D2\u82F1\u6570\u5B57\u3068\u30A2\u30F3\u30C0\u30FC\u30B9\u30B3\u30A2\u300115\u6587\u5B57\u307E\u3067\u3067\u3059\u3002",
   dashXQueueHeading: "X \u6295\u7A3F\u30AD\u30E5\u30FC",
   dashXTemplateLabel: "X \u6295\u7A3F\u30C6\u30F3\u30D7\u30EC\u30FC\u30C8\uFF08{title} {url} {hashtags} \u304C\u4F7F\u3048\u307E\u3059\uFF09",
   dashboardLabel: "\u30C0\u30C3\u30B7\u30E5\u30DC\u30FC\u30C9",
@@ -44696,6 +44772,8 @@ var en_default2 = {
   consXAccountsOn: "ON",
   consXAccountsOff: "OFF",
   consXAccountsUnregisteredTitle: "Accounts without an X handle",
+  consXBlogHandlesTitle: "Per-blog X handles",
+  consXBlogHandleLabel: "Blog's own",
   consAnalyticsTodayTitle: "Today so far",
   consAnalyticsTodayTotal: "Today's total",
   consAnalyticsLastHour: "Last hour",
@@ -44919,6 +44997,8 @@ var en_default2 = {
   dashWriteFirstArticle: "Write your first article",
   dashXHandleHelp: "Only letters, digits, and underscores, up to 15 characters (X's specification).",
   dashXHandleLabel: "X handle (without @)",
+  dashBlogXHandleLabel: "X handle (this blog only, optional)",
+  dashBlogXHandleHelp: "Fill this in only if this blog has its own X account. When empty, the author account's X handle is used. Letters, digits and underscores, up to 15 characters.",
   dashXQueueHeading: "X posting queue",
   dashXTemplateLabel: "X post template (you can use {title}, {url}, and {hashtags})",
   dashboardLabel: "Dashboard",
@@ -46067,6 +46147,8 @@ var zh_default = {
   consXAccountsOn: "ON",
   consXAccountsOff: "OFF",
   consXAccountsUnregisteredTitle: "\u672A\u767B\u8BB0 X \u8D26\u53F7\u540D\u7684\u8D26\u53F7",
+  consXBlogHandlesTitle: "\u5404\u535A\u5BA2\u7684 X \u8D26\u53F7",
+  consXBlogHandleLabel: "\u535A\u5BA2\u4E13\u7528",
   consAnalyticsTodayTitle: "\u4ECA\u65E5\u901F\u62A5",
   consAnalyticsTodayTotal: "\u4ECA\u65E5\u7D2F\u8BA1",
   consAnalyticsLastHour: "\u6700\u8FD11\u5C0F\u65F6",
@@ -46290,6 +46372,8 @@ var zh_default = {
   dashWriteFirstArticle: "\u64B0\u5199\u7B2C\u4E00\u7BC7\u6587\u7AE0",
   dashXHandleHelp: "\u53EA\u80FD\u4F7F\u7528\u5B57\u6BCD\u3001\u6570\u5B57\u548C\u4E0B\u5212\u7EBF\uFF0C\u6700\u591A 15 \u4E2A\u5B57\u7B26\uFF08X \u7684\u89C4\u8303\uFF09\u3002",
   dashXHandleLabel: "X \u8D26\u53F7\uFF08\u4E0D\u542B @\uFF09",
+  dashBlogXHandleLabel: "X \u8D26\u53F7\uFF08\u672C\u535A\u5BA2\u4E13\u7528\uFF0C\u9009\u586B\uFF09",
+  dashBlogXHandleHelp: "\u4EC5\u5F53\u6B64\u535A\u5BA2\u6709\u81EA\u5DF1\u7684 X \u8D26\u53F7\u65F6\u586B\u5199\u3002\u7559\u7A7A\u5219\u4F7F\u7528\u4F5C\u8005\u8D26\u53F7\u7684 X \u8D26\u53F7\u3002\u53EA\u80FD\u4F7F\u7528\u534A\u89D2\u5B57\u6BCD\u3001\u6570\u5B57\u548C\u4E0B\u5212\u7EBF\uFF0C\u6700\u591A 15 \u4E2A\u5B57\u7B26\u3002",
   dashXQueueHeading: "X \u53D1\u5E03\u961F\u5217",
   dashXTemplateLabel: "X \u5E16\u5B50\u6A21\u677F\uFF08\u53EF\u4F7F\u7528 {title}\u3001{url}\u3001{hashtags}\uFF09",
   dashboardLabel: "\u63A7\u5236\u53F0",
@@ -47438,6 +47522,8 @@ var ko_default = {
   consXAccountsOn: "ON",
   consXAccountsOff: "OFF",
   consXAccountsUnregisteredTitle: "X \uD578\uB4E4\uC774 \uB4F1\uB85D\uB418\uC9C0 \uC54A\uC740 \uACC4\uC815",
+  consXBlogHandlesTitle: "\uBE14\uB85C\uADF8\uBCC4 X \uD578\uB4E4",
+  consXBlogHandleLabel: "\uBE14\uB85C\uADF8 \uC804\uC6A9",
   consAnalyticsTodayTitle: "\uC624\uB298 \uD604\uD669",
   consAnalyticsTodayTotal: "\uC624\uB298 \uB204\uC801",
   consAnalyticsLastHour: "\uCD5C\uADFC 1\uC2DC\uAC04",
@@ -47661,6 +47747,8 @@ var ko_default = {
   dashWriteFirstArticle: "\uCCAB \uAE00 \uC4F0\uAE30",
   dashXHandleHelp: "\uC601\uBB38\uC790, \uC22B\uC790, \uBC11\uC904(_)\uB9CC \uC0AC\uC6A9\uD560 \uC218 \uC788\uACE0 \uCD5C\uB300 15\uC790\uAE4C\uC9C0\uC608\uC694(X \uAE30\uC900).",
   dashXHandleLabel: "X \uD578\uB4E4 (@ \uC81C\uC678)",
+  dashBlogXHandleLabel: "X \uD578\uB4E4 (\uC774 \uBE14\uB85C\uADF8 \uC804\uC6A9, \uC120\uD0DD)",
+  dashBlogXHandleHelp: "\uC774 \uBE14\uB85C\uADF8 \uC804\uC6A9 X \uACC4\uC815\uC774 \uC788\uC744 \uB54C\uB9CC \uC785\uB825\uD558\uC138\uC694. \uBE44\uC6CC \uB450\uBA74 \uC791\uC131\uC790 \uACC4\uC815\uC758 X \uD578\uB4E4\uC774 \uC0AC\uC6A9\uB429\uB2C8\uB2E4. \uC601\uC22B\uC790\uC640 \uBC11\uC904, \uCD5C\uB300 15\uC790\uC785\uB2C8\uB2E4.",
   dashXQueueHeading: "X \uAC8C\uC2DC \uB300\uAE30\uC5F4",
   dashXTemplateLabel: "X \uAC8C\uC2DC \uD15C\uD50C\uB9BF ({title}, {url}, {hashtags} \uC0AC\uC6A9 \uAC00\uB2A5)",
   dashboardLabel: "\uB300\uC2DC\uBCF4\uB4DC",
@@ -48809,6 +48897,8 @@ var zh_Hant_default = {
   consXAccountsOn: "ON",
   consXAccountsOff: "OFF",
   consXAccountsUnregisteredTitle: "\u672A\u767B\u8A18 X \u5E33\u865F\u540D\u7684\u5E33\u865F",
+  consXBlogHandlesTitle: "\u5404\u90E8\u843D\u683C\u7684 X \u5E33\u865F",
+  consXBlogHandleLabel: "\u90E8\u843D\u683C\u5C08\u7528",
   consAnalyticsTodayTitle: "\u4ECA\u65E5\u6982\u6CC1",
   consAnalyticsTodayTotal: "\u4ECA\u65E5\u7D2F\u8A08",
   consAnalyticsLastHour: "\u6700\u8FD11\u5C0F\u6642",
@@ -49032,6 +49122,8 @@ var zh_Hant_default = {
   dashWriteFirstArticle: "\u64B0\u5BEB\u7B2C\u4E00\u7BC7\u6587\u7AE0",
   dashXHandleHelp: "\u53EA\u80FD\u4F7F\u7528\u82F1\u6587\u5B57\u6BCD\u3001\u6578\u5B57\u548C\u5E95\u7DDA\uFF0C\u6700\u591A 15 \u500B\u5B57\u5143\uFF08X \u7684\u898F\u683C\uFF09\u3002",
   dashXHandleLabel: "X \u5E33\u865F\uFF08\u4E0D\u542B @\uFF09",
+  dashBlogXHandleLabel: "X \u5E33\u865F\uFF08\u672C\u90E8\u843D\u683C\u5C08\u7528\uFF0C\u9078\u586B\uFF09",
+  dashBlogXHandleHelp: "\u50C5\u7576\u6B64\u90E8\u843D\u683C\u6709\u81EA\u5DF1\u7684 X \u5E33\u865F\u6642\u586B\u5BEB\u3002\u7559\u7A7A\u5247\u4F7F\u7528\u4F5C\u8005\u5E33\u865F\u7684 X \u5E33\u865F\u3002\u53EA\u80FD\u4F7F\u7528\u534A\u89D2\u5B57\u6BCD\u3001\u6578\u5B57\u548C\u5E95\u7DDA\uFF0C\u6700\u591A 15 \u500B\u5B57\u5143\u3002",
   dashXQueueHeading: "X \u767C\u6587\u4F47\u5217",
   dashXTemplateLabel: "X \u8CBC\u6587\u7BC4\u672C\uFF08\u53EF\u4F7F\u7528 {title}\u3001{url}\u3001{hashtags}\uFF09",
   dashboardLabel: "\u7BA1\u7406\u5F8C\u53F0",
@@ -50180,6 +50272,8 @@ var es_default = {
   consXAccountsOn: "ON",
   consXAccountsOff: "OFF",
   consXAccountsUnregisteredTitle: "Cuentas sin identificador de X",
+  consXBlogHandlesTitle: "Cuentas de X por blog",
+  consXBlogHandleLabel: "Propia del blog",
   consAnalyticsTodayTitle: "Hoy hasta ahora",
   consAnalyticsTodayTotal: "Total de hoy",
   consAnalyticsLastHour: "\xDAltima hora",
@@ -50403,6 +50497,8 @@ var es_default = {
   dashWriteFirstArticle: "Escribir tu primer art\xEDculo",
   dashXHandleHelp: "Solo letras, d\xEDgitos y guiones bajos, hasta 15 caracteres (especificaci\xF3n de X).",
   dashXHandleLabel: "Usuario de X (sin @)",
+  dashBlogXHandleLabel: "Cuenta de X (solo para este blog, opcional)",
+  dashBlogXHandleHelp: "Rell\xE9nalo solo si este blog tiene su propia cuenta de X. Si queda vac\xEDo, se usa la cuenta de X del autor. Letras, n\xFAmeros y guiones bajos, hasta 15 caracteres.",
   dashXQueueHeading: "Cola de publicaci\xF3n en X",
   dashXTemplateLabel: "Plantilla de publicaci\xF3n en X (puedes usar {title}, {url} y {hashtags})",
   dashboardLabel: "Panel",
@@ -51551,6 +51647,8 @@ var fr_default = {
   consXAccountsOn: "ON",
   consXAccountsOff: "OFF",
   consXAccountsUnregisteredTitle: "Comptes sans identifiant X",
+  consXBlogHandlesTitle: "Identifiants X par blog",
+  consXBlogHandleLabel: "Propre au blog",
   consAnalyticsTodayTitle: "Aujourd'hui en bref",
   consAnalyticsTodayTotal: "Total du jour",
   consAnalyticsLastHour: "Derni\xE8re heure",
@@ -51774,6 +51872,8 @@ var fr_default = {
   dashWriteFirstArticle: "\xC9crire votre premier article",
   dashXHandleHelp: "Lettres, chiffres et traits de soulignement uniquement, jusqu'\xE0 15 caract\xE8res (sp\xE9cification de X).",
   dashXHandleLabel: "Identifiant X (sans @)",
+  dashBlogXHandleLabel: "Identifiant X (propre \xE0 ce blog, facultatif)",
+  dashBlogXHandleHelp: "\xC0 remplir uniquement si ce blog a son propre compte X. Sinon, l'identifiant X du compte auteur est utilis\xE9. Lettres, chiffres et tirets bas, 15 caract\xE8res maximum.",
   dashXQueueHeading: "File de publication X",
   dashXTemplateLabel: "Mod\xE8le de publication X (vous pouvez utiliser {title}, {url} et {hashtags})",
   dashboardLabel: "Tableau de bord",
@@ -52922,6 +53022,8 @@ var de_default = {
   consXAccountsOn: "ON",
   consXAccountsOff: "OFF",
   consXAccountsUnregisteredTitle: "Konten ohne X-Handle",
+  consXBlogHandlesTitle: "X-Handles pro Blog",
+  consXBlogHandleLabel: "Blog-eigen",
   consAnalyticsTodayTitle: "Heute im \xDCberblick",
   consAnalyticsTodayTotal: "Heute gesamt",
   consAnalyticsLastHour: "Letzte Stunde",
@@ -53145,6 +53247,8 @@ var de_default = {
   dashWriteFirstArticle: "Ersten Artikel schreiben",
   dashXHandleHelp: "Nur Buchstaben, Zahlen und Unterstriche, bis zu 15 Zeichen (Vorgabe von X).",
   dashXHandleLabel: "X-Handle (ohne @)",
+  dashBlogXHandleLabel: "X-Handle (nur f\xFCr diesen Blog, optional)",
+  dashBlogXHandleHelp: "Nur ausf\xFCllen, wenn dieser Blog ein eigenes X-Konto hat. Bleibt das Feld leer, gilt das X-Handle des Autorenkontos. Buchstaben, Ziffern und Unterstriche, bis zu 15 Zeichen.",
   dashXQueueHeading: "Warteschlange f\xFCr X-Posts",
   dashXTemplateLabel: "Vorlage f\xFCr X-Posts (du kannst {title}, {url} und {hashtags} verwenden)",
   dashboardLabel: "Dashboard",
@@ -54293,6 +54397,8 @@ var pt_default = {
   consXAccountsOn: "ON",
   consXAccountsOff: "OFF",
   consXAccountsUnregisteredTitle: "Contas sem identificador do X",
+  consXBlogHandlesTitle: "Identificadores do X por blog",
+  consXBlogHandleLabel: "Pr\xF3prio do blog",
   consAnalyticsTodayTitle: "Hoje at\xE9 agora",
   consAnalyticsTodayTotal: "Total de hoje",
   consAnalyticsLastHour: "\xDAltima hora",
@@ -54516,6 +54622,8 @@ var pt_default = {
   dashWriteFirstArticle: "Escreva seu primeiro artigo",
   dashXHandleHelp: "Apenas letras, n\xFAmeros e sublinhados, com at\xE9 15 caracteres (especifica\xE7\xE3o do X).",
   dashXHandleLabel: "Nome de usu\xE1rio do X (sem @)",
+  dashBlogXHandleLabel: "Identificador do X (s\xF3 deste blog, opcional)",
+  dashBlogXHandleHelp: "Preencha apenas se este blog tiver a sua pr\xF3pria conta do X. Vazio usa o identificador do X da conta do autor. Letras, n\xFAmeros e sublinhados, at\xE9 15 caracteres.",
   dashXQueueHeading: "Fila de postagens no X",
   dashXTemplateLabel: "Modelo de postagem no X (voc\xEA pode usar {title}, {url} e {hashtags})",
   dashboardLabel: "Painel",
@@ -55664,6 +55772,8 @@ var ru_default = {
   consXAccountsOn: "ON",
   consXAccountsOff: "OFF",
   consXAccountsUnregisteredTitle: "\u0410\u043A\u043A\u0430\u0443\u043D\u0442\u044B \u0431\u0435\u0437 \u0443\u043A\u0430\u0437\u0430\u043D\u043D\u043E\u0433\u043E \u0430\u043A\u043A\u0430\u0443\u043D\u0442\u0430 X",
+  consXBlogHandlesTitle: "\u0418\u0434\u0435\u043D\u0442\u0438\u0444\u0438\u043A\u0430\u0442\u043E\u0440\u044B X \u043F\u043E \u0431\u043B\u043E\u0433\u0430\u043C",
+  consXBlogHandleLabel: "\u0421\u043E\u0431\u0441\u0442\u0432\u0435\u043D\u043D\u044B\u0439 \u0434\u043B\u044F \u0431\u043B\u043E\u0433\u0430",
   consAnalyticsTodayTitle: "\u0421\u0435\u0433\u043E\u0434\u043D\u044F",
   consAnalyticsTodayTotal: "\u0412\u0441\u0435\u0433\u043E \u0437\u0430 \u0441\u0435\u0433\u043E\u0434\u043D\u044F",
   consAnalyticsLastHour: "\u0417\u0430 \u043F\u043E\u0441\u043B\u0435\u0434\u043D\u0438\u0439 \u0447\u0430\u0441",
@@ -55887,6 +55997,8 @@ var ru_default = {
   dashWriteFirstArticle: "\u041D\u0430\u043F\u0438\u0441\u0430\u0442\u044C \u043F\u0435\u0440\u0432\u0443\u044E \u0441\u0442\u0430\u0442\u044C\u044E",
   dashXHandleHelp: "\u0422\u043E\u043B\u044C\u043A\u043E \u0431\u0443\u043A\u0432\u044B, \u0446\u0438\u0444\u0440\u044B \u0438 \u0437\u043D\u0430\u043A \u043F\u043E\u0434\u0447\u0451\u0440\u043A\u0438\u0432\u0430\u043D\u0438\u044F, \u0434\u043E 15 \u0441\u0438\u043C\u0432\u043E\u043B\u043E\u0432 (\u0442\u0440\u0435\u0431\u043E\u0432\u0430\u043D\u0438\u0435 X).",
   dashXHandleLabel: "\u041D\u0438\u043A \u0432 X (\u0431\u0435\u0437 @)",
+  dashBlogXHandleLabel: "\u0418\u0434\u0435\u043D\u0442\u0438\u0444\u0438\u043A\u0430\u0442\u043E\u0440 X (\u0442\u043E\u043B\u044C\u043A\u043E \u0434\u043B\u044F \u044D\u0442\u043E\u0433\u043E \u0431\u043B\u043E\u0433\u0430, \u043D\u0435\u043E\u0431\u044F\u0437\u0430\u0442\u0435\u043B\u044C\u043D\u043E)",
+  dashBlogXHandleHelp: "\u0417\u0430\u043F\u043E\u043B\u043D\u044F\u0439\u0442\u0435, \u0442\u043E\u043B\u044C\u043A\u043E \u0435\u0441\u043B\u0438 \u0443 \u044D\u0442\u043E\u0433\u043E \u0431\u043B\u043E\u0433\u0430 \u0435\u0441\u0442\u044C \u0441\u043E\u0431\u0441\u0442\u0432\u0435\u043D\u043D\u044B\u0439 \u0430\u043A\u043A\u0430\u0443\u043D\u0442 X. \u0415\u0441\u043B\u0438 \u043F\u0443\u0441\u0442\u043E, \u0438\u0441\u043F\u043E\u043B\u044C\u0437\u0443\u0435\u0442\u0441\u044F \u0438\u0434\u0435\u043D\u0442\u0438\u0444\u0438\u043A\u0430\u0442\u043E\u0440 X \u0430\u043A\u043A\u0430\u0443\u043D\u0442\u0430 \u0430\u0432\u0442\u043E\u0440\u0430. \u0411\u0443\u043A\u0432\u044B, \u0446\u0438\u0444\u0440\u044B \u0438 \u043F\u043E\u0434\u0447\u0451\u0440\u043A\u0438\u0432\u0430\u043D\u0438\u044F, \u0434\u043E 15 \u0441\u0438\u043C\u0432\u043E\u043B\u043E\u0432.",
   dashXQueueHeading: "\u041E\u0447\u0435\u0440\u0435\u0434\u044C \u043F\u0443\u0431\u043B\u0438\u043A\u0430\u0446\u0438\u0439 \u0432 X",
   dashXTemplateLabel: "\u0428\u0430\u0431\u043B\u043E\u043D \u043F\u0443\u0431\u043B\u0438\u043A\u0430\u0446\u0438\u0438 \u0432 X (\u043C\u043E\u0436\u043D\u043E \u0438\u0441\u043F\u043E\u043B\u044C\u0437\u043E\u0432\u0430\u0442\u044C {title}, {url} \u0438 {hashtags})",
   dashboardLabel: "\u041F\u0430\u043D\u0435\u043B\u044C \u0443\u043F\u0440\u0430\u0432\u043B\u0435\u043D\u0438\u044F",
@@ -57035,6 +57147,8 @@ var id_default = {
   consXAccountsOn: "ON",
   consXAccountsOff: "OFF",
   consXAccountsUnregisteredTitle: "Akun tanpa handle X",
+  consXBlogHandlesTitle: "Handle X per blog",
+  consXBlogHandleLabel: "Khusus blog",
   consAnalyticsTodayTitle: "Hari ini",
   consAnalyticsTodayTotal: "Total hari ini",
   consAnalyticsLastHour: "1 jam terakhir",
@@ -57258,6 +57372,8 @@ var id_default = {
   dashWriteFirstArticle: "Tulis artikel pertama Anda",
   dashXHandleHelp: "Hanya huruf, angka, dan garis bawah, hingga 15 karakter (spesifikasi X).",
   dashXHandleLabel: "Nama pengguna X (tanpa @)",
+  dashBlogXHandleLabel: "Handle X (khusus blog ini, opsional)",
+  dashBlogXHandleHelp: "Isi hanya jika blog ini memiliki akun X sendiri. Jika kosong, handle X akun penulis yang digunakan. Huruf, angka, dan garis bawah, hingga 15 karakter.",
   dashXQueueHeading: "Antrean posting X",
   dashXTemplateLabel: "Templat posting X (bisa memakai {title}, {url}, dan {hashtags})",
   dashboardLabel: "Dasbor",
@@ -58406,6 +58522,8 @@ var th_default = {
   consXAccountsOn: "ON",
   consXAccountsOff: "OFF",
   consXAccountsUnregisteredTitle: "\u0E1A\u0E31\u0E0D\u0E0A\u0E35\u0E17\u0E35\u0E48\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E25\u0E07\u0E17\u0E30\u0E40\u0E1A\u0E35\u0E22\u0E19\u0E41\u0E2E\u0E19\u0E40\u0E14\u0E34\u0E25 X",
+  consXBlogHandlesTitle: "\u0E0A\u0E37\u0E48\u0E2D\u0E1C\u0E39\u0E49\u0E43\u0E0A\u0E49 X \u0E23\u0E32\u0E22\u0E1A\u0E25\u0E47\u0E2D\u0E01",
+  consXBlogHandleLabel: "\u0E40\u0E09\u0E1E\u0E32\u0E30\u0E1A\u0E25\u0E47\u0E2D\u0E01",
   consAnalyticsTodayTitle: "\u0E27\u0E31\u0E19\u0E19\u0E35\u0E49",
   consAnalyticsTodayTotal: "\u0E22\u0E2D\u0E14\u0E23\u0E27\u0E21\u0E27\u0E31\u0E19\u0E19\u0E35\u0E49",
   consAnalyticsLastHour: "1 \u0E0A\u0E31\u0E48\u0E27\u0E42\u0E21\u0E07\u0E25\u0E48\u0E32\u0E2A\u0E38\u0E14",
@@ -58629,6 +58747,8 @@ var th_default = {
   dashWriteFirstArticle: "\u0E40\u0E02\u0E35\u0E22\u0E19\u0E1A\u0E17\u0E04\u0E27\u0E32\u0E21\u0E41\u0E23\u0E01",
   dashXHandleHelp: "\u0E43\u0E0A\u0E49\u0E15\u0E31\u0E27\u0E2D\u0E31\u0E01\u0E29\u0E23 \u0E15\u0E31\u0E27\u0E40\u0E25\u0E02 \u0E41\u0E25\u0E30\u0E02\u0E35\u0E14\u0E25\u0E48\u0E32\u0E07\u0E44\u0E14\u0E49\u0E40\u0E17\u0E48\u0E32\u0E19\u0E31\u0E49\u0E19 \u0E2A\u0E39\u0E07\u0E2A\u0E38\u0E14 15 \u0E15\u0E31\u0E27\u0E2D\u0E31\u0E01\u0E29\u0E23 (\u0E15\u0E32\u0E21\u0E02\u0E49\u0E2D\u0E01\u0E33\u0E2B\u0E19\u0E14\u0E02\u0E2D\u0E07 X)",
   dashXHandleLabel: "\u0E41\u0E2E\u0E19\u0E40\u0E14\u0E34\u0E25 X (\u0E44\u0E21\u0E48\u0E15\u0E49\u0E2D\u0E07\u0E43\u0E2A\u0E48 @)",
+  dashBlogXHandleLabel: "\u0E0A\u0E37\u0E48\u0E2D\u0E1C\u0E39\u0E49\u0E43\u0E0A\u0E49 X (\u0E40\u0E09\u0E1E\u0E32\u0E30\u0E1A\u0E25\u0E47\u0E2D\u0E01\u0E19\u0E35\u0E49 \u0E44\u0E21\u0E48\u0E1A\u0E31\u0E07\u0E04\u0E31\u0E1A)",
+  dashBlogXHandleHelp: "\u0E01\u0E23\u0E2D\u0E01\u0E40\u0E09\u0E1E\u0E32\u0E30\u0E40\u0E21\u0E37\u0E48\u0E2D\u0E1A\u0E25\u0E47\u0E2D\u0E01\u0E19\u0E35\u0E49\u0E21\u0E35\u0E1A\u0E31\u0E0D\u0E0A\u0E35 X \u0E02\u0E2D\u0E07\u0E15\u0E31\u0E27\u0E40\u0E2D\u0E07 \u0E2B\u0E32\u0E01\u0E40\u0E27\u0E49\u0E19\u0E27\u0E48\u0E32\u0E07\u0E08\u0E30\u0E43\u0E0A\u0E49\u0E0A\u0E37\u0E48\u0E2D\u0E1C\u0E39\u0E49\u0E43\u0E0A\u0E49 X \u0E02\u0E2D\u0E07\u0E1A\u0E31\u0E0D\u0E0A\u0E35\u0E1C\u0E39\u0E49\u0E40\u0E02\u0E35\u0E22\u0E19 \u0E43\u0E0A\u0E49\u0E15\u0E31\u0E27\u0E2D\u0E31\u0E01\u0E29\u0E23 \u0E15\u0E31\u0E27\u0E40\u0E25\u0E02 \u0E41\u0E25\u0E30\u0E02\u0E35\u0E14\u0E25\u0E48\u0E32\u0E07\u0E44\u0E14\u0E49\u0E2A\u0E39\u0E07\u0E2A\u0E38\u0E14 15 \u0E15\u0E31\u0E27\u0E2D\u0E31\u0E01\u0E29\u0E23",
   dashXQueueHeading: "\u0E04\u0E34\u0E27\u0E42\u0E1E\u0E2A\u0E15\u0E4C X",
   dashXTemplateLabel: "\u0E40\u0E17\u0E21\u0E40\u0E1E\u0E25\u0E15\u0E42\u0E1E\u0E2A\u0E15\u0E4C X (\u0E43\u0E0A\u0E49 {title}, {url} \u0E41\u0E25\u0E30 {hashtags} \u0E44\u0E14\u0E49)",
   dashboardLabel: "\u0E41\u0E14\u0E0A\u0E1A\u0E2D\u0E23\u0E4C\u0E14",
@@ -59777,6 +59897,8 @@ var vi_default = {
   consXAccountsOn: "ON",
   consXAccountsOff: "OFF",
   consXAccountsUnregisteredTitle: "T\xE0i kho\u1EA3n ch\u01B0a \u0111\u0103ng k\xFD t\xEAn X",
+  consXBlogHandlesTitle: "T\xEAn X theo blog",
+  consXBlogHandleLabel: "Ri\xEAng c\u1EE7a blog",
   consAnalyticsTodayTitle: "H\xF4m nay",
   consAnalyticsTodayTotal: "T\u1ED5ng h\xF4m nay",
   consAnalyticsLastHour: "1 gi\u1EDD qua",
@@ -60000,6 +60122,8 @@ var vi_default = {
   dashWriteFirstArticle: "Vi\u1EBFt b\xE0i vi\u1EBFt \u0111\u1EA7u ti\xEAn",
   dashXHandleHelp: "Ch\u1EC9 g\u1ED3m ch\u1EEF c\xE1i, ch\u1EEF s\u1ED1 v\xE0 d\u1EA5u g\u1EA1ch d\u01B0\u1EDBi, t\u1ED1i \u0111a 15 k\xFD t\u1EF1 (theo quy \u0111\u1ECBnh c\u1EE7a X).",
   dashXHandleLabel: "T\xEAn ng\u01B0\u1EDDi d\xF9ng X (kh\xF4ng c\xF3 @)",
+  dashBlogXHandleLabel: "T\xEAn X (ri\xEAng cho blog n\xE0y, kh\xF4ng b\u1EAFt bu\u1ED9c)",
+  dashBlogXHandleHelp: "Ch\u1EC9 \u0111i\u1EC1n n\u1EBFu blog n\xE0y c\xF3 t\xE0i kho\u1EA3n X ri\xEAng. \u0110\u1EC3 tr\u1ED1ng s\u1EBD d\xF9ng t\xEAn X c\u1EE7a t\xE0i kho\u1EA3n t\xE1c gi\u1EA3. Ch\u1EEF c\xE1i, ch\u1EEF s\u1ED1 v\xE0 d\u1EA5u g\u1EA1ch d\u01B0\u1EDBi, t\u1ED1i \u0111a 15 k\xFD t\u1EF1.",
   dashXQueueHeading: "H\xE0ng \u0111\u1EE3i \u0111\u0103ng l\xEAn X",
   dashXTemplateLabel: "M\u1EABu b\xE0i \u0111\u0103ng X (b\u1EA1n c\xF3 th\u1EC3 d\xF9ng {title}, {url} v\xE0 {hashtags})",
   dashboardLabel: "B\u1EA3ng \u0111i\u1EC1u khi\u1EC3n",
@@ -62977,8 +63101,9 @@ ${approvedComments.map((c) => `          <div>
         name: authorName,
         url: authorAccount ? `${PORTAL_BASE}/author/${authorAccount.id}` : undefined
       };
-      if (authorAccount?.xHandle) {
-        authorLd.sameAs = [`https://x.com/${authorAccount.xHandle}`];
+      const articleXHandle = resolveBlogXHandle(resolution.kind === "blog" ? resolution.blog : undefined, authorAccount);
+      if (articleXHandle) {
+        authorLd.sameAs = [`https://x.com/${articleXHandle}`];
       }
       const jsonLd = [
         {
@@ -63226,10 +63351,11 @@ ${list}
       if (key)
         avatarSrc = `/blobs/${key}`;
     }
+    const profileXHandle = resolution.kind === "blog" ? resolveBlogXHandle(resolution.blog, account) : account.xHandle;
     const profileHtml = `
 ${avatarSrc ? `      <p><img src="${escapeHtml(avatarSrc)}" alt="${escapeHtml(displayName)}" style="width:96px;height:96px;border-radius:50%;object-fit:cover" /></p>` : ""}
 ${displayBio ? `      <p>${escapeHtml(displayBio)}</p>` : ""}
-${account.xHandle ? `      <p>X: <a href="https://x.com/${encodeURIComponent(account.xHandle)}" rel="noopener noreferrer">@${escapeHtml(account.xHandle)}</a></p>` : ""}`;
+${profileXHandle ? `      <p>X: <a href="https://x.com/${encodeURIComponent(profileXHandle)}" rel="noopener noreferrer">@${escapeHtml(profileXHandle)}</a></p>` : ""}`;
     if (resolution.kind === "portal") {
       const blogRows = await db.select().from(blogs);
       const siteUrlRow = await db.select().from(settings).where(eq(settings.key, "site_url"));
