@@ -31320,6 +31320,14 @@ function sanitizeBlogLogoI18n(input) {
   return out;
 }
 var blogLogoI18nArg = record(string2().max(8), string2().trim().max(500)).optional();
+function blogHeaderKeyFor(blog, lang) {
+  if (lang) {
+    const v = parseBlogI18n(blog.headerI18n)[lang]?.trim();
+    if (v)
+      return v;
+  }
+  return blog.headerKey ?? "";
+}
 function sanitizeBlogHeaderI18n(input) {
   return sanitizeBlogLogoI18n(input);
 }
@@ -32063,7 +32071,7 @@ async function queueIndexNow(ctx, article) {
       key = randomToken(16);
       await setRawSetting(ctx, "indexnow_key", key);
     }
-    await fetch(process.env.BLOG_INDEXNOW_ENDPOINT || "https://api.indexnow.org/indexnow", {
+    const res = await fetch(process.env.BLOG_INDEXNOW_ENDPOINT || "https://api.indexnow.org/indexnow", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
@@ -32074,6 +32082,11 @@ async function queueIndexNow(ctx, article) {
       }),
       signal: AbortSignal.timeout(5000)
     });
+    if (res.status === 200 || res.status === 202) {
+      console.info(`indexnow ping ok ${res.status} ${url}`);
+    } else {
+      console.error(`indexnow ping rejected ${res.status} ${url}`);
+    }
   } catch (e) {
     console.error("indexnow ping failed", e);
   }
@@ -61158,6 +61171,24 @@ function logoSrcFor(blog, mediaKeys, lang) {
   }
   return "/logo.svg";
 }
+function blogTopOgImageFor(blog, mediaKeys, lang, base) {
+  if (!blog)
+    return "";
+  const key = blogHeaderKeyFor(blog, lang) || blogLogoKeyFor(blog, lang);
+  if (!key)
+    return "";
+  let url = "";
+  if (key.startsWith("url:"))
+    url = key.slice(4);
+  else if (key.startsWith("media:")) {
+    const blobKey = mediaKeys.get(Number(key.slice("media:".length)));
+    if (blobKey)
+      url = `${base}/blobs/${blobKey}`;
+  }
+  if (!url || /\.svg($|\?)/i.test(url))
+    return "";
+  return url;
+}
 var requestSsrStorage = new AsyncLocalStorage2;
 var blogExtrasCache = new Map;
 async function blogSsrExtras(blog) {
@@ -62097,7 +62128,7 @@ function jsonLdTextOf(value) {
 }
 var spaHtmlCache = new Map;
 function getSpaHtml(head) {
-  const key = `${head.canonical}|${head.lang ?? ""}|${head.noindex ? 1 : 0}|${faviconHrefSync()}`;
+  const key = `${head.canonical}|${head.lang ?? ""}|${head.noindex ? 1 : 0}|${faviconHrefSync()}|${head.ogImage ?? ""}`;
   const hit = spaHtmlCache.get(key);
   if (hit && Date.now() - hit.at < 60000)
     return hit.html;
@@ -62134,6 +62165,10 @@ function getSpaHtml(head) {
     `<meta name="twitter:card" content="summary_large_image" />`,
     `<meta name="twitter:title" content="${title}" />`,
     `<meta name="twitter:description" content="${desc}" />`,
+    ...head.ogImage ? [
+      `<meta property="og:image" content="${escapeHtml(head.ogImage)}" />`,
+      `<meta name="twitter:image" content="${escapeHtml(head.ogImage)}" />`
+    ] : [],
     `<meta name="csp-nonce" content="__CSP_NONCE__" />`,
     `<script nonce="__CSP_NONCE__">try{var t=localStorage.getItem("blog-theme");var d=t==="dark"||(t!=="light"&&window.matchMedia&&matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.setAttribute("data-theme",d?"dark":"light")}catch(e){}</script>`,
     `<link rel="canonical" href="${escapeHtml(head.canonical)}" />`,
@@ -62153,7 +62188,7 @@ function portalDescriptionFor(raw, lang) {
     return ssrT(lang, "portalTagline");
   return v;
 }
-function spaHeadFor(resolution, site, noindex, lang = PLATFORM_LANG) {
+function spaHeadFor(resolution, site, noindex, lang = PLATFORM_LANG, mediaKeys) {
   if (resolution.kind === "portal") {
     const portalDesc = portalDescriptionFor(resolution.description, lang) || ssrT(lang, "portalHeadDesc");
     return {
@@ -62190,7 +62225,8 @@ function spaHeadFor(resolution, site, noindex, lang = PLATFORM_LANG) {
       description,
       inLanguage: lang,
       publisher: { "@type": "Organization", name: "\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9", url: `${PORTAL_BASE}/` }
-    })
+    }),
+    ogImage: mediaKeys ? blogTopOgImageFor(site.blog, mediaKeys, lang, site.base) || undefined : undefined
   };
 }
 var ssrHomeCache = new Map;
@@ -63108,7 +63144,7 @@ ${approvedComments.map((c) => `          <div>
       const jsonLd = [
         {
           "@context": "https://schema.org",
-          "@type": "BlogPosting",
+          "@type": "NewsArticle",
           headline: a.title,
           description: safeExcerpt(a),
           datePublished: publishedDate.toISOString(),
@@ -63618,7 +63654,12 @@ ${list}
   if (path === "/") {
     const noindex = !!site.blog && site.blog.slug !== LEGACY_BLOG_SLUG && !site.blog.indexable;
     const ssrLang = resolveSsrUiLang(req);
-    let html = getSpaHtml(spaHeadFor(resolution, site, noindex, ssrLang));
+    let homeMediaKeys;
+    if (resolution.kind === "blog") {
+      const mediaRows = await db.select().from(media);
+      homeMediaKeys = new Map(mediaRows.map((m) => [m.id, m.blobKey]));
+    }
+    let html = getSpaHtml(spaHeadFor(resolution, site, noindex, ssrLang, homeMediaKeys));
     if (!noindex) {
       const ssr = resolution.kind === "portal" ? await ssrPortalHtml(resolution.name, resolution.description, ssrLang) : await ssrHomeHtml(resolution.kind === "blog" ? resolution.blog.id : null, site, ssrLang);
       if (ssr) {
