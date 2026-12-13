@@ -33461,6 +33461,40 @@ function classifyReferrerHost(host) {
   }
   return "other";
 }
+var SOURCE_MARK_HOSTS = {
+  x: "x.com",
+  twitter: "x.com",
+  instagram: "instagram.com",
+  facebook: "facebook.com",
+  threads: "threads.net",
+  line: "line.me",
+  youtube: "youtube.com",
+  tiktok: "tiktok.com",
+  google: "www.google.com"
+};
+function sourceMarkHost(raw) {
+  if (!raw)
+    return "";
+  const trimmed = raw.trim().toLowerCase();
+  if (!trimmed || trimmed.length > 100)
+    return "";
+  let v = trimmed;
+  if (v.includes("://")) {
+    try {
+      v = new URL(v).hostname.toLowerCase();
+    } catch {
+      return "";
+    }
+    if (!v || v.length > 100)
+      return "";
+  }
+  const alias = SOURCE_MARK_HOSTS[v];
+  if (alias)
+    return alias;
+  if (!/^[a-z0-9]+([.-][a-z0-9]+)*$/.test(v))
+    return "";
+  return v;
+}
 function analyticsDayExpr() {
   return sql`date((${viewEvents.createdAt} / 1000) + 32400, 'unixepoch')`;
 }
@@ -34294,10 +34328,11 @@ var Actions = {
     }
   }),
   recordView: defineAction({
-    description: "Counts one view for an article. PERK-B: an optional referrer (document.referrer) is stored as HOST ONLY for the paid per-article analytics, and known-bot user agents are excluded from both the counter and the event log so the two never drift apart (J-74).",
+    description: "Counts one view for an article. PERK-B: an optional referrer (document.referrer) is stored as HOST ONLY for the paid per-article analytics, and known-bot user agents are excluded from both the counter and the event log so the two never drift apart (J-74). \xA723 CA-7 (J-137): an optional source mark (the landing URL's ?source= / ?utm_source= value, sent as `src`) resolves through sourceMarkHost and WINS over the referrer, because social-app landings carry no referrer at all.",
     request: object({
       id: number2().int().positive(),
-      ref: string2().max(500).optional()
+      ref: string2().max(500).optional(),
+      src: string2().max(200).optional()
     }),
     response: object({ views: number2() }),
     async handler(ctx, args) {
@@ -34323,30 +34358,34 @@ var Actions = {
       if (/(bot|crawler|spider|crawling|preview|fetch|monitor|curl|wget|python-requests|headless)/.test(ua)) {
         return { views: await groupViewsOf(ctx, art) };
       }
+      const markHost = sourceMarkHost(args.src);
       let referrerHost = "";
-      if (args.ref) {
+      if (args.ref || markHost) {
+        const settingsRV = await loadSettings(ctx);
+        const ownHosts = new Set;
         try {
-          referrerHost = new URL(args.ref).hostname.toLowerCase().slice(0, 200);
-          if (referrerHost) {
-            const settingsRV = await loadSettings(ctx);
-            const ownHosts = new Set;
-            try {
-              ownHosts.add(new URL(settingsRV.siteUrl).hostname.toLowerCase());
-            } catch {}
-            const blogRV = art.blogId ? await getBlogById(ctx, art.blogId) : null;
-            if (blogRV) {
-              try {
-                ownHosts.add(new URL(blogBaseUrl(blogRV, settingsRV)).hostname.toLowerCase());
-              } catch {}
-              ownHosts.add(`${blogRV.slug}.parumenn.com`);
-            }
-            ownHosts.add("parumenn.com");
-            ownHosts.add("blog.parumenn.com");
-            if (ownHosts.has(referrerHost))
-              referrerHost = "";
+          ownHosts.add(new URL(settingsRV.siteUrl).hostname.toLowerCase());
+        } catch {}
+        const blogRV = art.blogId ? await getBlogById(ctx, art.blogId) : null;
+        if (blogRV) {
+          try {
+            ownHosts.add(new URL(blogBaseUrl(blogRV, settingsRV)).hostname.toLowerCase());
+          } catch {}
+          ownHosts.add(`${blogRV.slug}.parumenn.com`);
+        }
+        ownHosts.add("parumenn.com");
+        ownHosts.add("blog.parumenn.com");
+        if (args.ref) {
+          try {
+            const refHost = new URL(args.ref).hostname.toLowerCase().slice(0, 200);
+            if (refHost && !ownHosts.has(refHost))
+              referrerHost = refHost;
+          } catch {
+            referrerHost = "";
           }
-        } catch {
-          referrerHost = "";
+        }
+        if (markHost) {
+          referrerHost = ownHosts.has(markHost) ? "" : markHost;
         }
       }
       await db.update(articles).set({ views: sql`${articles.views} + 1` }).where(eq(articles.id, args.id));
