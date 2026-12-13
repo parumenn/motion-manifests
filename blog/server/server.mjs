@@ -40958,6 +40958,99 @@ Sitemap: ${base}/sitemap.xml`;
       return adminAnalyticsImpl(ctx, args.days, args.blogId, args.groupId);
     }
   }),
+  adminListXAccounts: defineAction({
+    description: "Operator: author accounts organized by their registered X handle (J-139). Every account is returned \u2014 registered handles first (sorted by handle), unregistered accounts after \u2014 with the account's blogs (blog_members), its auto-X flag, and its owning platform user, plus summary counts and the list of handles registered on more than one account (compared case-insensitively, as X handles are).",
+    request: object({
+      token: string2().optional().default("")
+    }),
+    response: object({
+      totalAccounts: number2(),
+      registeredCount: number2(),
+      unregisteredCount: number2(),
+      duplicateHandles: array(string2()),
+      accounts: array(object({
+        id: number2(),
+        name: string2(),
+        xHandle: string2(),
+        autoX: boolean2(),
+        ownerUserId: number2().nullable(),
+        ownerName: string2(),
+        ownerEmail: string2(),
+        blogs: array(object({
+          id: number2(),
+          slug: string2(),
+          name: string2(),
+          role: string2()
+        }))
+      }))
+    }),
+    async handler(ctx, args) {
+      await requirePlatformAdmin(ctx, args.token || undefined);
+      const db = ctx.db();
+      const accRows = await db.select().from(accounts).orderBy(accounts.id);
+      const memberRows = await db.select().from(blogMembers);
+      const blogRows = await db.select({
+        id: blogs.id,
+        slug: blogs.slug,
+        name: blogs.name
+      }).from(blogs);
+      const userRows = await db.select({
+        id: users.id,
+        email: users.email,
+        displayName: users.displayName
+      }).from(users);
+      const blogById = new Map(blogRows.map((b) => [b.id, b]));
+      const userById = new Map(userRows.map((u) => [u.id, u]));
+      const blogsByAccount = new Map;
+      for (const m of memberRows) {
+        const blog = blogById.get(m.blogId);
+        if (!blog)
+          continue;
+        const list = blogsByAccount.get(m.accountId) ?? [];
+        list.push({ id: blog.id, slug: blog.slug, name: blog.name, role: m.role });
+        blogsByAccount.set(m.accountId, list);
+      }
+      const handleCounts = new Map;
+      for (const a of accRows) {
+        const h = a.xHandle.trim().toLowerCase();
+        if (h)
+          handleCounts.set(h, (handleCounts.get(h) ?? 0) + 1);
+      }
+      const duplicateHandles = [...handleCounts.entries()].filter(([, n]) => n > 1).map(([h]) => h).sort();
+      const accounts2 = accRows.map((a) => {
+        const owner = a.ownerUserId != null ? userById.get(a.ownerUserId) ?? null : null;
+        return {
+          id: a.id,
+          name: a.name,
+          xHandle: a.xHandle,
+          autoX: a.autoX,
+          ownerUserId: a.ownerUserId ?? null,
+          ownerName: owner ? owner.displayName : "",
+          ownerEmail: owner ? owner.email : "",
+          blogs: (blogsByAccount.get(a.id) ?? []).sort((x, y) => x.id - y.id)
+        };
+      });
+      accounts2.sort((x, y) => {
+        const xh = x.xHandle.trim().toLowerCase();
+        const yh = y.xHandle.trim().toLowerCase();
+        if (xh && yh)
+          return xh.localeCompare(yh) || x.id - y.id;
+        if (xh)
+          return -1;
+        if (yh)
+          return 1;
+        return x.id - y.id;
+      });
+      const registeredCount = accounts2.filter((a) => a.xHandle.trim() !== "").length;
+      return {
+        totalAccounts: accounts2.length,
+        registeredCount,
+        unregisteredCount: accounts2.length - registeredCount,
+        duplicateHandles,
+        accounts: accounts2
+      };
+    }
+  }),
   adminSaveSiteSettings: defineAction({
     description: "Operator: site-wide settings (\xA76 \u30B5\u30A4\u30C8\u5168\u4F53\u8A2D\u5B9A). Only provided fields are updated. Includes the portal name/description and the global ads kill switch (ads_enabled).",
     request: object({
@@ -43217,6 +43310,21 @@ var ja_default = {
   consStatViews7d: "\u95B2\u89A7\uFF087\u65E5\uFF09",
   consStatViewsTotal: "\u7DCF\u95B2\u89A7\u6570",
   consSectionAnalytics: "\u30A2\u30AF\u30BB\u30B9\u89E3\u6790",
+  consSectionXAccounts: "X\u30A2\u30AB\u30A6\u30F3\u30C8",
+  consXAccountsRegisteredLabel: "X\u30CF\u30F3\u30C9\u30EB\u767B\u9332\u6E08\u307F",
+  consXAccountsTotalLabel: "\u5168\u30A2\u30AB\u30A6\u30F3\u30C8",
+  consXAccountsUnregisteredLabel: "X\u30CF\u30F3\u30C9\u30EB\u672A\u767B\u9332",
+  consXAccountsDuplicateLabel: "\u91CD\u8907\u30CF\u30F3\u30C9\u30EB",
+  consXAccountsDuplicateNote: "\u540C\u3058X\u30CF\u30F3\u30C9\u30EB\u304C\u8907\u6570\u306E\u30A2\u30AB\u30A6\u30F3\u30C8\u306B\u767B\u9332\u3055\u308C\u3066\u3044\u307E\u3059",
+  consXAccountsDuplicateBadge: "\u91CD\u8907",
+  consXAccountsColAccount: "\u8457\u8005\u30A2\u30AB\u30A6\u30F3\u30C8",
+  consXAccountsColHandle: "X\u30CF\u30F3\u30C9\u30EB",
+  consXAccountsColBlogs: "\u30D6\u30ED\u30B0",
+  consXAccountsColAutoX: "\u81EA\u52D5X\u6295\u7A3F",
+  consXAccountsColOwner: "\u6240\u6709\u30E6\u30FC\u30B6\u30FC",
+  consXAccountsOn: "ON",
+  consXAccountsOff: "OFF",
+  consXAccountsUnregisteredTitle: "X\u30CF\u30F3\u30C9\u30EB\u672A\u767B\u9332\u306E\u30A2\u30AB\u30A6\u30F3\u30C8",
   consAnalyticsTodayTitle: "\u4ECA\u65E5\u306E\u901F\u5831",
   consAnalyticsTodayTotal: "\u672C\u65E5\u306E\u7D2F\u8A08",
   consAnalyticsLastHour: "\u76F4\u8FD11\u6642\u9593",
@@ -44573,6 +44681,21 @@ var en_default2 = {
   consStatViews7d: "Views (7 days)",
   consStatViewsTotal: "Total views",
   consSectionAnalytics: "Analytics",
+  consSectionXAccounts: "X accounts",
+  consXAccountsRegisteredLabel: "With X handle",
+  consXAccountsTotalLabel: "All accounts",
+  consXAccountsUnregisteredLabel: "Without X handle",
+  consXAccountsDuplicateLabel: "Duplicate handles",
+  consXAccountsDuplicateNote: "The same X handle is registered on more than one account",
+  consXAccountsDuplicateBadge: "Duplicate",
+  consXAccountsColAccount: "Author account",
+  consXAccountsColHandle: "X handle",
+  consXAccountsColBlogs: "Blogs",
+  consXAccountsColAutoX: "Auto X post",
+  consXAccountsColOwner: "Owning user",
+  consXAccountsOn: "ON",
+  consXAccountsOff: "OFF",
+  consXAccountsUnregisteredTitle: "Accounts without an X handle",
   consAnalyticsTodayTitle: "Today so far",
   consAnalyticsTodayTotal: "Today's total",
   consAnalyticsLastHour: "Last hour",
@@ -45929,6 +46052,21 @@ var zh_default = {
   consStatViews7d: "\u6D4F\u89C8\u91CF\uFF087 \u5929\uFF09",
   consStatViewsTotal: "\u603B\u6D4F\u89C8\u91CF",
   consSectionAnalytics: "\u8BBF\u95EE\u5206\u6790",
+  consSectionXAccounts: "X \u8D26\u53F7",
+  consXAccountsRegisteredLabel: "\u5DF2\u767B\u8BB0 X \u8D26\u53F7",
+  consXAccountsTotalLabel: "\u5168\u90E8\u8D26\u53F7",
+  consXAccountsUnregisteredLabel: "\u672A\u767B\u8BB0 X \u8D26\u53F7",
+  consXAccountsDuplicateLabel: "\u91CD\u590D\u7684\u8D26\u53F7\u540D",
+  consXAccountsDuplicateNote: "\u540C\u4E00\u4E2A X \u8D26\u53F7\u540D\u88AB\u767B\u8BB0\u5728\u591A\u4E2A\u8D26\u53F7\u4E0A",
+  consXAccountsDuplicateBadge: "\u91CD\u590D",
+  consXAccountsColAccount: "\u4F5C\u8005\u8D26\u53F7",
+  consXAccountsColHandle: "X \u8D26\u53F7\u540D",
+  consXAccountsColBlogs: "\u535A\u5BA2",
+  consXAccountsColAutoX: "\u81EA\u52A8\u53D1\u5E03 X",
+  consXAccountsColOwner: "\u6240\u5C5E\u7528\u6237",
+  consXAccountsOn: "ON",
+  consXAccountsOff: "OFF",
+  consXAccountsUnregisteredTitle: "\u672A\u767B\u8BB0 X \u8D26\u53F7\u540D\u7684\u8D26\u53F7",
   consAnalyticsTodayTitle: "\u4ECA\u65E5\u901F\u62A5",
   consAnalyticsTodayTotal: "\u4ECA\u65E5\u7D2F\u8BA1",
   consAnalyticsLastHour: "\u6700\u8FD11\u5C0F\u65F6",
@@ -47285,6 +47423,21 @@ var ko_default = {
   consStatViews7d: "\uC870\uD68C\uC218 (7\uC77C)",
   consStatViewsTotal: "\uCD1D \uC870\uD68C\uC218",
   consSectionAnalytics: "\uC561\uC138\uC2A4 \uBD84\uC11D",
+  consSectionXAccounts: "X \uACC4\uC815",
+  consXAccountsRegisteredLabel: "X \uD578\uB4E4 \uB4F1\uB85D\uB428",
+  consXAccountsTotalLabel: "\uC804\uCCB4 \uACC4\uC815",
+  consXAccountsUnregisteredLabel: "X \uD578\uB4E4 \uBBF8\uB4F1\uB85D",
+  consXAccountsDuplicateLabel: "\uC911\uBCF5 \uD578\uB4E4",
+  consXAccountsDuplicateNote: "\uAC19\uC740 X \uD578\uB4E4\uC774 \uC5EC\uB7EC \uACC4\uC815\uC5D0 \uB4F1\uB85D\uB418\uC5B4 \uC788\uC2B5\uB2C8\uB2E4",
+  consXAccountsDuplicateBadge: "\uC911\uBCF5",
+  consXAccountsColAccount: "\uC791\uC131\uC790 \uACC4\uC815",
+  consXAccountsColHandle: "X \uD578\uB4E4",
+  consXAccountsColBlogs: "\uBE14\uB85C\uADF8",
+  consXAccountsColAutoX: "X \uC790\uB3D9 \uAC8C\uC2DC",
+  consXAccountsColOwner: "\uC18C\uC720 \uC0AC\uC6A9\uC790",
+  consXAccountsOn: "ON",
+  consXAccountsOff: "OFF",
+  consXAccountsUnregisteredTitle: "X \uD578\uB4E4\uC774 \uB4F1\uB85D\uB418\uC9C0 \uC54A\uC740 \uACC4\uC815",
   consAnalyticsTodayTitle: "\uC624\uB298 \uD604\uD669",
   consAnalyticsTodayTotal: "\uC624\uB298 \uB204\uC801",
   consAnalyticsLastHour: "\uCD5C\uADFC 1\uC2DC\uAC04",
@@ -48641,6 +48794,21 @@ var zh_Hant_default = {
   consStatViews7d: "\u700F\u89BD\u6578\uFF087 \u5929\uFF09",
   consStatViewsTotal: "\u7E3D\u700F\u89BD\u6578",
   consSectionAnalytics: "\u9020\u8A2A\u5206\u6790",
+  consSectionXAccounts: "X \u5E33\u865F",
+  consXAccountsRegisteredLabel: "\u5DF2\u767B\u8A18 X \u5E33\u865F",
+  consXAccountsTotalLabel: "\u5168\u90E8\u5E33\u865F",
+  consXAccountsUnregisteredLabel: "\u672A\u767B\u8A18 X \u5E33\u865F",
+  consXAccountsDuplicateLabel: "\u91CD\u8907\u7684\u5E33\u865F\u540D",
+  consXAccountsDuplicateNote: "\u540C\u4E00\u500B X \u5E33\u865F\u540D\u88AB\u767B\u8A18\u5728\u591A\u500B\u5E33\u865F\u4E0A",
+  consXAccountsDuplicateBadge: "\u91CD\u8907",
+  consXAccountsColAccount: "\u4F5C\u8005\u5E33\u865F",
+  consXAccountsColHandle: "X \u5E33\u865F\u540D",
+  consXAccountsColBlogs: "\u90E8\u843D\u683C",
+  consXAccountsColAutoX: "\u81EA\u52D5\u767C\u4F48 X",
+  consXAccountsColOwner: "\u6240\u5C6C\u4F7F\u7528\u8005",
+  consXAccountsOn: "ON",
+  consXAccountsOff: "OFF",
+  consXAccountsUnregisteredTitle: "\u672A\u767B\u8A18 X \u5E33\u865F\u540D\u7684\u5E33\u865F",
   consAnalyticsTodayTitle: "\u4ECA\u65E5\u6982\u6CC1",
   consAnalyticsTodayTotal: "\u4ECA\u65E5\u7D2F\u8A08",
   consAnalyticsLastHour: "\u6700\u8FD11\u5C0F\u6642",
@@ -49997,6 +50165,21 @@ var es_default = {
   consStatViews7d: "Visitas (7 d\xEDas)",
   consStatViewsTotal: "Total de visitas",
   consSectionAnalytics: "Anal\xEDtica",
+  consSectionXAccounts: "Cuentas de X",
+  consXAccountsRegisteredLabel: "Con identificador de X",
+  consXAccountsTotalLabel: "Todas las cuentas",
+  consXAccountsUnregisteredLabel: "Sin identificador de X",
+  consXAccountsDuplicateLabel: "Identificadores duplicados",
+  consXAccountsDuplicateNote: "El mismo identificador de X est\xE1 registrado en m\xE1s de una cuenta",
+  consXAccountsDuplicateBadge: "Duplicado",
+  consXAccountsColAccount: "Cuenta de autor",
+  consXAccountsColHandle: "Identificador de X",
+  consXAccountsColBlogs: "Blogs",
+  consXAccountsColAutoX: "Publicaci\xF3n autom\xE1tica en X",
+  consXAccountsColOwner: "Usuario propietario",
+  consXAccountsOn: "ON",
+  consXAccountsOff: "OFF",
+  consXAccountsUnregisteredTitle: "Cuentas sin identificador de X",
   consAnalyticsTodayTitle: "Hoy hasta ahora",
   consAnalyticsTodayTotal: "Total de hoy",
   consAnalyticsLastHour: "\xDAltima hora",
@@ -51353,6 +51536,21 @@ var fr_default = {
   consStatViews7d: "Vues (7 jours)",
   consStatViewsTotal: "Total des vues",
   consSectionAnalytics: "Analyse d'audience",
+  consSectionXAccounts: "Comptes X",
+  consXAccountsRegisteredLabel: "Avec identifiant X",
+  consXAccountsTotalLabel: "Tous les comptes",
+  consXAccountsUnregisteredLabel: "Sans identifiant X",
+  consXAccountsDuplicateLabel: "Identifiants en double",
+  consXAccountsDuplicateNote: "Le m\xEAme identifiant X est enregistr\xE9 sur plusieurs comptes",
+  consXAccountsDuplicateBadge: "Doublon",
+  consXAccountsColAccount: "Compte auteur",
+  consXAccountsColHandle: "Identifiant X",
+  consXAccountsColBlogs: "Blogs",
+  consXAccountsColAutoX: "Publication X automatique",
+  consXAccountsColOwner: "Utilisateur propri\xE9taire",
+  consXAccountsOn: "ON",
+  consXAccountsOff: "OFF",
+  consXAccountsUnregisteredTitle: "Comptes sans identifiant X",
   consAnalyticsTodayTitle: "Aujourd'hui en bref",
   consAnalyticsTodayTotal: "Total du jour",
   consAnalyticsLastHour: "Derni\xE8re heure",
@@ -52709,6 +52907,21 @@ var de_default = {
   consStatViews7d: "Aufrufe (7 Tage)",
   consStatViewsTotal: "Aufrufe gesamt",
   consSectionAnalytics: "Zugriffsanalyse",
+  consSectionXAccounts: "X-Konten",
+  consXAccountsRegisteredLabel: "Mit X-Handle",
+  consXAccountsTotalLabel: "Alle Konten",
+  consXAccountsUnregisteredLabel: "Ohne X-Handle",
+  consXAccountsDuplicateLabel: "Doppelte Handles",
+  consXAccountsDuplicateNote: "Dasselbe X-Handle ist bei mehreren Konten registriert",
+  consXAccountsDuplicateBadge: "Duplikat",
+  consXAccountsColAccount: "Autorenkonto",
+  consXAccountsColHandle: "X-Handle",
+  consXAccountsColBlogs: "Blogs",
+  consXAccountsColAutoX: "Automatischer X-Post",
+  consXAccountsColOwner: "Besitzender Benutzer",
+  consXAccountsOn: "ON",
+  consXAccountsOff: "OFF",
+  consXAccountsUnregisteredTitle: "Konten ohne X-Handle",
   consAnalyticsTodayTitle: "Heute im \xDCberblick",
   consAnalyticsTodayTotal: "Heute gesamt",
   consAnalyticsLastHour: "Letzte Stunde",
@@ -54065,6 +54278,21 @@ var pt_default = {
   consStatViews7d: "Visualiza\xE7\xF5es (7 dias)",
   consStatViewsTotal: "Total de visualiza\xE7\xF5es",
   consSectionAnalytics: "An\xE1lise de acessos",
+  consSectionXAccounts: "Contas do X",
+  consXAccountsRegisteredLabel: "Com identificador do X",
+  consXAccountsTotalLabel: "Todas as contas",
+  consXAccountsUnregisteredLabel: "Sem identificador do X",
+  consXAccountsDuplicateLabel: "Identificadores duplicados",
+  consXAccountsDuplicateNote: "O mesmo identificador do X est\xE1 registrado em mais de uma conta",
+  consXAccountsDuplicateBadge: "Duplicado",
+  consXAccountsColAccount: "Conta de autor",
+  consXAccountsColHandle: "Identificador do X",
+  consXAccountsColBlogs: "Blogs",
+  consXAccountsColAutoX: "Postagem autom\xE1tica no X",
+  consXAccountsColOwner: "Usu\xE1rio propriet\xE1rio",
+  consXAccountsOn: "ON",
+  consXAccountsOff: "OFF",
+  consXAccountsUnregisteredTitle: "Contas sem identificador do X",
   consAnalyticsTodayTitle: "Hoje at\xE9 agora",
   consAnalyticsTodayTotal: "Total de hoje",
   consAnalyticsLastHour: "\xDAltima hora",
@@ -55421,6 +55649,21 @@ var ru_default = {
   consStatViews7d: "\u041F\u0440\u043E\u0441\u043C\u043E\u0442\u0440\u044B \u0437\u0430 7 \u0434\u043D\u0435\u0439",
   consStatViewsTotal: "\u0412\u0441\u0435\u0433\u043E \u043F\u0440\u043E\u0441\u043C\u043E\u0442\u0440\u043E\u0432",
   consSectionAnalytics: "\u0410\u043D\u0430\u043B\u0438\u0442\u0438\u043A\u0430 \u043F\u043E\u0441\u0435\u0449\u0435\u043D\u0438\u0439",
+  consSectionXAccounts: "\u0410\u043A\u043A\u0430\u0443\u043D\u0442\u044B X",
+  consXAccountsRegisteredLabel: "\u0421 \u0443\u043A\u0430\u0437\u0430\u043D\u043D\u044B\u043C \u0430\u043A\u043A\u0430\u0443\u043D\u0442\u043E\u043C X",
+  consXAccountsTotalLabel: "\u0412\u0441\u0435 \u0430\u043A\u043A\u0430\u0443\u043D\u0442\u044B",
+  consXAccountsUnregisteredLabel: "\u0411\u0435\u0437 \u0430\u043A\u043A\u0430\u0443\u043D\u0442\u0430 X",
+  consXAccountsDuplicateLabel: "\u0414\u0443\u0431\u043B\u0438\u0440\u0443\u044E\u0449\u0438\u0435\u0441\u044F \u0430\u043A\u043A\u0430\u0443\u043D\u0442\u044B",
+  consXAccountsDuplicateNote: "\u041E\u0434\u0438\u043D \u0438 \u0442\u043E\u0442 \u0436\u0435 \u0430\u043A\u043A\u0430\u0443\u043D\u0442 X \u0443\u043A\u0430\u0437\u0430\u043D \u0443 \u043D\u0435\u0441\u043A\u043E\u043B\u044C\u043A\u0438\u0445 \u0430\u043A\u043A\u0430\u0443\u043D\u0442\u043E\u0432",
+  consXAccountsDuplicateBadge: "\u0414\u0443\u0431\u043B\u0438\u043A\u0430\u0442",
+  consXAccountsColAccount: "\u0410\u0432\u0442\u043E\u0440\u0441\u043A\u0438\u0439 \u0430\u043A\u043A\u0430\u0443\u043D\u0442",
+  consXAccountsColHandle: "\u0410\u043A\u043A\u0430\u0443\u043D\u0442 X",
+  consXAccountsColBlogs: "\u0411\u043B\u043E\u0433\u0438",
+  consXAccountsColAutoX: "\u0410\u0432\u0442\u043E\u043F\u043E\u0441\u0442\u0438\u043D\u0433 \u0432 X",
+  consXAccountsColOwner: "\u041F\u043E\u043B\u044C\u0437\u043E\u0432\u0430\u0442\u0435\u043B\u044C-\u0432\u043B\u0430\u0434\u0435\u043B\u0435\u0446",
+  consXAccountsOn: "ON",
+  consXAccountsOff: "OFF",
+  consXAccountsUnregisteredTitle: "\u0410\u043A\u043A\u0430\u0443\u043D\u0442\u044B \u0431\u0435\u0437 \u0443\u043A\u0430\u0437\u0430\u043D\u043D\u043E\u0433\u043E \u0430\u043A\u043A\u0430\u0443\u043D\u0442\u0430 X",
   consAnalyticsTodayTitle: "\u0421\u0435\u0433\u043E\u0434\u043D\u044F",
   consAnalyticsTodayTotal: "\u0412\u0441\u0435\u0433\u043E \u0437\u0430 \u0441\u0435\u0433\u043E\u0434\u043D\u044F",
   consAnalyticsLastHour: "\u0417\u0430 \u043F\u043E\u0441\u043B\u0435\u0434\u043D\u0438\u0439 \u0447\u0430\u0441",
@@ -56777,6 +57020,21 @@ var id_default = {
   consStatViews7d: "Penayangan (7 hari)",
   consStatViewsTotal: "Total penayangan",
   consSectionAnalytics: "Analitik akses",
+  consSectionXAccounts: "Akun X",
+  consXAccountsRegisteredLabel: "Dengan handle X",
+  consXAccountsTotalLabel: "Semua akun",
+  consXAccountsUnregisteredLabel: "Tanpa handle X",
+  consXAccountsDuplicateLabel: "Handle duplikat",
+  consXAccountsDuplicateNote: "Handle X yang sama terdaftar di lebih dari satu akun",
+  consXAccountsDuplicateBadge: "Duplikat",
+  consXAccountsColAccount: "Akun penulis",
+  consXAccountsColHandle: "Handle X",
+  consXAccountsColBlogs: "Blog",
+  consXAccountsColAutoX: "Posting X otomatis",
+  consXAccountsColOwner: "Pengguna pemilik",
+  consXAccountsOn: "ON",
+  consXAccountsOff: "OFF",
+  consXAccountsUnregisteredTitle: "Akun tanpa handle X",
   consAnalyticsTodayTitle: "Hari ini",
   consAnalyticsTodayTotal: "Total hari ini",
   consAnalyticsLastHour: "1 jam terakhir",
@@ -58133,6 +58391,21 @@ var th_default = {
   consStatViews7d: "\u0E22\u0E2D\u0E14\u0E40\u0E02\u0E49\u0E32\u0E0A\u0E21 (7 \u0E27\u0E31\u0E19)",
   consStatViewsTotal: "\u0E22\u0E2D\u0E14\u0E40\u0E02\u0E49\u0E32\u0E0A\u0E21\u0E17\u0E31\u0E49\u0E07\u0E2B\u0E21\u0E14",
   consSectionAnalytics: "\u0E27\u0E34\u0E40\u0E04\u0E23\u0E32\u0E30\u0E2B\u0E4C\u0E01\u0E32\u0E23\u0E40\u0E02\u0E49\u0E32\u0E0A\u0E21",
+  consSectionXAccounts: "\u0E1A\u0E31\u0E0D\u0E0A\u0E35 X",
+  consXAccountsRegisteredLabel: "\u0E25\u0E07\u0E17\u0E30\u0E40\u0E1A\u0E35\u0E22\u0E19\u0E41\u0E2E\u0E19\u0E40\u0E14\u0E34\u0E25 X \u0E41\u0E25\u0E49\u0E27",
+  consXAccountsTotalLabel: "\u0E1A\u0E31\u0E0D\u0E0A\u0E35\u0E17\u0E31\u0E49\u0E07\u0E2B\u0E21\u0E14",
+  consXAccountsUnregisteredLabel: "\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E25\u0E07\u0E17\u0E30\u0E40\u0E1A\u0E35\u0E22\u0E19\u0E41\u0E2E\u0E19\u0E40\u0E14\u0E34\u0E25 X",
+  consXAccountsDuplicateLabel: "\u0E41\u0E2E\u0E19\u0E40\u0E14\u0E34\u0E25\u0E0B\u0E49\u0E33",
+  consXAccountsDuplicateNote: "\u0E41\u0E2E\u0E19\u0E40\u0E14\u0E34\u0E25 X \u0E40\u0E14\u0E35\u0E22\u0E27\u0E01\u0E31\u0E19\u0E16\u0E39\u0E01\u0E25\u0E07\u0E17\u0E30\u0E40\u0E1A\u0E35\u0E22\u0E19\u0E44\u0E27\u0E49\u0E43\u0E19\u0E2B\u0E25\u0E32\u0E22\u0E1A\u0E31\u0E0D\u0E0A\u0E35",
+  consXAccountsDuplicateBadge: "\u0E0B\u0E49\u0E33",
+  consXAccountsColAccount: "\u0E1A\u0E31\u0E0D\u0E0A\u0E35\u0E1C\u0E39\u0E49\u0E40\u0E02\u0E35\u0E22\u0E19",
+  consXAccountsColHandle: "\u0E41\u0E2E\u0E19\u0E40\u0E14\u0E34\u0E25 X",
+  consXAccountsColBlogs: "\u0E1A\u0E25\u0E47\u0E2D\u0E01",
+  consXAccountsColAutoX: "\u0E42\u0E1E\u0E2A\u0E15\u0E4C X \u0E2D\u0E31\u0E15\u0E42\u0E19\u0E21\u0E31\u0E15\u0E34",
+  consXAccountsColOwner: "\u0E1C\u0E39\u0E49\u0E43\u0E0A\u0E49\u0E40\u0E08\u0E49\u0E32\u0E02\u0E2D\u0E07",
+  consXAccountsOn: "ON",
+  consXAccountsOff: "OFF",
+  consXAccountsUnregisteredTitle: "\u0E1A\u0E31\u0E0D\u0E0A\u0E35\u0E17\u0E35\u0E48\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E25\u0E07\u0E17\u0E30\u0E40\u0E1A\u0E35\u0E22\u0E19\u0E41\u0E2E\u0E19\u0E40\u0E14\u0E34\u0E25 X",
   consAnalyticsTodayTitle: "\u0E27\u0E31\u0E19\u0E19\u0E35\u0E49",
   consAnalyticsTodayTotal: "\u0E22\u0E2D\u0E14\u0E23\u0E27\u0E21\u0E27\u0E31\u0E19\u0E19\u0E35\u0E49",
   consAnalyticsLastHour: "1 \u0E0A\u0E31\u0E48\u0E27\u0E42\u0E21\u0E07\u0E25\u0E48\u0E32\u0E2A\u0E38\u0E14",
@@ -59489,6 +59762,21 @@ var vi_default = {
   consStatViews7d: "L\u01B0\u1EE3t xem (7 ng\xE0y)",
   consStatViewsTotal: "T\u1ED5ng l\u01B0\u1EE3t xem",
   consSectionAnalytics: "Ph\xE2n t\xEDch truy c\u1EADp",
+  consSectionXAccounts: "T\xE0i kho\u1EA3n X",
+  consXAccountsRegisteredLabel: "\u0110\xE3 \u0111\u0103ng k\xFD t\xEAn X",
+  consXAccountsTotalLabel: "T\u1EA5t c\u1EA3 t\xE0i kho\u1EA3n",
+  consXAccountsUnregisteredLabel: "Ch\u01B0a \u0111\u0103ng k\xFD t\xEAn X",
+  consXAccountsDuplicateLabel: "T\xEAn tr\xF9ng l\u1EB7p",
+  consXAccountsDuplicateNote: "C\xF9ng m\u1ED9t t\xEAn X \u0111\u01B0\u1EE3c \u0111\u0103ng k\xFD tr\xEAn nhi\u1EC1u t\xE0i kho\u1EA3n",
+  consXAccountsDuplicateBadge: "Tr\xF9ng l\u1EB7p",
+  consXAccountsColAccount: "T\xE0i kho\u1EA3n t\xE1c gi\u1EA3",
+  consXAccountsColHandle: "T\xEAn X",
+  consXAccountsColBlogs: "Blog",
+  consXAccountsColAutoX: "T\u1EF1 \u0111\u1ED9ng \u0111\u0103ng X",
+  consXAccountsColOwner: "Ng\u01B0\u1EDDi d\xF9ng s\u1EDF h\u1EEFu",
+  consXAccountsOn: "ON",
+  consXAccountsOff: "OFF",
+  consXAccountsUnregisteredTitle: "T\xE0i kho\u1EA3n ch\u01B0a \u0111\u0103ng k\xFD t\xEAn X",
   consAnalyticsTodayTitle: "H\xF4m nay",
   consAnalyticsTodayTotal: "T\u1ED5ng h\xF4m nay",
   consAnalyticsLastHour: "1 gi\u1EDD qua",
