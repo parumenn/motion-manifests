@@ -35644,6 +35644,8 @@ Sitemap: ${base}/sitemap.xml`;
       };
       for (const a of await db.select().from(accounts)) {
         takeKey(a.avatarKey);
+        for (const v of Object.values(parseAccountI18n(a.avatarI18n)))
+          takeKey(v);
       }
       for (const b of await db.select().from(blogs)) {
         takeKey(b.logoKey);
