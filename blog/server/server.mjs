@@ -34292,7 +34292,14 @@ var Actions = {
           ogDescription: row.ogDescription,
           ogImageKey: row.ogImageKey
         },
-        related: published.filter((a) => a.id !== row.id && a.category === row.category).sort((a, b) => (viewTotals.get(groupKeyOf(b)) ?? b.views) - (viewTotals.get(groupKeyOf(a)) ?? a.views)).slice(0, 3).map(withTotal),
+        related: (() => {
+          const byViews = (x, y) => (viewTotals.get(groupKeyOf(y)) ?? y.views) - (viewTotals.get(groupKeyOf(x)) ?? x.views);
+          const others = published.filter((a) => a.id !== row.id);
+          const sameCategory = others.filter((a) => a.category === row.category).sort(byViews);
+          const picked = new Set(sameCategory.map((a) => a.id));
+          const fill = others.filter((a) => !picked.has(a.id)).sort(byViews);
+          return [...sameCategory, ...fill].slice(0, 3).map(withTotal);
+        })(),
         seriesArticles,
         prevArticle: prevArticle ? withTotal(prevArticle) : null,
         nextArticle: nextArticle ? withTotal(nextArticle) : null,
@@ -43231,6 +43238,15 @@ var ja_default = {
   blogInfoLabel: "\u30D6\u30ED\u30B0\u60C5\u5831",
   blogList: "\u30D6\u30ED\u30B0\u4E00\u89A7",
   popularBlogs: "\u4EBA\u6C17\u30D6\u30ED\u30B0",
+  editorialPolicy: "\u7DE8\u96C6\u65B9\u91DD",
+  editorialMetaDesc: "{site}\u306E\u7DE8\u96C6\u65B9\u91DD\u3002\u60C5\u5831\u6E90\u306E\u6271\u3044\u3001\u901F\u5831\u3068\u6B63\u78BA\u6027\u3001\u8A02\u6B63\u306E\u65B9\u6CD5\u3001\u5E83\u544A\u3068\u8A18\u4E8B\u306E\u533A\u5225\u306B\u3064\u3044\u3066\u5B9A\u3081\u3066\u3044\u307E\u3059\u3002",
+  topicsHeading: "\u30C8\u30D4\u30C3\u30AF\u304B\u3089\u63A2\u3059",
+  topicsMetaDesc: "{site}\u306E\u30C8\u30D4\u30C3\u30AF\u5225\u30CF\u30D6\u3002K-POP\u901F\u5831\u3068VTuber\u901F\u5831\u306E\u53C2\u52A0\u30D6\u30ED\u30B0\u3068\u6700\u65B0\u8A18\u4E8B\u3092\u307E\u3068\u3081\u3066\u3044\u307E\u3059\u3002",
+  topicKpopName: "K-POP\u901F\u5831",
+  topicKpopTagline: "Stray Kids\u3001SEVENTEEN\u3001IVE\u3001ENHYPEN\u3001BTS\u3001TWICE\u3001aespa\u3001BABYMONSTER\u3001LE SSERAFIM\u3001ILLIT\u3001RIIZE\u3001TREASURE\u306E\u901F\u5831\u30D6\u30ED\u30B0",
+  topicVtuberName: "VTuber\u901F\u5831",
+  topicVtuberTagline: "\u30DB\u30ED\u30E9\u30A4\u30D6\u3001\u3076\u3044\u3059\u307D\u3063\uFF01\u3001\u30DF\u30EA\u30D7\u30ED\u3001Neo-Porte\u3001\u306A\u306A\u3057\u3044\u3093\u304F\u3001\u3042\u304A\u304E\u308A\u9AD8\u6821\u3001\u3059\u307A\u3057\u3083\u308A\u3066\u306E\u901F\u5831\u30D6\u30ED\u30B0",
+  topicMemberBlogs: "\u53C2\u52A0\u30D6\u30ED\u30B0",
   viewAllBlogs: "\u3059\u3079\u3066\u306E\u30D6\u30ED\u30B0\u3092\u898B\u308B",
   blogsPageDesc: "{site}\u3067\u516C\u958B\u3055\u308C\u3066\u3044\u308B\u30D6\u30ED\u30B0\u306E\u4E00\u89A7\u3067\u3059\u3002",
   blogMetaDesc: "{name}\u306E\u8A18\u4E8B\u4E00\u89A7\u3067\u3059\u3002",
@@ -44606,6 +44622,15 @@ var en_default2 = {
   blogInfoLabel: "Blog information",
   blogList: "Blogs",
   popularBlogs: "Popular blogs",
+  editorialPolicy: "Editorial Policy",
+  editorialMetaDesc: "The editorial policy of {site}: how sources are handled, speed versus accuracy, how corrections are made, and how advertising is kept separate from articles.",
+  topicsHeading: "Browse by Topic",
+  topicsMetaDesc: "Topic hubs on {site}: the blogs and latest articles of K-POP News and VTuber News, gathered in one place.",
+  topicKpopName: "K-POP News",
+  topicKpopTagline: "News blogs for Stray Kids, SEVENTEEN, IVE, ENHYPEN, BTS, TWICE, aespa, BABYMONSTER, LE SSERAFIM, ILLIT, RIIZE and TREASURE",
+  topicVtuberName: "VTuber News",
+  topicVtuberTagline: "News blogs for hololive, VSPO!, Million Production, Neo-Porte, Nanashiinku, Aogiri High School and Specialite",
+  topicMemberBlogs: "Blogs in this topic",
   viewAllBlogs: "View all blogs",
   blogsPageDesc: "All public blogs on {site}.",
   blogMetaDesc: "Articles from {name}.",
@@ -45981,6 +46006,15 @@ var zh_default = {
   blogInfoLabel: "\u535A\u5BA2\u4FE1\u606F",
   blogList: "\u535A\u5BA2\u5217\u8868",
   popularBlogs: "\u70ED\u95E8\u535A\u5BA2",
+  editorialPolicy: "\u7F16\u8F91\u65B9\u9488",
+  editorialMetaDesc: "{site}\u7684\u7F16\u8F91\u65B9\u9488\uFF1A\u5173\u4E8E\u4FE1\u606F\u6765\u6E90\u7684\u5904\u7406\u3001\u901F\u62A5\u4E0E\u51C6\u786E\u6027\u3001\u66F4\u6B63\u65B9\u6CD5\uFF0C\u4EE5\u53CA\u5E7F\u544A\u4E0E\u6587\u7AE0\u7684\u533A\u5206\u3002",
+  topicsHeading: "\u6309\u4E3B\u9898\u6D4F\u89C8",
+  topicsMetaDesc: "{site}\u7684\u4E3B\u9898\u4E2D\u5FC3\uFF1A\u6C47\u603B K-POP \u901F\u62A5\u4E0E VTuber \u901F\u62A5\u7684\u53C2\u4E0E\u535A\u5BA2\u548C\u6700\u65B0\u6587\u7AE0\u3002",
+  topicKpopName: "K-POP\u901F\u62A5",
+  topicKpopTagline: "Stray Kids\u3001SEVENTEEN\u3001IVE\u3001ENHYPEN\u3001BTS\u3001TWICE\u3001aespa\u3001BABYMONSTER\u3001LE SSERAFIM\u3001ILLIT\u3001RIIZE\u3001TREASURE \u7684\u901F\u62A5\u535A\u5BA2",
+  topicVtuberName: "VTuber\u901F\u62A5",
+  topicVtuberTagline: "hololive\u3001VSPO!\u3001Million Production\u3001Neo-Porte\u3001Nanashiinku\u3001\u9752\u6850\u9AD8\u6821\u3001Specialite \u7684\u901F\u62A5\u535A\u5BA2",
+  topicMemberBlogs: "\u53C2\u4E0E\u535A\u5BA2",
   viewAllBlogs: "\u67E5\u770B\u5168\u90E8\u535A\u5BA2",
   blogsPageDesc: "{site} \u4E0A\u516C\u5F00\u7684\u5168\u90E8\u535A\u5BA2\u3002",
   blogMetaDesc: "{name}\u7684\u6587\u7AE0\u5217\u8868\u3002",
@@ -47356,6 +47390,15 @@ var ko_default = {
   blogInfoLabel: "\uBE14\uB85C\uADF8 \uC815\uBCF4",
   blogList: "\uBE14\uB85C\uADF8 \uBAA9\uB85D",
   popularBlogs: "\uC778\uAE30 \uBE14\uB85C\uADF8",
+  editorialPolicy: "\uD3B8\uC9D1 \uBC29\uCE68",
+  editorialMetaDesc: "{site}\uC758 \uD3B8\uC9D1 \uBC29\uCE68. \uC815\uBCF4\uC6D0\uC758 \uCDE8\uAE09, \uC18D\uBCF4\uC640 \uC815\uD655\uC131, \uC815\uC815 \uBC29\uBC95, \uAD11\uACE0\uC640 \uAE30\uC0AC\uC758 \uAD6C\uBD84\uC5D0 \uB300\uD574 \uC815\uD569\uB2C8\uB2E4.",
+  topicsHeading: "\uC8FC\uC81C\uBCC4\uB85C \uCC3E\uAE30",
+  topicsMetaDesc: "{site}\uC758 \uC8FC\uC81C \uD5C8\uBE0C. K-POP \uC18D\uBCF4\uC640 VTuber \uC18D\uBCF4\uC758 \uCC38\uC5EC \uBE14\uB85C\uADF8\uC640 \uCD5C\uC2E0 \uAE30\uC0AC\uB97C \uBAA8\uC558\uC2B5\uB2C8\uB2E4.",
+  topicKpopName: "K-POP \uC18D\uBCF4",
+  topicKpopTagline: "Stray Kids, SEVENTEEN, IVE, ENHYPEN, BTS, TWICE, aespa, BABYMONSTER, LE SSERAFIM, ILLIT, RIIZE, TREASURE \uC18D\uBCF4 \uBE14\uB85C\uADF8",
+  topicVtuberName: "VTuber \uC18D\uBCF4",
+  topicVtuberTagline: "hololive, VSPO!, Million Production, Neo-Porte, Nanashiinku, \uC544\uC624\uAE30\uB9AC \uACE0\uAD50, Specialite \uC18D\uBCF4 \uBE14\uB85C\uADF8",
+  topicMemberBlogs: "\uCC38\uC5EC \uBE14\uB85C\uADF8",
   viewAllBlogs: "\uBE14\uB85C\uADF8 \uC804\uCCB4 \uBCF4\uAE30",
   blogsPageDesc: "{site}\uC5D0 \uACF5\uAC1C\uB41C \uBE14\uB85C\uADF8 \uBAA9\uB85D\uC774\uC5D0\uC694.",
   blogMetaDesc: "{name}\uC758 \uAE00 \uBAA9\uB85D\uC774\uC5D0\uC694.",
@@ -48731,6 +48774,15 @@ var zh_Hant_default = {
   blogInfoLabel: "\u90E8\u843D\u683C\u8CC7\u8A0A",
   blogList: "\u90E8\u843D\u683C\u5217\u8868",
   popularBlogs: "\u71B1\u9580\u90E8\u843D\u683C",
+  editorialPolicy: "\u7DE8\u8F2F\u65B9\u91DD",
+  editorialMetaDesc: "{site}\u7684\u7DE8\u8F2F\u65B9\u91DD\uFF1A\u95DC\u65BC\u8CC7\u8A0A\u4F86\u6E90\u7684\u8655\u7406\u3001\u901F\u5831\u8207\u6B63\u78BA\u6027\u3001\u66F4\u6B63\u65B9\u6CD5\uFF0C\u4EE5\u53CA\u5EE3\u544A\u8207\u6587\u7AE0\u7684\u5340\u5206\u3002",
+  topicsHeading: "\u6309\u4E3B\u984C\u700F\u89BD",
+  topicsMetaDesc: "{site}\u7684\u4E3B\u984C\u4E2D\u5FC3\uFF1A\u5F59\u6574 K-POP \u901F\u5831\u8207 VTuber \u901F\u5831\u7684\u53C3\u8207\u90E8\u843D\u683C\u548C\u6700\u65B0\u6587\u7AE0\u3002",
+  topicKpopName: "K-POP\u901F\u5831",
+  topicKpopTagline: "Stray Kids\u3001SEVENTEEN\u3001IVE\u3001ENHYPEN\u3001BTS\u3001TWICE\u3001aespa\u3001BABYMONSTER\u3001LE SSERAFIM\u3001ILLIT\u3001RIIZE\u3001TREASURE \u7684\u901F\u5831\u90E8\u843D\u683C",
+  topicVtuberName: "VTuber\u901F\u5831",
+  topicVtuberTagline: "hololive\u3001VSPO!\u3001Million Production\u3001Neo-Porte\u3001Nanashiinku\u3001\u9752\u6850\u9AD8\u6821\u3001Specialite \u7684\u901F\u5831\u90E8\u843D\u683C",
+  topicMemberBlogs: "\u53C3\u8207\u90E8\u843D\u683C",
   viewAllBlogs: "\u67E5\u770B\u6240\u6709\u90E8\u843D\u683C",
   blogsPageDesc: "{site} \u4E0A\u6240\u6709\u516C\u958B\u7684\u90E8\u843D\u683C\u3002",
   blogMetaDesc: "{name} \u7684\u6587\u7AE0\u5217\u8868\u3002",
@@ -50106,6 +50158,15 @@ var es_default = {
   blogInfoLabel: "Informaci\xF3n del blog",
   blogList: "Blogs",
   popularBlogs: "Blogs populares",
+  editorialPolicy: "Pol\xEDtica editorial",
+  editorialMetaDesc: "La pol\xEDtica editorial de {site}: c\xF3mo se tratan las fuentes, la rapidez frente a la exactitud, c\xF3mo se hacen las correcciones y c\xF3mo se separa la publicidad de los art\xEDculos.",
+  topicsHeading: "Explorar por tema",
+  topicsMetaDesc: "Centros por tema en {site}: los blogs y art\xEDculos m\xE1s recientes de Noticias K-POP y Noticias VTuber, reunidos en un solo lugar.",
+  topicKpopName: "Noticias K-POP",
+  topicKpopTagline: "Blogs de noticias de Stray Kids, SEVENTEEN, IVE, ENHYPEN, BTS, TWICE, aespa, BABYMONSTER, LE SSERAFIM, ILLIT, RIIZE y TREASURE",
+  topicVtuberName: "Noticias VTuber",
+  topicVtuberTagline: "Blogs de noticias de hololive, VSPO!, Million Production, Neo-Porte, Nanashiinku, Aogiri High School y Specialite",
+  topicMemberBlogs: "Blogs de este tema",
   viewAllBlogs: "Ver todos los blogs",
   blogsPageDesc: "Todos los blogs p\xFAblicos de {site}.",
   blogMetaDesc: "Art\xEDculos de {name}.",
@@ -51481,6 +51542,15 @@ var fr_default = {
   blogInfoLabel: "Informations du blog",
   blogList: "Blogs",
   popularBlogs: "Blogs populaires",
+  editorialPolicy: "Politique \xE9ditoriale",
+  editorialMetaDesc: "La politique \xE9ditoriale de {site} : traitement des sources, rapidit\xE9 et exactitude, corrections, et s\xE9paration entre publicit\xE9 et articles.",
+  topicsHeading: "Parcourir par sujet",
+  topicsMetaDesc: "Les hubs th\xE9matiques de {site} : les blogs et les derniers articles de K-POP News et VTuber News, r\xE9unis au m\xEAme endroit.",
+  topicKpopName: "Actualit\xE9s K-POP",
+  topicKpopTagline: "Blogs d'actualit\xE9s sur Stray Kids, SEVENTEEN, IVE, ENHYPEN, BTS, TWICE, aespa, BABYMONSTER, LE SSERAFIM, ILLIT, RIIZE et TREASURE",
+  topicVtuberName: "Actualit\xE9s VTuber",
+  topicVtuberTagline: "Blogs d'actualit\xE9s sur hololive, VSPO!, Million Production, Neo-Porte, Nanashiinku, Aogiri High School et Specialite",
+  topicMemberBlogs: "Blogs de ce sujet",
   viewAllBlogs: "Voir tous les blogs",
   blogsPageDesc: "Tous les blogs publics sur {site}.",
   blogMetaDesc: "Articles de {name}.",
@@ -52856,6 +52926,15 @@ var de_default = {
   blogInfoLabel: "Blog-Informationen",
   blogList: "Blogs",
   popularBlogs: "Beliebte Blogs",
+  editorialPolicy: "Redaktionelle Richtlinien",
+  editorialMetaDesc: "Die redaktionellen Richtlinien von {site}: Umgang mit Quellen, Schnelligkeit und Genauigkeit, Korrekturen und die Trennung von Werbung und Artikeln.",
+  topicsHeading: "Nach Thema st\xF6bern",
+  topicsMetaDesc: "Themen-Hubs auf {site}: die Blogs und neuesten Artikel von K-POP News und VTuber News an einem Ort.",
+  topicKpopName: "K-POP News",
+  topicKpopTagline: "News-Blogs zu Stray Kids, SEVENTEEN, IVE, ENHYPEN, BTS, TWICE, aespa, BABYMONSTER, LE SSERAFIM, ILLIT, RIIZE und TREASURE",
+  topicVtuberName: "VTuber News",
+  topicVtuberTagline: "News-Blogs zu hololive, VSPO!, Million Production, Neo-Porte, Nanashiinku, Aogiri High School und Specialite",
+  topicMemberBlogs: "Blogs in diesem Thema",
   viewAllBlogs: "Alle Blogs ansehen",
   blogsPageDesc: "Alle \xF6ffentlichen Blogs auf {site}.",
   blogMetaDesc: "Artikel von {name}.",
@@ -54231,6 +54310,15 @@ var pt_default = {
   blogInfoLabel: "Informa\xE7\xF5es do blog",
   blogList: "Blogs",
   popularBlogs: "Blogs populares",
+  editorialPolicy: "Pol\xEDtica editorial",
+  editorialMetaDesc: "A pol\xEDtica editorial de {site}: como as fontes s\xE3o tratadas, rapidez versus exatid\xE3o, como as corre\xE7\xF5es s\xE3o feitas e como a publicidade \xE9 separada dos artigos.",
+  topicsHeading: "Explorar por tema",
+  topicsMetaDesc: "Hubs por tema no {site}: os blogs e artigos mais recentes de Not\xEDcias de K-POP e Not\xEDcias de VTuber, reunidos em um s\xF3 lugar.",
+  topicKpopName: "Not\xEDcias de K-POP",
+  topicKpopTagline: "Blogs de not\xEDcias sobre Stray Kids, SEVENTEEN, IVE, ENHYPEN, BTS, TWICE, aespa, BABYMONSTER, LE SSERAFIM, ILLIT, RIIZE e TREASURE",
+  topicVtuberName: "Not\xEDcias de VTuber",
+  topicVtuberTagline: "Blogs de not\xEDcias sobre hololive, VSPO!, Million Production, Neo-Porte, Nanashiinku, Aogiri High School e Specialite",
+  topicMemberBlogs: "Blogs deste tema",
   viewAllBlogs: "Ver todos os blogs",
   blogsPageDesc: "Todos os blogs p\xFAblicos em {site}.",
   blogMetaDesc: "Artigos de {name}.",
@@ -55606,6 +55694,15 @@ var ru_default = {
   blogInfoLabel: "\u0418\u043D\u0444\u043E\u0440\u043C\u0430\u0446\u0438\u044F \u043E \u0431\u043B\u043E\u0433\u0435",
   blogList: "\u0411\u043B\u043E\u0433\u0438",
   popularBlogs: "\u041F\u043E\u043F\u0443\u043B\u044F\u0440\u043D\u044B\u0435 \u0431\u043B\u043E\u0433\u0438",
+  editorialPolicy: "\u0420\u0435\u0434\u0430\u043A\u0446\u0438\u043E\u043D\u043D\u0430\u044F \u043F\u043E\u043B\u0438\u0442\u0438\u043A\u0430",
+  editorialMetaDesc: "\u0420\u0435\u0434\u0430\u043A\u0446\u0438\u043E\u043D\u043D\u0430\u044F \u043F\u043E\u043B\u0438\u0442\u0438\u043A\u0430 {site}: \u0440\u0430\u0431\u043E\u0442\u0430 \u0441 \u0438\u0441\u0442\u043E\u0447\u043D\u0438\u043A\u0430\u043C\u0438, \u0441\u043A\u043E\u0440\u043E\u0441\u0442\u044C \u0438 \u0442\u043E\u0447\u043D\u043E\u0441\u0442\u044C, \u043F\u043E\u0440\u044F\u0434\u043E\u043A \u0438\u0441\u043F\u0440\u0430\u0432\u043B\u0435\u043D\u0438\u0439 \u0438 \u043E\u0442\u0434\u0435\u043B\u0435\u043D\u0438\u0435 \u0440\u0435\u043A\u043B\u0430\u043C\u044B \u043E\u0442 \u0441\u0442\u0430\u0442\u0435\u0439.",
+  topicsHeading: "\u041E\u0431\u0437\u043E\u0440 \u043F\u043E \u0442\u0435\u043C\u0430\u043C",
+  topicsMetaDesc: "\u0422\u0435\u043C\u0430\u0442\u0438\u0447\u0435\u0441\u043A\u0438\u0435 \u0445\u0430\u0431\u044B \u043D\u0430 {site}: \u0431\u043B\u043E\u0433\u0438 \u0438 \u0441\u0432\u0435\u0436\u0438\u0435 \u0441\u0442\u0430\u0442\u044C\u0438 \u0440\u0430\u0437\u0434\u0435\u043B\u043E\u0432 K-POP News \u0438 VTuber News \u0432 \u043E\u0434\u043D\u043E\u043C \u043C\u0435\u0441\u0442\u0435.",
+  topicKpopName: "\u041D\u043E\u0432\u043E\u0441\u0442\u0438 K-POP",
+  topicKpopTagline: "\u041D\u043E\u0432\u043E\u0441\u0442\u043D\u044B\u0435 \u0431\u043B\u043E\u0433\u0438 \u043E Stray Kids, SEVENTEEN, IVE, ENHYPEN, BTS, TWICE, aespa, BABYMONSTER, LE SSERAFIM, ILLIT, RIIZE \u0438 TREASURE",
+  topicVtuberName: "\u041D\u043E\u0432\u043E\u0441\u0442\u0438 VTuber",
+  topicVtuberTagline: "\u041D\u043E\u0432\u043E\u0441\u0442\u043D\u044B\u0435 \u0431\u043B\u043E\u0433\u0438 \u043E hololive, VSPO!, Million Production, Neo-Porte, Nanashiinku, Aogiri High School \u0438 Specialite",
+  topicMemberBlogs: "\u0411\u043B\u043E\u0433\u0438 \u043F\u043E \u044D\u0442\u043E\u0439 \u0442\u0435\u043C\u0435",
   viewAllBlogs: "\u041F\u043E\u043A\u0430\u0437\u0430\u0442\u044C \u0432\u0441\u0435 \u0431\u043B\u043E\u0433\u0438",
   blogsPageDesc: "\u0421\u043F\u0438\u0441\u043E\u043A \u0432\u0441\u0435\u0445 \u043F\u0443\u0431\u043B\u0438\u0447\u043D\u044B\u0445 \u0431\u043B\u043E\u0433\u043E\u0432 \u043D\u0430 \u0441\u0430\u0439\u0442\u0435 {site}.",
   blogMetaDesc: "\u0421\u0442\u0430\u0442\u044C\u0438 \u0431\u043B\u043E\u0433\u0430 \xAB{name}\xBB.",
@@ -56981,6 +57078,15 @@ var id_default = {
   blogInfoLabel: "Informasi blog",
   blogList: "Daftar blog",
   popularBlogs: "Blog populer",
+  editorialPolicy: "Kebijakan Editorial",
+  editorialMetaDesc: "Kebijakan editorial {site}: cara menangani sumber, kecepatan versus ketepatan, cara melakukan koreksi, dan pemisahan iklan dari artikel.",
+  topicsHeading: "Jelajahi berdasarkan Topik",
+  topicsMetaDesc: "Hub topik di {site}: blog dan artikel terbaru K-POP News dan VTuber News, dikumpulkan di satu tempat.",
+  topicKpopName: "Berita K-POP",
+  topicKpopTagline: "Blog berita tentang Stray Kids, SEVENTEEN, IVE, ENHYPEN, BTS, TWICE, aespa, BABYMONSTER, LE SSERAFIM, ILLIT, RIIZE, dan TREASURE",
+  topicVtuberName: "Berita VTuber",
+  topicVtuberTagline: "Blog berita tentang hololive, VSPO!, Million Production, Neo-Porte, Nanashiinku, Aogiri High School, dan Specialite",
+  topicMemberBlogs: "Blog dalam topik ini",
   viewAllBlogs: "Lihat semua blog",
   blogsPageDesc: "Daftar semua blog publik di {site}.",
   blogMetaDesc: "Artikel dari {name}.",
@@ -58356,6 +58462,15 @@ var th_default = {
   blogInfoLabel: "\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E1A\u0E25\u0E47\u0E2D\u0E01",
   blogList: "\u0E1A\u0E25\u0E47\u0E2D\u0E01\u0E17\u0E31\u0E49\u0E07\u0E2B\u0E21\u0E14",
   popularBlogs: "\u0E1A\u0E25\u0E47\u0E2D\u0E01\u0E22\u0E2D\u0E14\u0E19\u0E34\u0E22\u0E21",
+  editorialPolicy: "\u0E19\u0E42\u0E22\u0E1A\u0E32\u0E22\u0E01\u0E2D\u0E07\u0E1A\u0E23\u0E23\u0E13\u0E32\u0E18\u0E34\u0E01\u0E32\u0E23",
+  editorialMetaDesc: "\u0E19\u0E42\u0E22\u0E1A\u0E32\u0E22\u0E01\u0E2D\u0E07\u0E1A\u0E23\u0E23\u0E13\u0E32\u0E18\u0E34\u0E01\u0E32\u0E23\u0E02\u0E2D\u0E07 {site}: \u0E01\u0E32\u0E23\u0E08\u0E31\u0E14\u0E01\u0E32\u0E23\u0E41\u0E2B\u0E25\u0E48\u0E07\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25 \u0E04\u0E27\u0E32\u0E21\u0E23\u0E27\u0E14\u0E40\u0E23\u0E47\u0E27\u0E01\u0E31\u0E1A\u0E04\u0E27\u0E32\u0E21\u0E16\u0E39\u0E01\u0E15\u0E49\u0E2D\u0E07 \u0E27\u0E34\u0E18\u0E35\u0E41\u0E01\u0E49\u0E44\u0E02 \u0E41\u0E25\u0E30\u0E01\u0E32\u0E23\u0E41\u0E22\u0E01\u0E42\u0E06\u0E29\u0E13\u0E32\u0E2D\u0E2D\u0E01\u0E08\u0E32\u0E01\u0E1A\u0E17\u0E04\u0E27\u0E32\u0E21",
+  topicsHeading: "\u0E40\u0E23\u0E35\u0E22\u0E01\u0E14\u0E39\u0E15\u0E32\u0E21\u0E2B\u0E31\u0E27\u0E02\u0E49\u0E2D",
+  topicsMetaDesc: "\u0E28\u0E39\u0E19\u0E22\u0E4C\u0E23\u0E27\u0E21\u0E2B\u0E31\u0E27\u0E02\u0E49\u0E2D\u0E1A\u0E19 {site}: \u0E23\u0E27\u0E1A\u0E23\u0E27\u0E21\u0E1A\u0E25\u0E47\u0E2D\u0E01\u0E41\u0E25\u0E30\u0E1A\u0E17\u0E04\u0E27\u0E32\u0E21\u0E25\u0E48\u0E32\u0E2A\u0E38\u0E14\u0E02\u0E2D\u0E07 K-POP News \u0E41\u0E25\u0E30 VTuber News \u0E44\u0E27\u0E49\u0E43\u0E19\u0E17\u0E35\u0E48\u0E40\u0E14\u0E35\u0E22\u0E27",
+  topicKpopName: "\u0E02\u0E48\u0E32\u0E27 K-POP",
+  topicKpopTagline: "\u0E1A\u0E25\u0E47\u0E2D\u0E01\u0E02\u0E48\u0E32\u0E27\u0E40\u0E01\u0E35\u0E48\u0E22\u0E27\u0E01\u0E31\u0E1A Stray Kids, SEVENTEEN, IVE, ENHYPEN, BTS, TWICE, aespa, BABYMONSTER, LE SSERAFIM, ILLIT, RIIZE \u0E41\u0E25\u0E30 TREASURE",
+  topicVtuberName: "\u0E02\u0E48\u0E32\u0E27 VTuber",
+  topicVtuberTagline: "\u0E1A\u0E25\u0E47\u0E2D\u0E01\u0E02\u0E48\u0E32\u0E27\u0E40\u0E01\u0E35\u0E48\u0E22\u0E27\u0E01\u0E31\u0E1A hololive, VSPO!, Million Production, Neo-Porte, Nanashiinku, Aogiri High School \u0E41\u0E25\u0E30 Specialite",
+  topicMemberBlogs: "\u0E1A\u0E25\u0E47\u0E2D\u0E01\u0E43\u0E19\u0E2B\u0E31\u0E27\u0E02\u0E49\u0E2D\u0E19\u0E35\u0E49",
   viewAllBlogs: "\u0E14\u0E39\u0E1A\u0E25\u0E47\u0E2D\u0E01\u0E17\u0E31\u0E49\u0E07\u0E2B\u0E21\u0E14",
   blogsPageDesc: "\u0E1A\u0E25\u0E47\u0E2D\u0E01\u0E2A\u0E32\u0E18\u0E32\u0E23\u0E13\u0E30\u0E17\u0E31\u0E49\u0E07\u0E2B\u0E21\u0E14\u0E1A\u0E19 {site}",
   blogMetaDesc: "\u0E1A\u0E17\u0E04\u0E27\u0E32\u0E21\u0E08\u0E32\u0E01 {name}",
@@ -59731,6 +59846,15 @@ var vi_default = {
   blogInfoLabel: "Th\xF4ng tin blog",
   blogList: "Danh s\xE1ch blog",
   popularBlogs: "Blog ph\u1ED5 bi\u1EBFn",
+  editorialPolicy: "Ch\xEDnh s\xE1ch bi\xEAn t\u1EADp",
+  editorialMetaDesc: "Ch\xEDnh s\xE1ch bi\xEAn t\u1EADp c\u1EE7a {site}: c\xE1ch x\u1EED l\xFD ngu\u1ED3n tin, t\u1ED1c \u0111\u1ED9 v\xE0 \u0111\u1ED9 ch\xEDnh x\xE1c, c\xE1ch \u0111\xEDnh ch\xEDnh, v\xE0 vi\u1EC7c t\xE1ch qu\u1EA3ng c\xE1o kh\u1ECFi b\xE0i vi\u1EBFt.",
+  topicsHeading: "Duy\u1EC7t theo ch\u1EE7 \u0111\u1EC1",
+  topicsMetaDesc: "C\xE1c hub ch\u1EE7 \u0111\u1EC1 tr\xEAn {site}: t\u1EADp h\u1EE3p c\xE1c blog v\xE0 b\xE0i vi\u1EBFt m\u1EDBi nh\u1EA5t c\u1EE7a K-POP News v\xE0 VTuber News t\u1EA1i m\u1ED9t n\u01A1i.",
+  topicKpopName: "Tin t\u1EE9c K-POP",
+  topicKpopTagline: "Blog tin t\u1EE9c v\u1EC1 Stray Kids, SEVENTEEN, IVE, ENHYPEN, BTS, TWICE, aespa, BABYMONSTER, LE SSERAFIM, ILLIT, RIIZE v\xE0 TREASURE",
+  topicVtuberName: "Tin t\u1EE9c VTuber",
+  topicVtuberTagline: "Blog tin t\u1EE9c v\u1EC1 hololive, VSPO!, Million Production, Neo-Porte, Nanashiinku, Aogiri High School v\xE0 Specialite",
+  topicMemberBlogs: "C\xE1c blog trong ch\u1EE7 \u0111\u1EC1 n\xE0y",
   viewAllBlogs: "Xem t\u1EA5t c\u1EA3 blog",
   blogsPageDesc: "T\u1EA5t c\u1EA3 blog c\xF4ng khai tr\xEAn {site}.",
   blogMetaDesc: "B\xE0i vi\u1EBFt c\u1EE7a {name}.",
@@ -61556,7 +61680,7 @@ function pageHtml(opts) {
 ${opts.body}
     </main>
     <footer>
-      <p><a href="/about">${ssrT(opts.uiLang ?? PLATFORM_LANG, "aboutOperator")}</a> / <a href="/privacy">${ssrT(opts.uiLang ?? PLATFORM_LANG, "privacyPolicy")}</a> / <a href="/terms">${ssrT(opts.uiLang ?? PLATFORM_LANG, "termsOfService")}</a> / <a href="/policy">${ssrT(opts.uiLang ?? PLATFORM_LANG, "contentPolicy")}</a> / <a href="/takedown">${ssrT(opts.uiLang ?? PLATFORM_LANG, "takedownInfo")}</a> / <a href="/tokushoho">${ssrT(opts.uiLang ?? PLATFORM_LANG, "tokushohoLabel")}</a> / <a href="${PORTAL_BASE}/api-guide">${ssrT(opts.uiLang ?? PLATFORM_LANG, "apiGuideLabel")}</a> / <a href="/contact">${ssrT(opts.uiLang ?? PLATFORM_LANG, "contactLabel")}</a></p>
+      <p><a href="/about">${ssrT(opts.uiLang ?? PLATFORM_LANG, "aboutOperator")}</a> / <a href="/editorial">${ssrT(opts.uiLang ?? PLATFORM_LANG, "editorialPolicy")}</a> / <a href="/privacy">${ssrT(opts.uiLang ?? PLATFORM_LANG, "privacyPolicy")}</a> / <a href="/terms">${ssrT(opts.uiLang ?? PLATFORM_LANG, "termsOfService")}</a> / <a href="/policy">${ssrT(opts.uiLang ?? PLATFORM_LANG, "contentPolicy")}</a> / <a href="/takedown">${ssrT(opts.uiLang ?? PLATFORM_LANG, "takedownInfo")}</a> / <a href="/tokushoho">${ssrT(opts.uiLang ?? PLATFORM_LANG, "tokushohoLabel")}</a> / <a href="${PORTAL_BASE}/api-guide">${ssrT(opts.uiLang ?? PLATFORM_LANG, "apiGuideLabel")}</a> / <a href="/contact">${ssrT(opts.uiLang ?? PLATFORM_LANG, "contactLabel")}</a></p>
       <p>${ssrT(opts.uiLang ?? PLATFORM_LANG, "operatedBy")}: \u3053\u3053\u306B\u3083\u3059</p>
     </footer>
     ${redirect}
@@ -62024,7 +62148,7 @@ async function portalSeoFiles() {
   const info = await portalInfoCached();
   const name = info?.name ?? "\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9";
   const description = info?.description ?? "";
-  const staticPaths = ["/", "/blogs", "/about", "/privacy", "/terms", "/policy", "/takedown", "/contact", "/tokushoho", "/api-guide"];
+  const staticPaths = ["/", "/blogs", "/topics", "/topics/kpop", "/topics/vtuber", "/about", "/editorial", "/privacy", "/terms", "/policy", "/takedown", "/contact", "/tokushoho", "/api-guide"];
   let editionUrls = "";
   try {
     const blogRows = await db.select().from(blogs);
@@ -62109,6 +62233,7 @@ ${spots}
   const popular = (info.popular ?? []).map((b) => `        <li><a href="${escapeHtml(b.baseUrl)}/">${escapeHtml(portalLocText(b.nameI18n, b.name, lang))}</a> \u2014 ${escapeHtml(portalLocText(b.descriptionI18n, b.description, lang))}\uFF08${b.articleCount}${ssrT(lang, "articlesCountSuffix")}${b.ownerName ? ` / ${escapeHtml(portalLocText(b.ownerNameI18n, b.ownerName, lang))}` : ""}\uFF09</li>`).join(`
 `);
   const blogsHref = lang === PLATFORM_LANG ? "/blogs" : `/${langUrlPrefix(lang)}/blogs`;
+  const topicsHref = lang === PLATFORM_LANG ? "/topics" : `/${langUrlPrefix(lang)}/topics`;
   const latest = info.latest.map((a) => `        <li><a href="${escapeHtml(a.blogBaseUrl)}${escapeHtml(articlePathOf({ id: a.id ?? 0, slug: a.slug, lang: a.lang, groupId: a.groupId }))}">${escapeHtml(a.title)}</a>\uFF08<a href="${escapeHtml(a.blogBaseUrl)}/">${escapeHtml(portalLocText(a.blogNameI18n, a.blogName, lang))}</a>\uFF09</li>`).join(`
 `);
   return `      <h1>${escapeHtml(name)}</h1>
@@ -62118,6 +62243,11 @@ ${spotsHtml}      <h2>${ssrT(lang, "popularBlogs")}</h2>
 ${popular}
       </ol>
       <p><a href="${blogsHref}">${ssrT(lang, "viewAllBlogs")}</a></p>
+      <h2>${ssrT(lang, "topicsHeading")}</h2>
+      <ul>
+        <li><a href="${topicsHref}/kpop">${ssrT(lang, "topicKpopName")}</a> \u2014 ${ssrT(lang, "topicKpopTagline")}</li>
+        <li><a href="${topicsHref}/vtuber">${ssrT(lang, "topicVtuberName")}</a> \u2014 ${ssrT(lang, "topicVtuberTagline")}</li>
+      </ul>
       <h2>${ssrT(lang, "newArrivals")}</h2>
       <ul>
 ${latest}
@@ -62308,6 +62438,128 @@ ${authorIds.map((id) => `          <li><a href="/author/${id}">${escapeHtml(acco
     return "";
   }
 }
+var TOPIC_DEFS = [
+  {
+    key: "kpop",
+    nameKey: "topicKpopName",
+    taglineKey: "topicKpopTagline",
+    intro: "K-POP\u901F\u5831\u306F\u3001\u30B0\u30EB\u30FC\u30D7\u3054\u3068\u306E\u901F\u5831\u30D6\u30ED\u30B0\u3092\u675F\u306D\u305F\u30C8\u30D4\u30C3\u30AF\u3067\u3059\u3002\u5404\u30D6\u30ED\u30B0\u304C\u3001\u516C\u5F0F\u767A\u8868\u3092\u3082\u3068\u306B\u3001\u30CB\u30E5\u30FC\u30B9\u30FB\u8A18\u5FF5\u65E5\u30FB\u516C\u6F14\u3084\u30B0\u30C3\u30BA\u306E\u7DE0\u5207\u60C5\u5831\u3092\u6BCE\u65E5\u304A\u5C4A\u3051\u3057\u3066\u3044\u307E\u3059\u3002\u3044\u305A\u308C\u3082\u516C\u5F0F\u3068\u306F\u95A2\u4FC2\u306E\u306A\u3044\u975E\u516C\u5F0F\u30D5\u30A1\u30F3\u30D6\u30ED\u30B0\u3067\u3059\u3002",
+    slugs: [
+      "skz-today",
+      "svt-today",
+      "ive-today",
+      "enhypen-today",
+      "bts-today",
+      "twice-today",
+      "aespa-today",
+      "babymonster-today",
+      "le-sserafim-today",
+      "illit-today",
+      "riize-today",
+      "treasure-today"
+    ]
+  },
+  {
+    key: "vtuber",
+    nameKey: "topicVtuberName",
+    taglineKey: "topicVtuberTagline",
+    intro: "VTuber\u901F\u5831\u306F\u3001\u4E8B\u52D9\u6240\u30FB\u30B0\u30EB\u30FC\u30D7\u3054\u3068\u306E\u901F\u5831\u30D6\u30ED\u30B0\u3092\u675F\u306D\u305F\u30C8\u30D4\u30C3\u30AF\u3067\u3059\u3002\u30DB\u30ED\u30E9\u30A4\u30D6\u3001\u3076\u3044\u3059\u307D\u3063\uFF01\u3001\u30DF\u30EA\u30D7\u30ED\u3001Neo-Porte\u3001\u306A\u306A\u3057\u3044\u3093\u304F\u3001\u3042\u304A\u304E\u308A\u9AD8\u6821\u3001\u3059\u307A\u3057\u3083\u308A\u3066\u306B\u3064\u3044\u3066\u3001\u516C\u5F0F\u767A\u8868\u3092\u3082\u3068\u306B\u3001\u914D\u4FE1\u30FB\u30A4\u30D9\u30F3\u30C8\u30FB\u30B0\u30C3\u30BA\u306E\u7DE0\u5207\u60C5\u5831\u3092\u307E\u3068\u3081\u3066\u3044\u307E\u3059\u3002\u3044\u305A\u308C\u3082\u516C\u5F0F\u3068\u306F\u95A2\u4FC2\u306E\u306A\u3044\u975E\u516C\u5F0F\u30D5\u30A1\u30F3\u30D6\u30ED\u30B0\u3067\u3059\u3002",
+    slugs: [
+      "holo-sokuho",
+      "buisoku",
+      "mirisoku",
+      "neosoku",
+      "nanashi-news",
+      "aoyu-news",
+      "spe-news"
+    ]
+  }
+];
+async function ssrTopicPage(pathname, site, logoSrc, uiLang = PLATFORM_LANG) {
+  const SITE_TITLE = site.title;
+  const blogRows = await db.select().from(blogs);
+  const eligible = blogRows.filter((b) => b.status === "active" && !b.deletedAt && (b.indexable || b.slug === LEGACY_BLOG_SLUG));
+  const eligibleIds = new Set(eligible.map((b) => b.id));
+  const published = (await db.select().from(articles).where(eq(articles.status, "published"))).filter((a) => eligibleIds.has(a.blogId ?? 1) && visibilityOf(a) === "public");
+  const reps = pickGroupRepresentatives(published, uiLang);
+  const byBlog = new Map;
+  for (const r of reps) {
+    const arr = byBlog.get(r.blogId ?? 1);
+    if (arr)
+      arr.push(r);
+    else
+      byBlog.set(r.blogId ?? 1, [r]);
+  }
+  const newestFirst = (x, y) => {
+    const dx = x.publishedAt?.getTime() ?? x.createdAt.getTime();
+    const dy = y.publishedAt?.getTime() ?? y.createdAt.getTime();
+    return dy - dx || y.id - x.id;
+  };
+  for (const arr of byBlog.values())
+    arr.sort(newestFirst);
+  const blogsOf = (def) => def.slugs.map((slug) => eligible.find((b) => b.slug === slug)).filter((b) => !!b);
+  const articleLi = (a, blog) => `        <li><a href="${escapeHtml(baseForBlog(blog))}${escapeHtml(articlePathOf(a))}">${escapeHtml(a.title)}</a>\uFF08${ssrFmtDate(a.publishedAt ?? a.createdAt, uiLang)}\uFF09</li>`;
+  const topicsPrefix = uiLang === PLATFORM_LANG ? "/topics" : `/${langUrlPrefix(uiLang)}/topics`;
+  if (pathname === "/topics") {
+    const sections = TOPIC_DEFS.map((def) => {
+      const blogs2 = blogsOf(def);
+      const latest = blogs2.flatMap((b) => (byBlog.get(b.id) ?? []).map((a) => ({ a, b }))).sort((x, y) => newestFirst(x.a, y.a)).slice(0, 5);
+      return `      <h2><a href="${topicsPrefix}/${def.key}">${ssrT(uiLang, def.nameKey)}</a></h2>
+      <p>${ssrT(uiLang, def.taglineKey)}</p>
+      <ul>
+${latest.map(({ a, b }) => articleLi(a, b)).join(`
+`)}
+      </ul>`;
+    }).join(`
+`);
+    return pageHtml({
+      title: `${ssrT(uiLang, "topicsHeading")} | ${SITE_TITLE}`,
+      description: ssrT(uiLang, "topicsMetaDesc", { site: SITE_TITLE }),
+      canonical: `${PORTAL_BASE}/topics`,
+      siteName: SITE_TITLE,
+      logoSrc,
+      uiLang,
+      body: `      <h1>${ssrT(uiLang, "topicsHeading")}</h1>
+      <p>\u30C8\u30D4\u30C3\u30AF\u306F\u3001\u30C6\u30FC\u30DE\u3054\u3068\u306B\u901F\u5831\u30D6\u30ED\u30B0\u3068\u305D\u306E\u6700\u65B0\u8A18\u4E8B\u3092\u675F\u306D\u305F\u5165\u53E3\u3067\u3059\u3002\u8AAD\u307F\u305F\u3044\u30C6\u30FC\u30DE\u306E\u30CF\u30D6\u304B\u3089\u3001\u5404\u30D6\u30ED\u30B0\u306E\u6700\u65B0\u8A18\u4E8B\u3078\u305F\u3069\u308C\u307E\u3059\u3002</p>
+${sections}`
+    });
+  }
+  const def = TOPIC_DEFS.find((d) => pathname === `/topics/${d.key}`);
+  if (!def)
+    return null;
+  const blogs2 = blogsOf(def);
+  const memberList = blogs2.map((b) => `        <li><a href="${escapeHtml(baseForBlog(b))}/">${escapeHtml(blogNameFor(b, uiLang))}</a> \u2014 ${escapeHtml(blogDescriptionFor(b, uiLang))}\uFF08${(byBlog.get(b.id) ?? []).length}${ssrT(uiLang, "articlesCountSuffix")}\uFF09</li>`).join(`
+`);
+  const latest = blogs2.flatMap((b) => (byBlog.get(b.id) ?? []).map((a) => ({ a, b }))).sort((x, y) => newestFirst(x.a, y.a)).slice(0, 15);
+  const perBlog = blogs2.filter((b) => (byBlog.get(b.id) ?? []).length > 0).map((b) => `      <h2>${escapeHtml(blogNameFor(b, uiLang))}</h2>
+      <ul>
+${(byBlog.get(b.id) ?? []).slice(0, 3).map((a) => articleLi(a, b)).join(`
+`)}
+      </ul>`).join(`
+`);
+  return pageHtml({
+    title: `${ssrT(uiLang, def.nameKey)} | ${SITE_TITLE}`,
+    description: ssrT(uiLang, def.taglineKey),
+    canonical: `${PORTAL_BASE}/topics/${def.key}`,
+    siteName: SITE_TITLE,
+    logoSrc,
+    uiLang,
+    body: `      <h1>${ssrT(uiLang, def.nameKey)}</h1>
+      <p>${ssrT(uiLang, def.taglineKey)}</p>
+      <p>${def.intro}</p>
+      <h2>${ssrT(uiLang, "topicMemberBlogs")}</h2>
+      <ul>
+${memberList}
+      </ul>
+      <h2>${ssrT(uiLang, "newArrivals")}</h2>
+      <ul>
+${latest.map(({ a, b }) => articleLi(a, b)).join(`
+`)}
+      </ul>
+${perBlog}
+      <p><a href="${topicsPrefix}">${ssrT(uiLang, "topicsHeading")}</a></p>`
+  });
+}
 var PORTAL_BASE = "https://blog.parumenn.com";
 function staticPages(pathname, site, logoSrc, uiLang = PLATFORM_LANG) {
   const SITE_TITLE = site.title;
@@ -62323,8 +62575,45 @@ function staticPages(pathname, site, logoSrc, uiLang = PLATFORM_LANG) {
       <p>\u300C${SITE_TITLE}\u300D\u306F\u3001\u767B\u9332\u3057\u305F\u30E6\u30FC\u30B6\u30FC\u304C\u81EA\u5206\u306E\u30D6\u30ED\u30B0\u3092\u4F5C\u3063\u3066\u516C\u958B\u3067\u304D\u308B\u3001\u30D6\u30ED\u30B0\u30D7\u30E9\u30C3\u30C8\u30D5\u30A9\u30FC\u30E0\u3067\u3059\u3002\u904B\u55B6\u8005\u306F\u300C\u3053\u3053\u306B\u3083\u3059\u300D\u3067\u3059\u3002</p>
       <p>\u3053\u306E\u30D7\u30E9\u30C3\u30C8\u30D5\u30A9\u30FC\u30E0\u3067\u306F\u3001\u500B\u4EBA\u30D6\u30ED\u30B0\u3084\u500B\u4EBA\u306E\u30CB\u30E5\u30FC\u30B9\u30B5\u30A4\u30C8\u306E\u3088\u3046\u306A\u5F62\u3067\u3001\u8AB0\u3067\u3082\u81EA\u5206\u306E\u30D6\u30ED\u30B0\u3092\u6301\u3066\u307E\u3059\u3002\u5404\u30D6\u30ED\u30B0\u306E\u8A18\u4E8B\u306E\u5185\u5BB9\u306F\u3001\u305D\u306E\u30D6\u30ED\u30B0\u306E\u6295\u7A3F\u8005\u304C\u8CAC\u4EFB\u3092\u6301\u3063\u3066\u516C\u958B\u3057\u3066\u3044\u307E\u3059\uFF08\u8A73\u3057\u304F\u306F\u5229\u7528\u898F\u7D04\u3092\u3054\u89A7\u304F\u3060\u3055\u3044\uFF09\u3002</p>
       <p>\u904B\u55B6\u8005\u81EA\u8EAB\u3082\u3001\u8457\u8005\u306E\u4E00\u4EBA\u3068\u3057\u3066\u30D6\u30ED\u30B0\u3092\u66F8\u3044\u3066\u3044\u307E\u3059\u3002\u66F8\u304F\u306E\u306F\u3001AI\u30A8\u30FC\u30B8\u30A7\u30F3\u30C8\u306E\u904B\u7528\u3001\u81EA\u5B85\u30B5\u30FC\u30D0\u30FC\u306E\u5B9F\u9A13\u3001\u682A\u306E\u77ED\u671F\u58F2\u8CB7\u306E\u8A18\u9332\u306A\u3069\u3001\u81EA\u5206\u306E\u624B\u3067\u78BA\u304B\u3081\u305F\u8A71\u3060\u3051\u3067\u3059\u3002</p>
+      <h2>\u904B\u55B6\u4F53\u5236</h2>
+      <p>\u672C\u30B5\u30FC\u30D3\u30B9\u306F\u3001\u5C4B\u53F7\u300C\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9\u300D\u3068\u3057\u3066\u3001\u904B\u55B6\u8005\u300C\u3053\u3053\u306B\u3083\u3059\u300D\u304C\u904B\u55B6\u3057\u3066\u3044\u307E\u3059\u3002\u30D7\u30E9\u30C3\u30C8\u30D5\u30A9\u30FC\u30E0\u306E\u958B\u767A\u30FB\u904B\u7528\u30FB\u30E2\u30C7\u30EC\u30FC\u30B7\u30E7\u30F3\u306F\u904B\u55B6\u8005\u304C\u62C5\u3044\u3001\u5404\u30D6\u30ED\u30B0\u306E\u8A18\u4E8B\u306F\u305D\u306E\u30D6\u30ED\u30B0\u306E\u6295\u7A3F\u8005\u304C\u4F5C\u6210\u30FB\u516C\u958B\u3057\u3066\u3044\u307E\u3059\u3002</p>
+      <h2>\u904B\u55B6\u3057\u3066\u3044\u308B\u30E1\u30C7\u30A3\u30A2</h2>
+      <p>\u904B\u55B6\u8005\u306F\u3001\u30D7\u30E9\u30C3\u30C8\u30D5\u30A9\u30FC\u30E0\u306E\u904B\u55B6\u306B\u52A0\u3048\u3066\u3001\u516C\u5F0F\u767A\u8868\u3092\u3082\u3068\u306B\u901F\u5831\u3092\u5C4A\u3051\u308B\u30D6\u30ED\u30B0\u7FA4\u306E\u904B\u55B6\u306B\u3082\u95A2\u308F\u3063\u3066\u3044\u307E\u3059\u3002K-POP\u5404\u30B0\u30EB\u30FC\u30D7\u306E\u901F\u5831\u30D6\u30ED\u30B0\u3068\u3001\u30DB\u30ED\u30E9\u30A4\u30D6\u3092\u306F\u3058\u3081\u3068\u3059\u308BVTuber\u306E\u901F\u5831\u30D6\u30ED\u30B0\u304C\u4E2D\u5FC3\u3067\u3001\u30C6\u30FC\u30DE\u3054\u3068\u306B<a href="/topics">\u30C8\u30D4\u30C3\u30AF\u30DA\u30FC\u30B8</a>\u3078\u307E\u3068\u3081\u3066\u3044\u307E\u3059\u3002\u3053\u308C\u3089\u306E\u30D6\u30ED\u30B0\u306F\u5404\u30A2\u30FC\u30C6\u30A3\u30B9\u30C8\u30FB\u56E3\u4F53\u3068\u306F\u95A2\u4FC2\u306E\u306A\u3044\u975E\u516C\u5F0F\u30D5\u30A1\u30F3\u30D6\u30ED\u30B0\u3067\u3059\u3002</p>
+      <h2>\u7DE8\u96C6\u65B9\u91DD\u3068\u8A02\u6B63\u306B\u3064\u3044\u3066</h2>
+      <p>\u60C5\u5831\u6E90\u306E\u6271\u3044\u3001\u901F\u5831\u3068\u6B63\u78BA\u6027\u306E\u8003\u3048\u65B9\u3001\u8AA4\u308A\u304C\u3042\u3063\u305F\u5834\u5408\u306E\u8A02\u6B63\u306E\u65B9\u6CD5\u3001\u5E83\u544A\u3068\u8A18\u4E8B\u306E\u533A\u5225\u306B\u3064\u3044\u3066\u306F\u3001<a href="/editorial">\u7DE8\u96C6\u65B9\u91DD</a>\u306B\u307E\u3068\u3081\u3066\u3044\u307E\u3059\u3002\u8A18\u4E8B\u306E\u5185\u5BB9\u306B\u8AA4\u308A\u3092\u898B\u3064\u3051\u305F\u5834\u5408\u306F\u3001\u304A\u554F\u3044\u5408\u308F\u305B\u304B\u3089\u3054\u9023\u7D61\u304F\u3060\u3055\u3044\u3002\u78BA\u8A8D\u306E\u3046\u3048\u3001\u7DE8\u96C6\u65B9\u91DD\u306B\u6CBF\u3063\u3066\u8A02\u6B63\u3057\u307E\u3059\u3002</p>
       <p>\u30B5\u30FC\u30D3\u30B9\u3084\u8A18\u4E8B\u306E\u5185\u5BB9\u306B\u3064\u3044\u3066\u6C17\u3065\u3044\u305F\u70B9\u304C\u3042\u308C\u3070\u3001\u304A\u554F\u3044\u5408\u308F\u305B\u304B\u3089\u304A\u77E5\u3089\u305B\u304F\u3060\u3055\u3044\u3002\u6A29\u5229\u4FB5\u5BB3\u306E\u304A\u305D\u308C\u304C\u3042\u308B\u8A18\u4E8B\u306B\u3064\u3044\u3066\u306F\u3001\u524A\u9664\u7533\u7ACB\u3066\u306E\u6848\u5185\u3092\u3054\u89A7\u304F\u3060\u3055\u3044\u3002</p>
       <p><a href="/contact">${ssrT(uiLang, "aboutContactLink")}</a> / <a href="/takedown">${ssrT(uiLang, "takedownInfo")}</a></p>`
+    });
+  }
+  if (pathname === "/editorial") {
+    return pageHtml({
+      title: `${ssrT(uiLang, "editorialPolicy")} | ${SITE_TITLE}`,
+      description: ssrT(uiLang, "editorialMetaDesc", { site: SITE_TITLE }),
+      canonical: `${PORTAL_BASE}/editorial`,
+      siteName: SITE_TITLE,
+      logoSrc,
+      uiLang,
+      body: `      <h1>${ssrT(uiLang, "editorialPolicy")}</h1>
+      <p>\u3053\u306E\u30DA\u30FC\u30B8\u306F\u3001\u300C${SITE_TITLE}\u300D\uFF08\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9\uFF09\u3067\u516C\u958B\u3055\u308C\u308B\u8A18\u4E8B\u3001\u3068\u304F\u306B\u904B\u55B6\u304C\u95A2\u308F\u308B\u901F\u5831\u30D6\u30ED\u30B0\u7FA4\u306E\u7DE8\u96C6\u65B9\u91DD\u3092\u5B9A\u3081\u305F\u3082\u306E\u3067\u3059\u3002\u5404\u30D6\u30ED\u30B0\u306E\u8A18\u4E8B\u306F\u305D\u306E\u6295\u7A3F\u8005\u304C\u8CAC\u4EFB\u3092\u6301\u3063\u3066\u516C\u958B\u3057\u307E\u3059\u304C\u3001\u904B\u55B6\u306F\u3053\u306E\u65B9\u91DD\u3092\u5171\u901A\u306E\u57FA\u6E96\u3068\u3057\u3066\u793A\u3057\u3001\u901F\u5831\u30D6\u30ED\u30B0\u7FA4\u306E\u6295\u7A3F\u8005\u306B\u3082\u9075\u5B88\u3092\u6C42\u3081\u3066\u3044\u307E\u3059\u3002</p>
+      <h2>1. \u57FA\u672C\u59FF\u52E2</h2>
+      <p>\u901F\u5831\u6027\u3068\u6B63\u78BA\u6027\u306E\u4E21\u7ACB\u3092\u57FA\u672C\u3068\u3057\u307E\u3059\u3002\u901F\u3055\u3092\u512A\u5148\u3059\u308B\u3042\u307E\u308A\u3001\u672A\u78BA\u8A8D\u306E\u60C5\u5831\u3092\u4E8B\u5B9F\u3068\u3057\u3066\u51FA\u3059\u3053\u3068\u306F\u3057\u307E\u305B\u3093\u3002\u5206\u304B\u3089\u306A\u3044\u3053\u3068\u306F\u300C\u5206\u304B\u3089\u306A\u3044\u300D\u3068\u66F8\u304D\u3001\u78BA\u8A8D\u304C\u53D6\u308C\u305F\u60C5\u5831\u304B\u3089\u9806\u306B\u8FFD\u8A18\u3057\u3066\u3044\u304D\u307E\u3059\u3002</p>
+      <h2>2. \u60C5\u5831\u6E90\u306E\u6271\u3044</h2>
+      <ul>
+        <li>\u4E00\u6B21\u60C5\u5831\u3092\u512A\u5148\u3057\u307E\u3059\u3002\u30A2\u30FC\u30C6\u30A3\u30B9\u30C8\u30FB\u6240\u5C5E\u4E8B\u52D9\u6240\u30FB\u4E3B\u50AC\u8005\u30FB\u516C\u5F0F\u30B5\u30A4\u30C8\u30FB\u516C\u5F0FSNS\u306A\u3069\u306E\u516C\u5F0F\u767A\u8868\u3092\u8D77\u70B9\u306B\u8A18\u4E8B\u3092\u66F8\u304D\u3001\u53EF\u80FD\u306A\u7BC4\u56F2\u3067\u51FA\u5178\uFF08\u767A\u8868\u5143\u3068\u767A\u8868\u65E5\u6642\uFF09\u3092\u8A18\u4E8B\u5185\u306B\u660E\u8A18\u3057\u307E\u3059\u3002</li>
+        <li>\u5831\u9053\u6A5F\u95A2\u3084\u7B2C\u4E09\u8005\u306E\u307E\u3068\u3081\u3060\u3051\u3092\u6839\u62E0\u306B\u65AD\u5B9A\u3057\u307E\u305B\u3093\u3002\u4E00\u6B21\u60C5\u5831\u306B\u5F53\u305F\u308C\u306A\u3044\u5834\u5408\u306F\u3001\u305D\u306E\u65E8\u3092\u66F8\u3044\u305F\u3046\u3048\u3067\u3001\u4F1D\u805E\u3067\u3042\u308B\u3053\u3068\u304C\u5206\u304B\u308B\u8868\u73FE\u306B\u3057\u307E\u3059\u3002</li>
+        <li>\u65E5\u6642\u30FB\u7DE0\u5207\u30FB\u4FA1\u683C\u30FB\u4F1A\u5834\u306A\u3069\u306E\u4E8B\u5B9F\u60C5\u5831\u306F\u3001\u516C\u958B\u524D\u306B\u4E00\u6B21\u60C5\u5831\u3068\u7167\u5408\u3057\u307E\u3059\u3002</li>
+      </ul>
+      <h2>3. \u901F\u5831\u306E\u51FA\u3057\u65B9</h2>
+      <p>\u901F\u5831\u3067\u306F\u3001\u7B2C\u4E00\u5831\u306E\u6642\u70B9\u3067\u5206\u304B\u3063\u3066\u3044\u308B\u3053\u3068\u3092\u51FA\u3057\u3001\u8A73\u7D30\u304C\u5224\u660E\u3057\u305F\u3089\u540C\u3058\u8A18\u4E8B\u3078\u8FFD\u8A18\u3059\u308B\u304B\u3001\u7D9A\u5831\u3068\u3057\u3066\u65B0\u3057\u3044\u8A18\u4E8B\u3092\u51FA\u3057\u307E\u3059\u3002\u7D9A\u5831\u3067\u4E8B\u60C5\u304C\u5909\u308F\u3063\u305F\u5834\u5408\u306F\u3001\u53E4\u3044\u8A18\u4E8B\u306B\u3082\u305D\u306E\u65E8\u3092\u6CE8\u8A18\u3057\u307E\u3059\u3002</p>
+      <h2>4. \u8A02\u6B63\u306E\u65B9\u91DD</h2>
+      <p>\u8AA4\u308A\u304C\u5206\u304B\u3063\u305F\u3089\u3001\u901F\u3084\u304B\u306B\u672C\u6587\u3092\u4FEE\u6B63\u3057\u307E\u3059\u3002\u4E8B\u5B9F\u95A2\u4FC2\u306B\u95A2\u308F\u308B\u91CD\u8981\u306A\u8A02\u6B63\u306F\u3001\u8A18\u4E8B\u5185\u306B\u300C\u8A02\u6B63\u300D\u3068\u3057\u3066\u3001\u8A02\u6B63\u306E\u5185\u5BB9\u3068\u65E5\u6642\u3092\u660E\u8A18\u3057\u307E\u3059\u3002\u30BF\u30A4\u30C8\u30EB\u3060\u3051\u3092\u76F4\u3057\u3066\u672C\u6587\u306E\u8AA4\u308A\u3092\u6B8B\u3059\u3053\u3068\u306F\u3057\u307E\u305B\u3093\u3002\u8AA4\u308A\u306E\u3054\u6307\u6458\u306F\u304A\u554F\u3044\u5408\u308F\u305B\u304B\u3089\u53D7\u3051\u4ED8\u3051\u3066\u3044\u307E\u3059\u3002</p>
+      <h2>5. AI\u306E\u6D3B\u7528\u3068\u8CAC\u4EFB</h2>
+      <p>\u672C\u30B5\u30FC\u30D3\u30B9\u3067\u306F\u3001\u60C5\u5831\u306E\u53CE\u96C6\u88DC\u52A9\u3001\u4E0B\u66F8\u304D\u306E\u4F5C\u6210\u3001\u591A\u8A00\u8A9E\u7248\u306E\u4F5C\u6210\u306BAI\u30A8\u30FC\u30B8\u30A7\u30F3\u30C8\u3092\u6D3B\u7528\u3057\u3066\u3044\u307E\u3059\u3002AI\u304C\u95A2\u308F\u3063\u305F\u8A18\u4E8B\u3067\u3042\u3063\u3066\u3082\u3001\u516C\u958B\u306E\u5224\u65AD\u3068\u3001\u5185\u5BB9\u306E\u6B63\u78BA\u6027\u306B\u3064\u3044\u3066\u306E\u8CAC\u4EFB\u306F\u3001\u904B\u55B6\u8005\u304A\u3088\u3073\u5404\u30D6\u30ED\u30B0\u306E\u6295\u7A3F\u8005\u304C\u8CA0\u3044\u307E\u3059\u3002\u51FA\u5178\u306E\u78BA\u8A8D\u3068\u4E8B\u5B9F\u306E\u7167\u5408\u306F\u516C\u958B\u524D\u306B\u884C\u3044\u307E\u3059\u3002</p>
+      <h2>6. \u5E83\u544A\u3068\u8A18\u4E8B\u306E\u533A\u5225</h2>
+      <p>\u5E83\u544A\u3084PR\u63B2\u8F09\u306F\u300CPR\u300D\u3068\u660E\u793A\u3057\u3001\u8A18\u4E8B\u306E\u4F53\u88C1\u3067\u5E83\u544A\u3092\u7D1B\u308C\u8FBC\u307E\u305B\u308B\u3053\u3068\u306F\u3057\u307E\u305B\u3093\u3002\u6709\u6599\u306E\u512A\u5148\u63B2\u8F09\u67A0\u306B\u3064\u3044\u3066\u3082\u3001\u5E83\u544A\u3067\u3042\u308B\u3053\u3068\u304C\u8AAD\u8005\u306B\u5206\u304B\u308B\u8868\u793A\u3092\u3057\u307E\u3059\u3002\u5E83\u544A\u4E3B\u306E\u610F\u5411\u306B\u3088\u3063\u3066\u3001\u8A18\u4E8B\u306E\u5185\u5BB9\u3084\u53D6\u308A\u4E0A\u3052\u65B9\u3092\u5909\u3048\u308B\u3053\u3068\u306F\u3057\u307E\u305B\u3093\u3002</p>
+      <h2>7. \u975E\u516C\u5F0F\u30D5\u30A1\u30F3\u30D6\u30ED\u30B0\u3068\u3057\u3066\u306E\u7ACB\u5834</h2>
+      <p>\u901F\u5831\u30D6\u30ED\u30B0\u7FA4\u306F\u3001\u5404\u30A2\u30FC\u30C6\u30A3\u30B9\u30C8\u30FB\u30B0\u30EB\u30FC\u30D7\u30FB\u56E3\u4F53\u3068\u306F\u95A2\u4FC2\u306E\u306A\u3044\u975E\u516C\u5F0F\u306E\u30D5\u30A1\u30F3\u30D6\u30ED\u30B0\u3067\u3059\u3002\u305D\u306E\u65E8\u306F\u5404\u30D6\u30ED\u30B0\u306E\u8AAC\u660E\u306B\u3082\u660E\u8A18\u3057\u3066\u3044\u307E\u3059\u3002\u6A29\u5229\u8005\u304B\u3089\u306E\u7533\u7ACB\u3066\u306B\u306F\u3001\u524A\u9664\u7533\u7ACB\u3066\u306E\u624B\u9806\u306B\u6CBF\u3063\u3066\u5BFE\u5FDC\u3057\u307E\u3059\u3002</p>
+      <p><a href="/contact">${ssrT(uiLang, "aboutContactLink")}</a> / <a href="/takedown">${ssrT(uiLang, "takedownInfo")}</a> / <a href="/about">${ssrT(uiLang, "aboutOperator")}</a></p>`
     });
   }
   if (pathname === "/privacy") {
@@ -62707,6 +62996,7 @@ var SSR_READER_HEADS = new Set([
   "tag",
   "series",
   "about",
+  "editorial",
   "privacy",
   "terms",
   "policy",
@@ -62714,7 +63004,8 @@ var SSR_READER_HEADS = new Set([
   "contact",
   "tokushoho",
   "api-guide",
-  "blogs"
+  "blogs",
+  "topics"
 ]);
 function isReaderPathRest(rest) {
   if (rest === "/")
@@ -63106,6 +63397,21 @@ ${attRows.map((r) => `            <li><a href="/attachments/${r.id}">${escapeHtm
 ${prevA ? `          <p>${ssrT(uiLang, "prevArticle")}\uFF1A<a href="${escapeHtml(articlePathOf(prevA))}">${escapeHtml(prevA.title)}</a></p>` : ""}
 ${nextA ? `          <p>${ssrT(uiLang, "nextArticle")}\uFF1A<a href="${escapeHtml(articlePathOf(nextA))}">${escapeHtml(nextA.title)}</a></p>` : ""}
         </nav>` : "";
+      const relatedRows = (() => {
+        const mates = blogMates.filter((r) => r.id !== a.id && visibilityOf(r) === "public");
+        const byViews = [...mates].sort((x, y) => (y.views ?? 0) - (x.views ?? 0) || x.id - y.id);
+        const sameCategory = byViews.filter((r) => a.category !== "" && r.category === a.category);
+        const pickedIds = new Set(sameCategory.map((r) => r.id));
+        const fill = byViews.filter((r) => !pickedIds.has(r.id));
+        return [...sameCategory, ...fill].slice(0, 3);
+      })();
+      const relatedHtml = relatedRows.length ? `        <section aria-label="${escapeHtml(ssrT(uiLang, "relatedArticles"))}">
+          <h2>${ssrT(uiLang, "relatedArticles")}</h2>
+          <ul>
+${relatedRows.map((r) => `            <li><a href="${escapeHtml(articlePathOf(r))}">${escapeHtml(r.title)}</a></li>`).join(`
+`)}
+          </ul>
+        </section>` : "";
       const approvedComments = (await db.select().from(comments).where(eq(comments.articleId, a.id)).catch(() => [])).filter((c) => c.status === "approved").sort((x, y) => x.createdAt.getTime() - y.createdAt.getTime());
       const commentsHtml = approvedComments.length ? `        <section aria-label="${escapeHtml(ssrT(uiLang, "commentsWithCount", { n: approvedComments.length }))}">
           <h2>${ssrT(uiLang, "commentsWithCount", { n: approvedComments.length })}</h2>
@@ -63243,6 +63549,7 @@ ${likeHtml}
 ${pollDefs.length ? pollScriptHtml(a.id, uiLang) : ""}
 ${commentsHtml}
 ${prevNextHtml}
+${relatedHtml}
         <p><a href="${uiLang === PLATFORM_LANG ? `/#/article/${a.slug}` : `#/${langUrlPrefix(uiLang)}/article/${a.slug}`}">${ssrT(uiLang, "readInBlog")}</a></p>
       </article>
       <script type="application/ld+json">${jsonLdText}</script>`
@@ -63629,7 +63936,7 @@ ${list}
     }), { headers: { "content-type": "text/html; charset=utf-8" } });
   }
   let staticPage = null;
-  if (path === "/about" || path === "/privacy" || path === "/terms" || path === "/policy" || path === "/takedown" || path === "/contact" || path === "/tokushoho" || path === "/api-guide") {
+  if (path === "/about" || path === "/editorial" || path === "/privacy" || path === "/terms" || path === "/policy" || path === "/takedown" || path === "/contact" || path === "/tokushoho" || path === "/api-guide") {
     const mediaRowsForStatic = await db.select().from(media);
     const staticUiLang = resolveSsrUiLang(req);
     staticPage = staticPages(path, { ...site, title: ssrSiteTitle(site, staticUiLang) }, logoSrcFor(site.blog, new Map(mediaRowsForStatic.map((m) => [m.id, m.blobKey])), staticUiLang), staticUiLang);
@@ -63638,6 +63945,16 @@ ${list}
     return new Response(staticPage, {
       headers: { "content-type": "text/html; charset=utf-8" }
     });
+  }
+  if (resolution.kind === "portal" && (path === "/topics" || path.startsWith("/topics/"))) {
+    const mediaRowsForTopics = await db.select().from(media);
+    const topicsUiLang = resolveSsrUiLang(req);
+    const topicPage = await ssrTopicPage(path, { ...site, title: ssrSiteTitle(site, topicsUiLang) }, logoSrcFor(site.blog, new Map(mediaRowsForTopics.map((m) => [m.id, m.blobKey])), topicsUiLang), topicsUiLang);
+    if (topicPage) {
+      return new Response(topicPage, {
+        headers: { "content-type": "text/html; charset=utf-8" }
+      });
+    }
   }
   if (path !== "/") {
     const rel = normalize5(path).replace(/^[/\\]+/, "");
