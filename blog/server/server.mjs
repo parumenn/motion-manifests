@@ -31057,7 +31057,6 @@ function ctxBlogId() {
   return requestBlogStorage.getStore() ?? null;
 }
 var LEGACY_BLOG_SLUG = "__legacy__";
-var MAX_BLOGS_PER_ACCOUNT = 5;
 var MAX_BLOGS_TOTAL = 50;
 var RESERVED_BLOG_SLUGS = new Set([
   "www",
@@ -32514,6 +32513,29 @@ async function myBlogs(ctx, user) {
       out.push({ blog, role });
   }
   return out.sort((a, b) => a.blog.id - b.blog.id);
+}
+async function blogCreationCapFor(ctx, user) {
+  const mine = await myBlogs(ctx, user);
+  const ownedCount = mine.filter((m) => m.role === "owner" && !m.blog.deletedAt).length;
+  const paidOwner = isPaidEffective(user);
+  const limitKey = paidOwner ? "paid_blog_limit" : "free_blog_limit";
+  const limitDefault = paidOwner ? 10 : 3;
+  const parsedLimit = Number.parseInt(await getRawSetting(ctx, limitKey) || "", 10);
+  const limit = user.blogLimit ?? (Number.isFinite(parsedLimit) && parsedLimit > 0 ? parsedLimit : limitDefault);
+  return { ownedCount, limit, paidOwner };
+}
+function blogCreationCapError(cap) {
+  return httpError(403, cap.paidOwner ? `\u6240\u6709\u3067\u304D\u308B\u30D6\u30ED\u30B0\u306E\u4E0A\u9650\uFF08${cap.limit}\u4EF6\uFF09\u306B\u9054\u3057\u3066\u3044\u307E\u3059\u3002` : `\u7121\u6599\u30D7\u30E9\u30F3\u3067\u6240\u6709\u3067\u304D\u308B\u30D6\u30ED\u30B0\u306F${cap.limit}\u4EF6\u307E\u3067\u3067\u3059\uFF08\u73FE\u5728${cap.ownedCount}\u4EF6\uFF09\u3002\u6709\u6599\u30D7\u30E9\u30F3\u3067\u306F\u4E0A\u9650\u304C\u5E83\u304C\u308A\u307E\u3059\u3002`);
+}
+async function assertGlobalBlogCap(ctx) {
+  const globalCap = Number.parseInt(await getRawSetting(ctx, "blog_global_limit") || "0", 10);
+  if (Number.isFinite(globalCap) && globalCap > 0) {
+    const db = ctx.db();
+    const allBlogs = await db.select({ id: blogs.id }).from(blogs);
+    if (allBlogs.length >= globalCap) {
+      throw httpError(403, "\u30D6\u30ED\u30B0\u7DCF\u6570\u306E\u4E0A\u9650\u306B\u9054\u3057\u3066\u3044\u307E\u3059\u3002");
+    }
+  }
 }
 function parseNotifyPrefs(user) {
   try {
@@ -36615,7 +36637,7 @@ Sitemap: ${base}/sitemap.xml`;
     }
   }),
   apiCreateBlog: defineAction({
-    description: "Blog API for agents: creates a new blog owned by the account that owns the API key. Requires the account's blog-creation permission (granted by the operator). The slug becomes the blog's subdomain (<slug>.parumenn.com); no further setup is needed. New blogs start indexable according to the operator's site setting new_blog_indexable_default (shipped default: indexable from creation); the operator keeps a per-blog kill switch in the console.",
+    description: "Blog API for agents: creates a new blog owned by the account that owns the API key. Creation follows the SAME rules as the dashboard path (createUserBlog): no separate operator grant \u2014 the only creation-time gate is the PERK-D plan cap of the account's owner user (free 3 / paid 10 by default, judged at creation only), plus the optional site-wide blog_global_limit setting. A standalone account with no linked user is capped by the free-plan limit over the blogs it owns itself. The slug becomes the blog's subdomain (<slug>.parumenn.com); no further setup is needed. New blogs start indexable according to the operator's site setting new_blog_indexable_default (shipped default: indexable from creation); the operator keeps a per-blog kill switch in the console.",
     request: object({
       apiKey: string2().min(1).max(200),
       slug: string2().min(1).max(100),
@@ -36633,9 +36655,6 @@ Sitemap: ${base}/sitemap.xml`;
       const account = await accountByApiKey(ctx, args.apiKey);
       if (!account)
         throw httpError(401, "API\u30AD\u30FC\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093\u3002");
-      if (!account.canCreateBlogs) {
-        throw httpError(403, "\u3053\u306E\u30A2\u30AB\u30A6\u30F3\u30C8\u306B\u306F\u30D6\u30ED\u30B0\u4F5C\u6210\u6A29\u9650\u304C\u3042\u308A\u307E\u305B\u3093\u3002\u904B\u55B6\u8005\u306B\u6A29\u9650\u306E\u4ED8\u4E0E\u3092\u4F9D\u983C\u3057\u3066\u304F\u3060\u3055\u3044\u3002");
-      }
       const slugError = validateBlogSlug(args.slug);
       if (slugError)
         throw httpError(400, slugError);
@@ -36643,19 +36662,28 @@ Sitemap: ${base}/sitemap.xml`;
       const existing = await getBlogBySlug(ctx, args.slug);
       if (existing)
         throw httpError(409, "\u305D\u306E\u30B9\u30E9\u30C3\u30B0\u306F\u65E2\u306B\u4F7F\u308F\u308C\u3066\u3044\u307E\u3059\u3002");
-      const allBlogs = await db.select().from(blogs);
-      if (allBlogs.filter((b) => b.ownerAccountId === account.id).length >= MAX_BLOGS_PER_ACCOUNT) {
-        throw httpError(403, `\u6240\u6709\u3067\u304D\u308B\u30D6\u30ED\u30B0\u6570\u306E\u4E0A\u9650\uFF08${MAX_BLOGS_PER_ACCOUNT}\u4EF6\uFF09\u306B\u9054\u3057\u3066\u3044\u307E\u3059\u3002`);
+      const ownerUser = account.ownerUserId ? await getUserById(ctx, account.ownerUserId) : null;
+      if (ownerUser) {
+        const cap = await blogCreationCapFor(ctx, ownerUser);
+        if (cap.ownedCount >= cap.limit)
+          throw blogCreationCapError(cap);
+      } else {
+        const allBlogs = await db.select().from(blogs);
+        const ownedCount = allBlogs.filter((b) => b.ownerAccountId === account.id && !b.deletedAt).length;
+        const parsedLimit = Number.parseInt(await getRawSetting(ctx, "free_blog_limit") || "", 10);
+        const limit = Number.isFinite(parsedLimit) && parsedLimit > 0 ? parsedLimit : 3;
+        if (ownedCount >= limit) {
+          throw httpError(403, `\u6240\u6709\u3067\u304D\u308B\u30D6\u30ED\u30B0\u6570\u306E\u4E0A\u9650\uFF08${limit}\u4EF6\uFF09\u306B\u9054\u3057\u3066\u3044\u307E\u3059\u3002`);
+        }
       }
-      if (allBlogs.length >= MAX_BLOGS_TOTAL) {
-        throw httpError(403, "\u30D6\u30ED\u30B0\u7DCF\u6570\u306E\u4E0A\u9650\u306B\u9054\u3057\u3066\u3044\u307E\u3059\u3002\u904B\u55B6\u8005\u306B\u304A\u554F\u3044\u5408\u308F\u305B\u304F\u3060\u3055\u3044\u3002");
-      }
+      await assertGlobalBlogCap(ctx);
       const [inserted] = await db.insert(blogs).values({
         slug: args.slug,
         name: args.name,
         description: args.description,
         logoKey: args.logoKey,
         ownerAccountId: account.id,
+        ownerUserId: account.ownerUserId ?? null,
         adsEnabled: true,
         fontHeading: "",
         fontBody: "",
@@ -38410,23 +38438,10 @@ Sitemap: ${base}/sitemap.xml`;
       if (await getBlogBySlug(ctx, args.slug)) {
         throw httpError(409, "\u305D\u306E\u30B9\u30E9\u30C3\u30B0\u306F\u65E2\u306B\u4F7F\u308F\u308C\u3066\u3044\u307E\u3059\u3002");
       }
-      const mine = await myBlogs(ctx, user);
-      const owned = mine.filter((m) => m.role === "owner");
-      const paidOwner = isPaidEffective(user);
-      const limitKey = paidOwner ? "paid_blog_limit" : "free_blog_limit";
-      const limitDefault = paidOwner ? 10 : 3;
-      const parsedLimit = Number.parseInt(await getRawSetting(ctx, limitKey) || "", 10);
-      const limit = user.blogLimit ?? (Number.isFinite(parsedLimit) && parsedLimit > 0 ? parsedLimit : limitDefault);
-      if (owned.filter((m) => !m.blog.deletedAt).length >= limit) {
-        throw httpError(403, paidOwner ? `\u6240\u6709\u3067\u304D\u308B\u30D6\u30ED\u30B0\u306E\u4E0A\u9650\uFF08${limit}\u4EF6\uFF09\u306B\u9054\u3057\u3066\u3044\u307E\u3059\u3002` : `\u7121\u6599\u30D7\u30E9\u30F3\u3067\u6240\u6709\u3067\u304D\u308B\u30D6\u30ED\u30B0\u306F${limit}\u4EF6\u307E\u3067\u3067\u3059\uFF08\u73FE\u5728${owned.filter((m) => !m.blog.deletedAt).length}\u4EF6\uFF09\u3002\u6709\u6599\u30D7\u30E9\u30F3\u3067\u306F\u4E0A\u9650\u304C\u5E83\u304C\u308A\u307E\u3059\u3002`);
-      }
-      const globalCap = Number.parseInt(await getRawSetting(ctx, "blog_global_limit") || "0", 10);
-      if (Number.isFinite(globalCap) && globalCap > 0) {
-        const allBlogs = await db.select({ id: blogs.id }).from(blogs);
-        if (allBlogs.length >= globalCap) {
-          throw httpError(403, "\u30D6\u30ED\u30B0\u7DCF\u6570\u306E\u4E0A\u9650\u306B\u9054\u3057\u3066\u3044\u307E\u3059\u3002");
-        }
-      }
+      const cap = await blogCreationCapFor(ctx, user);
+      if (cap.ownedCount >= cap.limit)
+        throw blogCreationCapError(cap);
+      await assertGlobalBlogCap(ctx);
       let accountIds = await myAuthorAccountIds(ctx, user.id);
       if (accountIds.length === 0) {
         const [created] = await db.insert(accounts).values({
