@@ -62219,6 +62219,151 @@ Allow: /
 Sitemap: ${PORTAL_BASE}/sitemap.xml`;
   return { sitemap, rss, robots };
 }
+var smartFeedCache = new Map;
+var SMART_FEED_MAX_ITEMS = 50;
+var SMART_FEED_MAX_BYTES = 950000;
+function xmlCleanText(s) {
+  return s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "");
+}
+function xmlCdata(s) {
+  return `<![CDATA[${xmlCleanText(s).replace(/\]\]>/g, "]]]]><![CDATA[>")}]]>`;
+}
+function smartCoverUrl(a, mediaKeys, base) {
+  const ck = a.coverKey ?? "";
+  if (!ck)
+    return "";
+  if (ck.startsWith("url:"))
+    return ck.slice(4);
+  if (ck.startsWith("media:")) {
+    const key = mediaKeys.get(Number(ck.slice("media:".length)));
+    return key ? `${base}/blobs/${key}` : "";
+  }
+  if (ck.includes("/") || /\.(webp|png|jpe?g|gif|avif)$/i.test(ck)) {
+    return `${base}/${ck.replace(/^\//, "")}`;
+  }
+  const file = builtinCoverFile(ck);
+  return file ? `${base}/assets/${file}` : "";
+}
+async function smartFormatFeed(resolution) {
+  const cacheKey = resolution.kind === "portal" ? "portal" : resolution.kind === "blog" ? `blog:${resolution.blog.id}` : resolution.kind;
+  const hit = smartFeedCache.get(cacheKey);
+  if (hit && Date.now() - hit.at < 60000)
+    return hit.xml;
+  const blogs2 = await allBlogs();
+  if (!blogs2)
+    return null;
+  let channelTitle = "";
+  let channelLink = "";
+  let channelDescription = "";
+  let channelBase = PORTAL_BASE;
+  let eligible = [];
+  let titlePrefix = false;
+  if (resolution.kind === "portal") {
+    channelTitle = resolution.name;
+    channelLink = `${PORTAL_BASE}/`;
+    channelDescription = resolution.description;
+    eligible = blogs2.filter((b) => b.status === "active" && !b.deletedAt && (b.indexable || b.slug === LEGACY_BLOG_SLUG));
+    titlePrefix = true;
+  } else if (resolution.kind === "blog") {
+    const blog = resolution.blog;
+    channelTitle = blog.slug === LEGACY_BLOG_SLUG ? SITE_TITLE : blog.name;
+    channelBase = baseForBlog(blog);
+    channelLink = `${channelBase}/`;
+    channelDescription = blog.description;
+    eligible = blog.indexable || blog.slug === LEGACY_BLOG_SLUG ? [blog] : [];
+  } else {
+    return null;
+  }
+  const blogById = new Map(eligible.map((b) => [b.id, b]));
+  const mediaRows = await db.select().from(media);
+  const mediaKeys = new Map(mediaRows.map((m) => [m.id, m.blobKey]));
+  const mediaUrls = {};
+  for (const m of mediaRows)
+    mediaUrls[String(m.id)] = `/blobs/${m.blobKey}`;
+  const accountRows = await db.select().from(accounts);
+  const authorOf = (a) => accountRows.find((x) => x.id === a.accountId) ?? accountRows.find((x) => x.isDefault) ?? accountRows[0];
+  const rows = (await db.select().from(articles).where(eq(articles.status, "published"))).filter((a) => blogById.has(a.blogId ?? 1) && isPublicLiveRow(a) && isDefaultEdition(a) && !a.paid).sort((x, y) => {
+    const dx = (x.publishedAt ?? x.createdAt).getTime();
+    const dy = (y.publishedAt ?? y.createdAt).getTime();
+    return dy - dx || y.id - x.id;
+  });
+  const items = [];
+  let bytes = 0;
+  let latestPub = 0;
+  for (const a of rows) {
+    if (items.length >= SMART_FEED_MAX_ITEMS)
+      break;
+    const blog = blogById.get(a.blogId ?? 1);
+    const base = baseForBlog(blog);
+    const lang = articleLangOf(a);
+    const link = `${base}${articlePathOf(a)}`;
+    const pub = a.publishedAt ?? a.createdAt;
+    latestPub = Math.max(latestPub, pub.getTime());
+    let bodyHtml = renderArticleBody(a.body, mediaUrls, blog.slug === LEGACY_BLOG_SLUG || blog.linkTrusted, false, null, { seen: 0 }, "", lang);
+    bodyHtml = bodyHtml.replace(/\b(src|href)="\/(?!\/)/g, (_m, attr) => `${attr}="${base}/`);
+    let thumbnail = smartCoverUrl(a, mediaKeys, base);
+    if (!thumbnail) {
+      const firstImg = /<img[^>]+src="([^"]+)"/.exec(bodyHtml);
+      if (firstImg)
+        thumbnail = firstImg[1] ?? "";
+    }
+    if (!thumbnail)
+      thumbnail = blogTopOgImageFor(blog, mediaKeys, lang, base);
+    if (thumbnail && !bodyHtml.includes(thumbnail)) {
+      bodyHtml = `<img src="${xmlEscape(thumbnail)}" /><br />
+${bodyHtml}`;
+    }
+    const author = authorOf(a);
+    const creator = author ? accountNameFor(author, lang) : "";
+    const tags = (() => {
+      try {
+        const parsed = JSON.parse(a.tags || "[]");
+        return Array.isArray(parsed) ? parsed.filter((t) => typeof t === "string" && !!t) : [];
+      } catch {
+        return [];
+      }
+    })();
+    const categories = [a.category, ...tags].filter(Boolean).join(",");
+    const title = titlePrefix ? `[${blog.name}] ${a.title}` : a.title;
+    const item = [
+      `    <item>`,
+      `      <title>${xmlEscape(xmlCleanText(title))}</title>`,
+      `      <link>${xmlEscape(link)}</link>`,
+      `      <guid isPermaLink="true">${xmlEscape(link)}</guid>`,
+      `      <description>${xmlCdata(safeExcerpt(a))}</description>`,
+      `      <pubDate>${pub.toUTCString()}</pubDate>`,
+      `      <content:encoded>${xmlCdata(bodyHtml)}</content:encoded>`,
+      ...categories ? [`      <category>${xmlEscape(xmlCleanText(categories))}</category>`] : [],
+      `      <dc:creator>${xmlEscape(xmlCleanText(creator || channelTitle))}</dc:creator>`,
+      `      <dc:language>${xmlEscape(lang)}</dc:language>`,
+      ...thumbnail ? [`      <media:thumbnail url="${xmlEscape(thumbnail)}" />`] : [],
+      `    </item>`
+    ].join(`
+`);
+    const itemBytes = Buffer.byteLength(item, "utf8");
+    if (items.length > 0 && bytes + itemBytes > SMART_FEED_MAX_BYTES)
+      break;
+    bytes += itemBytes;
+    items.push(item);
+  }
+  const channelPub = latestPub ? new Date(latestPub) : new Date;
+  const xml = `<?xml version="1.0" encoding="utf-8"?>
+` + `<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:media="http://search.yahoo.com/mrss/" xmlns:snf="http://www.smartnews.be/snf">
+` + `  <channel>
+` + `    <title>${xmlEscape(xmlCleanText(channelTitle))}</title>
+` + `    <link>${xmlEscape(channelLink)}</link>
+` + `    <description>${xmlEscape(xmlCleanText(channelDescription))}</description>
+` + `    <pubDate>${channelPub.toUTCString()}</pubDate>
+` + `    <language>${PLATFORM_LANG}</language>
+` + `    <ttl>15</ttl>
+` + `    <snf:logo><url>${xmlEscape(`${channelBase}/smartnews-logo.png`)}</url></snf:logo>
+` + `${items.join(`
+`)}
+` + `  </channel>
+</rss>`;
+  smartFeedCache.set(cacheKey, { at: Date.now(), xml });
+  return xml;
+}
 async function ssrPortalHtml(name, description, lang = PLATFORM_LANG) {
   const info = await portalInfoCached(lang);
   if (!info)
@@ -63129,6 +63274,19 @@ async function handleResolvedInner(req, resolution, path, pathLang) {
       });
     } catch (e) {
       return new Response(`seo files unavailable: ${e.message}`, { status: 500 });
+    }
+  }
+  if (path === "/smartformat.xml") {
+    try {
+      const xml = await smartFormatFeed(resolution);
+      if (xml === null)
+        return new Response("not found", { status: 404 });
+      const out = resolution.kind === "blog" ? rewriteBlogBase(xml, resolution.blog) : xml;
+      return new Response(out, {
+        headers: { "content-type": "application/rss+xml; charset=utf-8" }
+      });
+    } catch (e) {
+      return new Response(`smartformat feed unavailable: ${e.message}`, { status: 500 });
     }
   }
   if (path === "/sitemap.xml" || path === "/feed.xml" || path === "/rss.xml" || path === "/robots.txt") {
