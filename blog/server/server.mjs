@@ -63289,6 +63289,9 @@ async function handleResolvedInner(req, resolution, path, pathLang) {
       return new Response(`smartformat feed unavailable: ${e.message}`, { status: 500 });
     }
   }
+  if (path === "/yandex_d887069a7846dacb.html" && resolution.kind === "portal") {
+    return new Response('<html><head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8"></head><body>Verification: d887069a7846dacb</body></html>', { headers: { "content-type": "text/html; charset=utf-8" } });
+  }
   if (path === "/sitemap.xml" || path === "/feed.xml" || path === "/rss.xml" || path === "/robots.txt") {
     try {
       const rawFiles = resolution.kind === "portal" ? await portalSeoFiles() : await seoFiles(resolution.kind === "blog" ? resolution.blog.id : null);
