@@ -62007,7 +62007,7 @@ ${approvedComments.map((c) => `          <div>
       let ogImageOverride = "";
       if (ogPaid && a.ogImageKey?.startsWith("url:"))
         ogImageOverride = a.ogImageKey.slice(4);
-      else if (a.ogImageKey?.startsWith("media:")) {
+      else if (ogPaid && a.ogImageKey?.startsWith("media:")) {
         const key = mediaKeys.get(Number(a.ogImageKey.slice("media:".length)));
         if (key)
           ogImageOverride = `${site.base}/blobs/${key}`;
