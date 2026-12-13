@@ -63292,6 +63292,14 @@ async function handleResolvedInner(req, resolution, path, pathLang) {
   if (path === "/yandex_d887069a7846dacb.html" && resolution.kind === "portal") {
     return new Response('<html><head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8"></head><body>Verification: d887069a7846dacb</body></html>', { headers: { "content-type": "text/html; charset=utf-8" } });
   }
+  if (path === "/seznam-wmt-3OuODJJYIVjttnMCN1x6HA9BxHbYVOfk.txt" && resolution.kind === "portal") {
+    return new Response("3OuODJJYIVjttnMCN1x6HA9BxHbYVOfk", {
+      headers: { "content-type": "text/plain; charset=utf-8" }
+    });
+  }
+  if (path === "/ahrefs_1490975dc75bf3962dbc81f16e80ba205c904a04d75bd44a5e17ff55639a5cc1" && resolution.kind === "portal") {
+    return new Response("ahrefs-site-verification_1490975dc75bf3962dbc81f16e80ba205c904a04d75bd44a5e17ff55639a5cc1", { headers: { "content-type": "text/plain; charset=utf-8" } });
+  }
   if (path === "/sitemap.xml" || path === "/feed.xml" || path === "/rss.xml" || path === "/robots.txt") {
     try {
       const rawFiles = resolution.kind === "portal" ? await portalSeoFiles() : await seoFiles(resolution.kind === "blog" ? resolution.blog.id : null);
