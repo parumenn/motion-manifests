@@ -61643,7 +61643,7 @@ function ssrFontPresentation(fonts, ownerPaid) {
 }
 function pageHtml(opts) {
   const siteName = opts.siteName ?? SITE_TITLE;
-  const redirect = opts.redirectHash ? `<script nonce="${cspNonceSync()}">if(!location.hash){location.replace(${JSON.stringify(`/${opts.redirectHash}`)});}</script>` : "";
+  const redirect = opts.redirectHash ? `<script nonce="${cspNonceSync()}">if(!location.hash){location.replace("/"+location.search+${JSON.stringify(opts.redirectHash)});}</script>` : "";
   const customCss = requestSsrStorage.getStore()?.customCss ?? "";
   const ssrFonts = ssrFontPresentation(requestSsrStorage.getStore()?.fonts, requestSsrStorage.getStore()?.ownerPaid ?? false);
   return `<!doctype html>
