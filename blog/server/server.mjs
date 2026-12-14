@@ -2143,13 +2143,18 @@ __export(exports_schema, {
   legacyRedirects: () => legacyRedirects,
   mailOutbox: () => mailOutbox,
   media: () => media,
+  notfoundEvents: () => notfoundEvents,
   notificationJobs: () => notificationJobs,
+  outboundEvents: () => outboundEvents,
   passkeys: () => passkeys,
   planTransitions: () => planTransitions,
   pollVotes: () => pollVotes,
   portalSpots: () => portalSpots,
   redirects: () => redirects,
   reports: () => reports,
+  scMetrics: () => scMetrics,
+  scrollEvents: () => scrollEvents,
+  searchEvents: () => searchEvents,
   settings: () => settings,
   subscribers: () => subscribers,
   totpLoginChallenges: () => totpLoginChallenges,
@@ -30282,7 +30287,43 @@ var viewEvents = sqliteTable("view_events", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   articleId: integer("article_id").notNull(),
   referrerHost: text("referrer_host").notNull().default(""),
+  visitorId: text("visitor_id"),
+  device: text("device").notNull().default(""),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date)
+});
+var scrollEvents = sqliteTable("scroll_events", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  articleId: integer("article_id").notNull(),
+  visitorId: text("visitor_id"),
+  depth: integer("depth").notNull(),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date)
+});
+var searchEvents = sqliteTable("search_events", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  query: text("query").notNull(),
+  visitorId: text("visitor_id"),
+  resultsCount: integer("results_count").notNull().default(0),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date)
+});
+var notfoundEvents = sqliteTable("notfound_events", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  path: text("path").notNull(),
+  referrerHost: text("referrer_host").notNull().default(""),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date)
+});
+var outboundEvents = sqliteTable("outbound_events", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  articleId: integer("article_id").notNull(),
+  targetHost: text("target_host").notNull(),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date)
+});
+var scMetrics = sqliteTable("sc_metrics", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  url: text("url").notNull(),
+  date: text("date").notNull(),
+  impressions: integer("impressions").notNull().default(0),
+  clicks: integer("clicks").notNull().default(0),
+  position: real("position").notNull().default(0)
 });
 var articleLikes = sqliteTable("article_likes", {
   id: integer("id").primaryKey({ autoIncrement: true }),
@@ -33524,6 +33565,32 @@ function sourceMarkHost(raw) {
     return "";
   return v;
 }
+function validateVisitorId(raw) {
+  if (!raw)
+    return null;
+  const v = raw.trim();
+  if (!v || v.length > 64)
+    return null;
+  if (!/^[A-Za-z0-9-]+$/.test(v))
+    return null;
+  return v;
+}
+function deviceTypeOf(ua) {
+  const s = (ua ?? "").toLowerCase();
+  if (!s)
+    return "";
+  if (/ipad|tablet|kindle|silk\/|playbook|nexus 7|nexus 9|nexus 10|sm-t|tab/.test(s) || /android/.test(s) && !/mobile/.test(s)) {
+    return "tablet";
+  }
+  if (/iphone|ipod|android|mobile|windows phone|blackberry|opera mini|iemobile/.test(s)) {
+    return "mobile";
+  }
+  return "desktop";
+}
+function isBotUserAgent() {
+  const ua = requestUserAgent().toLowerCase();
+  return /(bot|crawler|spider|crawling|preview|fetch|monitor|curl|wget|python-requests|headless)/.test(ua);
+}
 function analyticsDayExpr() {
   return sql`date((${viewEvents.createdAt} / 1000) + 32400, 'unixepoch')`;
 }
@@ -33631,8 +33698,62 @@ async function adminAnalyticsImpl(ctx, days, blogId, groupId) {
       articleId: g,
       title: titleOfGroup.get(g) ?? "",
       views: curByGroup.get(g) ?? 0,
-      prevViews: prevByGroup.get(g) ?? 0
+      prevViews: prevByGroup.get(g) ?? 0,
+      likes: 0,
+      comments: 0,
+      likeRate: 0,
+      commentRate: 0,
+      scImpressions: null,
+      scClicks: null,
+      scCtr: null,
+      scPosition: null,
+      estRevenue: null
     })).sort((a, b) => b.views - a.views || a.groupId - b.groupId);
+    const likeRows = await db.select({ g: groupKeyExpr, n: sql`count(*)` }).from(articleLikes).innerJoin(articles, eq(articleLikes.articleId, articles.id)).where(and(gte(articleLikes.createdAt, new Date(curStart)), lt(articleLikes.createdAt, new Date(curEnd)), sql`coalesce(${articles.blogId}, 1) = ${blogId}`)).groupBy(groupKeyExpr);
+    const likeByGroup = new Map(likeRows.map((r) => [Number(r.g), Number(r.n)]));
+    const commentRows = await db.select({ g: groupKeyExpr, n: sql`count(*)` }).from(comments).innerJoin(articles, eq(comments.articleId, articles.id)).where(and(gte(comments.createdAt, new Date(curStart)), lt(comments.createdAt, new Date(curEnd)), eq(comments.status, "approved"), sql`coalesce(${articles.blogId}, 1) = ${blogId}`)).groupBy(groupKeyExpr);
+    const commentByGroup = new Map(commentRows.map((r) => [Number(r.g), Number(r.n)]));
+    const settingsForSc = await loadSettings(ctx);
+    const thisBlog = blogRows.find((b) => b.id === blogId);
+    const scAgg = new Map;
+    const scRowsAll = await db.select().from(scMetrics).where(and(gte(scMetrics.date, jstDayKey(curStart)), lte(scMetrics.date, todayKey)));
+    for (const r of scRowsAll) {
+      const cur = scAgg.get(r.url) ?? { imp: 0, clicks: 0, wpos: 0, posSum: 0, rows: 0 };
+      cur.imp += r.impressions;
+      cur.clicks += r.clicks;
+      cur.wpos += r.position * r.impressions;
+      cur.posSum += r.position;
+      cur.rows += 1;
+      scAgg.set(r.url, cur);
+    }
+    const urlOfGroup = new Map;
+    if (thisBlog) {
+      const base = blogBaseUrl(thisBlog, settingsForSc);
+      for (const a of blogArticles) {
+        if (a.id === articleGroupIdOf(a)) {
+          urlOfGroup.set(a.id, `${base}/article/${a.slug}`);
+        }
+      }
+    }
+    const rpmForArticles = Number.parseInt(await getRawSetting(ctx, "est_rpm_jpy") || "0", 10) || 0;
+    const round1 = (n) => Math.round(n * 10) / 10;
+    articles2 = articles2.map((a) => {
+      const likes = likeByGroup.get(a.groupId) ?? 0;
+      const commentsN = commentByGroup.get(a.groupId) ?? 0;
+      const sc = scAgg.get(urlOfGroup.get(a.groupId) ?? "");
+      return {
+        ...a,
+        likes,
+        comments: commentsN,
+        likeRate: a.views > 0 ? round1(likes / a.views * 100) : 0,
+        commentRate: a.views > 0 ? round1(commentsN / a.views * 100) : 0,
+        scImpressions: sc ? sc.imp : null,
+        scClicks: sc ? sc.clicks : null,
+        scCtr: sc && sc.imp > 0 ? round1(sc.clicks / sc.imp * 100) : null,
+        scPosition: sc ? Math.round((sc.imp > 0 ? sc.wpos / sc.imp : sc.posSum / sc.rows) * 100) / 100 : null,
+        estRevenue: rpmForArticles > 0 ? Math.round(a.views * rpmForArticles / 1000) : null
+      };
+    });
     if (groupId > 0) {
       const artCounts = await analyticsDailyCounts(ctx, curStart, curEnd, blogId, groupId);
       articleSeries = zeroFilled(artCounts);
@@ -33652,6 +33773,285 @@ async function adminAnalyticsImpl(ctx, days, blogId, groupId) {
     category: classifyReferrerHost(r.host),
     views: Number(r.n)
   })).sort((a, b) => b.views - a.views || a.host.localeCompare(b.host)).slice(0, 10);
+  const allArticles = await db.select().from(articles);
+  const titleOfGroupAll = new Map;
+  const groupOfArticle = new Map;
+  for (const a of allArticles) {
+    const g = articleGroupIdOf(a);
+    groupOfArticle.set(a.id, g);
+    if (a.id === g || !titleOfGroupAll.has(g))
+      titleOfGroupAll.set(g, a.title);
+  }
+  const round1 = (n) => Math.round(n * 10) / 10;
+  const visitorSet = async (fromMs, toMs, scopeBlog) => {
+    const conds = [
+      gte(viewEvents.createdAt, new Date(fromMs)),
+      lt(viewEvents.createdAt, new Date(toMs)),
+      sql`${viewEvents.visitorId} is not null`
+    ];
+    if (scopeBlog > 0) {
+      conds.push(sql`coalesce(${articles.blogId}, 1) = ${scopeBlog}`);
+    }
+    const base = db.select({ v: viewEvents.visitorId }).from(viewEvents);
+    const rows = scopeBlog > 0 ? await base.innerJoin(articles, eq(viewEvents.articleId, articles.id)).where(and(...conds)).groupBy(viewEvents.visitorId) : await base.where(and(...conds)).groupBy(viewEvents.visitorId);
+    return new Set(rows.map((r) => r.v));
+  };
+  const periodVisitorSet = await visitorSet(curStart, curEnd, blogId);
+  let repeatVisitors = 0;
+  if (periodVisitorSet.size > 0) {
+    const priorConds = [
+      lt(viewEvents.createdAt, new Date(curStart)),
+      sql`${viewEvents.visitorId} is not null`
+    ];
+    if (blogId > 0) {
+      priorConds.push(sql`coalesce(${articles.blogId}, 1) = ${blogId}`);
+    }
+    const priorBase = db.select({ v: viewEvents.visitorId }).from(viewEvents);
+    const priorRows = blogId > 0 ? await priorBase.innerJoin(articles, eq(viewEvents.articleId, articles.id)).where(and(...priorConds)).groupBy(viewEvents.visitorId) : await priorBase.where(and(...priorConds)).groupBy(viewEvents.visitorId);
+    const priorSet = new Set(priorRows.map((r) => r.v));
+    repeatVisitors = [...periodVisitorSet].filter((v) => priorSet.has(v)).length;
+  }
+  const visitors = {
+    unique: periodVisitorSet.size,
+    newVisitors: periodVisitorSet.size - repeatVisitors,
+    repeatVisitors
+  };
+  const todaySiteVisitors = (await visitorSet(todayStart, curEnd, 0)).size;
+  const todayScopedVisitors = blogId > 0 ? (await visitorSet(todayStart, curEnd, blogId)).size : todaySiteVisitors;
+  const minVisitorRow = await db.select({ m: sql`min(${viewEvents.createdAt})` }).from(viewEvents).where(sql`${viewEvents.visitorId} is not null`);
+  const visitorSince = minVisitorRow[0]?.m != null ? jstDayKey(Number(minVisitorRow[0].m)) : null;
+  const dowExpr = sql`cast(strftime('%w', (${viewEvents.createdAt} / 1000) + 32400, 'unixepoch') as integer)`;
+  const hourExpr = sql`cast(strftime('%H', (${viewEvents.createdAt} / 1000) + 32400, 'unixepoch') as integer)`;
+  const hmConds = analyticsScopeConds(curStart, curEnd, blogId, 0);
+  const hmBase = db.select({ dow0: dowExpr, hour: hourExpr, n: sql`count(*)` }).from(viewEvents);
+  const hmRows = blogId > 0 ? await hmBase.innerJoin(articles, eq(viewEvents.articleId, articles.id)).where(and(...hmConds)).groupBy(dowExpr, hourExpr) : await hmBase.where(and(...hmConds)).groupBy(dowExpr, hourExpr);
+  const heatmap = hmRows.map((r) => ({
+    dow: (Number(r.dow0) + 6) % 7,
+    hour: Number(r.hour),
+    views: Number(r.n)
+  })).sort((a, b) => a.dow - b.dow || a.hour - b.hour);
+  const lifecycleExpr = sql`case when ${articles.publishedAt} is null then 'unknown' when (${viewEvents.createdAt} - ${articles.publishedAt}) < 86400000 then '0-1d' when (${viewEvents.createdAt} - ${articles.publishedAt}) < 259200000 then '1-3d' when (${viewEvents.createdAt} - ${articles.publishedAt}) < 604800000 then '3-7d' when (${viewEvents.createdAt} - ${articles.publishedAt}) < 2592000000 then '7-30d' else '30d+' end`;
+  const lcConds = [
+    gte(viewEvents.createdAt, new Date(curStart)),
+    lt(viewEvents.createdAt, new Date(curEnd))
+  ];
+  if (blogId > 0) {
+    lcConds.push(sql`coalesce(${articles.blogId}, 1) = ${blogId}`);
+  }
+  const lcRows = await db.select({ bucket: lifecycleExpr, n: sql`count(*)` }).from(viewEvents).innerJoin(articles, eq(viewEvents.articleId, articles.id)).where(and(...lcConds)).groupBy(lifecycleExpr);
+  const lcMap = new Map(lcRows.map((r) => [r.bucket, Number(r.n)]));
+  const lifecycle = ["0-1d", "1-3d", "3-7d", "7-30d", "30d+"].map((bucket) => ({ bucket, views: lcMap.get(bucket) ?? 0 }));
+  const arGroupExpr = sql`coalesce(${articles.groupId}, ${articles.id})`;
+  const arRows = await db.select({
+    g: arGroupExpr,
+    host: viewEvents.referrerHost,
+    n: sql`count(*)`
+  }).from(viewEvents).innerJoin(articles, eq(viewEvents.articleId, articles.id)).where(and(...lcConds)).groupBy(arGroupExpr, viewEvents.referrerHost);
+  const arMap = new Map;
+  for (const r of arRows) {
+    const g = Number(r.g);
+    const cur = arMap.get(g) ?? { total: 0, search: 0, sns: 0, direct: 0, other: 0 };
+    const cat = classifyReferrerHost(r.host ?? "");
+    cur.total += Number(r.n);
+    cur[cat] += Number(r.n);
+    arMap.set(g, cur);
+  }
+  const articleReferrers = [...arMap.entries()].map(([g, v]) => ({
+    groupId: g,
+    articleId: g,
+    title: titleOfGroupAll.get(g) ?? "",
+    total: v.total,
+    search: v.search,
+    sns: v.sns,
+    direct: v.direct,
+    other: v.other
+  })).sort((a, b) => b.total - a.total || a.groupId - b.groupId).slice(0, 10);
+  const langRows = await db.select({ lang: articles.lang, n: sql`count(*)` }).from(viewEvents).innerJoin(articles, eq(viewEvents.articleId, articles.id)).where(and(...lcConds)).groupBy(articles.lang);
+  const languages = langRows.map((r) => ({ lang: r.lang, views: Number(r.n) })).sort((a, b) => b.views - a.views || a.lang.localeCompare(b.lang));
+  const trConds = [
+    gte(viewEvents.createdAt, new Date(curStart)),
+    lt(viewEvents.createdAt, new Date(curEnd)),
+    sql`${viewEvents.visitorId} is not null`
+  ];
+  if (blogId > 0) {
+    trConds.push(sql`coalesce(${articles.blogId}, 1) = ${blogId}`);
+  }
+  const trBase = db.select({
+    v: viewEvents.visitorId,
+    articleId: viewEvents.articleId,
+    at: viewEvents.createdAt,
+    id: viewEvents.id
+  }).from(viewEvents);
+  const trRows = blogId > 0 ? await trBase.innerJoin(articles, eq(viewEvents.articleId, articles.id)).where(and(...trConds)) : await trBase.where(and(...trConds));
+  const trSorted = [...trRows].sort((a, b) => {
+    const av = a.v;
+    const bv = b.v;
+    if (av !== bv)
+      return av < bv ? -1 : 1;
+    const at = new Date(a.at).getTime();
+    const bt = new Date(b.at).getTime();
+    return at - bt || a.id - b.id;
+  });
+  const trCounts = new Map;
+  let prevVisitor = null;
+  let prevGroup = 0;
+  for (const r of trSorted) {
+    const g = groupOfArticle.get(r.articleId) ?? r.articleId;
+    if (prevVisitor === r.v && prevGroup !== 0 && prevGroup !== g) {
+      const key = `${prevGroup}>${g}`;
+      trCounts.set(key, (trCounts.get(key) ?? 0) + 1);
+    }
+    prevVisitor = r.v;
+    prevGroup = g;
+  }
+  const transitions = [...trCounts.entries()].map(([key, views]) => {
+    const [from, to] = key.split(">").map((s) => Number(s));
+    return {
+      fromGroupId: from,
+      fromTitle: titleOfGroupAll.get(from) ?? "",
+      toGroupId: to,
+      toTitle: titleOfGroupAll.get(to) ?? "",
+      views
+    };
+  }).sort((a, b) => b.views - a.views || a.fromGroupId - b.fromGroupId || a.toGroupId - b.toGroupId).slice(0, 10);
+  let scrollStats = [];
+  if (blogId > 0) {
+    const scrollGroupExpr = sql`coalesce(${articles.groupId}, ${articles.id})`;
+    const scrollRows = await db.select({
+      g: scrollGroupExpr,
+      n: sql`count(*)`,
+      avg: sql`avg(${scrollEvents.depth})`,
+      read: sql`sum(case when ${scrollEvents.depth} >= 90 then 1 else 0 end)`
+    }).from(scrollEvents).innerJoin(articles, eq(scrollEvents.articleId, articles.id)).where(and(gte(scrollEvents.createdAt, new Date(curStart)), lt(scrollEvents.createdAt, new Date(curEnd)), sql`coalesce(${articles.blogId}, 1) = ${blogId}`)).groupBy(scrollGroupExpr);
+    scrollStats = scrollRows.map((r) => {
+      const samples = Number(r.n);
+      return {
+        groupId: Number(r.g),
+        articleId: Number(r.g),
+        title: titleOfGroupAll.get(Number(r.g)) ?? "",
+        samples,
+        avgDepth: round1(Number(r.avg ?? 0)),
+        readRate: samples > 0 ? round1(Number(r.read ?? 0) / samples * 100) : 0
+      };
+    }).sort((a, b) => b.samples - a.samples || a.groupId - b.groupId).slice(0, 20);
+  }
+  const sqRows = await db.select({
+    q: searchEvents.query,
+    n: sql`count(*)`,
+    avgRes: sql`avg(${searchEvents.resultsCount})`
+  }).from(searchEvents).where(and(gte(searchEvents.createdAt, new Date(curStart)), lt(searchEvents.createdAt, new Date(curEnd)))).groupBy(searchEvents.query);
+  const searchesTop = sqRows.map((r) => ({ query: r.q, count: Number(r.n), avgResults: round1(Number(r.avgRes ?? 0)) })).sort((a, b) => b.count - a.count || a.query.localeCompare(b.query)).slice(0, 10);
+  const szRows = await db.select({ q: searchEvents.query, n: sql`count(*)` }).from(searchEvents).where(and(gte(searchEvents.createdAt, new Date(curStart)), lt(searchEvents.createdAt, new Date(curEnd)), eq(searchEvents.resultsCount, 0))).groupBy(searchEvents.query);
+  const searchesZero = szRows.map((r) => ({ query: r.q, count: Number(r.n) })).sort((a, b) => b.count - a.count || a.query.localeCompare(b.query)).slice(0, 10);
+  const nfRows = await db.select({ path: notfoundEvents.path, n: sql`count(*)` }).from(notfoundEvents).where(and(gte(notfoundEvents.createdAt, new Date(curStart)), lt(notfoundEvents.createdAt, new Date(curEnd)))).groupBy(notfoundEvents.path);
+  const notFound = nfRows.map((r) => ({ path: r.path, views: Number(r.n) })).sort((a, b) => b.views - a.views || a.path.localeCompare(b.path)).slice(0, 10);
+  const obHostRows = await db.select({ host: outboundEvents.targetHost, n: sql`count(*)` }).from(outboundEvents).where(and(gte(outboundEvents.createdAt, new Date(curStart)), lt(outboundEvents.createdAt, new Date(curEnd)))).groupBy(outboundEvents.targetHost);
+  const outboundHosts = obHostRows.map((r) => ({ host: r.host, clicks: Number(r.n) })).sort((a, b) => b.clicks - a.clicks || a.host.localeCompare(b.host)).slice(0, 10);
+  const obGroupExpr = sql`coalesce(${articles.groupId}, ${articles.id})`;
+  const obArtConds = [
+    gte(outboundEvents.createdAt, new Date(curStart)),
+    lt(outboundEvents.createdAt, new Date(curEnd))
+  ];
+  if (blogId > 0) {
+    obArtConds.push(sql`coalesce(${articles.blogId}, 1) = ${blogId}`);
+  }
+  const obArtRows = await db.select({ g: obGroupExpr, n: sql`count(*)` }).from(outboundEvents).innerJoin(articles, eq(outboundEvents.articleId, articles.id)).where(and(...obArtConds)).groupBy(obGroupExpr);
+  const outboundArticles = obArtRows.map((r) => ({
+    groupId: Number(r.g),
+    title: titleOfGroupAll.get(Number(r.g)) ?? "",
+    clicks: Number(r.n)
+  })).sort((a, b) => b.clicks - a.clicks || a.groupId - b.groupId).slice(0, 10);
+  const devConds = analyticsScopeConds(curStart, curEnd, blogId, 0);
+  const devBase = db.select({ device: viewEvents.device, n: sql`count(*)` }).from(viewEvents);
+  const devRows = blogId > 0 ? await devBase.innerJoin(articles, eq(viewEvents.articleId, articles.id)).where(and(...devConds)).groupBy(viewEvents.device) : await devBase.where(and(...devConds)).groupBy(viewEvents.device);
+  const devices = devRows.map((r) => ({ device: r.device === "" ? "unknown" : r.device, views: Number(r.n) })).sort((a, b) => b.views - a.views || a.device.localeCompare(b.device));
+  const subDayExpr = sql`date((${subscribers.createdAt} / 1000) + 32400, 'unixepoch')`;
+  const subConds = [
+    gte(subscribers.createdAt, new Date(curStart)),
+    lt(subscribers.createdAt, new Date(curEnd))
+  ];
+  if (blogId > 0)
+    subConds.push(eq(subscribers.blogId, blogId));
+  const subDayRows = await db.select({ day: subDayExpr, n: sql`count(*)` }).from(subscribers).where(and(...subConds)).groupBy(subDayExpr);
+  const subByDay = new Map(subDayRows.map((r) => [r.day, Number(r.n)]));
+  const comDayExpr = sql`date((${comments.createdAt} / 1000) + 32400, 'unixepoch')`;
+  const comConds = [
+    gte(comments.createdAt, new Date(curStart)),
+    lt(comments.createdAt, new Date(curEnd)),
+    eq(comments.status, "approved")
+  ];
+  if (blogId > 0) {
+    comConds.push(sql`coalesce(${articles.blogId}, 1) = ${blogId}`);
+  }
+  const comDayRows = await db.select({ day: comDayExpr, n: sql`count(*)` }).from(comments).innerJoin(articles, eq(comments.articleId, articles.id)).where(and(...comConds)).groupBy(comDayExpr);
+  const comByDay = new Map(comDayRows.map((r) => [r.day, Number(r.n)]));
+  const engagementSeries = [];
+  for (let i = 0;i < days; i += 1) {
+    const key = jstDayKey(curStart + i * ANALYTICS_DAY_MS);
+    engagementSeries.push({
+      date: key,
+      subscriptions: subByDay.get(key) ?? 0,
+      comments: comByDay.get(key) ?? 0
+    });
+  }
+  const subBlogRows = await db.select({ blogId: subscribers.blogId, n: sql`count(*)` }).from(subscribers).where(and(gte(subscribers.createdAt, new Date(curStart)), lt(subscribers.createdAt, new Date(curEnd)))).groupBy(subscribers.blogId);
+  const subByBlog = new Map(subBlogRows.map((r) => [Number(r.blogId), Number(r.n)]));
+  const comBlogRows = await db.select({ blogKey: blogKeyExpr, n: sql`count(*)` }).from(comments).innerJoin(articles, eq(comments.articleId, articles.id)).where(and(gte(comments.createdAt, new Date(curStart)), lt(comments.createdAt, new Date(curEnd)), eq(comments.status, "approved"))).groupBy(blogKeyExpr);
+  const comByBlog = new Map(comBlogRows.map((r) => [Number(r.blogKey), Number(r.n)]));
+  const engagementBlogs = blogRows.map((b) => ({
+    blogId: b.id,
+    subscriptions: subByBlog.get(b.id) ?? 0,
+    comments: comByBlog.get(b.id) ?? 0
+  })).sort((a, b) => a.blogId - b.blogId);
+  const pubDayExpr = sql`date((${articles.publishedAt} / 1000) + 32400, 'unixepoch')`;
+  const pubConds = [
+    gte(articles.publishedAt, new Date(curStart)),
+    lt(articles.publishedAt, new Date(curEnd)),
+    eq(articles.status, "published"),
+    isNull(articles.deletedAt)
+  ];
+  if (blogId > 0) {
+    pubConds.push(sql`coalesce(${articles.blogId}, 1) = ${blogId}`);
+  }
+  const pubRows = await db.select({
+    accountId: articles.accountId,
+    day: pubDayExpr,
+    n: sql`count(*)`
+  }).from(articles).where(and(...pubConds)).groupBy(articles.accountId, pubDayExpr);
+  const accountRows = await db.select({ id: accounts.id, name: accounts.name }).from(accounts);
+  const accountNameOf = new Map(accountRows.map((r) => [r.id, r.name]));
+  const publishCalendar = pubRows.map((r) => ({
+    accountId: Number(r.accountId),
+    accountName: accountNameOf.get(Number(r.accountId)) ?? "",
+    date: r.day,
+    count: Number(r.n)
+  })).sort((a, b) => a.accountId - b.accountId || a.date.localeCompare(b.date));
+  const todayDow = new Date(todayStart + JST_OFFSET_MS).getUTCDay();
+  const weekStart = todayStart - (todayDow + 6) % 7 * ANALYTICS_DAY_MS;
+  const weekEnd = weekStart + 7 * ANALYTICS_DAY_MS;
+  const kpiTargetOf = async (key) => Number.parseInt(await getRawSetting(ctx, key) || "0", 10) || 0;
+  const weekHostRows = await db.select({ host: viewEvents.referrerHost, n: sql`count(*)` }).from(viewEvents).where(and(gte(viewEvents.createdAt, new Date(weekStart)), lt(viewEvents.createdAt, new Date(weekEnd)))).groupBy(viewEvents.referrerHost);
+  let kpiSearchViews = 0;
+  for (const r of weekHostRows) {
+    if (classifyReferrerHost(r.host ?? "") === "search")
+      kpiSearchViews += Number(r.n);
+  }
+  const weekPubRows = await db.select({ n: sql`count(*)` }).from(articles).where(and(gte(articles.publishedAt, new Date(weekStart)), lt(articles.publishedAt, new Date(weekEnd)), eq(articles.status, "published"), isNull(articles.deletedAt)));
+  const kpi = {
+    weekStart: jstDayKey(weekStart),
+    targets: {
+      searchViews: await kpiTargetOf("kpi_target_search_views"),
+      articles: await kpiTargetOf("kpi_target_articles"),
+      visitors: await kpiTargetOf("kpi_target_visitors")
+    },
+    actuals: {
+      searchViews: kpiSearchViews,
+      articles: Number(weekPubRows[0]?.n ?? 0),
+      visitors: (await visitorSet(weekStart, weekEnd, 0)).size
+    }
+  };
+  const rpmJpy = await kpiTargetOf("est_rpm_jpy");
+  const estRevenueTotal = rpmJpy > 0 ? Math.round(totalViews * rpmJpy / 1000) : null;
   const minRow = await db.select({ m: sql`min(${viewEvents.createdAt})` }).from(viewEvents);
   const minRefRow = await db.select({ m: sql`min(${viewEvents.createdAt})` }).from(viewEvents).where(sql`${viewEvents.referrerHost} <> ''`);
   const dataSince = minRow[0]?.m != null ? jstDayKey(Number(minRow[0].m)) : null;
@@ -33664,6 +34064,7 @@ async function adminAnalyticsImpl(ctx, days, blogId, groupId) {
     prevEndDate: jstDayKey(prevEnd - ANALYTICS_DAY_MS),
     dataSince,
     referrerSince,
+    visitorSince,
     totalViews,
     prevTotalViews,
     pctChange: pctChangeOf(totalViews, prevTotalViews),
@@ -33673,8 +34074,26 @@ async function adminAnalyticsImpl(ctx, days, blogId, groupId) {
       siteTotal: todaySite,
       siteLastHour: todaySiteHour,
       scopedTotal: todayScoped,
-      scopedLastHour: todayScopedHour
+      scopedLastHour: todayScopedHour,
+      siteVisitors: todaySiteVisitors,
+      scopedVisitors: todayScopedVisitors
     },
+    visitors,
+    heatmap,
+    lifecycle,
+    articleReferrers,
+    languages,
+    transitions,
+    scrollStats,
+    searches: { top: searchesTop, zero: searchesZero },
+    notFound,
+    outbound: { hosts: outboundHosts, articles: outboundArticles },
+    devices,
+    engagement: { series: engagementSeries, blogs: engagementBlogs },
+    publishCalendar,
+    kpi,
+    rpmJpy,
+    estRevenueTotal,
     blogs: blogs2,
     articles: articles2,
     articleSeries,
@@ -34364,11 +34783,12 @@ var Actions = {
     }
   }),
   recordView: defineAction({
-    description: "Counts one view for an article. PERK-B: an optional referrer (document.referrer) is stored as HOST ONLY for the paid per-article analytics, and known-bot user agents are excluded from both the counter and the event log so the two never drift apart (J-74). \xA723 CA-7 (J-137): an optional source mark (the landing URL's ?source= / ?utm_source= value, sent as `src`) resolves through sourceMarkHost and WINS over the referrer, because social-app landings carry no referrer at all.",
+    description: "Counts one view for an article. PERK-B: an optional referrer (document.referrer) is stored as HOST ONLY for the paid per-article analytics, and known-bot user agents are excluded from both the counter and the event log so the two never drift apart (J-74). \xA723 CA-7 (J-137): an optional source mark (the landing URL's ?source= / ?utm_source= value, sent as `src`) resolves through sourceMarkHost and WINS over the referrer, because social-app landings carry no referrer at all. \xA724 (J-149): an optional anonymous visitor id (`vid`, shape-validated) and the UA-derived device class are stored on the event row for the console's people-based analytics.",
     request: object({
       id: number2().int().positive(),
       ref: string2().max(500).optional(),
-      src: string2().max(200).optional()
+      src: string2().max(200).optional(),
+      vid: string2().max(200).optional()
     }),
     response: object({ views: number2() }),
     async handler(ctx, args) {
@@ -34425,8 +34845,117 @@ var Actions = {
         }
       }
       await db.update(articles).set({ views: sql`${articles.views} + 1` }).where(eq(articles.id, args.id));
-      await db.insert(viewEvents).values({ articleId: args.id, referrerHost });
+      await db.insert(viewEvents).values({
+        articleId: args.id,
+        referrerHost,
+        visitorId: validateVisitorId(args.vid),
+        device: deviceTypeOf(requestUserAgent())
+      });
       return { views: await groupViewsOf(ctx, art) };
+    }
+  }),
+  recordScroll: defineAction({
+    description: "\xA724 CB-9 (J-149): records the maximum scroll depth (percent) a reader reached on an article page, sent by the SPA when the page is left. Stored in scroll_events (never in view_events) so existing aggregations cannot drift. Bot user agents are excluded, pv_exclude browsers never send, and unknown / unpublished articles are ignored.",
+    request: object({
+      id: number2().int().positive(),
+      depth: number2().int().min(0).max(100),
+      vid: string2().max(200).optional()
+    }),
+    response: object({ ok: literal(true) }),
+    async handler(ctx, args) {
+      checkRateLimit(`scroll:${sourceIp()}`, 120, 10 * 60000);
+      const db = ctx.db();
+      if (!isBotUserAgent()) {
+        const target = await db.select({ id: articles.id }).from(articles).where(eq(articles.id, args.id));
+        const art = target[0];
+        if (art) {
+          await db.insert(scrollEvents).values({
+            articleId: args.id,
+            visitorId: validateVisitorId(args.vid),
+            depth: args.depth
+          });
+        }
+      }
+      return { ok: true };
+    }
+  }),
+  recordSearch: defineAction({
+    description: "\xA724 CB-12 (J-149): records one in-site search execution (blog search or portal cross-blog search) with the hit count the reader saw, for the console's query ranking and zero-result list. Bot user agents are excluded; pv_exclude browsers never send.",
+    request: object({
+      query: string2().trim().min(1).max(200),
+      resultsCount: number2().int().min(0).max(1e5),
+      vid: string2().max(200).optional()
+    }),
+    response: object({ ok: literal(true) }),
+    async handler(ctx, args) {
+      checkRateLimit(`search-event:${sourceIp()}`, 120, 10 * 60000);
+      const db = ctx.db();
+      if (!isBotUserAgent()) {
+        await db.insert(searchEvents).values({
+          query: args.query,
+          visitorId: validateVisitorId(args.vid),
+          resultsCount: args.resultsCount
+        });
+      }
+      return { ok: true };
+    }
+  }),
+  recordNotFound: defineAction({
+    description: "\xA724 CB-13 (J-149): records one SPA-routing 404 view (path = the in-app route, referrer stored HOST ONLY like view_events). Server-side bare 404 responses are out of scope by design (\xA724 CB-13).",
+    request: object({
+      path: string2().trim().min(1).max(500),
+      ref: string2().max(500).optional()
+    }),
+    response: object({ ok: literal(true) }),
+    async handler(ctx, args) {
+      checkRateLimit(`notfound:${sourceIp()}`, 120, 10 * 60000);
+      const db = ctx.db();
+      let referrerHost = "";
+      if (args.ref) {
+        try {
+          referrerHost = new URL(args.ref).hostname.toLowerCase().slice(0, 200);
+        } catch {
+          referrerHost = "";
+        }
+      }
+      await db.insert(notfoundEvents).values({
+        path: args.path,
+        referrerHost
+      });
+      return { ok: true };
+    }
+  }),
+  recordOutbound: defineAction({
+    description: "\xA724 CB-14 (J-149): records one click on an external link inside an article body. Only the target HOST is stored; same-site and non-http(s) targets are ignored. Bot user agents are excluded; pv_exclude browsers never send.",
+    request: object({
+      id: number2().int().positive(),
+      url: string2().max(2000)
+    }),
+    response: object({ ok: literal(true) }),
+    async handler(ctx, args) {
+      checkRateLimit(`outbound:${sourceIp()}`, 120, 10 * 60000);
+      const db = ctx.db();
+      if (!isBotUserAgent()) {
+        let host = "";
+        try {
+          const u = new URL(args.url);
+          if (u.protocol === "http:" || u.protocol === "https:") {
+            host = u.hostname.toLowerCase();
+          }
+        } catch {
+          host = "";
+        }
+        if (host && host !== "parumenn.com" && !host.endsWith(".parumenn.com")) {
+          const target = await db.select({ id: articles.id }).from(articles).where(eq(articles.id, args.id));
+          if (target[0]) {
+            await db.insert(outboundEvents).values({
+              articleId: args.id,
+              targetHost: host
+            });
+          }
+        }
+      }
+      return { ok: true };
     }
   }),
   toggleLike: defineAction({
@@ -40297,7 +40826,7 @@ Sitemap: ${base}/sitemap.xml`;
     request: object({
       token: string2().max(200).default(""),
       query: string2().max(200).default(""),
-      limit: number2().int().positive().max(200).default(100)
+      limit: number2().int().positive().max(500).default(100)
     }),
     response: object({
       users: array(object({
@@ -40749,7 +41278,7 @@ Sitemap: ${base}/sitemap.xml`;
     request: object({
       token: string2().max(200).default(""),
       status: _enum(["open", "actioned", "dismissed"]).optional(),
-      limit: number2().int().positive().max(200).default(100)
+      limit: number2().int().positive().max(500).default(100)
     }),
     response: object({
       reports: array(object({
@@ -40975,6 +41504,7 @@ Sitemap: ${base}/sitemap.xml`;
       prevEndDate: string2(),
       dataSince: string2().nullable(),
       referrerSince: string2().nullable(),
+      visitorSince: string2().nullable(),
       totalViews: number2(),
       prevTotalViews: number2(),
       pctChange: number2().nullable(),
@@ -40984,8 +41514,86 @@ Sitemap: ${base}/sitemap.xml`;
         siteTotal: number2(),
         siteLastHour: number2(),
         scopedTotal: number2(),
-        scopedLastHour: number2()
+        scopedLastHour: number2(),
+        siteVisitors: number2(),
+        scopedVisitors: number2()
       }),
+      visitors: object({
+        unique: number2(),
+        newVisitors: number2(),
+        repeatVisitors: number2()
+      }),
+      heatmap: array(object({ dow: number2(), hour: number2(), views: number2() })),
+      lifecycle: array(object({ bucket: string2(), views: number2() })),
+      articleReferrers: array(object({
+        groupId: number2(),
+        articleId: number2(),
+        title: string2(),
+        total: number2(),
+        search: number2(),
+        sns: number2(),
+        direct: number2(),
+        other: number2()
+      })),
+      languages: array(object({ lang: string2(), views: number2() })),
+      transitions: array(object({
+        fromGroupId: number2(),
+        fromTitle: string2(),
+        toGroupId: number2(),
+        toTitle: string2(),
+        views: number2()
+      })),
+      scrollStats: array(object({
+        groupId: number2(),
+        articleId: number2(),
+        title: string2(),
+        samples: number2(),
+        avgDepth: number2(),
+        readRate: number2()
+      })),
+      searches: object({
+        top: array(object({ query: string2(), count: number2(), avgResults: number2() })),
+        zero: array(object({ query: string2(), count: number2() }))
+      }),
+      notFound: array(object({ path: string2(), views: number2() })),
+      outbound: object({
+        hosts: array(object({ host: string2(), clicks: number2() })),
+        articles: array(object({ groupId: number2(), title: string2(), clicks: number2() }))
+      }),
+      devices: array(object({ device: string2(), views: number2() })),
+      engagement: object({
+        series: array(object({
+          date: string2(),
+          subscriptions: number2(),
+          comments: number2()
+        })),
+        blogs: array(object({
+          blogId: number2(),
+          subscriptions: number2(),
+          comments: number2()
+        }))
+      }),
+      publishCalendar: array(object({
+        accountId: number2(),
+        accountName: string2(),
+        date: string2(),
+        count: number2()
+      })),
+      kpi: object({
+        weekStart: string2(),
+        targets: object({
+          searchViews: number2(),
+          articles: number2(),
+          visitors: number2()
+        }),
+        actuals: object({
+          searchViews: number2(),
+          articles: number2(),
+          visitors: number2()
+        })
+      }),
+      rpmJpy: number2(),
+      estRevenueTotal: number2().nullable(),
       blogs: array(object({
         id: number2(),
         slug: string2(),
@@ -40999,7 +41607,16 @@ Sitemap: ${base}/sitemap.xml`;
         articleId: number2(),
         title: string2(),
         views: number2(),
-        prevViews: number2()
+        prevViews: number2(),
+        likes: number2(),
+        comments: number2(),
+        likeRate: number2(),
+        commentRate: number2(),
+        scImpressions: number2().nullable(),
+        scClicks: number2().nullable(),
+        scCtr: number2().nullable(),
+        scPosition: number2().nullable(),
+        estRevenue: number2().nullable()
       })),
       articleSeries: array(object({ date: string2(), views: number2() })),
       referrers: array(object({ category: string2(), views: number2() })),
@@ -41008,6 +41625,43 @@ Sitemap: ${base}/sitemap.xml`;
     async handler(ctx, args) {
       await requirePlatformAdmin(ctx, args.token || undefined);
       return adminAnalyticsImpl(ctx, args.days, args.blogId, args.groupId);
+    }
+  }),
+  adminImportScMetrics: defineAction({
+    description: "Operator: bulk-import Search Console daily metrics (\xA724 CB-11, J-149) into sc_metrics. Rows are (url, date) keyed; re-importing a day upserts instead of duplicating. The daily SC job owns the actual data feed \u2014 this action is only the intake. Platform admin (with second factor) required.",
+    request: object({
+      token: string2().max(200).default(""),
+      rows: array(object({
+        url: string2().trim().min(1).max(2000),
+        date: string2().regex(/^\d{4}-\d{2}-\d{2}$/),
+        impressions: number2().int().min(0).max(1e9),
+        clicks: number2().int().min(0).max(1e9),
+        position: number2().min(0).max(1e4)
+      })).min(1).max(1000)
+    }),
+    response: object({ imported: number2() }),
+    async handler(ctx, args) {
+      await requirePlatformAdmin(ctx, args.token || undefined);
+      const db = ctx.db();
+      let imported = 0;
+      for (const r of args.rows) {
+        await db.insert(scMetrics).values({
+          url: r.url,
+          date: r.date,
+          impressions: r.impressions,
+          clicks: r.clicks,
+          position: r.position
+        }).onConflictDoUpdate({
+          target: [scMetrics.url, scMetrics.date],
+          set: {
+            impressions: r.impressions,
+            clicks: r.clicks,
+            position: r.position
+          }
+        });
+        imported += 1;
+      }
+      return { imported };
     }
   }),
   adminListXAccounts: defineAction({
@@ -41162,7 +41816,11 @@ Sitemap: ${base}/sitemap.xml`;
       ga4Id: string2().max(100).optional(),
       fontHeading: _enum(["serif", "sans"]).optional(),
       fontBody: _enum(["serif", "sans"]).optional(),
-      faviconKey: string2().max(300).optional()
+      faviconKey: string2().max(300).optional(),
+      kpiTargetSearchViews: number2().int().min(0).max(1e8).optional(),
+      kpiTargetArticles: number2().int().min(0).max(1e8).optional(),
+      kpiTargetVisitors: number2().int().min(0).max(1e8).optional(),
+      estRpmJpy: number2().int().min(0).max(1e6).optional()
     }),
     response: object({ ok: literal(true) }),
     async handler(ctx, args) {
@@ -41185,7 +41843,11 @@ Sitemap: ${base}/sitemap.xml`;
         ["ga4_id", args.ga4Id],
         ["font_heading", args.fontHeading],
         ["font_body", args.fontBody],
-        ["favicon_key", args.faviconKey]
+        ["favicon_key", args.faviconKey],
+        ["kpi_target_search_views", args.kpiTargetSearchViews === undefined ? undefined : String(args.kpiTargetSearchViews)],
+        ["kpi_target_articles", args.kpiTargetArticles === undefined ? undefined : String(args.kpiTargetArticles)],
+        ["kpi_target_visitors", args.kpiTargetVisitors === undefined ? undefined : String(args.kpiTargetVisitors)],
+        ["est_rpm_jpy", args.estRpmJpy === undefined ? undefined : String(args.estRpmJpy)]
       ];
       const changed = [];
       for (const [key, value] of map) {
@@ -41430,7 +42092,7 @@ Sitemap: ${base}/sitemap.xml`;
     description: "Operator: contact messages (\xA76 \u554F\u3044\u5408\u308F\u305B). Rights-infringement claims arrive as reports with reason \u6A29\u5229\u4FB5\u5BB3 and live in the report queue.",
     request: object({
       token: string2().max(200).default(""),
-      limit: number2().int().positive().max(200).default(100)
+      limit: number2().int().positive().max(500).default(100)
     }),
     response: object({
       contacts: array(object({
@@ -43237,6 +43899,73 @@ var ja_default = {
   backToTop: "\u30C8\u30C3\u30D7\u3078\u623B\u308B",
   blogInfoLabel: "\u30D6\u30ED\u30B0\u60C5\u5831",
   blogList: "\u30D6\u30ED\u30B0\u4E00\u89A7",
+  consAnalyticsArticleReferrers: "\u8A18\u4E8B\u5225\u306E\u6D41\u5165\u5143\u5185\u8A33",
+  consAnalyticsDevices: "\u30C7\u30D0\u30A4\u30B9\u5225",
+  consAnalyticsEngagement: "\u8CFC\u8AAD\u3068\u30B3\u30E1\u30F3\u30C8",
+  consAnalyticsHeatmap: "\u66DC\u65E5\xD7\u6642\u9593\u5E2F",
+  consAnalyticsLanguages: "\u8A00\u8A9E\u7248\u5225",
+  consAnalyticsLifecycle: "\u8A18\u4E8B\u306E\u7D4C\u904E\u671F\u9593\u5225",
+  consAnalyticsNewVisitors: "\u65B0\u898F\u306E\u8A2A\u554F\u8005",
+  consAnalyticsNotFound: "404\u306B\u306A\u3063\u305F\u30D1\u30B9",
+  consAnalyticsOutbound: "\u5916\u90E8\u30EA\u30F3\u30AF\u306E\u30AF\u30EA\u30C3\u30AF",
+  consAnalyticsPublishCalendar: "\u516C\u958B\u30AB\u30EC\u30F3\u30C0\u30FC\uFF08\u30A2\u30AB\u30A6\u30F3\u30C8\xD7\u65E5\uFF09",
+  consAnalyticsRepeatVisitors: "\u30EA\u30D4\u30FC\u30C8\u8A2A\u554F\u8005",
+  consAnalyticsScroll: "\u30B9\u30AF\u30ED\u30FC\u30EB\u6DF1\u5EA6\u3068\u8AAD\u4E86\u7387",
+  consAnalyticsSearches: "\u30B5\u30A4\u30C8\u5185\u691C\u7D22",
+  consAnalyticsTodayVisitors: "\u672C\u65E5\u306E\u8A2A\u554F\u8005\u6570",
+  consAnalyticsTransitions: "\u3088\u304F\u3042\u308B\u56DE\u904A",
+  consAnalyticsVisitorSince: "\u8A2A\u554F\u8005\u6570\u306E\u8A08\u6E2C\u306F {date} \u304B\u3089\u3067\u3059\uFF08\u305D\u308C\u4EE5\u524D\u306E\u8A2A\u554F\u306F\u6570\u3048\u3089\u308C\u307E\u305B\u3093\uFF09",
+  consAnalyticsVisitors: "\u8A2A\u554F\u8005\u6570\uFF08UU\uFF09",
+  consArticleFilterLabel: "\u8A18\u4E8B\u30BF\u30A4\u30C8\u30EB\u3067\u7D5E\u308A\u8FBC\u307F",
+  consColCommentRate: "\u30B3\u30E1\u30F3\u30C8\u7387",
+  consColEstRevenue: "\u63A8\u5B9A\u53CE\u76CA",
+  consColLikeRate: "\u3044\u3044\u306D\u7387",
+  consColScClicks: "SC\u30AF\u30EA\u30C3\u30AF",
+  consColScCtr: "SC CTR",
+  consColScImpressions: "SC\u8868\u793A\u56DE\u6570",
+  consColScPosition: "SC\u5E73\u5747\u9806\u4F4D",
+  consDeviceDesktop: "PC",
+  consDeviceMobile: "\u30E2\u30D0\u30A4\u30EB",
+  consDeviceTablet: "\u30BF\u30D6\u30EC\u30C3\u30C8",
+  consDeviceUnknown: "\u4E0D\u660E",
+  consDowFri: "\u91D1",
+  consDowMon: "\u6708",
+  consDowSat: "\u571F",
+  consDowSun: "\u65E5",
+  consDowThu: "\u6728",
+  consDowTue: "\u706B",
+  consDowWed: "\u6C34",
+  consEngComments: "\u627F\u8A8D\u6E08\u307F\u30B3\u30E1\u30F3\u30C8",
+  consEngSubscriptions: "\u65B0\u898F\u8CFC\u8AAD",
+  consEstRevenue: "\u63A8\u5B9A\u53CE\u76CA\uFF08\u671F\u9593\uFF09",
+  consEstRevenueNote: "\u63A8\u5B9A\u53CE\u76CA\u306F\u60F3\u5B9ARPM\u304B\u3089\u8A08\u7B97\u3057\u305F\u63A8\u5B9A\u5024\u3067\u3059\u3002AdSense\u306E\u5B9F\u7E3E\u3067\u306F\u3042\u308A\u307E\u305B\u3093\u3002",
+  consEstRevenueUnit: "\u5186\uFF08\u63A8\u5B9A\uFF09",
+  consKpiArticles: "\u516C\u958B\u672C\u6570",
+  consKpiSave: "\u76EE\u6A19\u3068RPM\u3092\u4FDD\u5B58",
+  consKpiSaved: "\u4FDD\u5B58\u3057\u307E\u3057\u305F",
+  consKpiSearchViews: "\u691C\u7D22\u6D41\u5165",
+  consKpiTarget: "\u76EE\u6A19",
+  consKpiTitle: "\u4ECA\u9031\u306EKPI\uFF08\u6708\u66DC\u59CB\u307E\u308A\uFF09",
+  consLifecycleD1: "\u516C\u958B\u304B\u308924\u6642\u9593\u4EE5\u5185",
+  consLifecycleD3: "1\u301C3\u65E5",
+  consLifecycleD30: "7\u301C30\u65E5",
+  consLifecycleD7: "3\u301C7\u65E5",
+  consLifecycleOver30: "30\u65E5\u8D85",
+  consListFilterLabel: "\u540D\u524D\u30FB\u30CF\u30F3\u30C9\u30EB\u30FB\u30D6\u30ED\u30B0\u540D\u3067\u7D5E\u308A\u8FBC\u307F",
+  consListShowing: "{shown} / {total} \u4EF6\u3092\u8868\u793A\u4E2D",
+  consOutboundByArticle: "\u8A18\u4E8B\u5225",
+  consOutboundByHost: "\u30EA\u30F3\u30AF\u5148\u30DB\u30B9\u30C8\u5225",
+  consRpmLabel: "\u60F3\u5B9ARPM\uFF08\u5186/1000PV\uFF09",
+  consScrollAvgDepth: "\u5E73\u5747\u6DF1\u5EA6",
+  consScrollReadRate: "\u8AAD\u4E86\u7387\uFF0890%\u4EE5\u4E0A\uFF09",
+  consScrollSamples: "\u8A08\u6E2C\u6570",
+  consSearchAvgResults: "\u5E73\u5747\u7D50\u679C\u6570",
+  consSearchZeroTitle: "\u7D50\u679C\u304C0\u4EF6\u3060\u3063\u305F\u691C\u7D22",
+  consShowMore: "\u3082\u3063\u3068\u898B\u308B",
+  consSortByCommentRate: "\u30B3\u30E1\u30F3\u30C8\u7387\u9806",
+  consSortByLikeRate: "\u3044\u3044\u306D\u7387\u9806",
+  consSortByViews: "\u95B2\u89A7\u6570\u9806",
+  consSortLabel: "\u4E26\u3073\u66FF\u3048",
   popularBlogs: "\u4EBA\u6C17\u30D6\u30ED\u30B0",
   editorialPolicy: "\u7DE8\u96C6\u65B9\u91DD",
   editorialMetaDesc: "{site}\u306E\u7DE8\u96C6\u65B9\u91DD\u3002\u60C5\u5831\u6E90\u306E\u6271\u3044\u3001\u901F\u5831\u3068\u6B63\u78BA\u6027\u3001\u8A02\u6B63\u306E\u65B9\u6CD5\u3001\u5E83\u544A\u3068\u8A18\u4E8B\u306E\u533A\u5225\u306B\u3064\u3044\u3066\u5B9A\u3081\u3066\u3044\u307E\u3059\u3002",
@@ -44621,6 +45350,73 @@ var en_default2 = {
   backToTop: "Back to top",
   blogInfoLabel: "Blog information",
   blogList: "Blogs",
+  consAnalyticsArticleReferrers: "Referrer breakdown by article",
+  consAnalyticsDevices: "By device",
+  consAnalyticsEngagement: "Subscriptions and comments",
+  consAnalyticsHeatmap: "Weekday \xD7 hour",
+  consAnalyticsLanguages: "By language edition",
+  consAnalyticsLifecycle: "By article age",
+  consAnalyticsNewVisitors: "New visitors",
+  consAnalyticsNotFound: "Paths that returned 404",
+  consAnalyticsOutbound: "Outbound link clicks",
+  consAnalyticsPublishCalendar: "Publishing calendar (account \xD7 day)",
+  consAnalyticsRepeatVisitors: "Returning visitors",
+  consAnalyticsScroll: "Scroll depth and read-through rate",
+  consAnalyticsSearches: "On-site search",
+  consAnalyticsTodayVisitors: "Today's visitors",
+  consAnalyticsTransitions: "Common reading paths",
+  consAnalyticsVisitorSince: "Visitor counting started on {date}; earlier visits are not counted.",
+  consAnalyticsVisitors: "Visitors (unique)",
+  consArticleFilterLabel: "Filter by article title",
+  consColCommentRate: "Comment rate",
+  consColEstRevenue: "Est. revenue",
+  consColLikeRate: "Like rate",
+  consColScClicks: "SC clicks",
+  consColScCtr: "SC CTR",
+  consColScImpressions: "SC impressions",
+  consColScPosition: "SC avg. position",
+  consDeviceDesktop: "Desktop",
+  consDeviceMobile: "Mobile",
+  consDeviceTablet: "Tablet",
+  consDeviceUnknown: "Unknown",
+  consDowFri: "Fri",
+  consDowMon: "Mon",
+  consDowSat: "Sat",
+  consDowSun: "Sun",
+  consDowThu: "Thu",
+  consDowTue: "Tue",
+  consDowWed: "Wed",
+  consEngComments: "Approved comments",
+  consEngSubscriptions: "New subscriptions",
+  consEstRevenue: "Estimated revenue (period)",
+  consEstRevenueNote: "Estimated revenue is calculated from the assumed RPM; it is not actual AdSense data.",
+  consEstRevenueUnit: "JPY (estimated)",
+  consKpiArticles: "Articles published",
+  consKpiSave: "Save targets and RPM",
+  consKpiSaved: "Saved",
+  consKpiSearchViews: "Search traffic",
+  consKpiTarget: "target",
+  consKpiTitle: "This week's KPI (from Monday)",
+  consLifecycleD1: "Within 24h of publishing",
+  consLifecycleD3: "1\u20133 days",
+  consLifecycleD30: "7\u201330 days",
+  consLifecycleD7: "3\u20137 days",
+  consLifecycleOver30: "Over 30 days",
+  consListFilterLabel: "Filter by name, handle, or blog",
+  consListShowing: "Showing {shown} of {total}",
+  consOutboundByArticle: "By article",
+  consOutboundByHost: "By destination host",
+  consRpmLabel: "Assumed RPM (JPY / 1000 PV)",
+  consScrollAvgDepth: "Avg. depth",
+  consScrollReadRate: "Read-through rate (\u226590%)",
+  consScrollSamples: "Samples",
+  consSearchAvgResults: "Avg. results",
+  consSearchZeroTitle: "Searches with zero results",
+  consShowMore: "Show more",
+  consSortByCommentRate: "By comment rate",
+  consSortByLikeRate: "By like rate",
+  consSortByViews: "By views",
+  consSortLabel: "Sort",
   popularBlogs: "Popular blogs",
   editorialPolicy: "Editorial Policy",
   editorialMetaDesc: "The editorial policy of {site}: how sources are handled, speed versus accuracy, how corrections are made, and how advertising is kept separate from articles.",
@@ -46005,6 +46801,73 @@ var zh_default = {
   backToTop: "\u56DE\u5230\u9876\u90E8",
   blogInfoLabel: "\u535A\u5BA2\u4FE1\u606F",
   blogList: "\u535A\u5BA2\u5217\u8868",
+  consAnalyticsArticleReferrers: "\u6309\u6587\u7AE0\u5212\u5206\u7684\u6765\u6E90\u6784\u6210",
+  consAnalyticsDevices: "\u6309\u8BBE\u5907",
+  consAnalyticsEngagement: "\u8BA2\u9605\u4E0E\u8BC4\u8BBA",
+  consAnalyticsHeatmap: "\u661F\u671F\xD7\u65F6\u6BB5",
+  consAnalyticsLanguages: "\u6309\u8BED\u8A00\u7248\u672C",
+  consAnalyticsLifecycle: "\u6309\u6587\u7AE0\u53D1\u5E03\u65F6\u957F",
+  consAnalyticsNewVisitors: "\u65B0\u8BBF\u5BA2",
+  consAnalyticsNotFound: "\u8FD4\u56DE404\u7684\u8DEF\u5F84",
+  consAnalyticsOutbound: "\u5916\u90E8\u94FE\u63A5\u70B9\u51FB",
+  consAnalyticsPublishCalendar: "\u53D1\u5E03\u65E5\u5386\uFF08\u8D26\u53F7\xD7\u65E5\u671F\uFF09",
+  consAnalyticsRepeatVisitors: "\u56DE\u8BBF\u8BBF\u5BA2",
+  consAnalyticsScroll: "\u6EDA\u52A8\u6DF1\u5EA6\u4E0E\u8BFB\u5B8C\u7387",
+  consAnalyticsSearches: "\u7AD9\u5185\u641C\u7D22",
+  consAnalyticsTodayVisitors: "\u4ECA\u65E5\u8BBF\u5BA2\u6570",
+  consAnalyticsTransitions: "\u5E38\u89C1\u7AD9\u5185\u8DEF\u5F84",
+  consAnalyticsVisitorSince: "\u8BBF\u5BA2\u7EDF\u8BA1\u81EA {date} \u5F00\u59CB\uFF08\u6B64\u524D\u7684\u8BBF\u95EE\u65E0\u6CD5\u7EDF\u8BA1\uFF09",
+  consAnalyticsVisitors: "\u8BBF\u5BA2\u6570\uFF08\u72EC\u7ACB\u8BBF\u5BA2\uFF09",
+  consArticleFilterLabel: "\u6309\u6587\u7AE0\u6807\u9898\u7B5B\u9009",
+  consColCommentRate: "\u8BC4\u8BBA\u7387",
+  consColEstRevenue: "\u9884\u4F30\u6536\u5165",
+  consColLikeRate: "\u70B9\u8D5E\u7387",
+  consColScClicks: "SC\u70B9\u51FB",
+  consColScCtr: "SC CTR",
+  consColScImpressions: "SC\u5C55\u793A\u6B21\u6570",
+  consColScPosition: "SC\u5E73\u5747\u6392\u540D",
+  consDeviceDesktop: "\u7535\u8111",
+  consDeviceMobile: "\u79FB\u52A8\u8BBE\u5907",
+  consDeviceTablet: "\u5E73\u677F",
+  consDeviceUnknown: "\u672A\u77E5",
+  consDowFri: "\u4E94",
+  consDowMon: "\u4E00",
+  consDowSat: "\u516D",
+  consDowSun: "\u65E5",
+  consDowThu: "\u56DB",
+  consDowTue: "\u4E8C",
+  consDowWed: "\u4E09",
+  consEngComments: "\u5DF2\u6279\u51C6\u8BC4\u8BBA",
+  consEngSubscriptions: "\u65B0\u589E\u8BA2\u9605",
+  consEstRevenue: "\u9884\u4F30\u6536\u5165\uFF08\u671F\u95F4\uFF09",
+  consEstRevenueNote: "\u9884\u4F30\u6536\u5165\u6309\u8BBE\u5B9A\u7684RPM\u8BA1\u7B97\uFF0C\u5E76\u975EAdSense\u7684\u5B9E\u9645\u6570\u636E\u3002",
+  consEstRevenueUnit: "\u65E5\u5143\uFF08\u9884\u4F30\uFF09",
+  consKpiArticles: "\u53D1\u5E03\u7BC7\u6570",
+  consKpiSave: "\u4FDD\u5B58\u76EE\u6807\u4E0ERPM",
+  consKpiSaved: "\u5DF2\u4FDD\u5B58",
+  consKpiSearchViews: "\u641C\u7D22\u6D41\u91CF",
+  consKpiTarget: "\u76EE\u6807",
+  consKpiTitle: "\u672C\u5468KPI\uFF08\u5468\u4E00\u5F00\u59CB\uFF09",
+  consLifecycleD1: "\u53D1\u5E03\u540E24\u5C0F\u65F6\u5185",
+  consLifecycleD3: "1\u301C3\u5929",
+  consLifecycleD30: "7\u301C30\u5929",
+  consLifecycleD7: "3\u301C7\u5929",
+  consLifecycleOver30: "\u8D85\u8FC730\u5929",
+  consListFilterLabel: "\u6309\u540D\u79F0\u3001\u8D26\u53F7\u6216\u535A\u5BA2\u7B5B\u9009",
+  consListShowing: "\u6B63\u5728\u663E\u793A {shown} / {total} \u6761",
+  consOutboundByArticle: "\u6309\u6587\u7AE0",
+  consOutboundByHost: "\u6309\u76EE\u6807\u4E3B\u673A",
+  consRpmLabel: "\u8BBE\u5B9ARPM\uFF08\u65E5\u5143/1000PV\uFF09",
+  consScrollAvgDepth: "\u5E73\u5747\u6DF1\u5EA6",
+  consScrollReadRate: "\u8BFB\u5B8C\u7387\uFF08\u226590%\uFF09",
+  consScrollSamples: "\u6837\u672C\u6570",
+  consSearchAvgResults: "\u5E73\u5747\u7ED3\u679C\u6570",
+  consSearchZeroTitle: "\u7ED3\u679C\u4E3A0\u7684\u641C\u7D22",
+  consShowMore: "\u663E\u793A\u66F4\u591A",
+  consSortByCommentRate: "\u6309\u8BC4\u8BBA\u7387",
+  consSortByLikeRate: "\u6309\u70B9\u8D5E\u7387",
+  consSortByViews: "\u6309\u6D4F\u89C8\u91CF",
+  consSortLabel: "\u6392\u5E8F",
   popularBlogs: "\u70ED\u95E8\u535A\u5BA2",
   editorialPolicy: "\u7F16\u8F91\u65B9\u9488",
   editorialMetaDesc: "{site}\u7684\u7F16\u8F91\u65B9\u9488\uFF1A\u5173\u4E8E\u4FE1\u606F\u6765\u6E90\u7684\u5904\u7406\u3001\u901F\u62A5\u4E0E\u51C6\u786E\u6027\u3001\u66F4\u6B63\u65B9\u6CD5\uFF0C\u4EE5\u53CA\u5E7F\u544A\u4E0E\u6587\u7AE0\u7684\u533A\u5206\u3002",
@@ -47389,6 +48252,73 @@ var ko_default = {
   backToTop: "\uB9E8 \uC704\uB85C",
   blogInfoLabel: "\uBE14\uB85C\uADF8 \uC815\uBCF4",
   blogList: "\uBE14\uB85C\uADF8 \uBAA9\uB85D",
+  consAnalyticsArticleReferrers: "\uAE00\uBCC4 \uC720\uC785 \uACBD\uB85C \uAD6C\uC131",
+  consAnalyticsDevices: "\uAE30\uAE30\uBCC4",
+  consAnalyticsEngagement: "\uAD6C\uB3C5\uACFC \uB313\uAE00",
+  consAnalyticsHeatmap: "\uC694\uC77C \xD7 \uC2DC\uAC04\uB300",
+  consAnalyticsLanguages: "\uC5B8\uC5B4\uD310\uBCC4",
+  consAnalyticsLifecycle: "\uAE00 \uAC8C\uC2DC \uACBD\uACFC \uAE30\uAC04\uBCC4",
+  consAnalyticsNewVisitors: "\uC2E0\uADDC \uBC29\uBB38\uC790",
+  consAnalyticsNotFound: "404\uAC00 \uB41C \uACBD\uB85C",
+  consAnalyticsOutbound: "\uC678\uBD80 \uB9C1\uD06C \uD074\uB9AD",
+  consAnalyticsPublishCalendar: "\uBC1C\uD589 \uCE98\uB9B0\uB354(\uACC4\uC815 \xD7 \uB0A0\uC9DC)",
+  consAnalyticsRepeatVisitors: "\uC7AC\uBC29\uBB38 \uBC29\uBB38\uC790",
+  consAnalyticsScroll: "\uC2A4\uD06C\uB864 \uAE4A\uC774\uC640 \uC644\uB3C5\uB960",
+  consAnalyticsSearches: "\uC0AC\uC774\uD2B8 \uB0B4 \uAC80\uC0C9",
+  consAnalyticsTodayVisitors: "\uC624\uB298 \uBC29\uBB38\uC790 \uC218",
+  consAnalyticsTransitions: "\uC790\uC8FC \uC788\uB294 \uC774\uB3D9 \uACBD\uB85C",
+  consAnalyticsVisitorSince: "\uBC29\uBB38\uC790 \uC218 \uC9D1\uACC4\uB294 {date}\uBD80\uD130\uC785\uB2C8\uB2E4(\uC774 \uC774\uC804 \uBC29\uBB38\uC740 \uC140 \uC218 \uC5C6\uC2B5\uB2C8\uB2E4)",
+  consAnalyticsVisitors: "\uBC29\uBB38\uC790 \uC218(\uC21C \uBC29\uBB38\uC790)",
+  consArticleFilterLabel: "\uAE00 \uC81C\uBAA9\uC73C\uB85C \uD544\uD130",
+  consColCommentRate: "\uB313\uAE00\uB960",
+  consColEstRevenue: "\uCD94\uC815 \uC218\uC775",
+  consColLikeRate: "\uC88B\uC544\uC694\uC728",
+  consColScClicks: "SC \uD074\uB9AD",
+  consColScCtr: "SC CTR",
+  consColScImpressions: "SC \uB178\uCD9C \uC218",
+  consColScPosition: "SC \uD3C9\uADE0 \uC21C\uC704",
+  consDeviceDesktop: "PC",
+  consDeviceMobile: "\uBAA8\uBC14\uC77C",
+  consDeviceTablet: "\uD0DC\uBE14\uB9BF",
+  consDeviceUnknown: "\uC54C \uC218 \uC5C6\uC74C",
+  consDowFri: "\uAE08",
+  consDowMon: "\uC6D4",
+  consDowSat: "\uD1A0",
+  consDowSun: "\uC77C",
+  consDowThu: "\uBAA9",
+  consDowTue: "\uD654",
+  consDowWed: "\uC218",
+  consEngComments: "\uC2B9\uC778\uB41C \uB313\uAE00",
+  consEngSubscriptions: "\uC2E0\uADDC \uAD6C\uB3C5",
+  consEstRevenue: "\uCD94\uC815 \uC218\uC775(\uAE30\uAC04)",
+  consEstRevenueNote: "\uCD94\uC815 \uC218\uC775\uC740 \uAC00\uC815 RPM\uC73C\uB85C \uACC4\uC0B0\uD55C \uCD94\uC815\uCE58\uC774\uBA70 AdSense \uC2E4\uC801\uC774 \uC544\uB2D9\uB2C8\uB2E4.",
+  consEstRevenueUnit: "\uC5D4(\uCD94\uC815)",
+  consKpiArticles: "\uBC1C\uD589 \uAE00 \uC218",
+  consKpiSave: "\uBAA9\uD45C\uC640 RPM \uC800\uC7A5",
+  consKpiSaved: "\uC800\uC7A5\uD588\uC2B5\uB2C8\uB2E4",
+  consKpiSearchViews: "\uAC80\uC0C9 \uC720\uC785",
+  consKpiTarget: "\uBAA9\uD45C",
+  consKpiTitle: "\uC774\uBC88 \uC8FC KPI(\uC6D4\uC694\uC77C \uC2DC\uC791)",
+  consLifecycleD1: "\uBC1C\uD589 \uD6C4 24\uC2DC\uAC04 \uC774\uB0B4",
+  consLifecycleD3: "1~3\uC77C",
+  consLifecycleD30: "7~30\uC77C",
+  consLifecycleD7: "3~7\uC77C",
+  consLifecycleOver30: "30\uC77C \uCD08\uACFC",
+  consListFilterLabel: "\uC774\uB984\xB7\uD578\uB4E4\xB7\uBE14\uB85C\uADF8\uBA85\uC73C\uB85C \uD544\uD130",
+  consListShowing: "{shown} / {total}\uAC74 \uD45C\uC2DC \uC911",
+  consOutboundByArticle: "\uAE00\uBCC4",
+  consOutboundByHost: "\uB9C1\uD06C \uB300\uC0C1 \uD638\uC2A4\uD2B8\uBCC4",
+  consRpmLabel: "\uAC00\uC815 RPM(\uC5D4/1000PV)",
+  consScrollAvgDepth: "\uD3C9\uADE0 \uAE4A\uC774",
+  consScrollReadRate: "\uC644\uB3C5\uB960(90% \uC774\uC0C1)",
+  consScrollSamples: "\uCE21\uC815 \uC218",
+  consSearchAvgResults: "\uD3C9\uADE0 \uACB0\uACFC \uC218",
+  consSearchZeroTitle: "\uACB0\uACFC\uAC00 0\uAC74\uC778 \uAC80\uC0C9",
+  consShowMore: "\uB354 \uBCF4\uAE30",
+  consSortByCommentRate: "\uB313\uAE00\uB960\uC21C",
+  consSortByLikeRate: "\uC88B\uC544\uC694\uC728\uC21C",
+  consSortByViews: "\uC870\uD68C\uC218\uC21C",
+  consSortLabel: "\uC815\uB82C",
   popularBlogs: "\uC778\uAE30 \uBE14\uB85C\uADF8",
   editorialPolicy: "\uD3B8\uC9D1 \uBC29\uCE68",
   editorialMetaDesc: "{site}\uC758 \uD3B8\uC9D1 \uBC29\uCE68. \uC815\uBCF4\uC6D0\uC758 \uCDE8\uAE09, \uC18D\uBCF4\uC640 \uC815\uD655\uC131, \uC815\uC815 \uBC29\uBC95, \uAD11\uACE0\uC640 \uAE30\uC0AC\uC758 \uAD6C\uBD84\uC5D0 \uB300\uD574 \uC815\uD569\uB2C8\uB2E4.",
@@ -48773,6 +49703,73 @@ var zh_Hant_default = {
   backToTop: "\u56DE\u5230\u9802\u7AEF",
   blogInfoLabel: "\u90E8\u843D\u683C\u8CC7\u8A0A",
   blogList: "\u90E8\u843D\u683C\u5217\u8868",
+  consAnalyticsArticleReferrers: "\u6309\u6587\u7AE0\u5283\u5206\u7684\u4F86\u6E90\u69CB\u6210",
+  consAnalyticsDevices: "\u6309\u88DD\u7F6E",
+  consAnalyticsEngagement: "\u8A02\u95B1\u8207\u7559\u8A00",
+  consAnalyticsHeatmap: "\u661F\u671F\xD7\u6642\u6BB5",
+  consAnalyticsLanguages: "\u6309\u8A9E\u8A00\u7248\u672C",
+  consAnalyticsLifecycle: "\u6309\u6587\u7AE0\u767C\u5E03\u6642\u9577",
+  consAnalyticsNewVisitors: "\u65B0\u8A2A\u5BA2",
+  consAnalyticsNotFound: "\u8FD4\u56DE404\u7684\u8DEF\u5F91",
+  consAnalyticsOutbound: "\u5916\u90E8\u9023\u7D50\u9EDE\u64CA",
+  consAnalyticsPublishCalendar: "\u767C\u5E03\u65E5\u66C6\uFF08\u5E33\u865F\xD7\u65E5\u671F\uFF09",
+  consAnalyticsRepeatVisitors: "\u56DE\u8A2A\u8A2A\u5BA2",
+  consAnalyticsScroll: "\u6372\u52D5\u6DF1\u5EA6\u8207\u8B80\u5B8C\u7387",
+  consAnalyticsSearches: "\u7AD9\u5167\u641C\u5C0B",
+  consAnalyticsTodayVisitors: "\u4ECA\u65E5\u8A2A\u5BA2\u4EBA\u6578",
+  consAnalyticsTransitions: "\u5E38\u898B\u7AD9\u5167\u8DEF\u5F91",
+  consAnalyticsVisitorSince: "\u8A2A\u5BA2\u7D71\u8A08\u81EA {date} \u958B\u59CB\uFF08\u6B64\u524D\u7684\u9020\u8A2A\u7121\u6CD5\u7D71\u8A08\uFF09",
+  consAnalyticsVisitors: "\u8A2A\u5BA2\u4EBA\u6578\uFF08\u4E0D\u91CD\u8907\uFF09",
+  consArticleFilterLabel: "\u6309\u6587\u7AE0\u6A19\u984C\u7BE9\u9078",
+  consColCommentRate: "\u7559\u8A00\u7387",
+  consColEstRevenue: "\u9810\u4F30\u6536\u5165",
+  consColLikeRate: "\u6309\u8B9A\u7387",
+  consColScClicks: "SC\u9EDE\u64CA",
+  consColScCtr: "SC CTR",
+  consColScImpressions: "SC\u66DD\u5149\u6B21\u6578",
+  consColScPosition: "SC\u5E73\u5747\u6392\u540D",
+  consDeviceDesktop: "\u96FB\u8166",
+  consDeviceMobile: "\u884C\u52D5\u88DD\u7F6E",
+  consDeviceTablet: "\u5E73\u677F",
+  consDeviceUnknown: "\u672A\u77E5",
+  consDowFri: "\u4E94",
+  consDowMon: "\u4E00",
+  consDowSat: "\u516D",
+  consDowSun: "\u65E5",
+  consDowThu: "\u56DB",
+  consDowTue: "\u4E8C",
+  consDowWed: "\u4E09",
+  consEngComments: "\u5DF2\u6838\u51C6\u7559\u8A00",
+  consEngSubscriptions: "\u65B0\u589E\u8A02\u95B1",
+  consEstRevenue: "\u9810\u4F30\u6536\u5165\uFF08\u671F\u9593\uFF09",
+  consEstRevenueNote: "\u9810\u4F30\u6536\u5165\u4F9D\u8A2D\u5B9A\u7684RPM\u8A08\u7B97\uFF0C\u4E26\u975EAdSense\u7684\u5BE6\u969B\u6578\u64DA\u3002",
+  consEstRevenueUnit: "\u65E5\u5713\uFF08\u9810\u4F30\uFF09",
+  consKpiArticles: "\u767C\u5E03\u7BC7\u6578",
+  consKpiSave: "\u5132\u5B58\u76EE\u6A19\u8207RPM",
+  consKpiSaved: "\u5DF2\u5132\u5B58",
+  consKpiSearchViews: "\u641C\u5C0B\u6D41\u91CF",
+  consKpiTarget: "\u76EE\u6A19",
+  consKpiTitle: "\u672C\u9031KPI\uFF08\u9031\u4E00\u958B\u59CB\uFF09",
+  consLifecycleD1: "\u767C\u5E03\u5F8C24\u5C0F\u6642\u5167",
+  consLifecycleD3: "1\u301C3\u5929",
+  consLifecycleD30: "7\u301C30\u5929",
+  consLifecycleD7: "3\u301C7\u5929",
+  consLifecycleOver30: "\u8D85\u904E30\u5929",
+  consListFilterLabel: "\u6309\u540D\u7A31\u3001\u5E33\u865F\u6216\u90E8\u843D\u683C\u7BE9\u9078",
+  consListShowing: "\u6B63\u5728\u986F\u793A {shown} / {total} \u689D",
+  consOutboundByArticle: "\u6309\u6587\u7AE0",
+  consOutboundByHost: "\u6309\u76EE\u6A19\u4E3B\u6A5F",
+  consRpmLabel: "\u8A2D\u5B9ARPM\uFF08\u65E5\u5713/1000PV\uFF09",
+  consScrollAvgDepth: "\u5E73\u5747\u6DF1\u5EA6",
+  consScrollReadRate: "\u8B80\u5B8C\u7387\uFF08\u226590%\uFF09",
+  consScrollSamples: "\u6A23\u672C\u6578",
+  consSearchAvgResults: "\u5E73\u5747\u7D50\u679C\u6578",
+  consSearchZeroTitle: "\u7D50\u679C\u70BA0\u7684\u641C\u5C0B",
+  consShowMore: "\u986F\u793A\u66F4\u591A",
+  consSortByCommentRate: "\u6309\u7559\u8A00\u7387",
+  consSortByLikeRate: "\u6309\u8B9A\u7387",
+  consSortByViews: "\u6309\u700F\u89BD\u91CF",
+  consSortLabel: "\u6392\u5E8F",
   popularBlogs: "\u71B1\u9580\u90E8\u843D\u683C",
   editorialPolicy: "\u7DE8\u8F2F\u65B9\u91DD",
   editorialMetaDesc: "{site}\u7684\u7DE8\u8F2F\u65B9\u91DD\uFF1A\u95DC\u65BC\u8CC7\u8A0A\u4F86\u6E90\u7684\u8655\u7406\u3001\u901F\u5831\u8207\u6B63\u78BA\u6027\u3001\u66F4\u6B63\u65B9\u6CD5\uFF0C\u4EE5\u53CA\u5EE3\u544A\u8207\u6587\u7AE0\u7684\u5340\u5206\u3002",
@@ -50157,6 +51154,73 @@ var es_default = {
   backToTop: "Volver arriba",
   blogInfoLabel: "Informaci\xF3n del blog",
   blogList: "Blogs",
+  consAnalyticsArticleReferrers: "Fuentes de tr\xE1fico por art\xEDculo",
+  consAnalyticsDevices: "Por dispositivo",
+  consAnalyticsEngagement: "Suscripciones y comentarios",
+  consAnalyticsHeatmap: "D\xEDa de la semana \xD7 hora",
+  consAnalyticsLanguages: "Por edici\xF3n de idioma",
+  consAnalyticsLifecycle: "Por antig\xFCedad del art\xEDculo",
+  consAnalyticsNewVisitors: "Visitantes nuevos",
+  consAnalyticsNotFound: "Rutas con error 404",
+  consAnalyticsOutbound: "Clics en enlaces externos",
+  consAnalyticsPublishCalendar: "Calendario de publicaci\xF3n (cuenta \xD7 d\xEDa)",
+  consAnalyticsRepeatVisitors: "Visitantes recurrentes",
+  consAnalyticsScroll: "Profundidad de desplazamiento y lectura completa",
+  consAnalyticsSearches: "B\xFAsqueda en el sitio",
+  consAnalyticsTodayVisitors: "Visitantes de hoy",
+  consAnalyticsTransitions: "Recorridos frecuentes",
+  consAnalyticsVisitorSince: "El conteo de visitantes comenz\xF3 el {date}; las visitas anteriores no se cuentan.",
+  consAnalyticsVisitors: "Visitantes (\xFAnicos)",
+  consArticleFilterLabel: "Filtrar por t\xEDtulo del art\xEDculo",
+  consColCommentRate: "Tasa de comentarios",
+  consColEstRevenue: "Ingresos estimados",
+  consColLikeRate: "Tasa de \xABme gusta\xBB",
+  consColScClicks: "Clics SC",
+  consColScCtr: "CTR de SC",
+  consColScImpressions: "Impresiones SC",
+  consColScPosition: "Posici\xF3n media SC",
+  consDeviceDesktop: "Escritorio",
+  consDeviceMobile: "M\xF3vil",
+  consDeviceTablet: "Tableta",
+  consDeviceUnknown: "Desconocido",
+  consDowFri: "vie",
+  consDowMon: "lun",
+  consDowSat: "s\xE1b",
+  consDowSun: "dom",
+  consDowThu: "jue",
+  consDowTue: "mar",
+  consDowWed: "mi\xE9",
+  consEngComments: "Comentarios aprobados",
+  consEngSubscriptions: "Nuevas suscripciones",
+  consEstRevenue: "Ingresos estimados (per\xEDodo)",
+  consEstRevenueNote: "Los ingresos estimados se calculan con el RPM supuesto; no son datos reales de AdSense.",
+  consEstRevenueUnit: "JPY (estimado)",
+  consKpiArticles: "Art\xEDculos publicados",
+  consKpiSave: "Guardar objetivos y RPM",
+  consKpiSaved: "Guardado",
+  consKpiSearchViews: "Tr\xE1fico de b\xFAsqueda",
+  consKpiTarget: "objetivo",
+  consKpiTitle: "KPI de esta semana (desde el lunes)",
+  consLifecycleD1: "En las 24 h tras publicar",
+  consLifecycleD3: "1\u20133 d\xEDas",
+  consLifecycleD30: "7\u201330 d\xEDas",
+  consLifecycleD7: "3\u20137 d\xEDas",
+  consLifecycleOver30: "M\xE1s de 30 d\xEDas",
+  consListFilterLabel: "Filtrar por nombre, cuenta o blog",
+  consListShowing: "Mostrando {shown} de {total}",
+  consOutboundByArticle: "Por art\xEDculo",
+  consOutboundByHost: "Por host de destino",
+  consRpmLabel: "RPM supuesto (JPY/1000 PV)",
+  consScrollAvgDepth: "Profundidad media",
+  consScrollReadRate: "Tasa de lectura completa (\u226590 %)",
+  consScrollSamples: "Muestras",
+  consSearchAvgResults: "Resultados medios",
+  consSearchZeroTitle: "B\xFAsquedas sin resultados",
+  consShowMore: "Mostrar m\xE1s",
+  consSortByCommentRate: "Por tasa de comentarios",
+  consSortByLikeRate: "Por tasa de \xABme gusta\xBB",
+  consSortByViews: "Por visualizaciones",
+  consSortLabel: "Ordenar",
   popularBlogs: "Blogs populares",
   editorialPolicy: "Pol\xEDtica editorial",
   editorialMetaDesc: "La pol\xEDtica editorial de {site}: c\xF3mo se tratan las fuentes, la rapidez frente a la exactitud, c\xF3mo se hacen las correcciones y c\xF3mo se separa la publicidad de los art\xEDculos.",
@@ -51541,6 +52605,73 @@ var fr_default = {
   backToTop: "Retour en haut",
   blogInfoLabel: "Informations du blog",
   blogList: "Blogs",
+  consAnalyticsArticleReferrers: "Sources de trafic par article",
+  consAnalyticsDevices: "Par appareil",
+  consAnalyticsEngagement: "Abonnements et commentaires",
+  consAnalyticsHeatmap: "Jour de semaine \xD7 heure",
+  consAnalyticsLanguages: "Par \xE9dition linguistique",
+  consAnalyticsLifecycle: "Par anciennet\xE9 de l'article",
+  consAnalyticsNewVisitors: "Nouveaux visiteurs",
+  consAnalyticsNotFound: "Chemins en erreur 404",
+  consAnalyticsOutbound: "Clics sur les liens externes",
+  consAnalyticsPublishCalendar: "Calendrier de publication (compte \xD7 jour)",
+  consAnalyticsRepeatVisitors: "Visiteurs r\xE9currents",
+  consAnalyticsScroll: "Profondeur de d\xE9filement et taux de lecture",
+  consAnalyticsSearches: "Recherche sur le site",
+  consAnalyticsTodayVisitors: "Visiteurs du jour",
+  consAnalyticsTransitions: "Parcours de lecture fr\xE9quents",
+  consAnalyticsVisitorSince: "Le comptage des visiteurs a commenc\xE9 le {date} ; les visites ant\xE9rieures ne sont pas compt\xE9es.",
+  consAnalyticsVisitors: "Visiteurs (uniques)",
+  consArticleFilterLabel: "Filtrer par titre d'article",
+  consColCommentRate: "Taux de commentaires",
+  consColEstRevenue: "Revenus estim\xE9s",
+  consColLikeRate: "Taux de mentions J'aime",
+  consColScClicks: "Clics SC",
+  consColScCtr: "CTR SC",
+  consColScImpressions: "Impressions SC",
+  consColScPosition: "Position moyenne SC",
+  consDeviceDesktop: "Ordinateur",
+  consDeviceMobile: "Mobile",
+  consDeviceTablet: "Tablette",
+  consDeviceUnknown: "Inconnu",
+  consDowFri: "ven.",
+  consDowMon: "lun.",
+  consDowSat: "sam.",
+  consDowSun: "dim.",
+  consDowThu: "jeu.",
+  consDowTue: "mar.",
+  consDowWed: "mer.",
+  consEngComments: "Commentaires approuv\xE9s",
+  consEngSubscriptions: "Nouveaux abonnements",
+  consEstRevenue: "Revenus estim\xE9s (p\xE9riode)",
+  consEstRevenueNote: "Les revenus estim\xE9s sont calcul\xE9s \xE0 partir du RPM suppos\xE9 ; ce ne sont pas les donn\xE9es r\xE9elles d'AdSense.",
+  consEstRevenueUnit: "JPY (estim\xE9)",
+  consKpiArticles: "Articles publi\xE9s",
+  consKpiSave: "Enregistrer les objectifs et le RPM",
+  consKpiSaved: "Enregistr\xE9",
+  consKpiSearchViews: "Trafic de recherche",
+  consKpiTarget: "objectif",
+  consKpiTitle: "KPI de la semaine (\xE0 partir de lundi)",
+  consLifecycleD1: "Dans les 24 h suivant la publication",
+  consLifecycleD3: "1 \xE0 3 jours",
+  consLifecycleD30: "7 \xE0 30 jours",
+  consLifecycleD7: "3 \xE0 7 jours",
+  consLifecycleOver30: "Plus de 30 jours",
+  consListFilterLabel: "Filtrer par nom, identifiant ou blog",
+  consListShowing: "Affichage de {shown} sur {total}",
+  consOutboundByArticle: "Par article",
+  consOutboundByHost: "Par h\xF4te de destination",
+  consRpmLabel: "RPM suppos\xE9 (JPY / 1000 PV)",
+  consScrollAvgDepth: "Profondeur moyenne",
+  consScrollReadRate: "Taux de lecture compl\xE8te (\u2265 90 %)",
+  consScrollSamples: "\xC9chantillons",
+  consSearchAvgResults: "R\xE9sultats moyens",
+  consSearchZeroTitle: "Recherches sans r\xE9sultat",
+  consShowMore: "Afficher plus",
+  consSortByCommentRate: "Par taux de commentaires",
+  consSortByLikeRate: "Par taux de J'aime",
+  consSortByViews: "Par vues",
+  consSortLabel: "Trier",
   popularBlogs: "Blogs populaires",
   editorialPolicy: "Politique \xE9ditoriale",
   editorialMetaDesc: "La politique \xE9ditoriale de {site} : traitement des sources, rapidit\xE9 et exactitude, corrections, et s\xE9paration entre publicit\xE9 et articles.",
@@ -52925,6 +54056,73 @@ var de_default = {
   backToTop: "Nach oben",
   blogInfoLabel: "Blog-Informationen",
   blogList: "Blogs",
+  consAnalyticsArticleReferrers: "Traffic-Quellen pro Artikel",
+  consAnalyticsDevices: "Nach Ger\xE4t",
+  consAnalyticsEngagement: "Abos und Kommentare",
+  consAnalyticsHeatmap: "Wochentag \xD7 Stunde",
+  consAnalyticsLanguages: "Nach Sprachausgabe",
+  consAnalyticsLifecycle: "Nach Alter des Artikels",
+  consAnalyticsNewVisitors: "Neue Besucher",
+  consAnalyticsNotFound: "Pfade mit 404",
+  consAnalyticsOutbound: "Klicks auf externe Links",
+  consAnalyticsPublishCalendar: "Ver\xF6ffentlichungskalender (Konto \xD7 Tag)",
+  consAnalyticsRepeatVisitors: "Wiederkehrende Besucher",
+  consAnalyticsScroll: "Scrolltiefe und Leserate",
+  consAnalyticsSearches: "Seitensuche",
+  consAnalyticsTodayVisitors: "Besucher heute",
+  consAnalyticsTransitions: "H\xE4ufige Lesewege",
+  consAnalyticsVisitorSince: "Die Besucherz\xE4hlung begann am {date}; fr\xFChere Besuche werden nicht gez\xE4hlt.",
+  consAnalyticsVisitors: "Besucher (eindeutig)",
+  consArticleFilterLabel: "Nach Artikeltitel filtern",
+  consColCommentRate: "Kommentarrate",
+  consColEstRevenue: "Gesch. Umsatz",
+  consColLikeRate: "Like-Rate",
+  consColScClicks: "SC-Klicks",
+  consColScCtr: "SC-CTR",
+  consColScImpressions: "SC-Impressionen",
+  consColScPosition: "SC \xD8-Position",
+  consDeviceDesktop: "Desktop",
+  consDeviceMobile: "Mobil",
+  consDeviceTablet: "Tablet",
+  consDeviceUnknown: "Unbekannt",
+  consDowFri: "Fr",
+  consDowMon: "Mo",
+  consDowSat: "Sa",
+  consDowSun: "So",
+  consDowThu: "Do",
+  consDowTue: "Di",
+  consDowWed: "Mi",
+  consEngComments: "Freigegebene Kommentare",
+  consEngSubscriptions: "Neue Abos",
+  consEstRevenue: "Gesch\xE4tzter Umsatz (Zeitraum)",
+  consEstRevenueNote: "Der gesch\xE4tzte Umsatz wird aus der angenommenen RPM berechnet und ist keine tats\xE4chlichen AdSense-Daten.",
+  consEstRevenueUnit: "JPY (gesch\xE4tzt)",
+  consKpiArticles: "Ver\xF6ffentlichte Artikel",
+  consKpiSave: "Ziele und RPM speichern",
+  consKpiSaved: "Gespeichert",
+  consKpiSearchViews: "Such-Traffic",
+  consKpiTarget: "Ziel",
+  consKpiTitle: "KPI dieser Woche (ab Montag)",
+  consLifecycleD1: "Innerhalb von 24 Std. nach Ver\xF6ffentlichung",
+  consLifecycleD3: "1\u20133 Tage",
+  consLifecycleD30: "7\u201330 Tage",
+  consLifecycleD7: "3\u20137 Tage",
+  consLifecycleOver30: "\xDCber 30 Tage",
+  consListFilterLabel: "Nach Name, Handle oder Blog filtern",
+  consListShowing: "{shown} von {total} werden angezeigt",
+  consOutboundByArticle: "Pro Artikel",
+  consOutboundByHost: "Nach Zielhost",
+  consRpmLabel: "Angenommene RPM (JPY/1000 PV)",
+  consScrollAvgDepth: "\xD8 Tiefe",
+  consScrollReadRate: "Leserate (\u226590 %)",
+  consScrollSamples: "Messungen",
+  consSearchAvgResults: "\xD8 Ergebnisse",
+  consSearchZeroTitle: "Suchen ohne Treffer",
+  consShowMore: "Mehr anzeigen",
+  consSortByCommentRate: "Nach Kommentarrate",
+  consSortByLikeRate: "Nach Like-Rate",
+  consSortByViews: "Nach Aufrufen",
+  consSortLabel: "Sortierung",
   popularBlogs: "Beliebte Blogs",
   editorialPolicy: "Redaktionelle Richtlinien",
   editorialMetaDesc: "Die redaktionellen Richtlinien von {site}: Umgang mit Quellen, Schnelligkeit und Genauigkeit, Korrekturen und die Trennung von Werbung und Artikeln.",
@@ -54309,6 +55507,73 @@ var pt_default = {
   backToTop: "Voltar ao topo",
   blogInfoLabel: "Informa\xE7\xF5es do blog",
   blogList: "Blogs",
+  consAnalyticsArticleReferrers: "Origens de tr\xE1fego por artigo",
+  consAnalyticsDevices: "Por dispositivo",
+  consAnalyticsEngagement: "Assinaturas e coment\xE1rios",
+  consAnalyticsHeatmap: "Dia da semana \xD7 hora",
+  consAnalyticsLanguages: "Por edi\xE7\xE3o de idioma",
+  consAnalyticsLifecycle: "Por idade do artigo",
+  consAnalyticsNewVisitors: "Novos visitantes",
+  consAnalyticsNotFound: "Caminhos com erro 404",
+  consAnalyticsOutbound: "Cliques em links externos",
+  consAnalyticsPublishCalendar: "Calend\xE1rio de publica\xE7\xE3o (conta \xD7 dia)",
+  consAnalyticsRepeatVisitors: "Visitantes recorrentes",
+  consAnalyticsScroll: "Profundidade de rolagem e taxa de leitura",
+  consAnalyticsSearches: "Pesquisa no site",
+  consAnalyticsTodayVisitors: "Visitantes de hoje",
+  consAnalyticsTransitions: "Percursos de leitura frequentes",
+  consAnalyticsVisitorSince: "A contagem de visitantes come\xE7ou em {date}; visitas anteriores n\xE3o s\xE3o contadas.",
+  consAnalyticsVisitors: "Visitantes (\xFAnicos)",
+  consArticleFilterLabel: "Filtrar por t\xEDtulo do artigo",
+  consColCommentRate: "Taxa de coment\xE1rios",
+  consColEstRevenue: "Receita estimada",
+  consColLikeRate: "Taxa de curtidas",
+  consColScClicks: "Cliques SC",
+  consColScCtr: "CTR do SC",
+  consColScImpressions: "Impress\xF5es SC",
+  consColScPosition: "Posi\xE7\xE3o m\xE9dia SC",
+  consDeviceDesktop: "Computador",
+  consDeviceMobile: "Celular",
+  consDeviceTablet: "Tablet",
+  consDeviceUnknown: "Desconhecido",
+  consDowFri: "sex",
+  consDowMon: "seg",
+  consDowSat: "s\xE1b",
+  consDowSun: "dom",
+  consDowThu: "qui",
+  consDowTue: "ter",
+  consDowWed: "qua",
+  consEngComments: "Coment\xE1rios aprovados",
+  consEngSubscriptions: "Novas assinaturas",
+  consEstRevenue: "Receita estimada (per\xEDodo)",
+  consEstRevenueNote: "A receita estimada \xE9 calculada a partir do RPM presumido; n\xE3o s\xE3o dados reais do AdSense.",
+  consEstRevenueUnit: "JPY (estimado)",
+  consKpiArticles: "Artigos publicados",
+  consKpiSave: "Salvar metas e RPM",
+  consKpiSaved: "Salvo",
+  consKpiSearchViews: "Tr\xE1fego de pesquisa",
+  consKpiTarget: "meta",
+  consKpiTitle: "KPI desta semana (a partir de segunda)",
+  consLifecycleD1: "Nas 24 h ap\xF3s a publica\xE7\xE3o",
+  consLifecycleD3: "1\u20133 dias",
+  consLifecycleD30: "7\u201330 dias",
+  consLifecycleD7: "3\u20137 dias",
+  consLifecycleOver30: "Mais de 30 dias",
+  consListFilterLabel: "Filtrar por nome, identificador ou blog",
+  consListShowing: "Exibindo {shown} de {total}",
+  consOutboundByArticle: "Por artigo",
+  consOutboundByHost: "Por host de destino",
+  consRpmLabel: "RPM presumido (JPY/1000 PV)",
+  consScrollAvgDepth: "Profundidade m\xE9dia",
+  consScrollReadRate: "Taxa de leitura completa (\u226590%)",
+  consScrollSamples: "Amostras",
+  consSearchAvgResults: "Resultados m\xE9dios",
+  consSearchZeroTitle: "Pesquisas sem resultados",
+  consShowMore: "Mostrar mais",
+  consSortByCommentRate: "Por taxa de coment\xE1rios",
+  consSortByLikeRate: "Por taxa de curtidas",
+  consSortByViews: "Por visualiza\xE7\xF5es",
+  consSortLabel: "Ordenar",
   popularBlogs: "Blogs populares",
   editorialPolicy: "Pol\xEDtica editorial",
   editorialMetaDesc: "A pol\xEDtica editorial de {site}: como as fontes s\xE3o tratadas, rapidez versus exatid\xE3o, como as corre\xE7\xF5es s\xE3o feitas e como a publicidade \xE9 separada dos artigos.",
@@ -55693,6 +56958,73 @@ var ru_default = {
   backToTop: "\u041D\u0430\u0432\u0435\u0440\u0445",
   blogInfoLabel: "\u0418\u043D\u0444\u043E\u0440\u043C\u0430\u0446\u0438\u044F \u043E \u0431\u043B\u043E\u0433\u0435",
   blogList: "\u0411\u043B\u043E\u0433\u0438",
+  consAnalyticsArticleReferrers: "\u0418\u0441\u0442\u043E\u0447\u043D\u0438\u043A\u0438 \u0442\u0440\u0430\u0444\u0438\u043A\u0430 \u043F\u043E \u0441\u0442\u0430\u0442\u044C\u044F\u043C",
+  consAnalyticsDevices: "\u041F\u043E \u0443\u0441\u0442\u0440\u043E\u0439\u0441\u0442\u0432\u0430\u043C",
+  consAnalyticsEngagement: "\u041F\u043E\u0434\u043F\u0438\u0441\u043A\u0438 \u0438 \u043A\u043E\u043C\u043C\u0435\u043D\u0442\u0430\u0440\u0438\u0438",
+  consAnalyticsHeatmap: "\u0414\u0435\u043D\u044C \u043D\u0435\u0434\u0435\u043B\u0438 \xD7 \u0447\u0430\u0441",
+  consAnalyticsLanguages: "\u041F\u043E \u044F\u0437\u044B\u043A\u043E\u0432\u044B\u043C \u0432\u0435\u0440\u0441\u0438\u044F\u043C",
+  consAnalyticsLifecycle: "\u041F\u043E \u0432\u043E\u0437\u0440\u0430\u0441\u0442\u0443 \u0441\u0442\u0430\u0442\u044C\u0438",
+  consAnalyticsNewVisitors: "\u041D\u043E\u0432\u044B\u0435 \u043F\u043E\u0441\u0435\u0442\u0438\u0442\u0435\u043B\u0438",
+  consAnalyticsNotFound: "\u041F\u0443\u0442\u0438 \u0441 \u043E\u0448\u0438\u0431\u043A\u043E\u0439 404",
+  consAnalyticsOutbound: "\u041A\u043B\u0438\u043A\u0438 \u043F\u043E \u0432\u043D\u0435\u0448\u043D\u0438\u043C \u0441\u0441\u044B\u043B\u043A\u0430\u043C",
+  consAnalyticsPublishCalendar: "\u041A\u0430\u043B\u0435\u043D\u0434\u0430\u0440\u044C \u043F\u0443\u0431\u043B\u0438\u043A\u0430\u0446\u0438\u0439 (\u0430\u043A\u043A\u0430\u0443\u043D\u0442 \xD7 \u0434\u0435\u043D\u044C)",
+  consAnalyticsRepeatVisitors: "\u041F\u043E\u0432\u0442\u043E\u0440\u043D\u044B\u0435 \u043F\u043E\u0441\u0435\u0442\u0438\u0442\u0435\u043B\u0438",
+  consAnalyticsScroll: "\u0413\u043B\u0443\u0431\u0438\u043D\u0430 \u043F\u0440\u043E\u043A\u0440\u0443\u0442\u043A\u0438 \u0438 \u0434\u043E\u0447\u0438\u0442\u044B\u0432\u0430\u0435\u043C\u043E\u0441\u0442\u044C",
+  consAnalyticsSearches: "\u041F\u043E\u0438\u0441\u043A \u043F\u043E \u0441\u0430\u0439\u0442\u0443",
+  consAnalyticsTodayVisitors: "\u041F\u043E\u0441\u0435\u0442\u0438\u0442\u0435\u043B\u0438 \u0437\u0430 \u0441\u0435\u0433\u043E\u0434\u043D\u044F",
+  consAnalyticsTransitions: "\u0427\u0430\u0441\u0442\u044B\u0435 \u043F\u0435\u0440\u0435\u0445\u043E\u0434\u044B \u043C\u0435\u0436\u0434\u0443 \u0441\u0442\u0430\u0442\u044C\u044F\u043C\u0438",
+  consAnalyticsVisitorSince: "\u041F\u043E\u0434\u0441\u0447\u0451\u0442 \u043F\u043E\u0441\u0435\u0442\u0438\u0442\u0435\u043B\u0435\u0439 \u0432\u0435\u0434\u0451\u0442\u0441\u044F \u0441 {date}; \u0431\u043E\u043B\u0435\u0435 \u0440\u0430\u043D\u043D\u0438\u0435 \u043F\u043E\u0441\u0435\u0449\u0435\u043D\u0438\u044F \u043D\u0435 \u0443\u0447\u0438\u0442\u044B\u0432\u0430\u044E\u0442\u0441\u044F.",
+  consAnalyticsVisitors: "\u041F\u043E\u0441\u0435\u0442\u0438\u0442\u0435\u043B\u0438 (\u0443\u043D\u0438\u043A\u0430\u043B\u044C\u043D\u044B\u0435)",
+  consArticleFilterLabel: "\u0424\u0438\u043B\u044C\u0442\u0440 \u043F\u043E \u0437\u0430\u0433\u043E\u043B\u043E\u0432\u043A\u0443 \u0441\u0442\u0430\u0442\u044C\u0438",
+  consColCommentRate: "\u0414\u043E\u043B\u044F \u043A\u043E\u043C\u043C\u0435\u043D\u0442\u0430\u0440\u0438\u0435\u0432",
+  consColEstRevenue: "\u041E\u0446\u0435\u043D. \u0434\u043E\u0445\u043E\u0434",
+  consColLikeRate: "\u0414\u043E\u043B\u044F \u043B\u0430\u0439\u043A\u043E\u0432",
+  consColScClicks: "\u041A\u043B\u0438\u043A\u0438 SC",
+  consColScCtr: "CTR \u0432 SC",
+  consColScImpressions: "\u041F\u043E\u043A\u0430\u0437\u044B SC",
+  consColScPosition: "\u0421\u0440\u0435\u0434. \u043F\u043E\u0437\u0438\u0446\u0438\u044F SC",
+  consDeviceDesktop: "\u041A\u043E\u043C\u043F\u044C\u044E\u0442\u0435\u0440",
+  consDeviceMobile: "\u041C\u043E\u0431\u0438\u043B\u044C\u043D\u044B\u0435",
+  consDeviceTablet: "\u041F\u043B\u0430\u043D\u0448\u0435\u0442",
+  consDeviceUnknown: "\u041D\u0435\u0438\u0437\u0432\u0435\u0441\u0442\u043D\u043E",
+  consDowFri: "\u041F\u0442",
+  consDowMon: "\u041F\u043D",
+  consDowSat: "\u0421\u0431",
+  consDowSun: "\u0412\u0441",
+  consDowThu: "\u0427\u0442",
+  consDowTue: "\u0412\u0442",
+  consDowWed: "\u0421\u0440",
+  consEngComments: "\u041E\u0434\u043E\u0431\u0440\u0435\u043D\u043D\u044B\u0435 \u043A\u043E\u043C\u043C\u0435\u043D\u0442\u0430\u0440\u0438\u0438",
+  consEngSubscriptions: "\u041D\u043E\u0432\u044B\u0435 \u043F\u043E\u0434\u043F\u0438\u0441\u043A\u0438",
+  consEstRevenue: "\u041E\u0446\u0435\u043D\u043E\u0447\u043D\u044B\u0439 \u0434\u043E\u0445\u043E\u0434 (\u043F\u0435\u0440\u0438\u043E\u0434)",
+  consEstRevenueNote: "\u041E\u0446\u0435\u043D\u043E\u0447\u043D\u044B\u0439 \u0434\u043E\u0445\u043E\u0434 \u0440\u0430\u0441\u0441\u0447\u0438\u0442\u0430\u043D \u043F\u043E \u043F\u0440\u0435\u0434\u043F\u043E\u043B\u0430\u0433\u0430\u0435\u043C\u043E\u043C\u0443 RPM \u0438 \u043D\u0435 \u044F\u0432\u043B\u044F\u0435\u0442\u0441\u044F \u0444\u0430\u043A\u0442\u0438\u0447\u0435\u0441\u043A\u0438\u043C\u0438 \u0434\u0430\u043D\u043D\u044B\u043C\u0438 AdSense.",
+  consEstRevenueUnit: "JPY (\u043E\u0446\u0435\u043D\u043A\u0430)",
+  consKpiArticles: "\u041E\u043F\u0443\u0431\u043B\u0438\u043A\u043E\u0432\u0430\u043D\u043E \u0441\u0442\u0430\u0442\u0435\u0439",
+  consKpiSave: "\u0421\u043E\u0445\u0440\u0430\u043D\u0438\u0442\u044C \u0446\u0435\u043B\u0438 \u0438 RPM",
+  consKpiSaved: "\u0421\u043E\u0445\u0440\u0430\u043D\u0435\u043D\u043E",
+  consKpiSearchViews: "\u041F\u043E\u0438\u0441\u043A\u043E\u0432\u044B\u0439 \u0442\u0440\u0430\u0444\u0438\u043A",
+  consKpiTarget: "\u0446\u0435\u043B\u044C",
+  consKpiTitle: "KPI \u043D\u0435\u0434\u0435\u043B\u0438 (\u0441 \u043F\u043E\u043D\u0435\u0434\u0435\u043B\u044C\u043D\u0438\u043A\u0430)",
+  consLifecycleD1: "\u0412 \u043F\u0435\u0440\u0432\u044B\u0435 24 \u0447\u0430\u0441\u0430 \u043F\u043E\u0441\u043B\u0435 \u043F\u0443\u0431\u043B\u0438\u043A\u0430\u0446\u0438\u0438",
+  consLifecycleD3: "1\u20133 \u0434\u043D\u044F",
+  consLifecycleD30: "7\u201330 \u0434\u043D\u0435\u0439",
+  consLifecycleD7: "3\u20137 \u0434\u043D\u0435\u0439",
+  consLifecycleOver30: "\u0411\u043E\u043B\u0435\u0435 30 \u0434\u043D\u0435\u0439",
+  consListFilterLabel: "\u0424\u0438\u043B\u044C\u0442\u0440 \u043F\u043E \u0438\u043C\u0435\u043D\u0438, \u043D\u0438\u043A\u043D\u0435\u0439\u043C\u0443 \u0438\u043B\u0438 \u0431\u043B\u043E\u0433\u0443",
+  consListShowing: "\u041F\u043E\u043A\u0430\u0437\u0430\u043D\u043E {shown} \u0438\u0437 {total}",
+  consOutboundByArticle: "\u041F\u043E \u0441\u0442\u0430\u0442\u044C\u044F\u043C",
+  consOutboundByHost: "\u041F\u043E \u0445\u043E\u0441\u0442\u0430\u043C \u043D\u0430\u0437\u043D\u0430\u0447\u0435\u043D\u0438\u044F",
+  consRpmLabel: "\u041F\u0440\u0435\u0434\u043F\u043E\u043B\u0430\u0433\u0430\u0435\u043C\u044B\u0439 RPM (JPY/1000 \u043F\u0440\u043E\u0441\u043C\u043E\u0442\u0440\u043E\u0432)",
+  consScrollAvgDepth: "\u0421\u0440\u0435\u0434. \u0433\u043B\u0443\u0431\u0438\u043D\u0430",
+  consScrollReadRate: "\u0414\u043E\u0447\u0438\u0442\u044B\u0432\u0430\u0435\u043C\u043E\u0441\u0442\u044C (\u226590%)",
+  consScrollSamples: "\u0417\u0430\u043C\u0435\u0440\u043E\u0432",
+  consSearchAvgResults: "\u0421\u0440\u0435\u0434. \u0440\u0435\u0437\u0443\u043B\u044C\u0442\u0430\u0442\u043E\u0432",
+  consSearchZeroTitle: "\u0417\u0430\u043F\u0440\u043E\u0441\u044B \u0431\u0435\u0437 \u0440\u0435\u0437\u0443\u043B\u044C\u0442\u0430\u0442\u043E\u0432",
+  consShowMore: "\u041F\u043E\u043A\u0430\u0437\u0430\u0442\u044C \u0435\u0449\u0451",
+  consSortByCommentRate: "\u041F\u043E \u0434\u043E\u043B\u0435 \u043A\u043E\u043C\u043C\u0435\u043D\u0442\u0430\u0440\u0438\u0435\u0432",
+  consSortByLikeRate: "\u041F\u043E \u0434\u043E\u043B\u0435 \u043B\u0430\u0439\u043A\u043E\u0432",
+  consSortByViews: "\u041F\u043E \u043F\u0440\u043E\u0441\u043C\u043E\u0442\u0440\u0430\u043C",
+  consSortLabel: "\u0421\u043E\u0440\u0442\u0438\u0440\u043E\u0432\u043A\u0430",
   popularBlogs: "\u041F\u043E\u043F\u0443\u043B\u044F\u0440\u043D\u044B\u0435 \u0431\u043B\u043E\u0433\u0438",
   editorialPolicy: "\u0420\u0435\u0434\u0430\u043A\u0446\u0438\u043E\u043D\u043D\u0430\u044F \u043F\u043E\u043B\u0438\u0442\u0438\u043A\u0430",
   editorialMetaDesc: "\u0420\u0435\u0434\u0430\u043A\u0446\u0438\u043E\u043D\u043D\u0430\u044F \u043F\u043E\u043B\u0438\u0442\u0438\u043A\u0430 {site}: \u0440\u0430\u0431\u043E\u0442\u0430 \u0441 \u0438\u0441\u0442\u043E\u0447\u043D\u0438\u043A\u0430\u043C\u0438, \u0441\u043A\u043E\u0440\u043E\u0441\u0442\u044C \u0438 \u0442\u043E\u0447\u043D\u043E\u0441\u0442\u044C, \u043F\u043E\u0440\u044F\u0434\u043E\u043A \u0438\u0441\u043F\u0440\u0430\u0432\u043B\u0435\u043D\u0438\u0439 \u0438 \u043E\u0442\u0434\u0435\u043B\u0435\u043D\u0438\u0435 \u0440\u0435\u043A\u043B\u0430\u043C\u044B \u043E\u0442 \u0441\u0442\u0430\u0442\u0435\u0439.",
@@ -57077,6 +58409,73 @@ var id_default = {
   backToTop: "Kembali ke atas",
   blogInfoLabel: "Informasi blog",
   blogList: "Daftar blog",
+  consAnalyticsArticleReferrers: "Rincian sumber kunjungan per artikel",
+  consAnalyticsDevices: "Berdasarkan perangkat",
+  consAnalyticsEngagement: "Langganan dan komentar",
+  consAnalyticsHeatmap: "Hari \xD7 jam",
+  consAnalyticsLanguages: "Berdasarkan edisi bahasa",
+  consAnalyticsLifecycle: "Berdasarkan usia artikel",
+  consAnalyticsNewVisitors: "Pengunjung baru",
+  consAnalyticsNotFound: "Jalur yang menghasilkan 404",
+  consAnalyticsOutbound: "Klik tautan keluar",
+  consAnalyticsPublishCalendar: "Kalender penerbitan (akun \xD7 hari)",
+  consAnalyticsRepeatVisitors: "Pengunjung berulang",
+  consAnalyticsScroll: "Kedalaman gulir dan tingkat baca tuntas",
+  consAnalyticsSearches: "Pencarian di situs",
+  consAnalyticsTodayVisitors: "Pengunjung hari ini",
+  consAnalyticsTransitions: "Jalur baca yang umum",
+  consAnalyticsVisitorSince: "Penghitungan pengunjung dimulai pada {date}; kunjungan sebelumnya tidak dihitung.",
+  consAnalyticsVisitors: "Pengunjung (unik)",
+  consArticleFilterLabel: "Filter menurut judul artikel",
+  consColCommentRate: "Tingkat komentar",
+  consColEstRevenue: "Perkiraan pendapatan",
+  consColLikeRate: "Tingkat suka",
+  consColScClicks: "Klik SC",
+  consColScCtr: "CTR SC",
+  consColScImpressions: "Tayangan SC",
+  consColScPosition: "Posisi rata-rata SC",
+  consDeviceDesktop: "Desktop",
+  consDeviceMobile: "Seluler",
+  consDeviceTablet: "Tablet",
+  consDeviceUnknown: "Tidak diketahui",
+  consDowFri: "Jum",
+  consDowMon: "Sen",
+  consDowSat: "Sab",
+  consDowSun: "Min",
+  consDowThu: "Kam",
+  consDowTue: "Sel",
+  consDowWed: "Rab",
+  consEngComments: "Komentar yang disetujui",
+  consEngSubscriptions: "Langganan baru",
+  consEstRevenue: "Perkiraan pendapatan (periode)",
+  consEstRevenueNote: "Perkiraan pendapatan dihitung dari RPM yang diasumsikan; ini bukan data AdSense sebenarnya.",
+  consEstRevenueUnit: "JPY (perkiraan)",
+  consKpiArticles: "Artikel diterbitkan",
+  consKpiSave: "Simpan target dan RPM",
+  consKpiSaved: "Tersimpan",
+  consKpiSearchViews: "Kunjungan dari pencarian",
+  consKpiTarget: "target",
+  consKpiTitle: "KPI minggu ini (mulai Senin)",
+  consLifecycleD1: "Dalam 24 jam setelah terbit",
+  consLifecycleD3: "1\u20133 hari",
+  consLifecycleD30: "7\u201330 hari",
+  consLifecycleD7: "3\u20137 hari",
+  consLifecycleOver30: "Lebih dari 30 hari",
+  consListFilterLabel: "Filter menurut nama, nama pengguna, atau blog",
+  consListShowing: "Menampilkan {shown} dari {total}",
+  consOutboundByArticle: "Berdasarkan artikel",
+  consOutboundByHost: "Berdasarkan host tujuan",
+  consRpmLabel: "RPM asumsi (JPY/1000 PV)",
+  consScrollAvgDepth: "Kedalaman rata-rata",
+  consScrollReadRate: "Tingkat baca tuntas (\u226590%)",
+  consScrollSamples: "Sampel",
+  consSearchAvgResults: "Rata-rata hasil",
+  consSearchZeroTitle: "Pencarian tanpa hasil",
+  consShowMore: "Tampilkan lebih banyak",
+  consSortByCommentRate: "Menurut tingkat komentar",
+  consSortByLikeRate: "Menurut tingkat suka",
+  consSortByViews: "Menurut jumlah tampilan",
+  consSortLabel: "Urutkan",
   popularBlogs: "Blog populer",
   editorialPolicy: "Kebijakan Editorial",
   editorialMetaDesc: "Kebijakan editorial {site}: cara menangani sumber, kecepatan versus ketepatan, cara melakukan koreksi, dan pemisahan iklan dari artikel.",
@@ -58461,6 +59860,73 @@ var th_default = {
   backToTop: "\u0E01\u0E25\u0E31\u0E1A\u0E02\u0E36\u0E49\u0E19\u0E14\u0E49\u0E32\u0E19\u0E1A\u0E19",
   blogInfoLabel: "\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E1A\u0E25\u0E47\u0E2D\u0E01",
   blogList: "\u0E1A\u0E25\u0E47\u0E2D\u0E01\u0E17\u0E31\u0E49\u0E07\u0E2B\u0E21\u0E14",
+  consAnalyticsArticleReferrers: "\u0E41\u0E2B\u0E25\u0E48\u0E07\u0E17\u0E35\u0E48\u0E21\u0E32\u0E02\u0E2D\u0E07\u0E1C\u0E39\u0E49\u0E40\u0E02\u0E49\u0E32\u0E0A\u0E21\u0E41\u0E22\u0E01\u0E15\u0E32\u0E21\u0E1A\u0E17\u0E04\u0E27\u0E32\u0E21",
+  consAnalyticsDevices: "\u0E41\u0E22\u0E01\u0E15\u0E32\u0E21\u0E2D\u0E38\u0E1B\u0E01\u0E23\u0E13\u0E4C",
+  consAnalyticsEngagement: "\u0E01\u0E32\u0E23\u0E2A\u0E21\u0E31\u0E04\u0E23\u0E23\u0E31\u0E1A\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E41\u0E25\u0E30\u0E04\u0E27\u0E32\u0E21\u0E04\u0E34\u0E14\u0E40\u0E2B\u0E47\u0E19",
+  consAnalyticsHeatmap: "\u0E27\u0E31\u0E19\u0E43\u0E19\u0E2A\u0E31\u0E1B\u0E14\u0E32\u0E2B\u0E4C \xD7 \u0E0A\u0E31\u0E48\u0E27\u0E42\u0E21\u0E07",
+  consAnalyticsLanguages: "\u0E41\u0E22\u0E01\u0E15\u0E32\u0E21\u0E09\u0E1A\u0E31\u0E1A\u0E20\u0E32\u0E29\u0E32",
+  consAnalyticsLifecycle: "\u0E41\u0E22\u0E01\u0E15\u0E32\u0E21\u0E2D\u0E32\u0E22\u0E38\u0E1A\u0E17\u0E04\u0E27\u0E32\u0E21",
+  consAnalyticsNewVisitors: "\u0E1C\u0E39\u0E49\u0E40\u0E02\u0E49\u0E32\u0E0A\u0E21\u0E43\u0E2B\u0E21\u0E48",
+  consAnalyticsNotFound: "\u0E40\u0E2A\u0E49\u0E19\u0E17\u0E32\u0E07\u0E17\u0E35\u0E48\u0E1E\u0E1A\u0E02\u0E49\u0E2D\u0E1C\u0E34\u0E14\u0E1E\u0E25\u0E32\u0E14 404",
+  consAnalyticsOutbound: "\u0E01\u0E32\u0E23\u0E04\u0E25\u0E34\u0E01\u0E25\u0E34\u0E07\u0E01\u0E4C\u0E20\u0E32\u0E22\u0E19\u0E2D\u0E01",
+  consAnalyticsPublishCalendar: "\u0E1B\u0E0F\u0E34\u0E17\u0E34\u0E19\u0E01\u0E32\u0E23\u0E40\u0E1C\u0E22\u0E41\u0E1E\u0E23\u0E48 (\u0E1A\u0E31\u0E0D\u0E0A\u0E35 \xD7 \u0E27\u0E31\u0E19)",
+  consAnalyticsRepeatVisitors: "\u0E1C\u0E39\u0E49\u0E40\u0E02\u0E49\u0E32\u0E0A\u0E21\u0E17\u0E35\u0E48\u0E01\u0E25\u0E31\u0E1A\u0E21\u0E32\u0E2D\u0E35\u0E01",
+  consAnalyticsScroll: "\u0E04\u0E27\u0E32\u0E21\u0E25\u0E36\u0E01\u0E43\u0E19\u0E01\u0E32\u0E23\u0E40\u0E25\u0E37\u0E48\u0E2D\u0E19\u0E41\u0E25\u0E30\u0E2D\u0E31\u0E15\u0E23\u0E32\u0E01\u0E32\u0E23\u0E2D\u0E48\u0E32\u0E19\u0E08\u0E1A",
+  consAnalyticsSearches: "\u0E01\u0E32\u0E23\u0E04\u0E49\u0E19\u0E2B\u0E32\u0E20\u0E32\u0E22\u0E43\u0E19\u0E40\u0E27\u0E47\u0E1A\u0E44\u0E0B\u0E15\u0E4C",
+  consAnalyticsTodayVisitors: "\u0E1C\u0E39\u0E49\u0E40\u0E02\u0E49\u0E32\u0E0A\u0E21\u0E27\u0E31\u0E19\u0E19\u0E35\u0E49",
+  consAnalyticsTransitions: "\u0E40\u0E2A\u0E49\u0E19\u0E17\u0E32\u0E07\u0E01\u0E32\u0E23\u0E2D\u0E48\u0E32\u0E19\u0E17\u0E35\u0E48\u0E1E\u0E1A\u0E1A\u0E48\u0E2D\u0E22",
+  consAnalyticsVisitorSince: "\u0E01\u0E32\u0E23\u0E19\u0E31\u0E1A\u0E1C\u0E39\u0E49\u0E40\u0E02\u0E49\u0E32\u0E0A\u0E21\u0E40\u0E23\u0E34\u0E48\u0E21\u0E40\u0E21\u0E37\u0E48\u0E2D {date} \u0E01\u0E32\u0E23\u0E40\u0E02\u0E49\u0E32\u0E0A\u0E21\u0E01\u0E48\u0E2D\u0E19\u0E2B\u0E19\u0E49\u0E32\u0E19\u0E31\u0E49\u0E19\u0E08\u0E30\u0E44\u0E21\u0E48\u0E16\u0E39\u0E01\u0E19\u0E31\u0E1A",
+  consAnalyticsVisitors: "\u0E08\u0E33\u0E19\u0E27\u0E19\u0E1C\u0E39\u0E49\u0E40\u0E02\u0E49\u0E32\u0E0A\u0E21 (\u0E44\u0E21\u0E48\u0E0B\u0E49\u0E33)",
+  consArticleFilterLabel: "\u0E01\u0E23\u0E2D\u0E07\u0E15\u0E32\u0E21\u0E0A\u0E37\u0E48\u0E2D\u0E1A\u0E17\u0E04\u0E27\u0E32\u0E21",
+  consColCommentRate: "\u0E2D\u0E31\u0E15\u0E23\u0E32\u0E04\u0E27\u0E32\u0E21\u0E04\u0E34\u0E14\u0E40\u0E2B\u0E47\u0E19",
+  consColEstRevenue: "\u0E23\u0E32\u0E22\u0E44\u0E14\u0E49\u0E42\u0E14\u0E22\u0E1B\u0E23\u0E30\u0E21\u0E32\u0E13",
+  consColLikeRate: "\u0E2D\u0E31\u0E15\u0E23\u0E32\u0E01\u0E32\u0E23\u0E01\u0E14\u0E16\u0E39\u0E01\u0E43\u0E08",
+  consColScClicks: "\u0E04\u0E25\u0E34\u0E01 SC",
+  consColScCtr: "CTR \u0E02\u0E2D\u0E07 SC",
+  consColScImpressions: "\u0E01\u0E32\u0E23\u0E41\u0E2A\u0E14\u0E07\u0E1C\u0E25 SC",
+  consColScPosition: "\u0E15\u0E33\u0E41\u0E2B\u0E19\u0E48\u0E07\u0E40\u0E09\u0E25\u0E35\u0E48\u0E22 SC",
+  consDeviceDesktop: "\u0E04\u0E2D\u0E21\u0E1E\u0E34\u0E27\u0E40\u0E15\u0E2D\u0E23\u0E4C",
+  consDeviceMobile: "\u0E21\u0E37\u0E2D\u0E16\u0E37\u0E2D",
+  consDeviceTablet: "\u0E41\u0E17\u0E47\u0E1A\u0E40\u0E25\u0E47\u0E15",
+  consDeviceUnknown: "\u0E44\u0E21\u0E48\u0E17\u0E23\u0E32\u0E1A",
+  consDowFri: "\u0E28.",
+  consDowMon: "\u0E08.",
+  consDowSat: "\u0E2A.",
+  consDowSun: "\u0E2D\u0E32.",
+  consDowThu: "\u0E1E\u0E24.",
+  consDowTue: "\u0E2D.",
+  consDowWed: "\u0E1E.",
+  consEngComments: "\u0E04\u0E27\u0E32\u0E21\u0E04\u0E34\u0E14\u0E40\u0E2B\u0E47\u0E19\u0E17\u0E35\u0E48\u0E2D\u0E19\u0E38\u0E21\u0E31\u0E15\u0E34\u0E41\u0E25\u0E49\u0E27",
+  consEngSubscriptions: "\u0E01\u0E32\u0E23\u0E2A\u0E21\u0E31\u0E04\u0E23\u0E43\u0E2B\u0E21\u0E48",
+  consEstRevenue: "\u0E23\u0E32\u0E22\u0E44\u0E14\u0E49\u0E42\u0E14\u0E22\u0E1B\u0E23\u0E30\u0E21\u0E32\u0E13 (\u0E0A\u0E48\u0E27\u0E07\u0E40\u0E27\u0E25\u0E32)",
+  consEstRevenueNote: "\u0E23\u0E32\u0E22\u0E44\u0E14\u0E49\u0E42\u0E14\u0E22\u0E1B\u0E23\u0E30\u0E21\u0E32\u0E13\u0E04\u0E33\u0E19\u0E27\u0E13\u0E08\u0E32\u0E01 RPM \u0E17\u0E35\u0E48\u0E2A\u0E21\u0E21\u0E15\u0E34 \u0E44\u0E21\u0E48\u0E43\u0E0A\u0E48\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E08\u0E23\u0E34\u0E07\u0E02\u0E2D\u0E07 AdSense",
+  consEstRevenueUnit: "\u0E40\u0E22\u0E19 (\u0E42\u0E14\u0E22\u0E1B\u0E23\u0E30\u0E21\u0E32\u0E13)",
+  consKpiArticles: "\u0E08\u0E33\u0E19\u0E27\u0E19\u0E1A\u0E17\u0E04\u0E27\u0E32\u0E21\u0E17\u0E35\u0E48\u0E40\u0E1C\u0E22\u0E41\u0E1E\u0E23\u0E48",
+  consKpiSave: "\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01\u0E40\u0E1B\u0E49\u0E32\u0E2B\u0E21\u0E32\u0E22\u0E41\u0E25\u0E30 RPM",
+  consKpiSaved: "\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01\u0E41\u0E25\u0E49\u0E27",
+  consKpiSearchViews: "\u0E01\u0E32\u0E23\u0E40\u0E02\u0E49\u0E32\u0E0A\u0E21\u0E08\u0E32\u0E01\u0E01\u0E32\u0E23\u0E04\u0E49\u0E19\u0E2B\u0E32",
+  consKpiTarget: "\u0E40\u0E1B\u0E49\u0E32\u0E2B\u0E21\u0E32\u0E22",
+  consKpiTitle: "KPI \u0E2A\u0E31\u0E1B\u0E14\u0E32\u0E2B\u0E4C\u0E19\u0E35\u0E49 (\u0E40\u0E23\u0E34\u0E48\u0E21\u0E27\u0E31\u0E19\u0E08\u0E31\u0E19\u0E17\u0E23\u0E4C)",
+  consLifecycleD1: "\u0E20\u0E32\u0E22\u0E43\u0E19 24 \u0E0A\u0E31\u0E48\u0E27\u0E42\u0E21\u0E07\u0E2B\u0E25\u0E31\u0E07\u0E40\u0E1C\u0E22\u0E41\u0E1E\u0E23\u0E48",
+  consLifecycleD3: "1\u20133 \u0E27\u0E31\u0E19",
+  consLifecycleD30: "7\u201330 \u0E27\u0E31\u0E19",
+  consLifecycleD7: "3\u20137 \u0E27\u0E31\u0E19",
+  consLifecycleOver30: "\u0E40\u0E01\u0E34\u0E19 30 \u0E27\u0E31\u0E19",
+  consListFilterLabel: "\u0E01\u0E23\u0E2D\u0E07\u0E15\u0E32\u0E21\u0E0A\u0E37\u0E48\u0E2D \u0E0A\u0E37\u0E48\u0E2D\u0E1C\u0E39\u0E49\u0E43\u0E0A\u0E49 \u0E2B\u0E23\u0E37\u0E2D\u0E1A\u0E25\u0E47\u0E2D\u0E01",
+  consListShowing: "\u0E01\u0E33\u0E25\u0E31\u0E07\u0E41\u0E2A\u0E14\u0E07 {shown} \u0E08\u0E32\u0E01 {total} \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23",
+  consOutboundByArticle: "\u0E41\u0E22\u0E01\u0E15\u0E32\u0E21\u0E1A\u0E17\u0E04\u0E27\u0E32\u0E21",
+  consOutboundByHost: "\u0E41\u0E22\u0E01\u0E15\u0E32\u0E21\u0E42\u0E2E\u0E2A\u0E15\u0E4C\u0E1B\u0E25\u0E32\u0E22\u0E17\u0E32\u0E07",
+  consRpmLabel: "RPM \u0E17\u0E35\u0E48\u0E2A\u0E21\u0E21\u0E15\u0E34 (\u0E40\u0E22\u0E19/1000 PV)",
+  consScrollAvgDepth: "\u0E04\u0E27\u0E32\u0E21\u0E25\u0E36\u0E01\u0E40\u0E09\u0E25\u0E35\u0E48\u0E22",
+  consScrollReadRate: "\u0E2D\u0E31\u0E15\u0E23\u0E32\u0E01\u0E32\u0E23\u0E2D\u0E48\u0E32\u0E19\u0E08\u0E1A (\u226590%)",
+  consScrollSamples: "\u0E08\u0E33\u0E19\u0E27\u0E19\u0E17\u0E35\u0E48\u0E27\u0E31\u0E14",
+  consSearchAvgResults: "\u0E1C\u0E25\u0E25\u0E31\u0E1E\u0E18\u0E4C\u0E40\u0E09\u0E25\u0E35\u0E48\u0E22",
+  consSearchZeroTitle: "\u0E01\u0E32\u0E23\u0E04\u0E49\u0E19\u0E2B\u0E32\u0E17\u0E35\u0E48\u0E44\u0E21\u0E48\u0E21\u0E35\u0E1C\u0E25\u0E25\u0E31\u0E1E\u0E18\u0E4C",
+  consShowMore: "\u0E41\u0E2A\u0E14\u0E07\u0E40\u0E1E\u0E34\u0E48\u0E21\u0E40\u0E15\u0E34\u0E21",
+  consSortByCommentRate: "\u0E15\u0E32\u0E21\u0E2D\u0E31\u0E15\u0E23\u0E32\u0E04\u0E27\u0E32\u0E21\u0E04\u0E34\u0E14\u0E40\u0E2B\u0E47\u0E19",
+  consSortByLikeRate: "\u0E15\u0E32\u0E21\u0E2D\u0E31\u0E15\u0E23\u0E32\u0E01\u0E32\u0E23\u0E01\u0E14\u0E16\u0E39\u0E01\u0E43\u0E08",
+  consSortByViews: "\u0E15\u0E32\u0E21\u0E08\u0E33\u0E19\u0E27\u0E19\u0E01\u0E32\u0E23\u0E40\u0E02\u0E49\u0E32\u0E0A\u0E21",
+  consSortLabel: "\u0E40\u0E23\u0E35\u0E22\u0E07\u0E25\u0E33\u0E14\u0E31\u0E1A",
   popularBlogs: "\u0E1A\u0E25\u0E47\u0E2D\u0E01\u0E22\u0E2D\u0E14\u0E19\u0E34\u0E22\u0E21",
   editorialPolicy: "\u0E19\u0E42\u0E22\u0E1A\u0E32\u0E22\u0E01\u0E2D\u0E07\u0E1A\u0E23\u0E23\u0E13\u0E32\u0E18\u0E34\u0E01\u0E32\u0E23",
   editorialMetaDesc: "\u0E19\u0E42\u0E22\u0E1A\u0E32\u0E22\u0E01\u0E2D\u0E07\u0E1A\u0E23\u0E23\u0E13\u0E32\u0E18\u0E34\u0E01\u0E32\u0E23\u0E02\u0E2D\u0E07 {site}: \u0E01\u0E32\u0E23\u0E08\u0E31\u0E14\u0E01\u0E32\u0E23\u0E41\u0E2B\u0E25\u0E48\u0E07\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25 \u0E04\u0E27\u0E32\u0E21\u0E23\u0E27\u0E14\u0E40\u0E23\u0E47\u0E27\u0E01\u0E31\u0E1A\u0E04\u0E27\u0E32\u0E21\u0E16\u0E39\u0E01\u0E15\u0E49\u0E2D\u0E07 \u0E27\u0E34\u0E18\u0E35\u0E41\u0E01\u0E49\u0E44\u0E02 \u0E41\u0E25\u0E30\u0E01\u0E32\u0E23\u0E41\u0E22\u0E01\u0E42\u0E06\u0E29\u0E13\u0E32\u0E2D\u0E2D\u0E01\u0E08\u0E32\u0E01\u0E1A\u0E17\u0E04\u0E27\u0E32\u0E21",
@@ -59845,6 +61311,73 @@ var vi_default = {
   backToTop: "V\u1EC1 \u0111\u1EA7u trang",
   blogInfoLabel: "Th\xF4ng tin blog",
   blogList: "Danh s\xE1ch blog",
+  consAnalyticsArticleReferrers: "Ngu\u1ED3n truy c\u1EADp theo b\xE0i vi\u1EBFt",
+  consAnalyticsDevices: "Theo thi\u1EBFt b\u1ECB",
+  consAnalyticsEngagement: "\u0110\u0103ng k\xFD v\xE0 b\xECnh lu\u1EADn",
+  consAnalyticsHeatmap: "Th\u1EE9 \xD7 gi\u1EDD",
+  consAnalyticsLanguages: "Theo phi\xEAn b\u1EA3n ng\xF4n ng\u1EEF",
+  consAnalyticsLifecycle: "Theo tu\u1ED5i b\xE0i vi\u1EBFt",
+  consAnalyticsNewVisitors: "Kh\xE1ch truy c\u1EADp m\u1EDBi",
+  consAnalyticsNotFound: "\u0110\u01B0\u1EDDng d\u1EABn b\u1ECB l\u1ED7i 404",
+  consAnalyticsOutbound: "L\u01B0\u1EE3t nh\u1EA5p li\xEAn k\u1EBFt ngo\xE0i",
+  consAnalyticsPublishCalendar: "L\u1ECBch \u0111\u0103ng b\xE0i (t\xE0i kho\u1EA3n \xD7 ng\xE0y)",
+  consAnalyticsRepeatVisitors: "Kh\xE1ch truy c\u1EADp quay l\u1EA1i",
+  consAnalyticsScroll: "\u0110\u1ED9 s\xE2u cu\u1ED9n v\xE0 t\u1EF7 l\u1EC7 \u0111\u1ECDc h\u1EBFt",
+  consAnalyticsSearches: "T\xECm ki\u1EBFm trong trang",
+  consAnalyticsTodayVisitors: "Kh\xE1ch truy c\u1EADp h\xF4m nay",
+  consAnalyticsTransitions: "L\u1ED9 tr\xECnh \u0111\u1ECDc ph\u1ED5 bi\u1EBFn",
+  consAnalyticsVisitorSince: "Vi\u1EC7c \u0111\u1EBFm kh\xE1ch truy c\u1EADp b\u1EAFt \u0111\u1EA7u t\u1EEB {date}; c\xE1c l\u01B0\u1EE3t truy c\u1EADp tr\u01B0\u1EDBc \u0111\xF3 kh\xF4ng \u0111\u01B0\u1EE3c t\xEDnh.",
+  consAnalyticsVisitors: "Kh\xE1ch truy c\u1EADp (duy nh\u1EA5t)",
+  consArticleFilterLabel: "L\u1ECDc theo ti\xEAu \u0111\u1EC1 b\xE0i vi\u1EBFt",
+  consColCommentRate: "T\u1EF7 l\u1EC7 b\xECnh lu\u1EADn",
+  consColEstRevenue: "Doanh thu \u01B0\u1EDBc t\xEDnh",
+  consColLikeRate: "T\u1EF7 l\u1EC7 th\xEDch",
+  consColScClicks: "Nh\u1EA5p SC",
+  consColScCtr: "CTR SC",
+  consColScImpressions: "L\u01B0\u1EE3t hi\u1EC3n th\u1ECB SC",
+  consColScPosition: "V\u1ECB tr\xED TB SC",
+  consDeviceDesktop: "M\xE1y t\xEDnh",
+  consDeviceMobile: "Di \u0111\u1ED9ng",
+  consDeviceTablet: "M\xE1y t\xEDnh b\u1EA3ng",
+  consDeviceUnknown: "Kh\xF4ng r\xF5",
+  consDowFri: "T6",
+  consDowMon: "T2",
+  consDowSat: "T7",
+  consDowSun: "CN",
+  consDowThu: "T5",
+  consDowTue: "T3",
+  consDowWed: "T4",
+  consEngComments: "B\xECnh lu\u1EADn \u0111\xE3 duy\u1EC7t",
+  consEngSubscriptions: "\u0110\u0103ng k\xFD m\u1EDBi",
+  consEstRevenue: "Doanh thu \u01B0\u1EDBc t\xEDnh (k\u1EF3)",
+  consEstRevenueNote: "Doanh thu \u01B0\u1EDBc t\xEDnh \u0111\u01B0\u1EE3c t\xEDnh t\u1EEB RPM gi\u1EA3 \u0111\u1ECBnh; \u0111\xE2y kh\xF4ng ph\u1EA3i d\u1EEF li\u1EC7u AdSense th\u1EF1c t\u1EBF.",
+  consEstRevenueUnit: "JPY (\u01B0\u1EDBc t\xEDnh)",
+  consKpiArticles: "S\u1ED1 b\xE0i \u0111\xE3 \u0111\u0103ng",
+  consKpiSave: "L\u01B0u m\u1EE5c ti\xEAu v\xE0 RPM",
+  consKpiSaved: "\u0110\xE3 l\u01B0u",
+  consKpiSearchViews: "L\u01B0u l\u01B0\u1EE3ng t\xECm ki\u1EBFm",
+  consKpiTarget: "m\u1EE5c ti\xEAu",
+  consKpiTitle: "KPI tu\u1EA7n n\xE0y (t\u1EEB th\u1EE9 Hai)",
+  consLifecycleD1: "Trong 24 gi\u1EDD sau khi \u0111\u0103ng",
+  consLifecycleD3: "1\u20133 ng\xE0y",
+  consLifecycleD30: "7\u201330 ng\xE0y",
+  consLifecycleD7: "3\u20137 ng\xE0y",
+  consLifecycleOver30: "Tr\xEAn 30 ng\xE0y",
+  consListFilterLabel: "L\u1ECDc theo t\xEAn, t\xEAn ng\u01B0\u1EDDi d\xF9ng ho\u1EB7c blog",
+  consListShowing: "\u0110ang hi\u1EC3n th\u1ECB {shown} / {total}",
+  consOutboundByArticle: "Theo b\xE0i vi\u1EBFt",
+  consOutboundByHost: "Theo m\xE1y ch\u1EE7 \u0111\xEDch",
+  consRpmLabel: "RPM gi\u1EA3 \u0111\u1ECBnh (JPY/1000 PV)",
+  consScrollAvgDepth: "\u0110\u1ED9 s\xE2u TB",
+  consScrollReadRate: "T\u1EF7 l\u1EC7 \u0111\u1ECDc h\u1EBFt (\u226590%)",
+  consScrollSamples: "S\u1ED1 m\u1EABu",
+  consSearchAvgResults: "K\u1EBFt qu\u1EA3 TB",
+  consSearchZeroTitle: "T\xECm ki\u1EBFm kh\xF4ng c\xF3 k\u1EBFt qu\u1EA3",
+  consShowMore: "Xem th\xEAm",
+  consSortByCommentRate: "Theo t\u1EF7 l\u1EC7 b\xECnh lu\u1EADn",
+  consSortByLikeRate: "Theo t\u1EF7 l\u1EC7 th\xEDch",
+  consSortByViews: "Theo l\u01B0\u1EE3t xem",
+  consSortLabel: "S\u1EAFp x\u1EBFp",
   popularBlogs: "Blog ph\u1ED5 bi\u1EBFn",
   editorialPolicy: "Ch\xEDnh s\xE1ch bi\xEAn t\u1EADp",
   editorialMetaDesc: "Ch\xEDnh s\xE1ch bi\xEAn t\u1EADp c\u1EE7a {site}: c\xE1ch x\u1EED l\xFD ngu\u1ED3n tin, t\u1ED1c \u0111\u1ED9 v\xE0 \u0111\u1ED9 ch\xEDnh x\xE1c, c\xE1ch \u0111\xEDnh ch\xEDnh, v\xE0 vi\u1EC7c t\xE1ch qu\u1EA3ng c\xE1o kh\u1ECFi b\xE0i vi\u1EBFt.",
@@ -61644,12 +63177,14 @@ function ssrFontPresentation(fonts, ownerPaid) {
 function pageHtml(opts) {
   const siteName = opts.siteName ?? SITE_TITLE;
   const redirect = opts.redirectHash ? `<script nonce="${cspNonceSync()}">if(!location.hash){location.replace("/"+location.search+${JSON.stringify(opts.redirectHash)});}</script>` : "";
+  const ssrBaseStyle = `<style>:root{color-scheme:light dark}body{margin:0 auto;max-width:760px;padding:24px 16px 48px;font-family:"Hiragino Kaku Gothic ProN","Hiragino Sans","Noto Sans JP",system-ui,-apple-system,"Segoe UI",sans-serif;line-height:1.8;color:#26221c;background:#fdfcf9}h1,h2,h3{line-height:1.4}a{color:#7a4b21}img{max-width:100%;height:auto}header img{max-width:80vw}pre,code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}table{border-collapse:collapse}th,td{border:1px solid #d8d2c4;padding:4px 8px}@media (prefers-color-scheme:dark){body{background:#171512;color:#f0ede6}a{color:#9aa8d6}th,td{border-color:#4a463d}}</style>`;
   const customCss = requestSsrStorage.getStore()?.customCss ?? "";
   const ssrFonts = ssrFontPresentation(requestSsrStorage.getStore()?.fonts, requestSsrStorage.getStore()?.ownerPaid ?? false);
   return `<!doctype html>
 <html lang="${escapeHtml(opts.uiLang ?? opts.lang ?? "ja")}">
   <head>
     <meta charset="utf-8" />
+    ${redirect}${ssrBaseStyle}
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>${escapeHtml(opts.title)}</title>
     <meta name="description" content="${escapeHtml(opts.description)}" />
@@ -61683,7 +63218,6 @@ ${opts.body}
       <p><a href="/about">${ssrT(opts.uiLang ?? PLATFORM_LANG, "aboutOperator")}</a> / <a href="/editorial">${ssrT(opts.uiLang ?? PLATFORM_LANG, "editorialPolicy")}</a> / <a href="/privacy">${ssrT(opts.uiLang ?? PLATFORM_LANG, "privacyPolicy")}</a> / <a href="/terms">${ssrT(opts.uiLang ?? PLATFORM_LANG, "termsOfService")}</a> / <a href="/policy">${ssrT(opts.uiLang ?? PLATFORM_LANG, "contentPolicy")}</a> / <a href="/takedown">${ssrT(opts.uiLang ?? PLATFORM_LANG, "takedownInfo")}</a> / <a href="/tokushoho">${ssrT(opts.uiLang ?? PLATFORM_LANG, "tokushohoLabel")}</a> / <a href="${PORTAL_BASE}/api-guide">${ssrT(opts.uiLang ?? PLATFORM_LANG, "apiGuideLabel")}</a> / <a href="/contact">${ssrT(opts.uiLang ?? PLATFORM_LANG, "contactLabel")}</a></p>
       <p>${ssrT(opts.uiLang ?? PLATFORM_LANG, "operatedBy")}: \u3053\u3053\u306B\u3083\u3059</p>
     </footer>
-    ${redirect}
   </body>
 </html>`;
 }
