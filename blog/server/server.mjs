@@ -33627,18 +33627,20 @@ function pctChangeOf(cur, prev) {
     return null;
   return Math.round((cur - prev) / prev * 1000) / 10;
 }
-async function adminAnalyticsImpl(ctx, days, blogId, groupId) {
+async function adminAnalyticsImpl(ctx, days, blogId, groupId, singleDate) {
   const db = ctx.db();
   const now = Date.now();
   const todayKey = jstDayKey(now);
   const todayStart = jstDayStartMs(todayKey);
-  const curStart = todayStart - (days - 1) * ANALYTICS_DAY_MS;
-  const curEnd = todayStart + ANALYTICS_DAY_MS;
-  const prevStart = curStart - days * ANALYTICS_DAY_MS;
+  const dayCount = singleDate ? 1 : days;
+  const curStart = singleDate ? jstDayStartMs(singleDate) : todayStart - (days - 1) * ANALYTICS_DAY_MS;
+  const curEnd = curStart + dayCount * ANALYTICS_DAY_MS;
+  const prevStart = curStart - dayCount * ANALYTICS_DAY_MS;
   const prevEnd = curStart;
+  const endKey = jstDayKey(curEnd - ANALYTICS_DAY_MS);
   const zeroFilled = (counts) => {
     const out = [];
-    for (let i = 0;i < days; i += 1) {
+    for (let i = 0;i < dayCount; i += 1) {
       const key = jstDayKey(curStart + i * ANALYTICS_DAY_MS);
       out.push({ date: key, views: counts.get(key) ?? 0 });
     }
@@ -33651,10 +33653,11 @@ async function adminAnalyticsImpl(ctx, days, blogId, groupId) {
   const prevTotalViews = sumOf(prevCounts);
   const series = zeroFilled(curCounts);
   const hourStart = now - 60 * 60 * 1000;
-  const todaySite = await analyticsCount(ctx, todayStart, curEnd, 0);
-  const todaySiteHour = await analyticsCount(ctx, hourStart, curEnd, 0);
-  const todayScoped = blogId > 0 ? await analyticsCount(ctx, todayStart, curEnd, blogId) : todaySite;
-  const todayScopedHour = blogId > 0 ? await analyticsCount(ctx, hourStart, curEnd, blogId) : todaySiteHour;
+  const todayEnd = todayStart + ANALYTICS_DAY_MS;
+  const todaySite = await analyticsCount(ctx, todayStart, todayEnd, 0);
+  const todaySiteHour = await analyticsCount(ctx, hourStart, todayEnd, 0);
+  const todayScoped = blogId > 0 ? await analyticsCount(ctx, todayStart, todayEnd, blogId) : todaySite;
+  const todayScopedHour = blogId > 0 ? await analyticsCount(ctx, hourStart, todayEnd, blogId) : todaySiteHour;
   const blogKeyExpr = sql`coalesce(${articles.blogId}, 1)`;
   const blogTotals = async (fromMs, toMs) => {
     const rows = await db.select({ blogKey: blogKeyExpr, n: sql`count(*)` }).from(viewEvents).innerJoin(articles, eq(viewEvents.articleId, articles.id)).where(and(gte(viewEvents.createdAt, new Date(fromMs)), lt(viewEvents.createdAt, new Date(toMs)))).groupBy(blogKeyExpr);
@@ -33716,7 +33719,7 @@ async function adminAnalyticsImpl(ctx, days, blogId, groupId) {
     const settingsForSc = await loadSettings(ctx);
     const thisBlog = blogRows.find((b) => b.id === blogId);
     const scAgg = new Map;
-    const scRowsAll = await db.select().from(scMetrics).where(and(gte(scMetrics.date, jstDayKey(curStart)), lte(scMetrics.date, todayKey)));
+    const scRowsAll = await db.select().from(scMetrics).where(and(gte(scMetrics.date, jstDayKey(curStart)), lte(scMetrics.date, endKey)));
     for (const r of scRowsAll) {
       const cur = scAgg.get(r.url) ?? { imp: 0, clicks: 0, wpos: 0, posSum: 0, rows: 0 };
       cur.imp += r.impressions;
@@ -33816,8 +33819,8 @@ async function adminAnalyticsImpl(ctx, days, blogId, groupId) {
     newVisitors: periodVisitorSet.size - repeatVisitors,
     repeatVisitors
   };
-  const todaySiteVisitors = (await visitorSet(todayStart, curEnd, 0)).size;
-  const todayScopedVisitors = blogId > 0 ? (await visitorSet(todayStart, curEnd, blogId)).size : todaySiteVisitors;
+  const todaySiteVisitors = (await visitorSet(todayStart, todayEnd, 0)).size;
+  const todayScopedVisitors = blogId > 0 ? (await visitorSet(todayStart, todayEnd, blogId)).size : todaySiteVisitors;
   const minVisitorRow = await db.select({ m: sql`min(${viewEvents.createdAt})` }).from(viewEvents).where(sql`${viewEvents.visitorId} is not null`);
   const visitorSince = minVisitorRow[0]?.m != null ? jstDayKey(Number(minVisitorRow[0].m)) : null;
   const dowExpr = sql`cast(strftime('%w', (${viewEvents.createdAt} / 1000) + 32400, 'unixepoch') as integer)`;
@@ -33830,6 +33833,13 @@ async function adminAnalyticsImpl(ctx, days, blogId, groupId) {
     hour: Number(r.hour),
     views: Number(r.n)
   })).sort((a, b) => a.dow - b.dow || a.hour - b.hour);
+  const hrBase = db.select({ hour: hourExpr, n: sql`count(*)` }).from(viewEvents);
+  const hrRows = blogId > 0 ? await hrBase.innerJoin(articles, eq(viewEvents.articleId, articles.id)).where(and(...hmConds)).groupBy(hourExpr) : await hrBase.where(and(...hmConds)).groupBy(hourExpr);
+  const hrMap = new Map(hrRows.map((r) => [Number(r.hour), Number(r.n)]));
+  const hourly = Array.from({ length: 24 }, (_, hour) => ({
+    hour,
+    views: hrMap.get(hour) ?? 0
+  }));
   const lifecycleExpr = sql`case when ${articles.publishedAt} is null then 'unknown' when (${viewEvents.createdAt} - ${articles.publishedAt}) < 86400000 then '0-1d' when (${viewEvents.createdAt} - ${articles.publishedAt}) < 259200000 then '1-3d' when (${viewEvents.createdAt} - ${articles.publishedAt}) < 604800000 then '3-7d' when (${viewEvents.createdAt} - ${articles.publishedAt}) < 2592000000 then '7-30d' else '30d+' end`;
   const lcConds = [
     gte(viewEvents.createdAt, new Date(curStart)),
@@ -33986,7 +33996,7 @@ async function adminAnalyticsImpl(ctx, days, blogId, groupId) {
   const comDayRows = await db.select({ day: comDayExpr, n: sql`count(*)` }).from(comments).innerJoin(articles, eq(comments.articleId, articles.id)).where(and(...comConds)).groupBy(comDayExpr);
   const comByDay = new Map(comDayRows.map((r) => [r.day, Number(r.n)]));
   const engagementSeries = [];
-  for (let i = 0;i < days; i += 1) {
+  for (let i = 0;i < dayCount; i += 1) {
     const key = jstDayKey(curStart + i * ANALYTICS_DAY_MS);
     engagementSeries.push({
       date: key,
@@ -34057,9 +34067,12 @@ async function adminAnalyticsImpl(ctx, days, blogId, groupId) {
   const dataSince = minRow[0]?.m != null ? jstDayKey(Number(minRow[0].m)) : null;
   const referrerSince = minRefRow[0]?.m != null ? jstDayKey(Number(minRefRow[0].m)) : null;
   return {
-    days,
+    days: dayCount,
+    mode: singleDate ? "day" : "range",
+    selectedDate: singleDate ?? null,
+    hourly,
     startDate: jstDayKey(curStart),
-    endDate: todayKey,
+    endDate: endKey,
     prevStartDate: jstDayKey(prevStart),
     prevEndDate: jstDayKey(prevEnd - ANALYTICS_DAY_MS),
     dataSince,
@@ -41489,15 +41502,19 @@ Sitemap: ${base}/sitemap.xml`;
     }
   }),
   adminGetAnalytics: defineAction({
-    description: "Operator: console access analytics (\xA723). Site-wide or per-blog daily impressions (JST days) with previous-period comparison, today's quick stats, per-article group ranking + trend, and referrer categories \u2014 all aggregated in SQL over view_events.",
+    description: "Operator: console access analytics (\xA723). Site-wide or per-blog daily impressions (JST days) with previous-period comparison, today's quick stats, per-article group ranking + trend, and referrer categories \u2014 all aggregated in SQL over view_events. \xA725 CC-2 (J-152): an optional `date` (YYYY-MM-DD, JST) switches to single-day mode \u2014 the period is that one day, the comparison is the previous day, and the response carries mode/selectedDate plus the per-hour breakdown.",
     request: object({
       token: string2().max(200).default(""),
       days: number2().int().refine((d) => d === 7 || d === 30 || d === 90, "days must be 7, 30 or 90").default(30),
       blogId: number2().int().min(0).default(0),
-      groupId: number2().int().min(0).default(0)
+      groupId: number2().int().min(0).default(0),
+      date: string2().regex(/^\d{4}-\d{2}-\d{2}$/, "date must be YYYY-MM-DD").optional()
     }),
     response: object({
       days: number2(),
+      mode: string2(),
+      selectedDate: string2().nullable(),
+      hourly: array(object({ hour: number2(), views: number2() })),
       startDate: string2(),
       endDate: string2(),
       prevStartDate: string2(),
@@ -41624,7 +41641,15 @@ Sitemap: ${base}/sitemap.xml`;
     }),
     async handler(ctx, args) {
       await requirePlatformAdmin(ctx, args.token || undefined);
-      return adminAnalyticsImpl(ctx, args.days, args.blogId, args.groupId);
+      let singleDate = null;
+      if (args.date) {
+        const start = jstDayStartMs(args.date);
+        if (!Number.isFinite(start) || jstDayKey(start) !== args.date || start > jstDayStartMs(jstDayKey(Date.now()))) {
+          throw new Error("\u65E5\u4ED8\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093\uFF08\u5B9F\u5728\u3059\u308B\u904E\u53BB\u307E\u305F\u306F\u5F53\u65E5\u306E\u65E5\u4ED8\u3092\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044\uFF09");
+        }
+        singleDate = args.date;
+      }
+      return adminAnalyticsImpl(ctx, args.days, args.blogId, args.groupId, singleDate);
     }
   }),
   adminImportScMetrics: defineAction({
@@ -44167,6 +44192,25 @@ var ja_default = {
   consAnalyticsRange7: "7\u65E5\u9593",
   consAnalyticsRange30: "30\u65E5\u9593",
   consAnalyticsRange90: "90\u65E5\u9593",
+  consAnalyticsRangeToday: "\u4ECA\u65E5",
+  consAnalyticsRangeYesterday: "\u6628\u65E5",
+  consAnalyticsDateLabel: "\u65E5\u4ED8\u3092\u6307\u5B9A",
+  consAnalyticsPrevDay: "\u524D\u65E5",
+  consAnalyticsPrevDayCompare: "\u524D\u65E5\u6BD4",
+  consAnalyticsHourlyTitle: "\u6642\u9593\u5E2F\u5225",
+  consHeatmapHint: "\u30BB\u30EB\u306B\u89E6\u308C\u308B\u3068\u6570\u5024\u304C\u8868\u793A\u3055\u308C\u307E\u3059",
+  consShowAll: "\u3059\u3079\u3066\u8868\u793A",
+  consShowLess: "\u6298\u308A\u305F\u305F\u3080",
+  consPublishCalendarNote: "\u30BB\u30EB\u306E\u6570\u5B57\u306F\u3001\u305D\u306E\u65E5\u306B\u516C\u958B\u3057\u305F\u8A18\u4E8B\u6570\u3067\u3059",
+  consAnnStartLabel: "\u8868\u793A\u958B\u59CB",
+  consAnnEndLabel: "\u8868\u793A\u7D42\u4E86",
+  consAnnDaysLabel: "\u8868\u793A\u65E5\u6570\uFF08\u958B\u59CB\u304B\u3089\uFF09",
+  consAnnNoExpiry: "\u7121\u671F\u9650",
+  consAnnStatusLive: "\u8868\u793A\u4E2D",
+  consAnnStatusScheduled: "\u8868\u793A\u671F\u9593\u524D",
+  consAnnStatusEnded: "\u7D42\u4E86",
+  consAnnWindowNote: "\u8868\u793A\u958B\u59CB\u3092\u6307\u5B9A\u3059\u308B\u3068\u305D\u306E\u6642\u523B\u304B\u3089\u3001\u8868\u793A\u7D42\u4E86\u3092\u6307\u5B9A\u3059\u308B\u3068\u305D\u306E\u6642\u523B\u307E\u3067\u8868\u793A\u3055\u308C\u307E\u3059\u3002\u8868\u793A\u65E5\u6570\u3092\u5165\u308C\u308B\u3068\u3001\u958B\u59CB\u304B\u3089\u305D\u306E\u65E5\u6570\u3067\u7D42\u4E86\u3092\u81EA\u52D5\u8A2D\u5B9A\u3057\u307E\u3059\uFF08\u7D42\u4E86\u3092\u76F4\u63A5\u6307\u5B9A\u3057\u305F\u5834\u5408\u306F\u305D\u3061\u3089\u304C\u512A\u5148\uFF09\u3002\u958B\u59CB\u304C\u7A7A\u6B04\u306E\u5834\u5408\u306F\u4E0B\u66F8\u304D\u3001\u7D42\u4E86\u304C\u7A7A\u6B04\u306E\u5834\u5408\u306F\u7121\u671F\u9650\u3067\u3001\u5F93\u6765\u3069\u304A\u308A\u306E\u6271\u3044\u3067\u3059",
+  consEditAnnouncement: "\u304A\u77E5\u3089\u305B\u3092\u7DE8\u96C6",
   consAnalyticsAllBlogs: "\u30B5\u30A4\u30C8\u5168\u4F53\uFF08\u5168\u30D6\u30ED\u30B0\uFF09",
   consAnalyticsBlogTable: "\u30D6\u30ED\u30B0\u5225",
   consAnalyticsArticleRanking: "\u8A18\u4E8B\u5225\u30E9\u30F3\u30AD\u30F3\u30B0",
@@ -45618,6 +45662,25 @@ var en_default2 = {
   consAnalyticsRange7: "7 days",
   consAnalyticsRange30: "30 days",
   consAnalyticsRange90: "90 days",
+  consAnalyticsRangeToday: "Today",
+  consAnalyticsRangeYesterday: "Yesterday",
+  consAnalyticsDateLabel: "Pick a date",
+  consAnalyticsPrevDay: "Prev. day",
+  consAnalyticsPrevDayCompare: "vs prev. day",
+  consAnalyticsHourlyTitle: "By hour",
+  consHeatmapHint: "Hover or tap a cell to see its value",
+  consShowAll: "Show all",
+  consShowLess: "Collapse",
+  consPublishCalendarNote: "Each cell shows the number of articles published that day.",
+  consAnnStartLabel: "Display start",
+  consAnnEndLabel: "Display end",
+  consAnnDaysLabel: "Display days (from start)",
+  consAnnNoExpiry: "No end date",
+  consAnnStatusLive: "Live",
+  consAnnStatusScheduled: "Scheduled",
+  consAnnStatusEnded: "Ended",
+  consAnnWindowNote: "With a start set, the announcement appears from that time; with an end set, it disappears at that time. Entering display days derives the end from the start (a directly entered end wins). Empty fields behave as before: no start = draft, no end = open-ended.",
+  consEditAnnouncement: "Edit announcement",
   consAnalyticsAllBlogs: "Whole site (all blogs)",
   consAnalyticsBlogTable: "By blog",
   consAnalyticsArticleRanking: "Articles ranking",
@@ -47069,6 +47132,25 @@ var zh_default = {
   consAnalyticsRange7: "7\u5929",
   consAnalyticsRange30: "30\u5929",
   consAnalyticsRange90: "90\u5929",
+  consAnalyticsRangeToday: "\u4ECA\u5929",
+  consAnalyticsRangeYesterday: "\u6628\u5929",
+  consAnalyticsDateLabel: "\u9009\u62E9\u65E5\u671F",
+  consAnalyticsPrevDay: "\u524D\u4E00\u5929",
+  consAnalyticsPrevDayCompare: "\u4E0E\u524D\u4E00\u5929\u6BD4\u8F83",
+  consAnalyticsHourlyTitle: "\u6309\u5C0F\u65F6",
+  consHeatmapHint: "\u89E6\u6478\u6216\u70B9\u51FB\u5355\u5143\u683C\u53EF\u67E5\u770B\u6570\u503C",
+  consShowAll: "\u663E\u793A\u5168\u90E8",
+  consShowLess: "\u6298\u53E0",
+  consPublishCalendarNote: "\u6BCF\u4E2A\u5355\u5143\u683C\u663E\u793A\u5F53\u5929\u53D1\u5E03\u7684\u6587\u7AE0\u6570\u91CF\u3002",
+  consAnnStartLabel: "\u663E\u793A\u5F00\u59CB",
+  consAnnEndLabel: "\u663E\u793A\u7ED3\u675F",
+  consAnnDaysLabel: "\u663E\u793A\u5929\u6570\uFF08\u4ECE\u5F00\u59CB\u8D77\uFF09",
+  consAnnNoExpiry: "\u65E0\u671F\u9650",
+  consAnnStatusLive: "\u663E\u793A\u4E2D",
+  consAnnStatusScheduled: "\u5C1A\u672A\u5F00\u59CB",
+  consAnnStatusEnded: "\u5DF2\u7ED3\u675F",
+  consAnnWindowNote: "\u8BBE\u7F6E\u5F00\u59CB\u65F6\u95F4\u540E\uFF0C\u516C\u544A\u5C06\u4ECE\u8BE5\u65F6\u95F4\u8D77\u663E\u793A\uFF1B\u8BBE\u7F6E\u7ED3\u675F\u65F6\u95F4\u540E\uFF0C\u5C06\u5728\u8BE5\u65F6\u95F4\u505C\u6B62\u663E\u793A\u3002\u586B\u5199\u663E\u793A\u5929\u6570\u53EF\u6839\u636E\u5F00\u59CB\u65F6\u95F4\u81EA\u52A8\u8BA1\u7B97\u7ED3\u675F\u65F6\u95F4\uFF08\u76F4\u63A5\u586B\u5199\u7684\u7ED3\u675F\u65F6\u95F4\u4F18\u5148\uFF09\u3002\u7559\u7A7A\u7684\u5B57\u6BB5\u4E0E\u4EE5\u5F80\u76F8\u540C\uFF1A\u65E0\u5F00\u59CB\u65F6\u95F4\u4E3A\u8349\u7A3F\uFF0C\u65E0\u7ED3\u675F\u65F6\u95F4\u4E3A\u65E0\u671F\u9650\u3002",
+  consEditAnnouncement: "\u7F16\u8F91\u516C\u544A",
   consAnalyticsAllBlogs: "\u5168\u7AD9\uFF08\u5168\u90E8\u535A\u5BA2\uFF09",
   consAnalyticsBlogTable: "\u6309\u535A\u5BA2",
   consAnalyticsArticleRanking: "\u6587\u7AE0\u6392\u884C",
@@ -48520,6 +48602,25 @@ var ko_default = {
   consAnalyticsRange7: "7\uC77C",
   consAnalyticsRange30: "30\uC77C",
   consAnalyticsRange90: "90\uC77C",
+  consAnalyticsRangeToday: "\uC624\uB298",
+  consAnalyticsRangeYesterday: "\uC5B4\uC81C",
+  consAnalyticsDateLabel: "\uB0A0\uC9DC \uC120\uD0DD",
+  consAnalyticsPrevDay: "\uC804\uB0A0",
+  consAnalyticsPrevDayCompare: "\uC804\uB0A0 \uB300\uBE44",
+  consAnalyticsHourlyTitle: "\uC2DC\uAC04\uB300\uBCC4",
+  consHeatmapHint: "\uC140\uC744 \uB204\uB974\uBA74 \uAC12\uC774 \uD45C\uC2DC\uB429\uB2C8\uB2E4",
+  consShowAll: "\uBAA8\uB450 \uD45C\uC2DC",
+  consShowLess: "\uC811\uAE30",
+  consPublishCalendarNote: "\uAC01 \uC140\uC740 \uADF8\uB0A0 \uAC8C\uC2DC\uD55C \uAE30\uC0AC \uC218\uC785\uB2C8\uB2E4.",
+  consAnnStartLabel: "\uD45C\uC2DC \uC2DC\uC791",
+  consAnnEndLabel: "\uD45C\uC2DC \uC885\uB8CC",
+  consAnnDaysLabel: "\uD45C\uC2DC \uC77C\uC218(\uC2DC\uC791\uBD80\uD130)",
+  consAnnNoExpiry: "\uBB34\uAE30\uD55C",
+  consAnnStatusLive: "\uD45C\uC2DC \uC911",
+  consAnnStatusScheduled: "\uC2DC\uC791 \uC804",
+  consAnnStatusEnded: "\uC885\uB8CC",
+  consAnnWindowNote: "\uC2DC\uC791\uC744 \uC9C0\uC815\uD558\uBA74 \uADF8 \uC2DC\uAC01\uBD80\uD130, \uC885\uB8CC\uB97C \uC9C0\uC815\uD558\uBA74 \uADF8 \uC2DC\uAC01\uAE4C\uC9C0 \uD45C\uC2DC\uB429\uB2C8\uB2E4. \uD45C\uC2DC \uC77C\uC218\uB97C \uC785\uB825\uD558\uBA74 \uC2DC\uC791\uC744 \uAE30\uC900\uC73C\uB85C \uC885\uB8CC\uAC00 \uC790\uB3D9 \uC124\uC815\uB429\uB2C8\uB2E4(\uC885\uB8CC\uB97C \uC9C1\uC811 \uC9C0\uC815\uD55C \uACBD\uC6B0 \uADF8\uCABD\uC774 \uC6B0\uC120). \uBE48 \uD56D\uBAA9\uC740 \uAE30\uC874\uACFC \uAC19\uC2B5\uB2C8\uB2E4: \uC2DC\uC791 \uC5C6\uC74C\uC740 \uCD08\uC548, \uC885\uB8CC \uC5C6\uC74C\uC740 \uBB34\uAE30\uD55C.",
+  consEditAnnouncement: "\uACF5\uC9C0 \uD3B8\uC9D1",
   consAnalyticsAllBlogs: "\uC0AC\uC774\uD2B8 \uC804\uCCB4(\uBAA8\uB4E0 \uBE14\uB85C\uADF8)",
   consAnalyticsBlogTable: "\uBE14\uB85C\uADF8\uBCC4",
   consAnalyticsArticleRanking: "\uAE00\uBCC4 \uB7AD\uD0B9",
@@ -49971,6 +50072,25 @@ var zh_Hant_default = {
   consAnalyticsRange7: "7\u5929",
   consAnalyticsRange30: "30\u5929",
   consAnalyticsRange90: "90\u5929",
+  consAnalyticsRangeToday: "\u4ECA\u5929",
+  consAnalyticsRangeYesterday: "\u6628\u5929",
+  consAnalyticsDateLabel: "\u9078\u64C7\u65E5\u671F",
+  consAnalyticsPrevDay: "\u524D\u4E00\u5929",
+  consAnalyticsPrevDayCompare: "\u8207\u524D\u4E00\u5929\u6BD4\u8F03",
+  consAnalyticsHourlyTitle: "\u6309\u5C0F\u6642",
+  consHeatmapHint: "\u89F8\u6478\u6216\u9EDE\u64CA\u5132\u5B58\u683C\u53EF\u67E5\u770B\u6578\u503C",
+  consShowAll: "\u986F\u793A\u5168\u90E8",
+  consShowLess: "\u647A\u758A",
+  consPublishCalendarNote: "\u6BCF\u500B\u5132\u5B58\u683C\u986F\u793A\u7576\u5929\u767C\u4F48\u7684\u6587\u7AE0\u6578\u91CF\u3002",
+  consAnnStartLabel: "\u986F\u793A\u958B\u59CB",
+  consAnnEndLabel: "\u986F\u793A\u7D50\u675F",
+  consAnnDaysLabel: "\u986F\u793A\u5929\u6578\uFF08\u5F9E\u958B\u59CB\u8D77\uFF09",
+  consAnnNoExpiry: "\u7121\u671F\u9650",
+  consAnnStatusLive: "\u986F\u793A\u4E2D",
+  consAnnStatusScheduled: "\u5C1A\u672A\u958B\u59CB",
+  consAnnStatusEnded: "\u5DF2\u7D50\u675F",
+  consAnnWindowNote: "\u8A2D\u5B9A\u958B\u59CB\u6642\u9593\u5F8C\uFF0C\u516C\u544A\u5C07\u5F9E\u8A72\u6642\u9593\u8D77\u986F\u793A\uFF1B\u8A2D\u5B9A\u7D50\u675F\u6642\u9593\u5F8C\uFF0C\u5C07\u5728\u8A72\u6642\u9593\u505C\u6B62\u986F\u793A\u3002\u586B\u5BEB\u986F\u793A\u5929\u6578\u53EF\u6839\u64DA\u958B\u59CB\u6642\u9593\u81EA\u52D5\u8A08\u7B97\u7D50\u675F\u6642\u9593\uFF08\u76F4\u63A5\u586B\u5BEB\u7684\u7D50\u675F\u6642\u9593\u512A\u5148\uFF09\u3002\u7559\u7A7A\u7684\u6B04\u4F4D\u8207\u4EE5\u5F80\u76F8\u540C\uFF1A\u7121\u958B\u59CB\u6642\u9593\u70BA\u8349\u7A3F\uFF0C\u7121\u7D50\u675F\u6642\u9593\u70BA\u7121\u671F\u9650\u3002",
+  consEditAnnouncement: "\u7DE8\u8F2F\u516C\u544A",
   consAnalyticsAllBlogs: "\u5168\u7AD9\uFF08\u5168\u90E8\u90E8\u843D\u683C\uFF09",
   consAnalyticsBlogTable: "\u4F9D\u90E8\u843D\u683C",
   consAnalyticsArticleRanking: "\u6587\u7AE0\u6392\u884C",
@@ -51422,6 +51542,25 @@ var es_default = {
   consAnalyticsRange7: "7 d\xEDas",
   consAnalyticsRange30: "30 d\xEDas",
   consAnalyticsRange90: "90 d\xEDas",
+  consAnalyticsRangeToday: "Hoy",
+  consAnalyticsRangeYesterday: "Ayer",
+  consAnalyticsDateLabel: "Elegir una fecha",
+  consAnalyticsPrevDay: "D\xEDa anterior",
+  consAnalyticsPrevDayCompare: "vs. d\xEDa anterior",
+  consAnalyticsHourlyTitle: "Por hora",
+  consHeatmapHint: "Pase el cursor o toque una celda para ver su valor",
+  consShowAll: "Mostrar todo",
+  consShowLess: "Contraer",
+  consPublishCalendarNote: "Cada celda muestra el n\xFAmero de art\xEDculos publicados ese d\xEDa.",
+  consAnnStartLabel: "Inicio de visualizaci\xF3n",
+  consAnnEndLabel: "Fin de visualizaci\xF3n",
+  consAnnDaysLabel: "D\xEDas de visualizaci\xF3n (desde el inicio)",
+  consAnnNoExpiry: "Sin fecha de fin",
+  consAnnStatusLive: "En curso",
+  consAnnStatusScheduled: "Programado",
+  consAnnStatusEnded: "Finalizado",
+  consAnnWindowNote: "Con un inicio definido, el anuncio aparece desde ese momento; con un fin definido, desaparece en ese momento. Al introducir los d\xEDas de visualizaci\xF3n, el fin se calcula desde el inicio (un fin introducido directamente tiene prioridad). Los campos vac\xEDos se comportan como antes: sin inicio = borrador, sin fin = indefinido.",
+  consEditAnnouncement: "Editar anuncio",
   consAnalyticsAllBlogs: "Todo el sitio (todos los blogs)",
   consAnalyticsBlogTable: "Por blog",
   consAnalyticsArticleRanking: "Ranking de art\xEDculos",
@@ -52873,6 +53012,25 @@ var fr_default = {
   consAnalyticsRange7: "7 jours",
   consAnalyticsRange30: "30 jours",
   consAnalyticsRange90: "90 jours",
+  consAnalyticsRangeToday: "Aujourd'hui",
+  consAnalyticsRangeYesterday: "Hier",
+  consAnalyticsDateLabel: "Choisir une date",
+  consAnalyticsPrevDay: "Jour pr\xE9c\xE9dent",
+  consAnalyticsPrevDayCompare: "vs jour pr\xE9c\xE9dent",
+  consAnalyticsHourlyTitle: "Par heure",
+  consHeatmapHint: "Survolez ou touchez une cellule pour voir sa valeur",
+  consShowAll: "Tout afficher",
+  consShowLess: "R\xE9duire",
+  consPublishCalendarNote: "Chaque cellule indique le nombre d'articles publi\xE9s ce jour-l\xE0.",
+  consAnnStartLabel: "D\xE9but d'affichage",
+  consAnnEndLabel: "Fin d'affichage",
+  consAnnDaysLabel: "Jours d'affichage (\xE0 partir du d\xE9but)",
+  consAnnNoExpiry: "Sans date de fin",
+  consAnnStatusLive: "En cours",
+  consAnnStatusScheduled: "Programm\xE9",
+  consAnnStatusEnded: "Termin\xE9",
+  consAnnWindowNote: "Avec un d\xE9but d\xE9fini, l'annonce appara\xEEt \xE0 partir de ce moment ; avec une fin d\xE9finie, elle dispara\xEEt \xE0 ce moment. Saisir les jours d'affichage calcule la fin \xE0 partir du d\xE9but (une fin saisie directement est prioritaire). Les champs vides se comportent comme avant : pas de d\xE9but = brouillon, pas de fin = illimit\xE9.",
+  consEditAnnouncement: "Modifier l'annonce",
   consAnalyticsAllBlogs: "Tout le site (tous les blogs)",
   consAnalyticsBlogTable: "Par blog",
   consAnalyticsArticleRanking: "Classement des articles",
@@ -54324,6 +54482,25 @@ var de_default = {
   consAnalyticsRange7: "7 Tage",
   consAnalyticsRange30: "30 Tage",
   consAnalyticsRange90: "90 Tage",
+  consAnalyticsRangeToday: "Heute",
+  consAnalyticsRangeYesterday: "Gestern",
+  consAnalyticsDateLabel: "Datum w\xE4hlen",
+  consAnalyticsPrevDay: "Vortag",
+  consAnalyticsPrevDayCompare: "vs. Vortag",
+  consAnalyticsHourlyTitle: "Nach Stunde",
+  consHeatmapHint: "Zelle ber\xFChren oder antippen, um den Wert zu sehen",
+  consShowAll: "Alle anzeigen",
+  consShowLess: "Einklappen",
+  consPublishCalendarNote: "Jede Zelle zeigt die Anzahl der an diesem Tag ver\xF6ffentlichten Artikel.",
+  consAnnStartLabel: "Anzeigebeginn",
+  consAnnEndLabel: "Anzeigeende",
+  consAnnDaysLabel: "Anzeigetage (ab Beginn)",
+  consAnnNoExpiry: "Kein Enddatum",
+  consAnnStatusLive: "Wird angezeigt",
+  consAnnStatusScheduled: "Geplant",
+  consAnnStatusEnded: "Beendet",
+  consAnnWindowNote: "Mit einem Beginn erscheint die Mitteilung ab diesem Zeitpunkt; mit einem Ende verschwindet sie zu diesem Zeitpunkt. Die Eingabe von Anzeigetagen berechnet das Ende aus dem Beginn (ein direkt eingegebenes Ende hat Vorrang). Leere Felder verhalten sich wie bisher: kein Beginn = Entwurf, kein Ende = unbefristet.",
+  consEditAnnouncement: "Mitteilung bearbeiten",
   consAnalyticsAllBlogs: "Gesamte Website (alle Blogs)",
   consAnalyticsBlogTable: "Nach Blog",
   consAnalyticsArticleRanking: "Artikel-Ranking",
@@ -55775,6 +55952,25 @@ var pt_default = {
   consAnalyticsRange7: "7 dias",
   consAnalyticsRange30: "30 dias",
   consAnalyticsRange90: "90 dias",
+  consAnalyticsRangeToday: "Hoje",
+  consAnalyticsRangeYesterday: "Ontem",
+  consAnalyticsDateLabel: "Escolher uma data",
+  consAnalyticsPrevDay: "Dia anterior",
+  consAnalyticsPrevDayCompare: "vs. dia anterior",
+  consAnalyticsHourlyTitle: "Por hora",
+  consHeatmapHint: "Passe o cursor ou toque numa c\xE9lula para ver o valor",
+  consShowAll: "Mostrar tudo",
+  consShowLess: "Recolher",
+  consPublishCalendarNote: "Cada c\xE9lula mostra o n\xFAmero de artigos publicados nesse dia.",
+  consAnnStartLabel: "In\xEDcio da exibi\xE7\xE3o",
+  consAnnEndLabel: "Fim da exibi\xE7\xE3o",
+  consAnnDaysLabel: "Dias de exibi\xE7\xE3o (a partir do in\xEDcio)",
+  consAnnNoExpiry: "Sem data de fim",
+  consAnnStatusLive: "Em exibi\xE7\xE3o",
+  consAnnStatusScheduled: "Agendado",
+  consAnnStatusEnded: "Encerrado",
+  consAnnWindowNote: "Com um in\xEDcio definido, o an\xFAncio aparece a partir desse momento; com um fim definido, desaparece nesse momento. Introduzir os dias de exibi\xE7\xE3o calcula o fim a partir do in\xEDcio (um fim introduzido diretamente tem prioridade). Os campos vazios comportam-se como antes: sem in\xEDcio = rascunho, sem fim = indefinido.",
+  consEditAnnouncement: "Editar an\xFAncio",
   consAnalyticsAllBlogs: "Todo o site (todos os blogs)",
   consAnalyticsBlogTable: "Por blog",
   consAnalyticsArticleRanking: "Ranking de artigos",
@@ -57226,6 +57422,25 @@ var ru_default = {
   consAnalyticsRange7: "7 \u0434\u043D\u0435\u0439",
   consAnalyticsRange30: "30 \u0434\u043D\u0435\u0439",
   consAnalyticsRange90: "90 \u0434\u043D\u0435\u0439",
+  consAnalyticsRangeToday: "\u0421\u0435\u0433\u043E\u0434\u043D\u044F",
+  consAnalyticsRangeYesterday: "\u0412\u0447\u0435\u0440\u0430",
+  consAnalyticsDateLabel: "\u0412\u044B\u0431\u0440\u0430\u0442\u044C \u0434\u0430\u0442\u0443",
+  consAnalyticsPrevDay: "\u041F\u0440\u0435\u0434. \u0434\u0435\u043D\u044C",
+  consAnalyticsPrevDayCompare: "\u043A \u043F\u0440\u0435\u0434. \u0434\u043D\u044E",
+  consAnalyticsHourlyTitle: "\u041F\u043E \u0447\u0430\u0441\u0430\u043C",
+  consHeatmapHint: "\u041D\u0430\u0432\u0435\u0434\u0438\u0442\u0435 \u043A\u0443\u0440\u0441\u043E\u0440 \u0438\u043B\u0438 \u043A\u043E\u0441\u043D\u0438\u0442\u0435\u0441\u044C \u044F\u0447\u0435\u0439\u043A\u0438, \u0447\u0442\u043E\u0431\u044B \u0443\u0432\u0438\u0434\u0435\u0442\u044C \u0437\u043D\u0430\u0447\u0435\u043D\u0438\u0435",
+  consShowAll: "\u041F\u043E\u043A\u0430\u0437\u0430\u0442\u044C \u0432\u0441\u0435",
+  consShowLess: "\u0421\u0432\u0435\u0440\u043D\u0443\u0442\u044C",
+  consPublishCalendarNote: "\u041A\u0430\u0436\u0434\u0430\u044F \u044F\u0447\u0435\u0439\u043A\u0430 \u043F\u043E\u043A\u0430\u0437\u044B\u0432\u0430\u0435\u0442 \u043A\u043E\u043B\u0438\u0447\u0435\u0441\u0442\u0432\u043E \u0441\u0442\u0430\u0442\u0435\u0439, \u043E\u043F\u0443\u0431\u043B\u0438\u043A\u043E\u0432\u0430\u043D\u043D\u044B\u0445 \u0432 \u044D\u0442\u043E\u0442 \u0434\u0435\u043D\u044C.",
+  consAnnStartLabel: "\u041D\u0430\u0447\u0430\u043B\u043E \u043F\u043E\u043A\u0430\u0437\u0430",
+  consAnnEndLabel: "\u041A\u043E\u043D\u0435\u0446 \u043F\u043E\u043A\u0430\u0437\u0430",
+  consAnnDaysLabel: "\u0414\u043D\u0435\u0439 \u043F\u043E\u043A\u0430\u0437\u0430 (\u043E\u0442 \u043D\u0430\u0447\u0430\u043B\u0430)",
+  consAnnNoExpiry: "\u0411\u0435\u0437 \u0434\u0430\u0442\u044B \u043E\u043A\u043E\u043D\u0447\u0430\u043D\u0438\u044F",
+  consAnnStatusLive: "\u041F\u043E\u043A\u0430\u0437\u044B\u0432\u0430\u0435\u0442\u0441\u044F",
+  consAnnStatusScheduled: "\u0417\u0430\u043F\u043B\u0430\u043D\u0438\u0440\u043E\u0432\u0430\u043D\u043E",
+  consAnnStatusEnded: "\u0417\u0430\u0432\u0435\u0440\u0448\u0435\u043D\u043E",
+  consAnnWindowNote: "\u0415\u0441\u043B\u0438 \u0437\u0430\u0434\u0430\u043D\u043E \u043D\u0430\u0447\u0430\u043B\u043E, \u043E\u0431\u044A\u044F\u0432\u043B\u0435\u043D\u0438\u0435 \u043F\u043E\u044F\u0432\u043B\u044F\u0435\u0442\u0441\u044F \u0441 \u044D\u0442\u043E\u0433\u043E \u043C\u043E\u043C\u0435\u043D\u0442\u0430; \u0435\u0441\u043B\u0438 \u0437\u0430\u0434\u0430\u043D \u043A\u043E\u043D\u0435\u0446 \u2014 \u0438\u0441\u0447\u0435\u0437\u0430\u0435\u0442 \u0432 \u044D\u0442\u043E\u0442 \u043C\u043E\u043C\u0435\u043D\u0442. \u0412\u0432\u043E\u0434 \u0434\u043D\u0435\u0439 \u043F\u043E\u043A\u0430\u0437\u0430 \u0432\u044B\u0447\u0438\u0441\u043B\u044F\u0435\u0442 \u043A\u043E\u043D\u0435\u0446 \u043E\u0442 \u043D\u0430\u0447\u0430\u043B\u0430 (\u043D\u0430\u043F\u0440\u044F\u043C\u0443\u044E \u0432\u0432\u0435\u0434\u0451\u043D\u043D\u044B\u0439 \u043A\u043E\u043D\u0435\u0446 \u0438\u043C\u0435\u0435\u0442 \u043F\u0440\u0438\u043E\u0440\u0438\u0442\u0435\u0442). \u041F\u0443\u0441\u0442\u044B\u0435 \u043F\u043E\u043B\u044F \u0440\u0430\u0431\u043E\u0442\u0430\u044E\u0442 \u043A\u0430\u043A \u0440\u0430\u043D\u044C\u0448\u0435: \u043D\u0435\u0442 \u043D\u0430\u0447\u0430\u043B\u0430 = \u0447\u0435\u0440\u043D\u043E\u0432\u0438\u043A, \u043D\u0435\u0442 \u043A\u043E\u043D\u0446\u0430 = \u0431\u0435\u0441\u0441\u0440\u043E\u0447\u043D\u043E.",
+  consEditAnnouncement: "\u0420\u0435\u0434\u0430\u043A\u0442\u0438\u0440\u043E\u0432\u0430\u0442\u044C \u043E\u0431\u044A\u044F\u0432\u043B\u0435\u043D\u0438\u0435",
   consAnalyticsAllBlogs: "\u0412\u0435\u0441\u044C \u0441\u0430\u0439\u0442 (\u0432\u0441\u0435 \u0431\u043B\u043E\u0433\u0438)",
   consAnalyticsBlogTable: "\u041F\u043E \u0431\u043B\u043E\u0433\u0430\u043C",
   consAnalyticsArticleRanking: "\u0420\u0435\u0439\u0442\u0438\u043D\u0433 \u0441\u0442\u0430\u0442\u0435\u0439",
@@ -58677,6 +58892,25 @@ var id_default = {
   consAnalyticsRange7: "7 hari",
   consAnalyticsRange30: "30 hari",
   consAnalyticsRange90: "90 hari",
+  consAnalyticsRangeToday: "Hari ini",
+  consAnalyticsRangeYesterday: "Kemarin",
+  consAnalyticsDateLabel: "Pilih tanggal",
+  consAnalyticsPrevDay: "Hari sebelumnya",
+  consAnalyticsPrevDayCompare: "vs hari sebelumnya",
+  consAnalyticsHourlyTitle: "Per jam",
+  consHeatmapHint: "Arahkan kursor atau ketuk sel untuk melihat nilainya",
+  consShowAll: "Tampilkan semua",
+  consShowLess: "Ciutkan",
+  consPublishCalendarNote: "Setiap sel menunjukkan jumlah artikel yang diterbitkan pada hari itu.",
+  consAnnStartLabel: "Mulai tampil",
+  consAnnEndLabel: "Selesai tampil",
+  consAnnDaysLabel: "Hari tampil (dari mulai)",
+  consAnnNoExpiry: "Tanpa tanggal selesai",
+  consAnnStatusLive: "Sedang tampil",
+  consAnnStatusScheduled: "Terjadwal",
+  consAnnStatusEnded: "Selesai",
+  consAnnWindowNote: "Dengan waktu mulai, pengumuman tampil sejak saat itu; dengan waktu selesai, pengumuman berhenti tampil pada saat itu. Mengisi hari tampil akan menghitung waktu selesai dari waktu mulai (waktu selesai yang diisi langsung lebih diutamakan). Kolom kosong berperilaku seperti sebelumnya: tanpa mulai = draf, tanpa selesai = tanpa batas.",
+  consEditAnnouncement: "Edit pengumuman",
   consAnalyticsAllBlogs: "Seluruh situs (semua blog)",
   consAnalyticsBlogTable: "Per blog",
   consAnalyticsArticleRanking: "Peringkat artikel",
@@ -60128,6 +60362,25 @@ var th_default = {
   consAnalyticsRange7: "7 \u0E27\u0E31\u0E19",
   consAnalyticsRange30: "30 \u0E27\u0E31\u0E19",
   consAnalyticsRange90: "90 \u0E27\u0E31\u0E19",
+  consAnalyticsRangeToday: "\u0E27\u0E31\u0E19\u0E19\u0E35\u0E49",
+  consAnalyticsRangeYesterday: "\u0E40\u0E21\u0E37\u0E48\u0E2D\u0E27\u0E32\u0E19",
+  consAnalyticsDateLabel: "\u0E40\u0E25\u0E37\u0E2D\u0E01\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48",
+  consAnalyticsPrevDay: "\u0E27\u0E31\u0E19\u0E01\u0E48\u0E2D\u0E19",
+  consAnalyticsPrevDayCompare: "\u0E40\u0E17\u0E35\u0E22\u0E1A\u0E27\u0E31\u0E19\u0E01\u0E48\u0E2D\u0E19",
+  consAnalyticsHourlyTitle: "\u0E23\u0E32\u0E22\u0E0A\u0E31\u0E48\u0E27\u0E42\u0E21\u0E07",
+  consHeatmapHint: "\u0E41\u0E15\u0E30\u0E2B\u0E23\u0E37\u0E2D\u0E27\u0E32\u0E07\u0E40\u0E21\u0E32\u0E2A\u0E4C\u0E1A\u0E19\u0E40\u0E0B\u0E25\u0E25\u0E4C\u0E40\u0E1E\u0E37\u0E48\u0E2D\u0E14\u0E39\u0E04\u0E48\u0E32",
+  consShowAll: "\u0E41\u0E2A\u0E14\u0E07\u0E17\u0E31\u0E49\u0E07\u0E2B\u0E21\u0E14",
+  consShowLess: "\u0E22\u0E48\u0E2D",
+  consPublishCalendarNote: "\u0E41\u0E15\u0E48\u0E25\u0E30\u0E40\u0E0B\u0E25\u0E25\u0E4C\u0E41\u0E2A\u0E14\u0E07\u0E08\u0E33\u0E19\u0E27\u0E19\u0E1A\u0E17\u0E04\u0E27\u0E32\u0E21\u0E17\u0E35\u0E48\u0E40\u0E1C\u0E22\u0E41\u0E1E\u0E23\u0E48\u0E43\u0E19\u0E27\u0E31\u0E19\u0E19\u0E31\u0E49\u0E19",
+  consAnnStartLabel: "\u0E40\u0E23\u0E34\u0E48\u0E21\u0E41\u0E2A\u0E14\u0E07",
+  consAnnEndLabel: "\u0E2A\u0E34\u0E49\u0E19\u0E2A\u0E38\u0E14\u0E01\u0E32\u0E23\u0E41\u0E2A\u0E14\u0E07",
+  consAnnDaysLabel: "\u0E08\u0E33\u0E19\u0E27\u0E19\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E41\u0E2A\u0E14\u0E07 (\u0E08\u0E32\u0E01\u0E27\u0E31\u0E19\u0E40\u0E23\u0E34\u0E48\u0E21)",
+  consAnnNoExpiry: "\u0E44\u0E21\u0E48\u0E21\u0E35\u0E01\u0E33\u0E2B\u0E19\u0E14\u0E2A\u0E34\u0E49\u0E19\u0E2A\u0E38\u0E14",
+  consAnnStatusLive: "\u0E01\u0E33\u0E25\u0E31\u0E07\u0E41\u0E2A\u0E14\u0E07",
+  consAnnStatusScheduled: "\u0E23\u0E2D\u0E40\u0E23\u0E34\u0E48\u0E21\u0E41\u0E2A\u0E14\u0E07",
+  consAnnStatusEnded: "\u0E2A\u0E34\u0E49\u0E19\u0E2A\u0E38\u0E14\u0E41\u0E25\u0E49\u0E27",
+  consAnnWindowNote: "\u0E2B\u0E32\u0E01\u0E01\u0E33\u0E2B\u0E19\u0E14\u0E40\u0E27\u0E25\u0E32\u0E40\u0E23\u0E34\u0E48\u0E21 \u0E1B\u0E23\u0E30\u0E01\u0E32\u0E28\u0E08\u0E30\u0E41\u0E2A\u0E14\u0E07\u0E15\u0E31\u0E49\u0E07\u0E41\u0E15\u0E48\u0E40\u0E27\u0E25\u0E32\u0E19\u0E31\u0E49\u0E19 \u0E2B\u0E32\u0E01\u0E01\u0E33\u0E2B\u0E19\u0E14\u0E40\u0E27\u0E25\u0E32\u0E2A\u0E34\u0E49\u0E19\u0E2A\u0E38\u0E14 \u0E08\u0E30\u0E2B\u0E22\u0E38\u0E14\u0E41\u0E2A\u0E14\u0E07\u0E43\u0E19\u0E40\u0E27\u0E25\u0E32\u0E19\u0E31\u0E49\u0E19 \u0E01\u0E32\u0E23\u0E01\u0E23\u0E2D\u0E01\u0E08\u0E33\u0E19\u0E27\u0E19\u0E27\u0E31\u0E19\u0E08\u0E30\u0E04\u0E33\u0E19\u0E27\u0E13\u0E40\u0E27\u0E25\u0E32\u0E2A\u0E34\u0E49\u0E19\u0E2A\u0E38\u0E14\u0E08\u0E32\u0E01\u0E40\u0E27\u0E25\u0E32\u0E40\u0E23\u0E34\u0E48\u0E21\u0E42\u0E14\u0E22\u0E2D\u0E31\u0E15\u0E42\u0E19\u0E21\u0E31\u0E15\u0E34 (\u0E40\u0E27\u0E25\u0E32\u0E2A\u0E34\u0E49\u0E19\u0E2A\u0E38\u0E14\u0E17\u0E35\u0E48\u0E01\u0E23\u0E2D\u0E01\u0E42\u0E14\u0E22\u0E15\u0E23\u0E07\u0E08\u0E30\u0E21\u0E35\u0E04\u0E27\u0E32\u0E21\u0E2A\u0E33\u0E04\u0E31\u0E0D\u0E01\u0E27\u0E48\u0E32) \u0E0A\u0E48\u0E2D\u0E07\u0E17\u0E35\u0E48\u0E40\u0E27\u0E49\u0E19\u0E27\u0E48\u0E32\u0E07\u0E44\u0E27\u0E49\u0E08\u0E30\u0E40\u0E1B\u0E47\u0E19\u0E40\u0E2B\u0E21\u0E37\u0E2D\u0E19\u0E40\u0E14\u0E34\u0E21: \u0E44\u0E21\u0E48\u0E01\u0E33\u0E2B\u0E19\u0E14\u0E40\u0E27\u0E25\u0E32\u0E40\u0E23\u0E34\u0E48\u0E21 = \u0E09\u0E1A\u0E31\u0E1A\u0E23\u0E48\u0E32\u0E07 \u0E44\u0E21\u0E48\u0E01\u0E33\u0E2B\u0E19\u0E14\u0E40\u0E27\u0E25\u0E32\u0E2A\u0E34\u0E49\u0E19\u0E2A\u0E38\u0E14 = \u0E44\u0E21\u0E48\u0E08\u0E33\u0E01\u0E31\u0E14",
+  consEditAnnouncement: "\u0E41\u0E01\u0E49\u0E44\u0E02\u0E1B\u0E23\u0E30\u0E01\u0E32\u0E28",
   consAnalyticsAllBlogs: "\u0E17\u0E31\u0E49\u0E07\u0E40\u0E27\u0E47\u0E1A\u0E44\u0E0B\u0E15\u0E4C (\u0E17\u0E38\u0E01\u0E1A\u0E25\u0E47\u0E2D\u0E01)",
   consAnalyticsBlogTable: "\u0E15\u0E32\u0E21\u0E1A\u0E25\u0E47\u0E2D\u0E01",
   consAnalyticsArticleRanking: "\u0E2D\u0E31\u0E19\u0E14\u0E31\u0E1A\u0E1A\u0E17\u0E04\u0E27\u0E32\u0E21",
@@ -61579,6 +61832,25 @@ var vi_default = {
   consAnalyticsRange7: "7 ng\xE0y",
   consAnalyticsRange30: "30 ng\xE0y",
   consAnalyticsRange90: "90 ng\xE0y",
+  consAnalyticsRangeToday: "H\xF4m nay",
+  consAnalyticsRangeYesterday: "H\xF4m qua",
+  consAnalyticsDateLabel: "Ch\u1ECDn ng\xE0y",
+  consAnalyticsPrevDay: "Ng\xE0y tr\u01B0\u1EDBc",
+  consAnalyticsPrevDayCompare: "so v\u1EDBi ng\xE0y tr\u01B0\u1EDBc",
+  consAnalyticsHourlyTitle: "Theo gi\u1EDD",
+  consHeatmapHint: "Di chu\u1ED9t ho\u1EB7c ch\u1EA1m v\xE0o \xF4 \u0111\u1EC3 xem gi\xE1 tr\u1ECB",
+  consShowAll: "Hi\u1EC3n th\u1ECB t\u1EA5t c\u1EA3",
+  consShowLess: "Thu g\u1ECDn",
+  consPublishCalendarNote: "M\u1ED7i \xF4 hi\u1EC3n th\u1ECB s\u1ED1 b\xE0i vi\u1EBFt \u0111\xE3 \u0111\u0103ng trong ng\xE0y \u0111\xF3.",
+  consAnnStartLabel: "B\u1EAFt \u0111\u1EA7u hi\u1EC3n th\u1ECB",
+  consAnnEndLabel: "K\u1EBFt th\xFAc hi\u1EC3n th\u1ECB",
+  consAnnDaysLabel: "S\u1ED1 ng\xE0y hi\u1EC3n th\u1ECB (t\u1EEB ng\xE0y b\u1EAFt \u0111\u1EA7u)",
+  consAnnNoExpiry: "Kh\xF4ng c\xF3 ng\xE0y k\u1EBFt th\xFAc",
+  consAnnStatusLive: "\u0110ang hi\u1EC3n th\u1ECB",
+  consAnnStatusScheduled: "\u0110\xE3 l\xEAn l\u1ECBch",
+  consAnnStatusEnded: "\u0110\xE3 k\u1EBFt th\xFAc",
+  consAnnWindowNote: "Khi \u0111\u1EB7t th\u1EDDi gian b\u1EAFt \u0111\u1EA7u, th\xF4ng b\xE1o s\u1EBD xu\u1EA5t hi\u1EC7n t\u1EEB th\u1EDDi \u0111i\u1EC3m \u0111\xF3; khi \u0111\u1EB7t th\u1EDDi gian k\u1EBFt th\xFAc, n\xF3 s\u1EBD bi\u1EBFn m\u1EA5t v\xE0o th\u1EDDi \u0111i\u1EC3m \u0111\xF3. Nh\u1EADp s\u1ED1 ng\xE0y hi\u1EC3n th\u1ECB s\u1EBD t\u1EF1 t\xEDnh th\u1EDDi gian k\u1EBFt th\xFAc t\u1EEB th\u1EDDi gian b\u1EAFt \u0111\u1EA7u (th\u1EDDi gian k\u1EBFt th\xFAc nh\u1EADp tr\u1EF1c ti\u1EBFp \u0111\u01B0\u1EE3c \u01B0u ti\xEAn). C\xE1c tr\u01B0\u1EDDng \u0111\u1EC3 tr\u1ED1ng ho\u1EA1t \u0111\u1ED9ng nh\u01B0 tr\u01B0\u1EDBc: kh\xF4ng c\xF3 b\u1EAFt \u0111\u1EA7u = b\u1EA3n nh\xE1p, kh\xF4ng c\xF3 k\u1EBFt th\xFAc = v\xF4 th\u1EDDi h\u1EA1n.",
+  consEditAnnouncement: "S\u1EEDa th\xF4ng b\xE1o",
   consAnalyticsAllBlogs: "To\xE0n trang (t\u1EA5t c\u1EA3 blog)",
   consAnalyticsBlogTable: "Theo blog",
   consAnalyticsArticleRanking: "X\u1EBFp h\u1EA1ng b\xE0i vi\u1EBFt",
