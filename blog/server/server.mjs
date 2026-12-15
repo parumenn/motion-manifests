@@ -34066,6 +34066,100 @@ async function adminAnalyticsImpl(ctx, days, blogId, groupId, singleDate) {
   const minRefRow = await db.select({ m: sql`min(${viewEvents.createdAt})` }).from(viewEvents).where(sql`${viewEvents.referrerHost} <> ''`);
   const dataSince = minRow[0]?.m != null ? jstDayKey(Number(minRow[0].m)) : null;
   const referrerSince = minRefRow[0]?.m != null ? jstDayKey(Number(minRefRow[0].m)) : null;
+  const blogNameOf = new Map(blogRows.map((b) => [b.id, b.name]));
+  const groupExprAll = sql`coalesce(${articles.groupId}, ${articles.id})`;
+  const anchorRows = allArticles.filter((a) => a.id === articleGroupIdOf(a) && a.status === "published" && !a.deletedAt && a.publishedAt != null);
+  const inScope = (a) => blogId === 0 || (a.blogId ?? 1) === blogId;
+  const pubMs = (a) => new Date(a.publishedAt).getTime();
+  const dayGroupCounts = async (source) => {
+    const from = new Date(todayStart);
+    const to = new Date(todayEnd);
+    if (source === "views") {
+      const rows = await db.select({ g: groupExprAll, n: sql`count(*)` }).from(viewEvents).innerJoin(articles, eq(viewEvents.articleId, articles.id)).where(and(gte(viewEvents.createdAt, from), lt(viewEvents.createdAt, to))).groupBy(groupExprAll);
+      return new Map(rows.map((r) => [Number(r.g), Number(r.n)]));
+    }
+    if (source === "comments") {
+      const rows = await db.select({ g: groupExprAll, n: sql`count(*)` }).from(comments).innerJoin(articles, eq(comments.articleId, articles.id)).where(and(gte(comments.createdAt, from), lt(comments.createdAt, to), eq(comments.status, "approved"))).groupBy(groupExprAll);
+      return new Map(rows.map((r) => [Number(r.g), Number(r.n)]));
+    }
+    const rows = await db.select({ g: groupExprAll, n: sql`count(*)` }).from(articleLikes).innerJoin(articles, eq(articleLikes.articleId, articles.id)).where(and(gte(articleLikes.createdAt, from), lt(articleLikes.createdAt, to))).groupBy(groupExprAll);
+    return new Map(rows.map((r) => [Number(r.g), Number(r.n)]));
+  };
+  const todayViewsByGroup = await dayGroupCounts("views");
+  const todayCommentsByGroup = await dayGroupCounts("comments");
+  const todayLikesByGroup = await dayGroupCounts("likes");
+  const byPublishedDesc = (x, y) => pubMs(y) - pubMs(x) || y.id - x.id;
+  const todayPublished = anchorRows.filter((a) => pubMs(a) >= todayStart && pubMs(a) < todayEnd && inScope(a)).sort(byPublishedDesc).slice(0, 50).map((a) => ({
+    groupId: a.id,
+    articleId: a.id,
+    title: a.title,
+    blogId: a.blogId ?? 1,
+    blogName: blogNameOf.get(a.blogId ?? 1) ?? "",
+    publishedAt: new Date(pubMs(a)).toISOString(),
+    views: todayViewsByGroup.get(a.id) ?? 0,
+    comments: todayCommentsByGroup.get(a.id) ?? 0,
+    likes: todayLikesByGroup.get(a.id) ?? 0
+  }));
+  const freshStart = todayStart - 6 * ANALYTICS_DAY_MS;
+  const freshAnchors = anchorRows.filter((a) => pubMs(a) >= freshStart && pubMs(a) < todayEnd && inScope(a)).sort(byPublishedDesc);
+  const anchorTbl = aliasedTable(articles, "anchor_articles");
+  const freshRows = freshAnchors.length === 0 ? [] : await db.select({
+    g: groupExprAll,
+    firstDay: sql`sum(case when ${viewEvents.createdAt} < ${anchorTbl.publishedAt} + 86400000 then 1 else 0 end)`,
+    total: sql`count(*)`
+  }).from(viewEvents).innerJoin(articles, eq(viewEvents.articleId, articles.id)).innerJoin(anchorTbl, eq(anchorTbl.id, groupExprAll)).where(and(gte(anchorTbl.publishedAt, new Date(freshStart)), lt(anchorTbl.publishedAt, new Date(todayEnd)), gte(viewEvents.createdAt, new Date(freshStart)), lt(viewEvents.createdAt, new Date(todayEnd)), ...blogId > 0 ? [sql`coalesce(${anchorTbl.blogId}, 1) = ${blogId}`] : [])).groupBy(groupExprAll);
+  const freshCounts = new Map(freshRows.map((r) => [
+    Number(r.g),
+    { firstDay: Number(r.firstDay ?? 0), total: Number(r.total) }
+  ]));
+  const fresh = freshAnchors.slice(0, 50).map((a) => {
+    const c = freshCounts.get(a.id) ?? { firstDay: 0, total: 0 };
+    return {
+      groupId: a.id,
+      articleId: a.id,
+      title: a.title,
+      blogId: a.blogId ?? 1,
+      blogName: blogNameOf.get(a.blogId ?? 1) ?? "",
+      publishedAt: new Date(pubMs(a)).toISOString(),
+      firstDayViews: c.firstDay,
+      totalViews: c.total,
+      matured: pubMs(a) + ANALYTICS_DAY_MS <= now
+    };
+  });
+  let drilldown = null;
+  if (groupId > 0) {
+    const anchor = allArticles.find((a) => a.id === groupId);
+    if (anchor) {
+      const anchorBlogId = anchor.blogId ?? 1;
+      const ddCounts = await analyticsDailyCounts(ctx, curStart, curEnd, anchorBlogId, groupId);
+      const ddSeries = [];
+      for (let i = 0;i < dayCount; i += 1) {
+        const key = jstDayKey(curStart + i * ANALYTICS_DAY_MS);
+        ddSeries.push({ date: key, views: ddCounts.get(key) ?? 0 });
+      }
+      const ddConds = analyticsScopeConds(curStart, curEnd, anchorBlogId, groupId);
+      const ddRefRows = await db.select({ host: viewEvents.referrerHost, n: sql`count(*)` }).from(viewEvents).innerJoin(articles, eq(viewEvents.articleId, articles.id)).where(and(...ddConds)).groupBy(viewEvents.referrerHost);
+      const ddCatMap = new Map;
+      for (const r of ddRefRows) {
+        const cat = classifyReferrerHost(r.host ?? "");
+        ddCatMap.set(cat, (ddCatMap.get(cat) ?? 0) + Number(r.n));
+      }
+      const ddLangRows = await db.select({ lang: articles.lang, n: sql`count(*)` }).from(viewEvents).innerJoin(articles, eq(viewEvents.articleId, articles.id)).where(and(...ddConds)).groupBy(articles.lang);
+      drilldown = {
+        groupId,
+        articleId: groupId,
+        title: titleOfGroupAll.get(groupId) ?? anchor.title,
+        blogId: anchorBlogId,
+        blogName: blogNameOf.get(anchorBlogId) ?? "",
+        publishedAt: anchor.publishedAt ? new Date(anchor.publishedAt).toISOString() : null,
+        series: ddSeries,
+        totalViews: ddSeries.reduce((sum, s) => sum + s.views, 0),
+        referrers: ["search", "sns", "direct", "other"].map((category) => ({ category, views: ddCatMap.get(category) ?? 0 })).sort((a, b) => b.views - a.views),
+        languages: ddLangRows.map((r) => ({ lang: r.lang, views: Number(r.n) })).sort((a, b) => b.views - a.views || a.lang.localeCompare(b.lang))
+      };
+    }
+  }
+  const articleViews = { todayPublished, fresh, drilldown };
   return {
     days: dayCount,
     mode: singleDate ? "day" : "range",
@@ -34111,7 +34205,8 @@ async function adminAnalyticsImpl(ctx, days, blogId, groupId, singleDate) {
     articles: articles2,
     articleSeries,
     referrers,
-    topReferrerHosts
+    topReferrerHosts,
+    articleViews
   };
 }
 async function blogAnalyticsImpl(ctx, blogId, days, detailed) {
@@ -41502,7 +41597,7 @@ Sitemap: ${base}/sitemap.xml`;
     }
   }),
   adminGetAnalytics: defineAction({
-    description: "Operator: console access analytics (\xA723). Site-wide or per-blog daily impressions (JST days) with previous-period comparison, today's quick stats, per-article group ranking + trend, and referrer categories \u2014 all aggregated in SQL over view_events. \xA725 CC-2 (J-152): an optional `date` (YYYY-MM-DD, JST) switches to single-day mode \u2014 the period is that one day, the comparison is the previous day, and the response carries mode/selectedDate plus the per-hour breakdown.",
+    description: "Operator: console access analytics (\xA723). Site-wide or per-blog daily impressions (JST days) with previous-period comparison, today's quick stats, per-article group ranking + trend, and referrer categories \u2014 all aggregated in SQL over view_events. \xA725 CC-2 (J-152): an optional `date` (YYYY-MM-DD, JST) switches to single-day mode \u2014 the period is that one day, the comparison is the previous day, and the response carries mode/selectedDate plus the per-hour breakdown. \xA726 (J-153): the response also carries articleViews \u2014 articles published today (JST) with their engagement so far, the fresh pace (first-24h vs total PV) of articles published in the last 7 days, and a drilldown (daily series / referrer categories / per-edition PV over the selected period) for the group named by groupId.",
     request: object({
       token: string2().max(200).default(""),
       days: number2().int().refine((d) => d === 7 || d === 30 || d === 90, "days must be 7, 30 or 90").default(30),
@@ -41637,7 +41732,43 @@ Sitemap: ${base}/sitemap.xml`;
       })),
       articleSeries: array(object({ date: string2(), views: number2() })),
       referrers: array(object({ category: string2(), views: number2() })),
-      topReferrerHosts: array(object({ host: string2(), category: string2(), views: number2() }))
+      topReferrerHosts: array(object({ host: string2(), category: string2(), views: number2() })),
+      articleViews: object({
+        todayPublished: array(object({
+          groupId: number2(),
+          articleId: number2(),
+          title: string2(),
+          blogId: number2(),
+          blogName: string2(),
+          publishedAt: string2(),
+          views: number2(),
+          comments: number2(),
+          likes: number2()
+        })),
+        fresh: array(object({
+          groupId: number2(),
+          articleId: number2(),
+          title: string2(),
+          blogId: number2(),
+          blogName: string2(),
+          publishedAt: string2(),
+          firstDayViews: number2(),
+          totalViews: number2(),
+          matured: boolean2()
+        })),
+        drilldown: object({
+          groupId: number2(),
+          articleId: number2(),
+          title: string2(),
+          blogId: number2(),
+          blogName: string2(),
+          publishedAt: string2().nullable(),
+          series: array(object({ date: string2(), views: number2() })),
+          totalViews: number2(),
+          referrers: array(object({ category: string2(), views: number2() })),
+          languages: array(object({ lang: string2(), views: number2() }))
+        }).nullable()
+      })
     }),
     async handler(ctx, args) {
       await requirePlatformAdmin(ctx, args.token || undefined);
@@ -44215,6 +44346,19 @@ var ja_default = {
   consAnalyticsBlogTable: "\u30D6\u30ED\u30B0\u5225",
   consAnalyticsArticleRanking: "\u8A18\u4E8B\u5225\u30E9\u30F3\u30AD\u30F3\u30B0",
   consAnalyticsArticleTrend: "\u8A18\u4E8B\u306E\u63A8\u79FB",
+  consArticleDetailPeriodNote: "\u63A8\u79FB\u3068\u5185\u8A33\u306F\u3001\u9078\u629E\u4E2D\u306E\u671F\u9593\uFF08{start} \u301C {end}\uFF09\u3067\u96C6\u8A08\u3057\u3066\u3044\u307E\u3059",
+  consArticleDetailTitle: "\u8A18\u4E8B\u30C9\u30EA\u30EB\u30C0\u30A6\u30F3",
+  consArticleViewBasis: "\u300C\u4ECA\u65E5\u516C\u958B\u300D\u306F\u65E5\u672C\u6642\u9593\u306E\u5F53\u65E5\u306B\u516C\u958B\u3055\u308C\u305F\u8A18\u4E8B\u3001\u300C\u65B0\u7740\u306E\u521D\u901F\u300D\u306F\u76F4\u8FD17\u65E5\u306B\u516C\u958B\u3055\u308C\u305F\u8A18\u4E8B\u304C\u5BFE\u8C61\u3067\u3059\uFF08\u4E0A\u306E\u671F\u9593\u6307\u5B9A\u3068\u306F\u72EC\u7ACB\u3057\u305F\u57FA\u6E96\u3067\u3059\uFF09\u3002\u8A18\u4E8B\u3092\u9078\u3076\u3068\u4E0B\u306B\u30C9\u30EA\u30EB\u30C0\u30A6\u30F3\u3092\u8868\u793A\u3057\u307E\u3059",
+  consArticleViewsTitle: "\u8A18\u4E8B\u30D3\u30E5\u30FC",
+  consArtViewFresh: "\u65B0\u7740\u306E\u521D\u901F",
+  consArtViewToday: "\u4ECA\u65E5\u516C\u958B",
+  consColComments: "\u30B3\u30E1\u30F3\u30C8",
+  consColLikes: "\u3044\u3044\u306D",
+  consColPublishedAt: "\u516C\u958B",
+  consFreshFirstDay: "\u516C\u958B\u5F8C24\u6642\u9593\u306EPV",
+  consFreshMeasuring: "\u8A08\u6E2C\u4E2D",
+  consFreshTotal: "\u7D2F\u8A08PV",
+  consTodayPublishedNone: "\u4ECA\u65E5\u516C\u958B\u3055\u308C\u305F\u8A18\u4E8B\u306F\u307E\u3060\u3042\u308A\u307E\u305B\u3093",
   consAnalyticsReferrers: "\u6D41\u5165\u5143",
   consAnalyticsTopHosts: "\u4E3B\u306A\u6D41\u5165\u5143\u30DB\u30B9\u30C8",
   consRefSearch: "\u691C\u7D22\u30A8\u30F3\u30B8\u30F3",
@@ -45685,6 +45829,19 @@ var en_default2 = {
   consAnalyticsBlogTable: "By blog",
   consAnalyticsArticleRanking: "Articles ranking",
   consAnalyticsArticleTrend: "Article trend",
+  consArticleDetailPeriodNote: "Trend and breakdowns are aggregated over the selected period ({start} \u2013 {end})",
+  consArticleDetailTitle: "Article drilldown",
+  consArticleViewBasis: '"Published today" lists articles published today (JST); "Fresh pace" lists articles published in the last 7 days. Both use their own basis, independent of the period selected above. Select an article to see its drilldown below.',
+  consArticleViewsTitle: "Article views",
+  consArtViewFresh: "Fresh pace",
+  consArtViewToday: "Published today",
+  consColComments: "Comments",
+  consColLikes: "Likes",
+  consColPublishedAt: "Published",
+  consFreshFirstDay: "PV in first 24h",
+  consFreshMeasuring: "measuring",
+  consFreshTotal: "Total PV",
+  consTodayPublishedNone: "No articles have been published today yet",
   consAnalyticsReferrers: "Traffic sources",
   consAnalyticsTopHosts: "Top referrer hosts",
   consRefSearch: "Search engines",
@@ -47155,6 +47312,19 @@ var zh_default = {
   consAnalyticsBlogTable: "\u6309\u535A\u5BA2",
   consAnalyticsArticleRanking: "\u6587\u7AE0\u6392\u884C",
   consAnalyticsArticleTrend: "\u6587\u7AE0\u8D8B\u52BF",
+  consArticleDetailPeriodNote: "\u8D8B\u52BF\u4E0E\u660E\u7EC6\u6309\u6240\u9009\u671F\u95F4\uFF08{start} \u301C {end}\uFF09\u7EDF\u8BA1",
+  consArticleDetailTitle: "\u6587\u7AE0\u4E0B\u94BB",
+  consArticleViewBasis: "\u201C\u4ECA\u65E5\u53D1\u5E03\u201D\u6307\u65E5\u672C\u65F6\u95F4\u5F53\u5929\u53D1\u5E03\u7684\u6587\u7AE0\uFF0C\u201C\u65B0\u52A8\u6001\u521D\u901F\u201D\u6307\u6700\u8FD17\u5929\u53D1\u5E03\u7684\u6587\u7AE0\uFF08\u4E0E\u4E0A\u65B9\u6240\u9009\u671F\u95F4\u76F8\u4E92\u72EC\u7ACB\uFF09\u3002\u9009\u62E9\u6587\u7AE0\u540E\uFF0C\u4E0B\u65B9\u4F1A\u663E\u793A\u5176\u4E0B\u94BB\u8BE6\u60C5",
+  consArticleViewsTitle: "\u6587\u7AE0\u89C6\u56FE",
+  consArtViewFresh: "\u65B0\u52A8\u6001\u521D\u901F",
+  consArtViewToday: "\u4ECA\u65E5\u53D1\u5E03",
+  consColComments: "\u8BC4\u8BBA",
+  consColLikes: "\u70B9\u8D5E",
+  consColPublishedAt: "\u53D1\u5E03",
+  consFreshFirstDay: "\u53D1\u5E03\u540E24\u5C0F\u65F6PV",
+  consFreshMeasuring: "\u7EDF\u8BA1\u4E2D",
+  consFreshTotal: "\u7D2F\u8BA1PV",
+  consTodayPublishedNone: "\u4ECA\u5929\u8FD8\u6CA1\u6709\u53D1\u5E03\u7684\u6587\u7AE0",
   consAnalyticsReferrers: "\u6D41\u91CF\u6765\u6E90",
   consAnalyticsTopHosts: "\u4E3B\u8981\u6765\u6E90\u4E3B\u673A",
   consRefSearch: "\u641C\u7D22\u5F15\u64CE",
@@ -48625,6 +48795,19 @@ var ko_default = {
   consAnalyticsBlogTable: "\uBE14\uB85C\uADF8\uBCC4",
   consAnalyticsArticleRanking: "\uAE00\uBCC4 \uB7AD\uD0B9",
   consAnalyticsArticleTrend: "\uAE00 \uCD94\uC774",
+  consArticleDetailPeriodNote: "\uCD94\uC774\uC640 \uB0B4\uC5ED\uC740 \uC120\uD0DD\uD55C \uAE30\uAC04({start} \u301C {end})\uC73C\uB85C \uC9D1\uACC4\uD569\uB2C8\uB2E4",
+  consArticleDetailTitle: "\uAE30\uC0AC \uB4DC\uB9B4\uB2E4\uC6B4",
+  consArticleViewBasis: "'\uC624\uB298 \uACF5\uAC1C'\uB294 \uC77C\uBCF8 \uC2DC\uAC04 \uAE30\uC900 \uC624\uB298 \uACF5\uAC1C\uB41C \uAE30\uC0AC, '\uC2E0\uCC29 \uCD08\uC18D'\uC740 \uCD5C\uADFC 7\uC77C \uC548\uC5D0 \uACF5\uAC1C\uB41C \uAE30\uC0AC\uC785\uB2C8\uB2E4(\uC704\uC5D0\uC11C \uC120\uD0DD\uD55C \uAE30\uAC04\uACFC\uB294 \uB3C5\uB9BD\uC801\uC778 \uAE30\uC900\uC785\uB2C8\uB2E4). \uAE30\uC0AC\uB97C \uC120\uD0DD\uD558\uBA74 \uC544\uB798\uC5D0 \uB4DC\uB9B4\uB2E4\uC6B4\uC774 \uD45C\uC2DC\uB429\uB2C8\uB2E4",
+  consArticleViewsTitle: "\uAE30\uC0AC \uBDF0",
+  consArtViewFresh: "\uC2E0\uCC29 \uCD08\uC18D",
+  consArtViewToday: "\uC624\uB298 \uACF5\uAC1C",
+  consColComments: "\uB313\uAE00",
+  consColLikes: "\uC88B\uC544\uC694",
+  consColPublishedAt: "\uACF5\uAC1C",
+  consFreshFirstDay: "\uACF5\uAC1C \uD6C4 24\uC2DC\uAC04 PV",
+  consFreshMeasuring: "\uCE21\uC815 \uC911",
+  consFreshTotal: "\uB204\uC801 PV",
+  consTodayPublishedNone: "\uC624\uB298 \uACF5\uAC1C\uB41C \uAE30\uC0AC\uAC00 \uC544\uC9C1 \uC5C6\uC2B5\uB2C8\uB2E4",
   consAnalyticsReferrers: "\uC720\uC785 \uACBD\uB85C",
   consAnalyticsTopHosts: "\uC8FC\uC694 \uC720\uC785 \uD638\uC2A4\uD2B8",
   consRefSearch: "\uAC80\uC0C9 \uC5D4\uC9C4",
@@ -50095,6 +50278,19 @@ var zh_Hant_default = {
   consAnalyticsBlogTable: "\u4F9D\u90E8\u843D\u683C",
   consAnalyticsArticleRanking: "\u6587\u7AE0\u6392\u884C",
   consAnalyticsArticleTrend: "\u6587\u7AE0\u8DA8\u52E2",
+  consArticleDetailPeriodNote: "\u8DA8\u52E2\u8207\u660E\u7D30\u6309\u6240\u9078\u671F\u9593\uFF08{start} \u301C {end}\uFF09\u7D71\u8A08",
+  consArticleDetailTitle: "\u6587\u7AE0\u4E0B\u947D",
+  consArticleViewBasis: "\u300C\u4ECA\u65E5\u767C\u4F48\u300D\u6307\u65E5\u672C\u6642\u9593\u7576\u5929\u767C\u4F48\u7684\u6587\u7AE0\uFF0C\u300C\u65B0\u6587\u7AE0\u521D\u901F\u300D\u6307\u6700\u8FD17\u5929\u767C\u4F48\u7684\u6587\u7AE0\uFF08\u8207\u4E0A\u65B9\u6240\u9078\u671F\u9593\u76F8\u4E92\u7368\u7ACB\uFF09\u3002\u9078\u64C7\u6587\u7AE0\u5F8C\uFF0C\u4E0B\u65B9\u6703\u986F\u793A\u5176\u4E0B\u947D\u8A73\u60C5",
+  consArticleViewsTitle: "\u6587\u7AE0\u6AA2\u8996",
+  consArtViewFresh: "\u65B0\u6587\u7AE0\u521D\u901F",
+  consArtViewToday: "\u4ECA\u65E5\u767C\u4F48",
+  consColComments: "\u7559\u8A00",
+  consColLikes: "\u8B9A",
+  consColPublishedAt: "\u767C\u4F48",
+  consFreshFirstDay: "\u767C\u4F48\u5F8C24\u5C0F\u6642PV",
+  consFreshMeasuring: "\u7D71\u8A08\u4E2D",
+  consFreshTotal: "\u7D2F\u8A08PV",
+  consTodayPublishedNone: "\u4ECA\u5929\u9084\u6C92\u6709\u767C\u4F48\u7684\u6587\u7AE0",
   consAnalyticsReferrers: "\u6D41\u91CF\u4F86\u6E90",
   consAnalyticsTopHosts: "\u4E3B\u8981\u4F86\u6E90\u4E3B\u6A5F",
   consRefSearch: "\u641C\u5C0B\u5F15\u64CE",
@@ -51565,6 +51761,19 @@ var es_default = {
   consAnalyticsBlogTable: "Por blog",
   consAnalyticsArticleRanking: "Ranking de art\xEDculos",
   consAnalyticsArticleTrend: "Tendencia del art\xEDculo",
+  consArticleDetailPeriodNote: "La tendencia y los desgloses se agregan en el periodo seleccionado ({start} \u2013 {end})",
+  consArticleDetailTitle: "Detalle del art\xEDculo",
+  consArticleViewBasis: '"Publicados hoy" muestra los art\xEDculos publicados hoy (JST); "Ritmo inicial" muestra los publicados en los \xFAltimos 7 d\xEDas. Ambos usan su propio criterio, independiente del periodo seleccionado arriba. Selecciona un art\xEDculo para ver su detalle abajo.',
+  consArticleViewsTitle: "Vista de art\xEDculos",
+  consArtViewFresh: "Ritmo inicial",
+  consArtViewToday: "Publicados hoy",
+  consColComments: "Comentarios",
+  consColLikes: "Me gusta",
+  consColPublishedAt: "Publicado",
+  consFreshFirstDay: "PV en las primeras 24 h",
+  consFreshMeasuring: "midiendo",
+  consFreshTotal: "PV total",
+  consTodayPublishedNone: "Hoy a\xFAn no se ha publicado ning\xFAn art\xEDculo",
   consAnalyticsReferrers: "Fuentes de tr\xE1fico",
   consAnalyticsTopHosts: "Principales dominios de referencia",
   consRefSearch: "Motores de b\xFAsqueda",
@@ -53035,6 +53244,19 @@ var fr_default = {
   consAnalyticsBlogTable: "Par blog",
   consAnalyticsArticleRanking: "Classement des articles",
   consAnalyticsArticleTrend: "\xC9volution de l'article",
+  consArticleDetailPeriodNote: "La tendance et les d\xE9tails sont agr\xE9g\xE9s sur la p\xE9riode s\xE9lectionn\xE9e ({start} \u2013 {end})",
+  consArticleDetailTitle: "D\xE9tail de l'article",
+  consArticleViewBasis: "\xAB Publi\xE9s aujourd'hui \xBB liste les articles publi\xE9s aujourd'hui (JST) ; \xAB D\xE9marrage des nouveaut\xE9s \xBB liste ceux des 7 derniers jours. Les deux utilisent leur propre base, ind\xE9pendante de la p\xE9riode choisie ci-dessus. S\xE9lectionnez un article pour afficher son d\xE9tail ci-dessous.",
+  consArticleViewsTitle: "Vue des articles",
+  consArtViewFresh: "D\xE9marrage des nouveaut\xE9s",
+  consArtViewToday: "Publi\xE9s aujourd'hui",
+  consColComments: "Commentaires",
+  consColLikes: "J'aime",
+  consColPublishedAt: "Publi\xE9",
+  consFreshFirstDay: "PV des premi\xE8res 24 h",
+  consFreshMeasuring: "mesure en cours",
+  consFreshTotal: "PV total",
+  consTodayPublishedNone: "Aucun article publi\xE9 aujourd'hui pour le moment",
   consAnalyticsReferrers: "Sources de trafic",
   consAnalyticsTopHosts: "Principaux domaines r\xE9f\xE9rents",
   consRefSearch: "Moteurs de recherche",
@@ -54505,6 +54727,19 @@ var de_default = {
   consAnalyticsBlogTable: "Nach Blog",
   consAnalyticsArticleRanking: "Artikel-Ranking",
   consAnalyticsArticleTrend: "Artikelverlauf",
+  consArticleDetailPeriodNote: "Verlauf und Aufschl\xFCsselungen werden \xFCber den ausgew\xE4hlten Zeitraum ({start} \u2013 {end}) aggregiert",
+  consArticleDetailTitle: "Artikel-Drilldown",
+  consArticleViewBasis: '"Heute ver\xF6ffentlicht" listet Artikel, die heute (JST) ver\xF6ffentlicht wurden; "Starttempo neuer Artikel" listet Artikel der letzten 7 Tage. Beide folgen einer eigenen Basis, unabh\xE4ngig vom oben gew\xE4hlten Zeitraum. W\xE4hlen Sie einen Artikel, um unten seinen Drilldown zu sehen.',
+  consArticleViewsTitle: "Artikelansichten",
+  consArtViewFresh: "Starttempo neuer Artikel",
+  consArtViewToday: "Heute ver\xF6ffentlicht",
+  consColComments: "Kommentare",
+  consColLikes: "Likes",
+  consColPublishedAt: "Ver\xF6ffentlicht",
+  consFreshFirstDay: "PV in den ersten 24 Std.",
+  consFreshMeasuring: "Messung l\xE4uft",
+  consFreshTotal: "PV gesamt",
+  consTodayPublishedNone: "Heute wurden noch keine Artikel ver\xF6ffentlicht",
   consAnalyticsReferrers: "Traffic-Quellen",
   consAnalyticsTopHosts: "Top-Referrer-Hosts",
   consRefSearch: "Suchmaschinen",
@@ -55975,6 +56210,19 @@ var pt_default = {
   consAnalyticsBlogTable: "Por blog",
   consAnalyticsArticleRanking: "Ranking de artigos",
   consAnalyticsArticleTrend: "Tend\xEAncia do artigo",
+  consArticleDetailPeriodNote: "A tend\xEAncia e os detalhes s\xE3o agregados no per\xEDodo selecionado ({start} \u2013 {end})",
+  consArticleDetailTitle: "Detalhe do artigo",
+  consArticleViewBasis: '"Publicados hoje" lista os artigos publicados hoje (JST); "Ritmo inicial" lista os dos \xFAltimos 7 dias. Ambos usam uma base pr\xF3pria, independente do per\xEDodo selecionado acima. Selecione um artigo para ver o detalhe abaixo.',
+  consArticleViewsTitle: "Vista de artigos",
+  consArtViewFresh: "Ritmo inicial",
+  consArtViewToday: "Publicados hoje",
+  consColComments: "Coment\xE1rios",
+  consColLikes: "Curtidas",
+  consColPublishedAt: "Publicado",
+  consFreshFirstDay: "PV nas primeiras 24 h",
+  consFreshMeasuring: "a medir",
+  consFreshTotal: "PV total",
+  consTodayPublishedNone: "Ainda n\xE3o foram publicados artigos hoje",
   consAnalyticsReferrers: "Fontes de tr\xE1fego",
   consAnalyticsTopHosts: "Principais dom\xEDnios de refer\xEAncia",
   consRefSearch: "Motores de busca",
@@ -57445,6 +57693,19 @@ var ru_default = {
   consAnalyticsBlogTable: "\u041F\u043E \u0431\u043B\u043E\u0433\u0430\u043C",
   consAnalyticsArticleRanking: "\u0420\u0435\u0439\u0442\u0438\u043D\u0433 \u0441\u0442\u0430\u0442\u0435\u0439",
   consAnalyticsArticleTrend: "\u0414\u0438\u043D\u0430\u043C\u0438\u043A\u0430 \u0441\u0442\u0430\u0442\u044C\u0438",
+  consArticleDetailPeriodNote: "\u0414\u0438\u043D\u0430\u043C\u0438\u043A\u0430 \u0438 \u0440\u0430\u0437\u0431\u0438\u0432\u043A\u0438 \u0430\u0433\u0440\u0435\u0433\u0438\u0440\u0443\u044E\u0442\u0441\u044F \u0437\u0430 \u0432\u044B\u0431\u0440\u0430\u043D\u043D\u044B\u0439 \u043F\u0435\u0440\u0438\u043E\u0434 ({start} \u2013 {end})",
+  consArticleDetailTitle: "\u0414\u0435\u0442\u0430\u043B\u0438\u0437\u0430\u0446\u0438\u044F \u0441\u0442\u0430\u0442\u044C\u0438",
+  consArticleViewBasis: "\xAB\u041E\u043F\u0443\u0431\u043B\u0438\u043A\u043E\u0432\u0430\u043D\u043E \u0441\u0435\u0433\u043E\u0434\u043D\u044F\xBB \u2014 \u0441\u0442\u0430\u0442\u044C\u0438, \u043E\u043F\u0443\u0431\u043B\u0438\u043A\u043E\u0432\u0430\u043D\u043D\u044B\u0435 \u0441\u0435\u0433\u043E\u0434\u043D\u044F (JST); \xAB\u0422\u0435\u043C\u043F \u043D\u043E\u0432\u044B\u0445 \u0441\u0442\u0430\u0442\u0435\u0439\xBB \u2014 \u0441\u0442\u0430\u0442\u044C\u0438 \u0437\u0430 \u043F\u043E\u0441\u043B\u0435\u0434\u043D\u0438\u0435 7 \u0434\u043D\u0435\u0439. \u041E\u0431\u0430 \u0441\u043F\u0438\u0441\u043A\u0430 \u0438\u0441\u043F\u043E\u043B\u044C\u0437\u0443\u044E\u0442 \u0441\u043E\u0431\u0441\u0442\u0432\u0435\u043D\u043D\u0443\u044E \u0431\u0430\u0437\u0443, \u043D\u0435\u0437\u0430\u0432\u0438\u0441\u0438\u043C\u0443\u044E \u043E\u0442 \u043F\u0435\u0440\u0438\u043E\u0434\u0430 \u0432\u044B\u0448\u0435. \u0412\u044B\u0431\u0435\u0440\u0438\u0442\u0435 \u0441\u0442\u0430\u0442\u044C\u044E, \u0447\u0442\u043E\u0431\u044B \u0443\u0432\u0438\u0434\u0435\u0442\u044C \u0435\u0451 \u0434\u0435\u0442\u0430\u043B\u0438\u0437\u0430\u0446\u0438\u044E \u043D\u0438\u0436\u0435.",
+  consArticleViewsTitle: "\u041F\u0440\u043E\u0441\u043C\u043E\u0442\u0440\u044B \u0441\u0442\u0430\u0442\u0435\u0439",
+  consArtViewFresh: "\u0422\u0435\u043C\u043F \u043D\u043E\u0432\u044B\u0445 \u0441\u0442\u0430\u0442\u0435\u0439",
+  consArtViewToday: "\u041E\u043F\u0443\u0431\u043B\u0438\u043A\u043E\u0432\u0430\u043D\u043E \u0441\u0435\u0433\u043E\u0434\u043D\u044F",
+  consColComments: "\u041A\u043E\u043C\u043C\u0435\u043D\u0442\u0430\u0440\u0438\u0438",
+  consColLikes: "\u041B\u0430\u0439\u043A\u0438",
+  consColPublishedAt: "\u041E\u043F\u0443\u0431\u043B\u0438\u043A\u043E\u0432\u0430\u043D\u043E",
+  consFreshFirstDay: "PV \u0437\u0430 \u043F\u0435\u0440\u0432\u044B\u0435 24 \u0447",
+  consFreshMeasuring: "\u0438\u0434\u0451\u0442 \u0438\u0437\u043C\u0435\u0440\u0435\u043D\u0438\u0435",
+  consFreshTotal: "PV \u0432\u0441\u0435\u0433\u043E",
+  consTodayPublishedNone: "\u0421\u0435\u0433\u043E\u0434\u043D\u044F \u0441\u0442\u0430\u0442\u044C\u0438 \u0435\u0449\u0451 \u043D\u0435 \u043F\u0443\u0431\u043B\u0438\u043A\u043E\u0432\u0430\u043B\u0438\u0441\u044C",
   consAnalyticsReferrers: "\u0418\u0441\u0442\u043E\u0447\u043D\u0438\u043A\u0438 \u0442\u0440\u0430\u0444\u0438\u043A\u0430",
   consAnalyticsTopHosts: "\u0413\u043B\u0430\u0432\u043D\u044B\u0435 \u0441\u0430\u0439\u0442\u044B-\u0438\u0441\u0442\u043E\u0447\u043D\u0438\u043A\u0438",
   consRefSearch: "\u041F\u043E\u0438\u0441\u043A\u043E\u0432\u044B\u0435 \u0441\u0438\u0441\u0442\u0435\u043C\u044B",
@@ -58915,6 +59176,19 @@ var id_default = {
   consAnalyticsBlogTable: "Per blog",
   consAnalyticsArticleRanking: "Peringkat artikel",
   consAnalyticsArticleTrend: "Tren artikel",
+  consArticleDetailPeriodNote: "Tren dan rincian diagregasi selama periode yang dipilih ({start} \u2013 {end})",
+  consArticleDetailTitle: "Penelusuran artikel",
+  consArticleViewBasis: '"Diterbitkan hari ini" berisi artikel yang diterbitkan hari ini (JST); "Laju awal artikel baru" berisi artikel 7 hari terakhir. Keduanya memakai basis sendiri, terlepas dari periode di atas. Pilih artikel untuk melihat penelusurannya di bawah.',
+  consArticleViewsTitle: "Tampilan artikel",
+  consArtViewFresh: "Laju awal artikel baru",
+  consArtViewToday: "Diterbitkan hari ini",
+  consColComments: "Komentar",
+  consColLikes: "Suka",
+  consColPublishedAt: "Diterbitkan",
+  consFreshFirstDay: "PV 24 jam pertama",
+  consFreshMeasuring: "sedang diukur",
+  consFreshTotal: "Total PV",
+  consTodayPublishedNone: "Belum ada artikel yang diterbitkan hari ini",
   consAnalyticsReferrers: "Sumber lalu lintas",
   consAnalyticsTopHosts: "Host perujuk teratas",
   consRefSearch: "Mesin pencari",
@@ -60385,6 +60659,19 @@ var th_default = {
   consAnalyticsBlogTable: "\u0E15\u0E32\u0E21\u0E1A\u0E25\u0E47\u0E2D\u0E01",
   consAnalyticsArticleRanking: "\u0E2D\u0E31\u0E19\u0E14\u0E31\u0E1A\u0E1A\u0E17\u0E04\u0E27\u0E32\u0E21",
   consAnalyticsArticleTrend: "\u0E41\u0E19\u0E27\u0E42\u0E19\u0E49\u0E21\u0E1A\u0E17\u0E04\u0E27\u0E32\u0E21",
+  consArticleDetailPeriodNote: "\u0E41\u0E19\u0E27\u0E42\u0E19\u0E49\u0E21\u0E41\u0E25\u0E30\u0E23\u0E32\u0E22\u0E25\u0E30\u0E40\u0E2D\u0E35\u0E22\u0E14\u0E22\u0E48\u0E2D\u0E22\u0E23\u0E27\u0E21\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E43\u0E19\u0E0A\u0E48\u0E27\u0E07\u0E17\u0E35\u0E48\u0E40\u0E25\u0E37\u0E2D\u0E01 ({start} \u2013 {end})",
+  consArticleDetailTitle: "\u0E40\u0E08\u0E32\u0E30\u0E25\u0E36\u0E01\u0E1A\u0E17\u0E04\u0E27\u0E32\u0E21",
+  consArticleViewBasis: '"\u0E40\u0E1C\u0E22\u0E41\u0E1E\u0E23\u0E48\u0E27\u0E31\u0E19\u0E19\u0E35\u0E49" \u0E04\u0E37\u0E2D\u0E1A\u0E17\u0E04\u0E27\u0E32\u0E21\u0E17\u0E35\u0E48\u0E40\u0E1C\u0E22\u0E41\u0E1E\u0E23\u0E48\u0E43\u0E19\u0E27\u0E31\u0E19\u0E19\u0E35\u0E49 (JST) \u0E2A\u0E48\u0E27\u0E19 "\u0E2D\u0E31\u0E15\u0E23\u0E32\u0E40\u0E23\u0E34\u0E48\u0E21\u0E15\u0E49\u0E19\u0E02\u0E2D\u0E07\u0E1A\u0E17\u0E04\u0E27\u0E32\u0E21\u0E43\u0E2B\u0E21\u0E48" \u0E04\u0E37\u0E2D\u0E1A\u0E17\u0E04\u0E27\u0E32\u0E21\u0E43\u0E19 7 \u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E1C\u0E48\u0E32\u0E19\u0E21\u0E32 \u0E17\u0E31\u0E49\u0E07\u0E2A\u0E2D\u0E07\u0E43\u0E0A\u0E49\u0E40\u0E01\u0E13\u0E11\u0E4C\u0E02\u0E2D\u0E07\u0E15\u0E31\u0E27\u0E40\u0E2D\u0E07 \u0E41\u0E22\u0E01\u0E08\u0E32\u0E01\u0E0A\u0E48\u0E27\u0E07\u0E17\u0E35\u0E48\u0E40\u0E25\u0E37\u0E2D\u0E01\u0E14\u0E49\u0E32\u0E19\u0E1A\u0E19 \u0E40\u0E25\u0E37\u0E2D\u0E01\u0E1A\u0E17\u0E04\u0E27\u0E32\u0E21\u0E40\u0E1E\u0E37\u0E48\u0E2D\u0E14\u0E39\u0E23\u0E32\u0E22\u0E25\u0E30\u0E40\u0E2D\u0E35\u0E22\u0E14\u0E40\u0E08\u0E32\u0E30\u0E25\u0E36\u0E01\u0E14\u0E49\u0E32\u0E19\u0E25\u0E48\u0E32\u0E07',
+  consArticleViewsTitle: "\u0E21\u0E38\u0E21\u0E21\u0E2D\u0E07\u0E1A\u0E17\u0E04\u0E27\u0E32\u0E21",
+  consArtViewFresh: "\u0E2D\u0E31\u0E15\u0E23\u0E32\u0E40\u0E23\u0E34\u0E48\u0E21\u0E15\u0E49\u0E19\u0E02\u0E2D\u0E07\u0E1A\u0E17\u0E04\u0E27\u0E32\u0E21\u0E43\u0E2B\u0E21\u0E48",
+  consArtViewToday: "\u0E40\u0E1C\u0E22\u0E41\u0E1E\u0E23\u0E48\u0E27\u0E31\u0E19\u0E19\u0E35\u0E49",
+  consColComments: "\u0E04\u0E27\u0E32\u0E21\u0E04\u0E34\u0E14\u0E40\u0E2B\u0E47\u0E19",
+  consColLikes: "\u0E16\u0E39\u0E01\u0E43\u0E08",
+  consColPublishedAt: "\u0E40\u0E1C\u0E22\u0E41\u0E1E\u0E23\u0E48",
+  consFreshFirstDay: "PV \u0E43\u0E19 24 \u0E0A\u0E31\u0E48\u0E27\u0E42\u0E21\u0E07\u0E41\u0E23\u0E01",
+  consFreshMeasuring: "\u0E01\u0E33\u0E25\u0E31\u0E07\u0E27\u0E31\u0E14\u0E1C\u0E25",
+  consFreshTotal: "PV \u0E2A\u0E30\u0E2A\u0E21",
+  consTodayPublishedNone: "\u0E27\u0E31\u0E19\u0E19\u0E35\u0E49\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E21\u0E35\u0E1A\u0E17\u0E04\u0E27\u0E32\u0E21\u0E17\u0E35\u0E48\u0E40\u0E1C\u0E22\u0E41\u0E1E\u0E23\u0E48",
   consAnalyticsReferrers: "\u0E41\u0E2B\u0E25\u0E48\u0E07\u0E17\u0E35\u0E48\u0E21\u0E32\u0E02\u0E2D\u0E07\u0E1C\u0E39\u0E49\u0E40\u0E02\u0E49\u0E32\u0E0A\u0E21",
   consAnalyticsTopHosts: "\u0E42\u0E2E\u0E2A\u0E15\u0E4C\u0E1C\u0E39\u0E49\u0E2D\u0E49\u0E32\u0E07\u0E2D\u0E34\u0E07\u0E2B\u0E25\u0E31\u0E01",
   consRefSearch: "\u0E40\u0E04\u0E23\u0E37\u0E48\u0E2D\u0E07\u0E21\u0E37\u0E2D\u0E04\u0E49\u0E19\u0E2B\u0E32",
@@ -61855,6 +62142,19 @@ var vi_default = {
   consAnalyticsBlogTable: "Theo blog",
   consAnalyticsArticleRanking: "X\u1EBFp h\u1EA1ng b\xE0i vi\u1EBFt",
   consAnalyticsArticleTrend: "Xu h\u01B0\u1EDBng b\xE0i vi\u1EBFt",
+  consArticleDetailPeriodNote: "Xu h\u01B0\u1EDBng v\xE0 s\u1ED1 li\u1EC7u chi ti\u1EBFt \u0111\u01B0\u1EE3c t\u1ED5ng h\u1EE3p trong kho\u1EA3ng \u0111\xE3 ch\u1ECDn ({start} \u2013 {end})",
+  consArticleDetailTitle: "Chi ti\u1EBFt b\xE0i vi\u1EBFt",
+  consArticleViewBasis: '"\u0110\xE3 \u0111\u0103ng h\xF4m nay" li\u1EC7t k\xEA c\xE1c b\xE0i \u0111\u0103ng h\xF4m nay (JST); "T\u1ED1c \u0111\u1ED9 kh\u1EDFi \u0111\u1EA7u" li\u1EC7t k\xEA c\xE1c b\xE0i trong 7 ng\xE0y g\u1EA7n nh\u1EA5t. C\u1EA3 hai d\xF9ng c\u01A1 s\u1EDF ri\xEAng, \u0111\u1ED9c l\u1EADp v\u1EDBi kho\u1EA3ng ch\u1ECDn ph\xEDa tr\xEAn. Ch\u1ECDn m\u1ED9t b\xE0i \u0111\u1EC3 xem chi ti\u1EBFt b\xEAn d\u01B0\u1EDBi.',
+  consArticleViewsTitle: "L\u01B0\u1EE3t xem b\xE0i vi\u1EBFt",
+  consArtViewFresh: "T\u1ED1c \u0111\u1ED9 kh\u1EDFi \u0111\u1EA7u",
+  consArtViewToday: "\u0110\xE3 \u0111\u0103ng h\xF4m nay",
+  consColComments: "B\xECnh lu\u1EADn",
+  consColLikes: "L\u01B0\u1EE3t th\xEDch",
+  consColPublishedAt: "\u0110\xE3 \u0111\u0103ng",
+  consFreshFirstDay: "PV trong 24 gi\u1EDD \u0111\u1EA7u",
+  consFreshMeasuring: "\u0111ang \u0111o",
+  consFreshTotal: "T\u1ED5ng PV",
+  consTodayPublishedNone: "H\xF4m nay ch\u01B0a c\xF3 b\xE0i n\xE0o \u0111\u01B0\u1EE3c \u0111\u0103ng",
   consAnalyticsReferrers: "Ngu\u1ED3n truy c\u1EADp",
   consAnalyticsTopHosts: "T\xEAn mi\u1EC1n gi\u1EDBi thi\u1EC7u h\xE0ng \u0111\u1EA7u",
   consRefSearch: "C\xF4ng c\u1EE5 t\xECm ki\u1EBFm",
