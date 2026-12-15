@@ -33776,6 +33776,30 @@ async function adminAnalyticsImpl(ctx, days, blogId, groupId, singleDate) {
     category: classifyReferrerHost(r.host),
     views: Number(r.n)
   })).sort((a, b) => b.views - a.views || a.host.localeCompare(b.host)).slice(0, 10);
+  const refDayExpr = analyticsDayExpr();
+  const refDayBase = db.select({
+    day: refDayExpr,
+    host: viewEvents.referrerHost,
+    n: sql`count(*)`
+  }).from(viewEvents);
+  const refDayRows = blogId > 0 ? await refDayBase.innerJoin(articles, eq(viewEvents.articleId, articles.id)).where(and(...refConds)).groupBy(refDayExpr, viewEvents.referrerHost) : await refDayBase.where(and(...refConds)).groupBy(refDayExpr, viewEvents.referrerHost);
+  const refDayMap = new Map;
+  for (const r of refDayRows) {
+    const cat = classifyReferrerHost(r.host ?? "");
+    const cur = refDayMap.get(r.day) ?? { search: 0, sns: 0, direct: 0, other: 0 };
+    cur[cat] += Number(r.n);
+    refDayMap.set(r.day, cur);
+  }
+  const referrerSeries = series.map((s) => {
+    const m = refDayMap.get(s.date);
+    return {
+      date: s.date,
+      search: m?.search ?? 0,
+      sns: m?.sns ?? 0,
+      direct: m?.direct ?? 0,
+      other: m?.other ?? 0
+    };
+  });
   const allArticles = await db.select().from(articles);
   const titleOfGroupAll = new Map;
   const groupOfArticle = new Map;
@@ -34205,6 +34229,7 @@ async function adminAnalyticsImpl(ctx, days, blogId, groupId, singleDate) {
     articles: articles2,
     articleSeries,
     referrers,
+    referrerSeries,
     topReferrerHosts,
     articleViews
   };
@@ -41597,7 +41622,7 @@ Sitemap: ${base}/sitemap.xml`;
     }
   }),
   adminGetAnalytics: defineAction({
-    description: "Operator: console access analytics (\xA723). Site-wide or per-blog daily impressions (JST days) with previous-period comparison, today's quick stats, per-article group ranking + trend, and referrer categories \u2014 all aggregated in SQL over view_events. \xA725 CC-2 (J-152): an optional `date` (YYYY-MM-DD, JST) switches to single-day mode \u2014 the period is that one day, the comparison is the previous day, and the response carries mode/selectedDate plus the per-hour breakdown. \xA726 (J-153): the response also carries articleViews \u2014 articles published today (JST) with their engagement so far, the fresh pace (first-24h vs total PV) of articles published in the last 7 days, and a drilldown (daily series / referrer categories / per-edition PV over the selected period) for the group named by groupId.",
+    description: "Operator: console access analytics (\xA723). Site-wide or per-blog daily impressions (JST days) with previous-period comparison, today's quick stats, per-article group ranking + trend, and referrer categories \u2014 all aggregated in SQL over view_events. \xA725 CC-2 (J-152): an optional `date` (YYYY-MM-DD, JST) switches to single-day mode \u2014 the period is that one day, the comparison is the previous day, and the response carries mode/selectedDate plus the per-hour breakdown. \xA726 (J-153): the response also carries articleViews \u2014 articles published today (JST) with their engagement so far, the fresh pace (first-24h vs total PV) of articles published in the last 7 days, and a drilldown (daily series / referrer categories / per-edition PV over the selected period) for the group named by groupId. \xA728 (J-155): the response also carries referrerSeries \u2014 the referrer-category split per JST day over the selected period, aligned with the main series.",
     request: object({
       token: string2().max(200).default(""),
       days: number2().int().refine((d) => d === 7 || d === 30 || d === 90, "days must be 7, 30 or 90").default(30),
@@ -41732,6 +41757,13 @@ Sitemap: ${base}/sitemap.xml`;
       })),
       articleSeries: array(object({ date: string2(), views: number2() })),
       referrers: array(object({ category: string2(), views: number2() })),
+      referrerSeries: array(object({
+        date: string2(),
+        search: number2(),
+        sns: number2(),
+        direct: number2(),
+        other: number2()
+      })),
       topReferrerHosts: array(object({ host: string2(), category: string2(), views: number2() })),
       articleViews: object({
         todayPublished: array(object({
@@ -44365,6 +44397,8 @@ var ja_default = {
   consRefSns: "SNS",
   consRefDirect: "\u76F4\u63A5\u30FB\u30B5\u30A4\u30C8\u5185",
   consRefOther: "\u305D\u306E\u4ED6\u30B5\u30A4\u30C8",
+  consRefViewTotal: "\u5408\u8A08",
+  consRefViewDaily: "\u65E5\u6B21\u30D7\u30ED\u30C3\u30C8",
   consAnalyticsCsv: "CSV\u3067\u66F8\u304D\u51FA\u3057",
   consAnalyticsDataSince: "\u95B2\u89A7\u306E\u8A18\u9332\u306F {date} \u304B\u3089\u3067\u3059\uFF08\u305D\u308C\u4EE5\u524D\u306E\u63A8\u79FB\u306F\u3042\u308A\u307E\u305B\u3093\uFF09",
   consAnalyticsReferrerSince: "\u6D41\u5165\u5143\u306E\u8A18\u9332\u306F {date} \u304B\u3089\u3067\u3059\u3002\u305D\u308C\u4EE5\u524D\u306E\u5206\u3068\u30B5\u30A4\u30C8\u5185\u304B\u3089\u306E\u9077\u79FB\u306F\u300C\u76F4\u63A5\u30FB\u30B5\u30A4\u30C8\u5185\u300D\u306B\u542B\u307E\u308C\u307E\u3059",
@@ -45848,6 +45882,8 @@ var en_default2 = {
   consRefSns: "Social",
   consRefDirect: "Direct / on-site",
   consRefOther: "Other sites",
+  consRefViewTotal: "Total",
+  consRefViewDaily: "Daily plot",
   consAnalyticsCsv: "Export CSV",
   consAnalyticsDataSince: "View recording starts on {date}; there is no trend data before that.",
   consAnalyticsReferrerSince: 'Referrer recording starts on {date}. Earlier views and on-site navigation are counted under "Direct / on-site".',
@@ -47331,6 +47367,8 @@ var zh_default = {
   consRefSns: "\u793E\u4EA4\u5A92\u4F53",
   consRefDirect: "\u76F4\u63A5\u8BBF\u95EE\u30FB\u7AD9\u5185",
   consRefOther: "\u5176\u4ED6\u7F51\u7AD9",
+  consRefViewTotal: "\u603B\u8BA1",
+  consRefViewDaily: "\u6BCF\u65E5\u8D70\u52BF",
   consAnalyticsCsv: "\u5BFC\u51FACSV",
   consAnalyticsDataSince: "\u6D4F\u89C8\u8BB0\u5F55\u59CB\u4E8E {date}\uFF0C\u6B64\u524D\u6CA1\u6709\u8D8B\u52BF\u6570\u636E\u3002",
   consAnalyticsReferrerSince: '\u6765\u6E90\u8BB0\u5F55\u59CB\u4E8E {date}\u3002\u6B64\u524D\u7684\u6D4F\u89C8\u548C\u7AD9\u5185\u8DF3\u8F6C\u8BA1\u5165"\u76F4\u63A5\u8BBF\u95EE\u30FB\u7AD9\u5185"\u3002',
@@ -48814,6 +48852,8 @@ var ko_default = {
   consRefSns: "SNS",
   consRefDirect: "\uC9C1\uC811\u30FB\uC0AC\uC774\uD2B8 \uB0B4",
   consRefOther: "\uAE30\uD0C0 \uC0AC\uC774\uD2B8",
+  consRefViewTotal: "\uD569\uACC4",
+  consRefViewDaily: "\uC77C\uBCC4 \uADF8\uB798\uD504",
   consAnalyticsCsv: "CSV\uB85C \uB0B4\uBCF4\uB0B4\uAE30",
   consAnalyticsDataSince: "\uC870\uD68C \uAE30\uB85D\uC740 {date}\uBD80\uD130 \uC788\uC2B5\uB2C8\uB2E4. \uADF8 \uC774\uC804\uC758 \uCD94\uC774\uB294 \uC5C6\uC2B5\uB2C8\uB2E4.",
   consAnalyticsReferrerSince: "\uC720\uC785 \uACBD\uB85C \uAE30\uB85D\uC740 {date}\uBD80\uD130\uC785\uB2C8\uB2E4. \uADF8 \uC774\uC804 \uC870\uD68C\uC640 \uC0AC\uC774\uD2B8 \uB0B4 \uC774\uB3D9\uC740 '\uC9C1\uC811\u30FB\uC0AC\uC774\uD2B8 \uB0B4'\uC5D0 \uD3EC\uD568\uB429\uB2C8\uB2E4.",
@@ -50297,6 +50337,8 @@ var zh_Hant_default = {
   consRefSns: "\u793E\u7FA4\u5A92\u9AD4",
   consRefDirect: "\u76F4\u63A5\u30FB\u7AD9\u5167",
   consRefOther: "\u5176\u4ED6\u7DB2\u7AD9",
+  consRefViewTotal: "\u7E3D\u8A08",
+  consRefViewDaily: "\u6BCF\u65E5\u8D70\u52E2",
   consAnalyticsCsv: "\u532F\u51FACSV",
   consAnalyticsDataSince: "\u700F\u89BD\u8A18\u9304\u59CB\u65BC {date}\uFF0C\u6B64\u524D\u6C92\u6709\u8DA8\u52E2\u8CC7\u6599\u3002",
   consAnalyticsReferrerSince: "\u4F86\u6E90\u8A18\u9304\u59CB\u65BC {date}\u3002\u6B64\u524D\u7684\u700F\u89BD\u548C\u7AD9\u5167\u8DF3\u8F49\u8A08\u5165\u300C\u76F4\u63A5\u30FB\u7AD9\u5167\u300D\u3002",
@@ -51780,6 +51822,8 @@ var es_default = {
   consRefSns: "Redes sociales",
   consRefDirect: "Directo / dentro del sitio",
   consRefOther: "Otros sitios",
+  consRefViewTotal: "Total",
+  consRefViewDaily: "Gr\xE1fico diario",
   consAnalyticsCsv: "Exportar CSV",
   consAnalyticsDataSince: "El registro de visitas comienza el {date}; no hay datos de tendencia anteriores.",
   consAnalyticsReferrerSince: 'El registro de referencias comienza el {date}. Las visitas anteriores y la navegaci\xF3n interna se cuentan como "Directo / dentro del sitio".',
@@ -53263,6 +53307,8 @@ var fr_default = {
   consRefSns: "R\xE9seaux sociaux",
   consRefDirect: "Direct / interne",
   consRefOther: "Autres sites",
+  consRefViewTotal: "Total",
+  consRefViewDaily: "Courbe quotidienne",
   consAnalyticsCsv: "Exporter en CSV",
   consAnalyticsDataSince: "L'enregistrement des vues commence le {date} ; aucune donn\xE9e de tendance avant cette date.",
   consAnalyticsReferrerSince: "L'enregistrement des r\xE9f\xE9rents commence le {date}. Les vues ant\xE9rieures et la navigation interne sont compt\xE9es dans \xAB Direct / interne \xBB.",
@@ -54746,6 +54792,8 @@ var de_default = {
   consRefSns: "Soziale Netzwerke",
   consRefDirect: "Direkt / intern",
   consRefOther: "Andere Websites",
+  consRefViewTotal: "Gesamt",
+  consRefViewDaily: "Tagesverlauf",
   consAnalyticsCsv: "CSV exportieren",
   consAnalyticsDataSince: "Die Aufzeichnung der Aufrufe beginnt am {date}; davor liegen keine Verlaufsdaten vor.",
   consAnalyticsReferrerSince: "Die Referrer-Aufzeichnung beginnt am {date}. Fr\xFChere Aufrufe und interne Navigation z\xE4hlen als \u201EDirekt / intern\u201C.",
@@ -56229,6 +56277,8 @@ var pt_default = {
   consRefSns: "Redes sociais",
   consRefDirect: "Direto / interno",
   consRefOther: "Outros sites",
+  consRefViewTotal: "Total",
+  consRefViewDaily: "Gr\xE1fico di\xE1rio",
   consAnalyticsCsv: "Exportar CSV",
   consAnalyticsDataSince: "O registro de visualiza\xE7\xF5es come\xE7a em {date}; n\xE3o h\xE1 dados de tend\xEAncia anteriores.",
   consAnalyticsReferrerSince: 'O registro de refer\xEAncias come\xE7a em {date}. Visualiza\xE7\xF5es anteriores e navega\xE7\xE3o interna contam como "Direto / interno".',
@@ -57712,6 +57762,8 @@ var ru_default = {
   consRefSns: "\u0421\u043E\u0446\u0441\u0435\u0442\u0438",
   consRefDirect: "\u041F\u0440\u044F\u043C\u044B\u0435 / \u0432\u043D\u0443\u0442\u0440\u0435\u043D\u043D\u0438\u0435",
   consRefOther: "\u0414\u0440\u0443\u0433\u0438\u0435 \u0441\u0430\u0439\u0442\u044B",
+  consRefViewTotal: "\u0418\u0442\u043E\u0433\u043E",
+  consRefViewDaily: "\u0413\u0440\u0430\u0444\u0438\u043A \u043F\u043E \u0434\u043D\u044F\u043C",
   consAnalyticsCsv: "\u042D\u043A\u0441\u043F\u043E\u0440\u0442 CSV",
   consAnalyticsDataSince: "\u0417\u0430\u043F\u0438\u0441\u044C \u043F\u0440\u043E\u0441\u043C\u043E\u0442\u0440\u043E\u0432 \u0432\u0435\u0434\u0451\u0442\u0441\u044F \u0441 {date}; \u0434\u0430\u043D\u043D\u044B\u0445 \u043E \u0434\u0438\u043D\u0430\u043C\u0438\u043A\u0435 \u0434\u043E \u044D\u0442\u043E\u0439 \u0434\u0430\u0442\u044B \u043D\u0435\u0442.",
   consAnalyticsReferrerSince: "\u0417\u0430\u043F\u0438\u0441\u044C \u0438\u0441\u0442\u043E\u0447\u043D\u0438\u043A\u043E\u0432 \u0432\u0435\u0434\u0451\u0442\u0441\u044F \u0441 {date}. \u0411\u043E\u043B\u0435\u0435 \u0440\u0430\u043D\u043D\u0438\u0435 \u043F\u0440\u043E\u0441\u043C\u043E\u0442\u0440\u044B \u0438 \u0432\u043D\u0443\u0442\u0440\u0435\u043D\u043D\u0438\u0435 \u043F\u0435\u0440\u0435\u0445\u043E\u0434\u044B \u0443\u0447\u0438\u0442\u044B\u0432\u0430\u044E\u0442\u0441\u044F \u043A\u0430\u043A \xAB\u041F\u0440\u044F\u043C\u044B\u0435 / \u0432\u043D\u0443\u0442\u0440\u0435\u043D\u043D\u0438\u0435\xBB.",
@@ -59195,6 +59247,8 @@ var id_default = {
   consRefSns: "Media sosial",
   consRefDirect: "Langsung / internal",
   consRefOther: "Situs lain",
+  consRefViewTotal: "Total",
+  consRefViewDaily: "Plot harian",
   consAnalyticsCsv: "Ekspor CSV",
   consAnalyticsDataSince: "Pencatatan kunjungan dimulai pada {date}; tidak ada data tren sebelum itu.",
   consAnalyticsReferrerSince: 'Pencatatan perujuk dimulai pada {date}. Kunjungan sebelumnya dan navigasi internal dihitung sebagai "Langsung / internal".',
@@ -60678,6 +60732,8 @@ var th_default = {
   consRefSns: "\u0E42\u0E0B\u0E40\u0E0A\u0E35\u0E22\u0E25\u0E21\u0E35\u0E40\u0E14\u0E35\u0E22",
   consRefDirect: "\u0E42\u0E14\u0E22\u0E15\u0E23\u0E07 / \u0E20\u0E32\u0E22\u0E43\u0E19\u0E40\u0E27\u0E47\u0E1A",
   consRefOther: "\u0E40\u0E27\u0E47\u0E1A\u0E44\u0E0B\u0E15\u0E4C\u0E2D\u0E37\u0E48\u0E19",
+  consRefViewTotal: "\u0E23\u0E27\u0E21",
+  consRefViewDaily: "\u0E01\u0E23\u0E32\u0E1F\u0E23\u0E32\u0E22\u0E27\u0E31\u0E19",
   consAnalyticsCsv: "\u0E2A\u0E48\u0E07\u0E2D\u0E2D\u0E01 CSV",
   consAnalyticsDataSince: "\u0E01\u0E32\u0E23\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01\u0E01\u0E32\u0E23\u0E40\u0E02\u0E49\u0E32\u0E0A\u0E21\u0E40\u0E23\u0E34\u0E48\u0E21\u0E40\u0E21\u0E37\u0E48\u0E2D {date} \u0E44\u0E21\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E41\u0E19\u0E27\u0E42\u0E19\u0E49\u0E21\u0E01\u0E48\u0E2D\u0E19\u0E2B\u0E19\u0E49\u0E32\u0E19\u0E31\u0E49\u0E19",
   consAnalyticsReferrerSince: '\u0E01\u0E32\u0E23\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01\u0E41\u0E2B\u0E25\u0E48\u0E07\u0E2D\u0E49\u0E32\u0E07\u0E2D\u0E34\u0E07\u0E40\u0E23\u0E34\u0E48\u0E21\u0E40\u0E21\u0E37\u0E48\u0E2D {date} \u0E01\u0E32\u0E23\u0E40\u0E02\u0E49\u0E32\u0E0A\u0E21\u0E01\u0E48\u0E2D\u0E19\u0E2B\u0E19\u0E49\u0E32\u0E19\u0E31\u0E49\u0E19\u0E41\u0E25\u0E30\u0E01\u0E32\u0E23\u0E19\u0E33\u0E17\u0E32\u0E07\u0E20\u0E32\u0E22\u0E43\u0E19\u0E40\u0E27\u0E47\u0E1A\u0E08\u0E30\u0E19\u0E31\u0E1A\u0E40\u0E1B\u0E47\u0E19 "\u0E42\u0E14\u0E22\u0E15\u0E23\u0E07 / \u0E20\u0E32\u0E22\u0E43\u0E19\u0E40\u0E27\u0E47\u0E1A"',
@@ -62161,6 +62217,8 @@ var vi_default = {
   consRefSns: "M\u1EA1ng x\xE3 h\u1ED9i",
   consRefDirect: "Tr\u1EF1c ti\u1EBFp / n\u1ED9i b\u1ED9",
   consRefOther: "Trang kh\xE1c",
+  consRefViewTotal: "T\u1ED5ng",
+  consRefViewDaily: "Bi\u1EC3u \u0111\u1ED3 theo ng\xE0y",
   consAnalyticsCsv: "Xu\u1EA5t CSV",
   consAnalyticsDataSince: "Vi\u1EC7c ghi l\u01B0\u1EE3t xem b\u1EAFt \u0111\u1EA7u t\u1EEB {date}; kh\xF4ng c\xF3 d\u1EEF li\u1EC7u xu h\u01B0\u1EDBng tr\u01B0\u1EDBc th\u1EDDi \u0111i\u1EC3m \u0111\xF3.",
   consAnalyticsReferrerSince: 'Vi\u1EC7c ghi ngu\u1ED3n gi\u1EDBi thi\u1EC7u b\u1EAFt \u0111\u1EA7u t\u1EEB {date}. L\u01B0\u1EE3t xem tr\u01B0\u1EDBc \u0111\xF3 v\xE0 \u0111i\u1EC1u h\u01B0\u1EDBng n\u1ED9i b\u1ED9 \u0111\u01B0\u1EE3c t\xEDnh l\xE0 "Tr\u1EF1c ti\u1EBFp / n\u1ED9i b\u1ED9".',
