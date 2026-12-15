@@ -35034,7 +35034,7 @@ var Actions = {
     }
   }),
   recordNotFound: defineAction({
-    description: "\xA724 CB-13 (J-149): records one SPA-routing 404 view (path = the in-app route, referrer stored HOST ONLY like view_events). Server-side bare 404 responses are out of scope by design (\xA724 CB-13).",
+    description: "\xA724 CB-13 (J-149): records one SPA-routing 404 view (path = the in-app route, referrer stored HOST ONLY like view_events). Since J-156 the server ALSO records real server-side 404s for page-like paths into the same table (probe/asset paths excluded), so the console's 404 list covers both sources.",
     request: object({
       path: string2().trim().min(1).max(500),
       ref: string2().max(500).optional()
@@ -63822,6 +63822,7 @@ function pageHtml(opts) {
     ${opts.noindex ? `<meta name="robots" content="noindex" />
     ` : ""}<link rel="canonical" href="${escapeHtml(opts.canonical)}" />
     <link rel="icon" href="${escapeHtml(faviconHrefSync())}" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <meta property="og:title" content="${escapeHtml(opts.title)}" />
     <meta property="og:description" content="${escapeHtml(opts.description)}" />
     <meta property="og:type" content="${opts.ogType ?? "website"}" />
@@ -64593,6 +64594,13 @@ function getSpaHtml(head) {
     html = html.replace("</head>", `    ${iconTag}
   </head>`);
   }
+  const appleIconTag = `<link rel="apple-touch-icon" href="/apple-touch-icon.png" />`;
+  if (/<link\s+rel="apple-touch-icon"[^>]*>/.test(html)) {
+    html = html.replace(/<link\s+rel="apple-touch-icon"[^>]*>/, appleIconTag);
+  } else {
+    html = html.replace(iconTag, `${iconTag}
+    ${appleIconTag}`);
+  }
   const extra = [
     `<meta property="og:title" content="${title}" />`,
     `<meta property="og:description" content="${desc}" />`,
@@ -65195,6 +65203,92 @@ function isSensitivePath(path) {
     return true;
   return /\.(map|sql|zip|db|sqlite|bak|env|pem|key)$/.test(lower);
 }
+var NOTFOUND_PROBE_SEGMENTS = new Set([
+  "wp-admin",
+  "wp-login.php",
+  "wp-content",
+  "wp-includes",
+  "wp-json",
+  "wordpress",
+  "phpmyadmin",
+  "cgi-bin",
+  "xmlrpc.php",
+  "vendor",
+  ".well-known"
+]);
+var NOTFOUND_SKIP_PREFIXES = ["/blobs/", "/attachments/", "/assets/"];
+var NOTFOUND_SKIP_EXACT = new Set([
+  "/yandex_d887069a7846dacb.html",
+  "/seznam-wmt-3OuODJJYIVjttnMCN1x6HA9BxHbYVOfk.txt",
+  "/ahrefs_1490975dc75bf3962dbc81f16e80ba205c904a04d75bd44a5e17ff55639a5cc1"
+]);
+function isRecordableNotFoundPath(path) {
+  if (!path.startsWith("/") || path === "/")
+    return false;
+  if (NOTFOUND_SKIP_EXACT.has(path))
+    return false;
+  if (NOTFOUND_SKIP_PREFIXES.some((p) => path.startsWith(p)))
+    return false;
+  const segments = path.split("/").filter(Boolean);
+  if (segments.length === 0)
+    return false;
+  if (segments.some((s) => s.startsWith(".")))
+    return false;
+  if (NOTFOUND_PROBE_SEGMENTS.has(segments[0] ?? ""))
+    return false;
+  const last = segments[segments.length - 1] ?? "";
+  if (last.includes("."))
+    return false;
+  return true;
+}
+var notFoundRecordRate = new Map;
+var notFoundQueue = [];
+var notFoundFlushScheduled = false;
+async function flushNotFoundQueue() {
+  notFoundFlushScheduled = false;
+  const rows = notFoundQueue.splice(0, notFoundQueue.length);
+  for (const row of rows) {
+    try {
+      await db.insert(notfoundEvents).values(row);
+    } catch {}
+  }
+}
+function recordServerNotFound(req, path) {
+  try {
+    if (!isRecordableNotFoundPath(path))
+      return;
+    const ip = sourceIpOf(req);
+    const now = Date.now();
+    const bucket = notFoundRecordRate.get(ip);
+    if (bucket && bucket.resetAt > now) {
+      if (bucket.count >= 120)
+        return;
+      bucket.count += 1;
+    } else {
+      if (notFoundRecordRate.size > 1e4)
+        notFoundRecordRate.clear();
+      notFoundRecordRate.set(ip, { count: 1, resetAt: now + 10 * 60000 });
+    }
+    if (notFoundQueue.length >= 500)
+      return;
+    let referrerHost = "";
+    const ref = req.headers.get("referer");
+    if (ref) {
+      try {
+        referrerHost = new URL(ref).hostname.toLowerCase().slice(0, 200);
+      } catch {
+        referrerHost = "";
+      }
+    }
+    notFoundQueue.push({ path: path.slice(0, 500), referrerHost });
+    if (!notFoundFlushScheduled) {
+      notFoundFlushScheduled = true;
+      setTimeout(() => {
+        flushNotFoundQueue();
+      }, 0);
+    }
+  } catch {}
+}
 function contentComplete() {
   try {
     const idx = statSync(join(STATIC_DIR, "index.html"));
@@ -65271,7 +65365,7 @@ async function handleRequest(req) {
   }
   const resolvedBlogId = resolution.kind === "blog" ? resolution.blog.id : null;
   const ssrExtras = resolution.kind === "blog" ? await blogSsrExtras(resolution.blog) : { customCss: "" };
-  return requestBlogStorage.run(resolvedBlogId, () => requestSsrStorage.run({
+  const res = await requestBlogStorage.run(resolvedBlogId, () => requestSsrStorage.run({
     customCss: ssrExtras.customCss,
     fonts: "fonts" in ssrExtras ? ssrExtras.fonts : undefined,
     ownerPaid: "ownerPaid" in ssrExtras ? ssrExtras.ownerPaid : undefined
@@ -65295,6 +65389,10 @@ async function handleRequest(req) {
     }
     return handleResolved(req, resolution, path);
   }));
+  if (res.status === 404 && (req.method === "GET" || req.method === "HEAD")) {
+    recordServerNotFound(req, path);
+  }
+  return res;
 }
 var SSR_READER_HEADS = new Set([
   "article",
@@ -65322,6 +65420,9 @@ function isReaderPathRest(rest) {
   const head = rest.split("/").filter(Boolean)[0] ?? "";
   return SSR_READER_HEADS.has(head);
 }
+function isPortalOnlyPath(path) {
+  return path === "/blogs" || path === "/blogs/" || path === "/topics" || path.startsWith("/topics/");
+}
 async function handleResolved(req, resolution, path) {
   let pathLang = null;
   let effectivePath = path;
@@ -65335,6 +65436,13 @@ async function handleResolved(req, resolution, path) {
         effectivePath = rest;
       }
     }
+  }
+  if ((req.method === "GET" || req.method === "HEAD") && resolution.kind === "blog" && isPortalOnlyPath(effectivePath)) {
+    const url = new URL(req.url);
+    return new Response(null, {
+      status: 301,
+      headers: { location: `${PORTAL_BASE}${path}${url.search}` }
+    });
   }
   return requestPathLangStorage.run(pathLang ?? "", () => handleResolvedInner(req, resolution, effectivePath, pathLang));
 }
