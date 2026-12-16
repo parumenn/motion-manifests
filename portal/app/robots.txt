@@ -1,6 +1,6 @@
 # parumenn.com robots.txt
-# 公開ページはすべてクロールを許可します。
+# サイト本体は blog.parumenn.com（ぱるめんプレス）へ移転し、本ドメインは転送のみを行います。
 User-agent: *
 Allow: /
 
-Sitemap: https://parumenn.com/sitemap.xml
+Sitemap: https://blog.parumenn.com/sitemap.xml
