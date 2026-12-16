@@ -66009,6 +66009,17 @@ ${relatedHtml}
       }), { headers: { "content-type": "text/html; charset=utf-8" } });
     }
     if (a && a.status === "published" && a.noindex) {
+      try {
+        const editions = await editionsOfGroup(ctx, a);
+        const indexable = editions.filter((e) => e.status === "published" && isPublicLiveRow(e) && !e.noindex);
+        const target = pickGroupRepresentatives(indexable, resolveSsrUiLang(req, requestedLang))[0] ?? indexable[0];
+        if (target && target.id !== a.id) {
+          return new Response(null, {
+            status: 301,
+            headers: { location: articlePathOf(target) }
+          });
+        }
+      } catch {}
       return new Response("not found", { status: 404 });
     }
     const redir = (await db.select().from(redirects).where(eq(redirects.fromSlug, slug))).filter((r) => resolution.kind !== "blog" || r.blogId === resolution.blog.id);
