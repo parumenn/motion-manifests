@@ -59,7 +59,7 @@ data:
       # slug で始まるパスは /mugi 接頭を付けず go の同一パスへ寄せる（2026-11-29 修正）。
       # data.json は go 側に CORS が無いため 301 でなく同一オリジンで中継する。
       location ~ "^/(kokonyasu|mugi|nemu|soruto|tsuku|siromiya|otel|crache|romu)/assets/" {
-        return 301 https://go.parumenn.com$request_uri;
+        return 301 https://itemhiroba.com$request_uri;
       }
       location ~ "^/(kokonyasu|mugi|nemu|soruto|tsuku|siromiya|otel|crache|romu)/data\.json$" {
         proxy_pass http://link-svc.default.svc.cluster.local:80;
@@ -69,7 +69,7 @@ data:
         proxy_set_header X-Forwarded-Proto $scheme;
       }
       location ~ "^/(kokonyasu|mugi|nemu|soruto|tsuku|siromiya|otel|crache|romu)(/(?!auth-api/).*)?$" {
-        return 301 https://go.parumenn.com$request_uri;
+        return 301 https://itemhiroba.com$request_uri;
       }
       # テナント版 admin-common.js は /mugi/auth-api/ を使うため link-auth へ中継（/auth-api/ と同じ）
       location /mugi/auth-api/ {
@@ -81,12 +81,12 @@ data:
       }
       # 統合ホスト化（2026-11-25）: 旧サブドメインは go.parumenn.com/mugi/ へ恒久リダイレクト
       location / {
-        return 301 https://go.parumenn.com/mugi$request_uri;
+        return 301 https://itemhiroba.com/mugi$request_uri;
       }
       # 画像の実体は統合ホスト (link/app/mugi/assets) 側にあるため go へ寄せる。
       # ローカル配信だと管理画面のスライドが 404 になる (2026-11-29 修正)。
       location /assets/ {
-        return 301 https://go.parumenn.com/mugi$request_uri;
+        return 301 https://itemhiroba.com/mugi$request_uri;
       }
     }
 ---
@@ -109,7 +109,7 @@ spec:
       annotations:
         # ConfigMap(default.conf) の sha256。conf は subPath マウントのため、変更時は
         # 必ずこの値も更新して Pod をロールさせること（link-app の 2026-11-29 教訓）。
-        checksum/mugi-link-nginx-conf: "b4a6672e18d192552494b2b3cd7c9f37efe12edde4df774b40763afdd3b918e2"
+        checksum/mugi-link-nginx-conf: "2c97cf3361d88946e6a409ae4ca8ca334054388bcd24498a61e8ce39ecf2e22a"
     spec:
       containers:
       - name: git-sync

@@ -777,6 +777,35 @@ data:
         try_files $uri =404;
       }
     }
+
+    # === go ドメイン移行ブリッジ (2026-12-16) ===
+    # 旧ホストのページ系パスは itemhiroba.com の同等パスへ 301 で送る。
+    # /api は Ingress 側で item-users-svc へ直接ルーティングされるため、ここには届かない（継続応答）。
+    # robots.txt は旧ホストでも全面 Disallow を維持する（実ファイル link/app/robots.txt をそのまま返す）。
+    server {
+      listen 80;
+      server_name go.parumenn.com;
+      root /git/linkcurrent/link/app;
+      location = /robots.txt {
+        access_log off;
+        try_files $uri =404;
+      }
+      location / {
+        return 301 https://itemhiroba.com$request_uri;
+      }
+    }
+    server {
+      listen 80;
+      server_name xn--28j2a2bwg7em2vmhs219bu3ub.parumenn.com;
+      root /git/linkcurrent/link/app;
+      location = /robots.txt {
+        access_log off;
+        try_files $uri =404;
+      }
+      location / {
+        return 301 https://itemhiroba.com$request_uri;
+      }
+    }
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -796,7 +825,7 @@ spec:
         app: link-app
       annotations:
         # ConfigMap(default.conf) の sha256。conf 変更時は必ず更新し Pod をロールさせる。
-        checksum/link-nginx-conf: "0608d39b8c5e9633bdc823d27da753c4cb069b06ddb06247cfbb8cf4c10ac164"
+        checksum/link-nginx-conf: "2b6c70cf51c815452aa40b6b98181347a668e714fb55e67f9d813026206ce627"
     spec:
       containers:
       - name: git-sync
