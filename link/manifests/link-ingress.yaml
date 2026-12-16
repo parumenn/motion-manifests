@@ -41,3 +41,20 @@ spec:
             name: link-svc
             port:
               number: 80
+  - host: itemhiroba.com
+    http:
+      paths:
+      - path: /api
+        pathType: Prefix
+        backend:
+          service:
+            name: item-users-svc
+            port:
+              number: 8080
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: link-svc
+            port:
+              number: 80
