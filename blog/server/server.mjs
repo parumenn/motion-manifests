@@ -41556,8 +41556,12 @@ Sitemap: ${base}/sitemap.xml`;
     }
   }),
   adminGetPlatformStats: defineAction({
-    description: "Operator: platform-wide totals (\xA76 \u7D71\u8A08).",
-    request: object({ token: string2().max(200).default("") }),
+    description: "Operator: platform-wide totals (\xA76 \u7D71\u8A08). \xA729 (J-160): an optional period (`days` 7/30/90, or a single JST `date` like adminGetAnalytics) adds a `period` block \u2014 views, top blogs and the daily registration series over that period \u2014 so the overview tab can be scoped by the same period picker as the analytics tab. The headline totals stay cumulative and period-independent.",
+    request: object({
+      token: string2().max(200).default(""),
+      days: number2().int().refine((d) => d === 7 || d === 30 || d === 90, "days must be 7, 30 or 90").default(30),
+      date: string2().regex(/^\d{4}-\d{2}-\d{2}$/, "date must be YYYY-MM-DD").optional()
+    }),
     response: object({
       usersTotal: number2(),
       usersActive: number2(),
@@ -41573,7 +41577,15 @@ Sitemap: ${base}/sitemap.xml`;
       views7d: number2(),
       views30d: number2(),
       registrations30d: array(object({ date: string2(), count: number2() })),
-      topBlogs: array(object({ id: number2(), slug: string2(), name: string2(), views: number2() }))
+      topBlogs: array(object({ id: number2(), slug: string2(), name: string2(), views: number2() })),
+      period: object({
+        mode: string2(),
+        startDate: string2(),
+        endDate: string2(),
+        views: number2(),
+        registrations: array(object({ date: string2(), count: number2() })),
+        topBlogs: array(object({ id: number2(), slug: string2(), name: string2(), views: number2() }))
+      })
     }),
     async handler(ctx, args) {
       await requirePlatformAdmin(ctx, args.token || undefined);
@@ -41606,6 +41618,28 @@ Sitemap: ${base}/sitemap.xml`;
           }).length
         });
       }
+      const pDate = args.date;
+      const pCount = pDate ? 1 : args.days;
+      const pStart = pDate ? jstDayStartMs(pDate) : jstDayStartMs(jstDayKey(now)) - (args.days - 1) * ANALYTICS_DAY_MS;
+      const pEnd = pStart + pCount * ANALYTICS_DAY_MS;
+      const periodEvents = events.filter((e) => {
+        const tms = e.createdAt.getTime();
+        return tms >= pStart && tms < pEnd;
+      });
+      const periodViewsByBlog = new Map;
+      for (const e of periodEvents) {
+        const b = blogOfArticle.get(e.articleId);
+        if (b !== undefined)
+          periodViewsByBlog.set(b, (periodViewsByBlog.get(b) ?? 0) + 1);
+      }
+      const periodRegistrations = [];
+      for (let i = 0;i < pCount; i++) {
+        const key = jstDayKey(pStart + i * ANALYTICS_DAY_MS);
+        periodRegistrations.push({
+          date: key,
+          count: users2.filter((u) => jstDayKey(u.createdAt.getTime()) === key).length
+        });
+      }
       return {
         usersTotal: users2.length,
         usersActive: users2.filter((u) => u.status === "active").length,
@@ -41621,7 +41655,20 @@ Sitemap: ${base}/sitemap.xml`;
         views7d: inRange(now - 7 * dayMs),
         views30d: inRange(now - 30 * dayMs),
         registrations30d,
-        topBlogs: blogs2.map((b) => ({ id: b.id, slug: b.slug, name: b.name, views: viewsByBlog.get(b.id) ?? 0 })).sort((a, b) => b.views - a.views).slice(0, 10)
+        topBlogs: blogs2.map((b) => ({ id: b.id, slug: b.slug, name: b.name, views: viewsByBlog.get(b.id) ?? 0 })).sort((a, b) => b.views - a.views).slice(0, 10),
+        period: {
+          mode: pDate ? "day" : "range",
+          startDate: jstDayKey(pStart),
+          endDate: jstDayKey(pEnd - ANALYTICS_DAY_MS),
+          views: periodEvents.length,
+          registrations: periodRegistrations,
+          topBlogs: blogs2.map((b) => ({
+            id: b.id,
+            slug: b.slug,
+            name: b.name,
+            views: periodViewsByBlog.get(b.id) ?? 0
+          })).sort((a, b) => b.views - a.views).slice(0, 10)
+        }
       };
     }
   }),
@@ -45200,7 +45247,16 @@ var ja_default = {
   viewMonthlyArchive: "\u6708\u5225\u30A2\u30FC\u30AB\u30A4\u30D6\u3078",
   views: "\u95B2\u89A7",
   writeArticle: "\u8A18\u4E8B\u3092\u66F8\u304F",
-  writeRedirectMoving: "\u30A8\u30C7\u30A3\u30BF\u3078\u79FB\u52D5\u3057\u3066\u3044\u307E\u3059"
+  writeRedirectMoving: "\u30A8\u30C7\u30A3\u30BF\u3078\u79FB\u52D5\u3057\u3066\u3044\u307E\u3059",
+  consPeriodAppliesNote: "\u9078\u629E\u3057\u305F\u671F\u9593\u306F\u3001\u3053\u306E\u30DA\u30FC\u30B8\u306E\u5404\u30BB\u30AF\u30B7\u30E7\u30F3\u306B\u9069\u7528\u3055\u308C\u307E\u3059\u3002\u300C\u671F\u9593\u5916\u300D\u306E\u5370\u304C\u3042\u308B\u30BB\u30AF\u30B7\u30E7\u30F3\u3060\u3051\u306F\u3001\u72EC\u81EA\u306E\u57FA\u6E96\uFF08\u4ECA\u65E5\u56FA\u5B9A\u306A\u3069\uFF09\u3067\u96C6\u8A08\u3057\u3066\u3044\u307E\u3059",
+  consPeriodInScope: "\u671F\u9593\u5185",
+  consPeriodOutScope: "\u671F\u9593\u5916",
+  consPeriodOwnFilterNote: "\u3053\u306E\u30BB\u30AF\u30B7\u30E7\u30F3\u306E\u7D5E\u308A\u8FBC\u307F\u30FB\u4E26\u3073\u66FF\u3048\u306F\u3001\u4E0A\u306E\u671F\u9593\u306B\u91CD\u306D\u3066\u9069\u7528\u3055\u308C\u307E\u3059",
+  consExpandSection: "\u958B\u304F",
+  consCollapseSection: "\u9589\u3058\u308B",
+  consOverviewTotalsNote: "\u30E6\u30FC\u30B6\u30FC\u6570\u30FB\u30D6\u30ED\u30B0\u6570\u30FB\u8A18\u4E8B\u6570\u306A\u3069\u306E\u7D2F\u8A08\u306F\u3001\u671F\u9593\u3067\u306F\u5909\u308F\u308A\u307E\u305B\u3093\u3002\u95B2\u89A7\u6570\u3068\u767B\u9332\u6570\u306F\u3001\u9078\u629E\u3057\u305F\u671F\u9593\u3067\u96C6\u8A08\u3057\u3066\u3044\u307E\u3059",
+  consRegistrationsTitle: "\u767B\u9332\u6570",
+  consPeriodRangeNote: "{start} \u301C {end} \u306E\u671F\u9593\u3067\u96C6\u8A08\u3057\u3066\u3044\u307E\u3059"
 };
 // locales/en.json
 var en_default2 = {
@@ -46685,7 +46741,16 @@ var en_default2 = {
   viewMonthlyArchive: "Monthly archive",
   views: "views",
   writeArticle: "Write an article",
-  writeRedirectMoving: "Taking you to the editor"
+  writeRedirectMoving: "Taking you to the editor",
+  consPeriodAppliesNote: "The selected period applies to every section on this page. Only sections marked \u201COutside period\u201D use their own basis (for example, always today).",
+  consPeriodInScope: "In period",
+  consPeriodOutScope: "Outside period",
+  consPeriodOwnFilterNote: "This section\u2019s filter and sort apply on top of the period above.",
+  consExpandSection: "Expand",
+  consCollapseSection: "Collapse",
+  consOverviewTotalsNote: "Totals such as user, blog and article counts are cumulative and do not change with the period. Views and registrations are counted over the selected period.",
+  consRegistrationsTitle: "Registrations",
+  consPeriodRangeNote: "Counted over the period {start} \u2014 {end}."
 };
 // locales/zh.json
 var zh_default = {
@@ -48170,7 +48235,16 @@ var zh_default = {
   viewMonthlyArchive: "\u6708\u5EA6\u5F52\u6863",
   views: "\u9605\u8BFB",
   writeArticle: "\u5199\u6587\u7AE0",
-  writeRedirectMoving: "\u6B63\u5728\u8DF3\u8F6C\u5230\u7F16\u8F91\u5668"
+  writeRedirectMoving: "\u6B63\u5728\u8DF3\u8F6C\u5230\u7F16\u8F91\u5668",
+  consPeriodAppliesNote: "\u6240\u9009\u671F\u95F4\u9002\u7528\u4E8E\u672C\u9875\u9762\u7684\u6240\u6709\u90E8\u5206\u3002\u4EC5\u6807\u6709\u201C\u671F\u95F4\u5916\u201D\u7684\u90E8\u5206\u4F7F\u7528\u5176\u81EA\u5DF1\u7684\u7EDF\u8BA1\u53E3\u5F84\uFF08\u4F8B\u5982\u56FA\u5B9A\u4E3A\u4ECA\u5929\uFF09\u3002",
+  consPeriodInScope: "\u671F\u95F4\u5185",
+  consPeriodOutScope: "\u671F\u95F4\u5916",
+  consPeriodOwnFilterNote: "\u672C\u90E8\u5206\u7684\u7B5B\u9009\u548C\u6392\u5E8F\u4F1A\u5728\u4E0A\u65B9\u671F\u95F4\u7684\u57FA\u7840\u4E0A\u53E0\u52A0\u5E94\u7528\u3002",
+  consExpandSection: "\u5C55\u5F00",
+  consCollapseSection: "\u6298\u53E0",
+  consOverviewTotalsNote: "\u7528\u6237\u6570\u3001\u535A\u5BA2\u6570\u3001\u6587\u7AE0\u6570\u7B49\u7D2F\u8BA1\u503C\u4E0D\u968F\u671F\u95F4\u53D8\u5316\u3002\u6D4F\u89C8\u91CF\u548C\u6CE8\u518C\u6570\u6309\u6240\u9009\u671F\u95F4\u7EDF\u8BA1\u3002",
+  consRegistrationsTitle: "\u6CE8\u518C\u6570",
+  consPeriodRangeNote: "\u7EDF\u8BA1\u671F\u95F4\uFF1A{start} \u301C {end}"
 };
 // locales/ko.json
 var ko_default = {
@@ -49655,7 +49729,16 @@ var ko_default = {
   viewMonthlyArchive: "\uC6D4\uBCC4 \uC544\uCE74\uC774\uBE0C",
   views: "\uC870\uD68C\uC218",
   writeArticle: "\uAE00 \uC4F0\uAE30",
-  writeRedirectMoving: "\uD3B8\uC9D1\uAE30\uB85C \uC774\uB3D9 \uC911\uC774\uC5D0\uC694"
+  writeRedirectMoving: "\uD3B8\uC9D1\uAE30\uB85C \uC774\uB3D9 \uC911\uC774\uC5D0\uC694",
+  consPeriodAppliesNote: "\uC120\uD0DD\uD55C \uAE30\uAC04\uC740 \uC774 \uD398\uC774\uC9C0\uC758 \uBAA8\uB4E0 \uC139\uC158\uC5D0 \uC801\uC6A9\uB429\uB2C8\uB2E4. \u2018\uAE30\uAC04 \uC678\u2019 \uD45C\uC2DC\uAC00 \uC788\uB294 \uC139\uC158\uB9CC \uC790\uCCB4 \uAE30\uC900(\uC608: \uC624\uB298 \uACE0\uC815)\uC73C\uB85C \uC9D1\uACC4\uD569\uB2C8\uB2E4.",
+  consPeriodInScope: "\uAE30\uAC04 \uB0B4",
+  consPeriodOutScope: "\uAE30\uAC04 \uC678",
+  consPeriodOwnFilterNote: "\uC774 \uC139\uC158\uC758 \uD544\uD130\uC640 \uC815\uB82C\uC740 \uC704\uC758 \uAE30\uAC04\uC5D0 \uACB9\uCCD0\uC11C \uC801\uC6A9\uB429\uB2C8\uB2E4.",
+  consExpandSection: "\uD3BC\uCE58\uAE30",
+  consCollapseSection: "\uC811\uAE30",
+  consOverviewTotalsNote: "\uC0AC\uC6A9\uC790 \uC218, \uBE14\uB85C\uADF8 \uC218, \uAE00 \uC218 \uAC19\uC740 \uB204\uC801 \uAC12\uC740 \uAE30\uAC04\uC5D0 \uB530\uB77C \uBCC0\uD558\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4. \uC870\uD68C\uC218\uC640 \uB4F1\uB85D \uC218\uB294 \uC120\uD0DD\uD55C \uAE30\uAC04\uC73C\uB85C \uC9D1\uACC4\uD569\uB2C8\uB2E4.",
+  consRegistrationsTitle: "\uB4F1\uB85D \uC218",
+  consPeriodRangeNote: "{start} \u301C {end} \uAE30\uAC04\uC73C\uB85C \uC9D1\uACC4\uD569\uB2C8\uB2E4"
 };
 // locales/zh-Hant.json
 var zh_Hant_default = {
@@ -51140,7 +51223,16 @@ var zh_Hant_default = {
   viewMonthlyArchive: "\u4F9D\u6708\u4EFD\u5F59\u6574",
   views: "\u6B21\u700F\u89BD",
   writeArticle: "\u64B0\u5BEB\u6587\u7AE0",
-  writeRedirectMoving: "\u6B63\u5728\u524D\u5F80\u7DE8\u8F2F\u5668"
+  writeRedirectMoving: "\u6B63\u5728\u524D\u5F80\u7DE8\u8F2F\u5668",
+  consPeriodAppliesNote: "\u6240\u9078\u671F\u9593\u9069\u7528\u65BC\u672C\u9801\u9762\u7684\u6240\u6709\u5340\u584A\u3002\u50C5\u6A19\u6709\u300C\u671F\u9593\u5916\u300D\u7684\u5340\u584A\u4F7F\u7528\u5176\u81EA\u5DF1\u7684\u7D71\u8A08\u53E3\u5F91\uFF08\u4F8B\u5982\u56FA\u5B9A\u70BA\u4ECA\u5929\uFF09\u3002",
+  consPeriodInScope: "\u671F\u9593\u5167",
+  consPeriodOutScope: "\u671F\u9593\u5916",
+  consPeriodOwnFilterNote: "\u672C\u5340\u584A\u7684\u7BE9\u9078\u548C\u6392\u5E8F\u6703\u5728\u4E0A\u65B9\u671F\u9593\u7684\u57FA\u790E\u4E0A\u758A\u52A0\u5957\u7528\u3002",
+  consExpandSection: "\u5C55\u958B",
+  consCollapseSection: "\u647A\u758A",
+  consOverviewTotalsNote: "\u4F7F\u7528\u8005\u6578\u3001\u90E8\u843D\u683C\u6578\u3001\u6587\u7AE0\u6578\u7B49\u7D2F\u8A08\u503C\u4E0D\u96A8\u671F\u9593\u8B8A\u5316\u3002\u700F\u89BD\u91CF\u548C\u8A3B\u518A\u6578\u6309\u6240\u9078\u671F\u9593\u7D71\u8A08\u3002",
+  consRegistrationsTitle: "\u8A3B\u518A\u6578",
+  consPeriodRangeNote: "\u7D71\u8A08\u671F\u9593\uFF1A{start} \u301C {end}"
 };
 // locales/es.json
 var es_default = {
@@ -52625,7 +52717,16 @@ var es_default = {
   viewMonthlyArchive: "Archivo mensual",
   views: "visitas",
   writeArticle: "Escribir un art\xEDculo",
-  writeRedirectMoving: "Te estamos llevando al editor"
+  writeRedirectMoving: "Te estamos llevando al editor",
+  consPeriodAppliesNote: "El per\xEDodo seleccionado se aplica a todas las secciones de esta p\xE1gina. Solo las secciones marcadas como \xABFuera del per\xEDodo\xBB usan su propio criterio (por ejemplo, siempre hoy).",
+  consPeriodInScope: "En el per\xEDodo",
+  consPeriodOutScope: "Fuera del per\xEDodo",
+  consPeriodOwnFilterNote: "El filtro y el orden de esta secci\xF3n se aplican adem\xE1s del per\xEDodo anterior.",
+  consExpandSection: "Expandir",
+  consCollapseSection: "Contraer",
+  consOverviewTotalsNote: "Los totales como usuarios, blogs y art\xEDculos son acumulativos y no cambian con el per\xEDodo. Las vistas y los registros se cuentan en el per\xEDodo seleccionado.",
+  consRegistrationsTitle: "Registros",
+  consPeriodRangeNote: "Contado en el per\xEDodo {start} \u2014 {end}."
 };
 // locales/fr.json
 var fr_default = {
@@ -54110,7 +54211,16 @@ var fr_default = {
   viewMonthlyArchive: "Archives mensuelles",
   views: "vues",
   writeArticle: "\xC9crire un article",
-  writeRedirectMoving: "Redirection vers l'\xE9diteur"
+  writeRedirectMoving: "Redirection vers l'\xE9diteur",
+  consPeriodAppliesNote: "La p\xE9riode s\xE9lectionn\xE9e s\u2019applique \xE0 toutes les sections de cette page. Seules les sections marqu\xE9es \xAB Hors p\xE9riode \xBB utilisent leur propre base (par exemple, toujours aujourd\u2019hui).",
+  consPeriodInScope: "Dans la p\xE9riode",
+  consPeriodOutScope: "Hors p\xE9riode",
+  consPeriodOwnFilterNote: "Le filtre et le tri de cette section s\u2019appliquent en plus de la p\xE9riode ci-dessus.",
+  consExpandSection: "D\xE9plier",
+  consCollapseSection: "Replier",
+  consOverviewTotalsNote: "Les totaux tels que les utilisateurs, les blogs et les articles sont cumulatifs et ne changent pas avec la p\xE9riode. Les vues et les inscriptions sont compt\xE9es sur la p\xE9riode s\xE9lectionn\xE9e.",
+  consRegistrationsTitle: "Inscriptions",
+  consPeriodRangeNote: "Compt\xE9 sur la p\xE9riode {start} \u2014 {end}."
 };
 // locales/de.json
 var de_default = {
@@ -55595,7 +55705,16 @@ var de_default = {
   viewMonthlyArchive: "Monatsarchiv",
   views: "Aufrufe",
   writeArticle: "Artikel schreiben",
-  writeRedirectMoving: "Weiterleitung zum Editor"
+  writeRedirectMoving: "Weiterleitung zum Editor",
+  consPeriodAppliesNote: "Der ausgew\xE4hlte Zeitraum gilt f\xFCr alle Abschnitte auf dieser Seite. Nur Abschnitte mit der Markierung \u201EAu\xDFerhalb des Zeitraums\u201C verwenden ihre eigene Grundlage (z. B. immer heute).",
+  consPeriodInScope: "Im Zeitraum",
+  consPeriodOutScope: "Au\xDFerhalb",
+  consPeriodOwnFilterNote: "Filter und Sortierung dieses Abschnitts werden zus\xE4tzlich zum obigen Zeitraum angewendet.",
+  consExpandSection: "Ausklappen",
+  consCollapseSection: "Einklappen",
+  consOverviewTotalsNote: "Gesamtwerte wie Nutzer, Blogs und Artikel sind kumulativ und \xE4ndern sich mit dem Zeitraum nicht. Aufrufe und Registrierungen werden f\xFCr den ausgew\xE4hlten Zeitraum gez\xE4hlt.",
+  consRegistrationsTitle: "Registrierungen",
+  consPeriodRangeNote: "Gez\xE4hlt f\xFCr den Zeitraum {start} \u2014 {end}."
 };
 // locales/pt.json
 var pt_default = {
@@ -57080,7 +57199,16 @@ var pt_default = {
   viewMonthlyArchive: "Arquivo mensal",
   views: "visualiza\xE7\xF5es",
   writeArticle: "Escrever um artigo",
-  writeRedirectMoving: "Levando voc\xEA ao editor"
+  writeRedirectMoving: "Levando voc\xEA ao editor",
+  consPeriodAppliesNote: "O per\xEDodo selecionado aplica-se a todas as se\xE7\xF5es desta p\xE1gina. Apenas as se\xE7\xF5es marcadas como \xABFora do per\xEDodo\xBB usam a sua pr\xF3pria base (por exemplo, sempre hoje).",
+  consPeriodInScope: "No per\xEDodo",
+  consPeriodOutScope: "Fora do per\xEDodo",
+  consPeriodOwnFilterNote: "O filtro e a ordena\xE7\xE3o desta se\xE7\xE3o aplicam-se al\xE9m do per\xEDodo acima.",
+  consExpandSection: "Expandir",
+  consCollapseSection: "Recolher",
+  consOverviewTotalsNote: "Totais como utilizadores, blogues e artigos s\xE3o cumulativos e n\xE3o mudam com o per\xEDodo. As visualiza\xE7\xF5es e os registos s\xE3o contados no per\xEDodo selecionado.",
+  consRegistrationsTitle: "Registos",
+  consPeriodRangeNote: "Contado no per\xEDodo {start} \u2014 {end}."
 };
 // locales/ru.json
 var ru_default = {
@@ -58565,7 +58693,16 @@ var ru_default = {
   viewMonthlyArchive: "\u0410\u0440\u0445\u0438\u0432 \u043F\u043E \u043C\u0435\u0441\u044F\u0446\u0430\u043C",
   views: "\u043F\u0440\u043E\u0441\u043C\u043E\u0442\u0440\u043E\u0432",
   writeArticle: "\u041D\u0430\u043F\u0438\u0441\u0430\u0442\u044C \u0441\u0442\u0430\u0442\u044C\u044E",
-  writeRedirectMoving: "\u041F\u0435\u0440\u0435\u0445\u043E\u0434 \u043A \u0440\u0435\u0434\u0430\u043A\u0442\u043E\u0440\u0443"
+  writeRedirectMoving: "\u041F\u0435\u0440\u0435\u0445\u043E\u0434 \u043A \u0440\u0435\u0434\u0430\u043A\u0442\u043E\u0440\u0443",
+  consPeriodAppliesNote: "\u0412\u044B\u0431\u0440\u0430\u043D\u043D\u044B\u0439 \u043F\u0435\u0440\u0438\u043E\u0434 \u043F\u0440\u0438\u043C\u0435\u043D\u044F\u0435\u0442\u0441\u044F \u043A\u043E \u0432\u0441\u0435\u043C \u0440\u0430\u0437\u0434\u0435\u043B\u0430\u043C \u043D\u0430 \u044D\u0442\u043E\u0439 \u0441\u0442\u0440\u0430\u043D\u0438\u0446\u0435. \u0422\u043E\u043B\u044C\u043A\u043E \u0440\u0430\u0437\u0434\u0435\u043B\u044B \u0441 \u043F\u043E\u043C\u0435\u0442\u043A\u043E\u0439 \xAB\u0412\u043D\u0435 \u043F\u0435\u0440\u0438\u043E\u0434\u0430\xBB \u0438\u0441\u043F\u043E\u043B\u044C\u0437\u0443\u044E\u0442 \u0441\u0432\u043E\u044E \u0441\u043E\u0431\u0441\u0442\u0432\u0435\u043D\u043D\u0443\u044E \u043E\u0441\u043D\u043E\u0432\u0443 (\u043D\u0430\u043F\u0440\u0438\u043C\u0435\u0440, \u0432\u0441\u0435\u0433\u0434\u0430 \u0441\u0435\u0433\u043E\u0434\u043D\u044F).",
+  consPeriodInScope: "\u0412 \u043F\u0435\u0440\u0438\u043E\u0434\u0435",
+  consPeriodOutScope: "\u0412\u043D\u0435 \u043F\u0435\u0440\u0438\u043E\u0434\u0430",
+  consPeriodOwnFilterNote: "\u0424\u0438\u043B\u044C\u0442\u0440 \u0438 \u0441\u043E\u0440\u0442\u0438\u0440\u043E\u0432\u043A\u0430 \u044D\u0442\u043E\u0433\u043E \u0440\u0430\u0437\u0434\u0435\u043B\u0430 \u043F\u0440\u0438\u043C\u0435\u043D\u044F\u044E\u0442\u0441\u044F \u043F\u043E\u0432\u0435\u0440\u0445 \u043F\u0435\u0440\u0438\u043E\u0434\u0430 \u0432\u044B\u0448\u0435.",
+  consExpandSection: "\u0420\u0430\u0437\u0432\u0435\u0440\u043D\u0443\u0442\u044C",
+  consCollapseSection: "\u0421\u0432\u0435\u0440\u043D\u0443\u0442\u044C",
+  consOverviewTotalsNote: "\u0418\u0442\u043E\u0433\u0438, \u0442\u0430\u043A\u0438\u0435 \u043A\u0430\u043A \u0447\u0438\u0441\u043B\u043E \u043F\u043E\u043B\u044C\u0437\u043E\u0432\u0430\u0442\u0435\u043B\u0435\u0439, \u0431\u043B\u043E\u0433\u043E\u0432 \u0438 \u0441\u0442\u0430\u0442\u0435\u0439, \u044F\u0432\u043B\u044F\u044E\u0442\u0441\u044F \u043D\u0430\u043A\u043E\u043F\u0438\u0442\u0435\u043B\u044C\u043D\u044B\u043C\u0438 \u0438 \u043D\u0435 \u043C\u0435\u043D\u044F\u044E\u0442\u0441\u044F \u0441 \u043F\u0435\u0440\u0438\u043E\u0434\u043E\u043C. \u041F\u0440\u043E\u0441\u043C\u043E\u0442\u0440\u044B \u0438 \u0440\u0435\u0433\u0438\u0441\u0442\u0440\u0430\u0446\u0438\u0438 \u0441\u0447\u0438\u0442\u0430\u044E\u0442\u0441\u044F \u0437\u0430 \u0432\u044B\u0431\u0440\u0430\u043D\u043D\u044B\u0439 \u043F\u0435\u0440\u0438\u043E\u0434.",
+  consRegistrationsTitle: "\u0420\u0435\u0433\u0438\u0441\u0442\u0440\u0430\u0446\u0438\u0438",
+  consPeriodRangeNote: "\u041F\u043E\u0434\u0441\u0447\u0438\u0442\u0430\u043D\u043E \u0437\u0430 \u043F\u0435\u0440\u0438\u043E\u0434 {start} \u2014 {end}."
 };
 // locales/id.json
 var id_default = {
@@ -60050,7 +60187,16 @@ var id_default = {
   viewMonthlyArchive: "Arsip bulanan",
   views: "penayangan",
   writeArticle: "Tulis artikel",
-  writeRedirectMoving: "Mengarahkan Anda ke editor"
+  writeRedirectMoving: "Mengarahkan Anda ke editor",
+  consPeriodAppliesNote: "Periode yang dipilih berlaku untuk semua bagian di halaman ini. Hanya bagian yang ditandai \u201CDi luar periode\u201D yang menggunakan dasar sendiri (misalnya selalu hari ini).",
+  consPeriodInScope: "Dalam periode",
+  consPeriodOutScope: "Di luar periode",
+  consPeriodOwnFilterNote: "Filter dan urutan bagian ini diterapkan di atas periode di atas.",
+  consExpandSection: "Buka",
+  consCollapseSection: "Tutup",
+  consOverviewTotalsNote: "Total seperti pengguna, blog, dan artikel bersifat kumulatif dan tidak berubah menurut periode. Tayangan dan pendaftaran dihitung selama periode yang dipilih.",
+  consRegistrationsTitle: "Pendaftaran",
+  consPeriodRangeNote: "Dihitung selama periode {start} \u2014 {end}."
 };
 // locales/th.json
 var th_default = {
@@ -61535,7 +61681,16 @@ var th_default = {
   viewMonthlyArchive: "\u0E04\u0E25\u0E31\u0E07\u0E1A\u0E17\u0E04\u0E27\u0E32\u0E21\u0E23\u0E32\u0E22\u0E40\u0E14\u0E37\u0E2D\u0E19",
   views: "\u0E22\u0E2D\u0E14\u0E40\u0E02\u0E49\u0E32\u0E0A\u0E21",
   writeArticle: "\u0E40\u0E02\u0E35\u0E22\u0E19\u0E1A\u0E17\u0E04\u0E27\u0E32\u0E21",
-  writeRedirectMoving: "\u0E01\u0E33\u0E25\u0E31\u0E07\u0E44\u0E1B\u0E22\u0E31\u0E07\u0E2B\u0E19\u0E49\u0E32\u0E08\u0E2D\u0E41\u0E01\u0E49\u0E44\u0E02\u0E1A\u0E17\u0E04\u0E27\u0E32\u0E21"
+  writeRedirectMoving: "\u0E01\u0E33\u0E25\u0E31\u0E07\u0E44\u0E1B\u0E22\u0E31\u0E07\u0E2B\u0E19\u0E49\u0E32\u0E08\u0E2D\u0E41\u0E01\u0E49\u0E44\u0E02\u0E1A\u0E17\u0E04\u0E27\u0E32\u0E21",
+  consPeriodAppliesNote: "\u0E0A\u0E48\u0E27\u0E07\u0E40\u0E27\u0E25\u0E32\u0E17\u0E35\u0E48\u0E40\u0E25\u0E37\u0E2D\u0E01\u0E43\u0E0A\u0E49\u0E01\u0E31\u0E1A\u0E17\u0E38\u0E01\u0E2A\u0E48\u0E27\u0E19\u0E43\u0E19\u0E2B\u0E19\u0E49\u0E32\u0E19\u0E35\u0E49 \u0E40\u0E09\u0E1E\u0E32\u0E30\u0E2A\u0E48\u0E27\u0E19\u0E17\u0E35\u0E48\u0E21\u0E35\u0E40\u0E04\u0E23\u0E37\u0E48\u0E2D\u0E07\u0E2B\u0E21\u0E32\u0E22 \u201C\u0E19\u0E2D\u0E01\u0E0A\u0E48\u0E27\u0E07\u0E40\u0E27\u0E25\u0E32\u201D \u0E40\u0E17\u0E48\u0E32\u0E19\u0E31\u0E49\u0E19\u0E17\u0E35\u0E48\u0E43\u0E0A\u0E49\u0E40\u0E01\u0E13\u0E11\u0E4C\u0E02\u0E2D\u0E07\u0E15\u0E19\u0E40\u0E2D\u0E07 (\u0E40\u0E0A\u0E48\u0E19 \u0E27\u0E31\u0E19\u0E19\u0E35\u0E49\u0E40\u0E2A\u0E21\u0E2D)",
+  consPeriodInScope: "\u0E43\u0E19\u0E0A\u0E48\u0E27\u0E07\u0E40\u0E27\u0E25\u0E32",
+  consPeriodOutScope: "\u0E19\u0E2D\u0E01\u0E0A\u0E48\u0E27\u0E07\u0E40\u0E27\u0E25\u0E32",
+  consPeriodOwnFilterNote: "\u0E15\u0E31\u0E27\u0E01\u0E23\u0E2D\u0E07\u0E41\u0E25\u0E30\u0E01\u0E32\u0E23\u0E40\u0E23\u0E35\u0E22\u0E07\u0E25\u0E33\u0E14\u0E31\u0E1A\u0E02\u0E2D\u0E07\u0E2A\u0E48\u0E27\u0E19\u0E19\u0E35\u0E49\u0E08\u0E30\u0E43\u0E0A\u0E49\u0E0B\u0E49\u0E2D\u0E19\u0E17\u0E31\u0E1A\u0E01\u0E31\u0E1A\u0E0A\u0E48\u0E27\u0E07\u0E40\u0E27\u0E25\u0E32\u0E14\u0E49\u0E32\u0E19\u0E1A\u0E19",
+  consExpandSection: "\u0E02\u0E22\u0E32\u0E22",
+  consCollapseSection: "\u0E22\u0E48\u0E2D",
+  consOverviewTotalsNote: "\u0E22\u0E2D\u0E14\u0E23\u0E27\u0E21 \u0E40\u0E0A\u0E48\u0E19 \u0E1C\u0E39\u0E49\u0E43\u0E0A\u0E49 \u0E1A\u0E25\u0E47\u0E2D\u0E01 \u0E41\u0E25\u0E30\u0E1A\u0E17\u0E04\u0E27\u0E32\u0E21\u0E40\u0E1B\u0E47\u0E19\u0E22\u0E2D\u0E14\u0E2A\u0E30\u0E2A\u0E21\u0E41\u0E25\u0E30\u0E44\u0E21\u0E48\u0E40\u0E1B\u0E25\u0E35\u0E48\u0E22\u0E19\u0E41\u0E1B\u0E25\u0E07\u0E15\u0E32\u0E21\u0E0A\u0E48\u0E27\u0E07\u0E40\u0E27\u0E25\u0E32 \u0E22\u0E2D\u0E14\u0E40\u0E02\u0E49\u0E32\u0E0A\u0E21\u0E41\u0E25\u0E30\u0E01\u0E32\u0E23\u0E25\u0E07\u0E17\u0E30\u0E40\u0E1A\u0E35\u0E22\u0E19\u0E08\u0E30\u0E19\u0E31\u0E1A\u0E15\u0E32\u0E21\u0E0A\u0E48\u0E27\u0E07\u0E40\u0E27\u0E25\u0E32\u0E17\u0E35\u0E48\u0E40\u0E25\u0E37\u0E2D\u0E01",
+  consRegistrationsTitle: "\u0E01\u0E32\u0E23\u0E25\u0E07\u0E17\u0E30\u0E40\u0E1A\u0E35\u0E22\u0E19",
+  consPeriodRangeNote: "\u0E19\u0E31\u0E1A\u0E43\u0E19\u0E0A\u0E48\u0E27\u0E07 {start} \u2014 {end}"
 };
 // locales/vi.json
 var vi_default = {
@@ -63020,7 +63175,16 @@ var vi_default = {
   viewMonthlyArchive: "L\u01B0u tr\u1EEF theo th\xE1ng",
   views: "l\u01B0\u1EE3t xem",
   writeArticle: "Vi\u1EBFt b\xE0i vi\u1EBFt",
-  writeRedirectMoving: "\u0110ang \u0111\u01B0a b\u1EA1n \u0111\u1EBFn tr\xECnh ch\u1EC9nh s\u1EEDa"
+  writeRedirectMoving: "\u0110ang \u0111\u01B0a b\u1EA1n \u0111\u1EBFn tr\xECnh ch\u1EC9nh s\u1EEDa",
+  consPeriodAppliesNote: "Kho\u1EA3ng th\u1EDDi gian \u0111\xE3 ch\u1ECDn \xE1p d\u1EE5ng cho m\u1ECDi m\u1EE5c tr\xEAn trang n\xE0y. Ch\u1EC9 c\xE1c m\u1EE5c \u0111\u01B0\u1EE3c \u0111\xE1nh d\u1EA5u \u201CNgo\xE0i kho\u1EA3ng\u201D m\u1EDBi d\xF9ng c\u01A1 s\u1EDF ri\xEAng (v\xED d\u1EE5: lu\xF4n l\xE0 h\xF4m nay).",
+  consPeriodInScope: "Trong kho\u1EA3ng",
+  consPeriodOutScope: "Ngo\xE0i kho\u1EA3ng",
+  consPeriodOwnFilterNote: "B\u1ED9 l\u1ECDc v\xE0 s\u1EAFp x\u1EBFp c\u1EE7a m\u1EE5c n\xE0y \u0111\u01B0\u1EE3c \xE1p d\u1EE5ng ch\u1ED3ng l\xEAn kho\u1EA3ng th\u1EDDi gian \u1EDF tr\xEAn.",
+  consExpandSection: "M\u1EDF r\u1ED9ng",
+  consCollapseSection: "Thu g\u1ECDn",
+  consOverviewTotalsNote: "C\xE1c t\u1ED5ng nh\u01B0 ng\u01B0\u1EDDi d\xF9ng, blog v\xE0 b\xE0i vi\u1EBFt l\xE0 l\u0169y k\u1EBF v\xE0 kh\xF4ng thay \u0111\u1ED5i theo kho\u1EA3ng th\u1EDDi gian. L\u01B0\u1EE3t xem v\xE0 l\u01B0\u1EE3t \u0111\u0103ng k\xFD \u0111\u01B0\u1EE3c t\xEDnh trong kho\u1EA3ng \u0111\xE3 ch\u1ECDn.",
+  consRegistrationsTitle: "\u0110\u0103ng k\xFD",
+  consPeriodRangeNote: "\u0110\u01B0\u1EE3c t\xEDnh trong kho\u1EA3ng {start} \u2014 {end}."
 };
 
 // server.ts
