@@ -1,5 +1,3 @@
-# board.parumenn.com robots.txt
+# board.parumenn.com robots.txt（一時閉鎖中: 全面クロール禁止）
 User-agent: *
-Allow: /
-Disallow: /api/
-Sitemap: https://board.parumenn.com/sitemap.xml
+Disallow: /

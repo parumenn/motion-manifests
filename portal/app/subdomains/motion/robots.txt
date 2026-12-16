@@ -1,5 +1,3 @@
-# motion.parumenn.com robots.txt
+# motion.parumenn.com robots.txt（ツール面のクロール隔離: 全面禁止。アプリ自体は通常稼働）
 User-agent: *
-Allow: /
-Disallow: /api/
-Sitemap: https://motion.parumenn.com/sitemap.xml
+Disallow: /
