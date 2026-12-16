@@ -335,7 +335,7 @@ function showCreateSuccess(poster, iconNote) {
     h('h2', null, '投稿者ページを作成しました'),
     h('p', { style: 'font-size:13px;line-height:1.7' },
       'あなたの紹介ページが公開されました: ',
-      h('b', null, `go.parumenn.com/${poster.slug}/`)),
+      h('b', null, `itemhiroba.com/${poster.slug}/`)),
     ...(iconNote ? [h('p', { class: 'msg err' }, iconNote)] : []),
     h('div', null,
       h('button', { class: 'btn', onclick: () => location.reload() }, 'コンソールを開く'),
@@ -346,7 +346,7 @@ function showCreateSuccess(poster, iconNote) {
 function createPosterForm() {
   const slug = textInput('', { placeholder: '例: my-shop / てづくり雑貨', autocomplete: 'off', spellcheck: 'false' });
   const slugStatus = h('div', { class: 'slug-status' }, '半角英小文字・数字・ハイフンと日本語（ひらがな・カタカナ・漢字）が使えます。3〜30文字。ユーザー名は後から変更できません。');
-  const slugUrl = h('div', { class: 'slug-url' }, '公開URL: go.parumenn.com/ユーザー名/');
+  const slugUrl = h('div', { class: 'slug-url' }, '公開URL: itemhiroba.com/ユーザー名/');
   const name = textInput('');
   const bio = h('textarea', { maxlength: '2000' });
   const picker = iconPicker(null);
@@ -368,7 +368,7 @@ function createPosterForm() {
     const raw = slug.value;
     const v = raw.trim().toLowerCase();
     const caseNote = /[A-Z]/.test(raw) ? ' ※大文字は小文字に変換されます' : '';
-    slugUrl.textContent = v ? `公開URL: go.parumenn.com/${v}/` : '公開URL: go.parumenn.com/ユーザー名/';
+    slugUrl.textContent = v ? `公開URL: itemhiroba.com/${v}/` : '公開URL: itemhiroba.com/ユーザー名/';
     clearTimeout(slugTimer);
     if (!v) {
       slugState = 'empty';
@@ -488,7 +488,7 @@ function createPosterForm() {
 
   return [
     h('h2', null, '投稿者ページを作成'),
-    h('p', { style: 'font-size:13px;line-height:1.7' }, 'あなたの紹介ページが ', h('b', null, 'go.parumenn.com/ユーザー名/'), ' で公開されます。ユーザー名は後から変更できません。'),
+    h('p', { style: 'font-size:13px;line-height:1.7' }, 'あなたの紹介ページが ', h('b', null, 'itemhiroba.com/ユーザー名/'), ' で公開されます。ユーザー名は後から変更できません。'),
     h('p', { style: 'font-size:13px;line-height:1.7' }, 'ページを作ると、おすすめ商品の紹介投稿を作って、Instagramのプロフィールなどから見に来てもらえるようになります。日本語のユーザー名もそのままURLにできます。'),
     field('ユーザー名 (slug)', slug),
     slugStatus, slugUrl,
@@ -517,7 +517,7 @@ function renderGuide() {
         '投稿の状態を「公開」にすると、あなたのページに表示されます。')),
     h('p', { class: 'help' }, 'あなたの公開ページ: ',
       h('a', { href: `/${encodeURIComponent(POSTER.slug)}/`, target: '_blank', rel: 'noopener' },
-        `go.parumenn.com/${POSTER.slug}/`),
+        `itemhiroba.com/${POSTER.slug}/`),
       '（InstagramのプロフィールなどにこのURLを貼って使います）'),
   );
   app.prepend(g);
@@ -632,7 +632,7 @@ function renderProfile() {
   card.append(
     h('h2', null, 'プロフィール'),
     h('div', { class: 'meta', style: 'font-size:12px;opacity:.7' },
-      `公開URL: go.parumenn.com/${POSTER.slug}/ (状態: ${POSTER.status === 'active' ? '公開中' : '利用停止中'})`),
+      `公開URL: itemhiroba.com/${POSTER.slug}/ (状態: ${POSTER.status === 'active' ? '公開中' : '利用停止中'})`),
     field('表示名', name),
     fieldEx('プロフィール文', bio, '公開ページのプロフィール欄に表示されます'),
     field('アイコン画像', iconView),

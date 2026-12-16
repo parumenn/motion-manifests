@@ -1,3 +1,3 @@
-# go.parumenn.com robots.txt（リンク基盤のクロール隔離: 全面禁止。ページ自体は直接訪問向けに通常稼働）
+# itemhiroba.com robots.txt（リンク基盤のクロール隔離: 全面禁止。ページ自体は直接訪問向けに通常稼働）
 User-agent: *
 Disallow: /
