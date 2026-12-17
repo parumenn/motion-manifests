@@ -30610,6 +30610,10 @@ var requestVisitorStorage = new AsyncLocalStorage;
 function visitorToken() {
   return requestVisitorStorage.getStore() ?? "";
 }
+var requestPvExcludeStorage = new AsyncLocalStorage;
+function pvExcludeCookiePresent() {
+  return requestPvExcludeStorage.getStore() ?? false;
+}
 var requestUnlockStorage = new AsyncLocalStorage;
 function ctxUnlockToken(articleId) {
   return requestUnlockStorage.getStore()?.get(articleId) ?? null;
@@ -33591,6 +33595,24 @@ function isBotUserAgent() {
   const ua = requestUserAgent().toLowerCase();
   return /(bot|crawler|spider|crawling|preview|fetch|monitor|curl|wget|python-requests|headless)/.test(ua);
 }
+async function isInternalView(ctx, art) {
+  if (pvExcludeCookiePresent())
+    return true;
+  const resolved = await resolveUserSession(ctx);
+  if (resolved) {
+    if (resolved.user.role === "admin")
+      return true;
+    if (await blogAccessRole(ctx, resolved.user, art.blogId ?? 1))
+      return true;
+    if (art.accountId != null) {
+      const mine = await myAuthorAccountIds(ctx, resolved.user.id);
+      if (mine.includes(art.accountId))
+        return true;
+    }
+    return false;
+  }
+  return cookieAdminToken() ? isAdmin(ctx, "") : false;
+}
 function analyticsDayExpr() {
   return sql`date((${viewEvents.createdAt} / 1000) + 32400, 'unixepoch')`;
 }
@@ -34916,7 +34938,7 @@ var Actions = {
     }
   }),
   recordView: defineAction({
-    description: "Counts one view for an article. PERK-B: an optional referrer (document.referrer) is stored as HOST ONLY for the paid per-article analytics, and known-bot user agents are excluded from both the counter and the event log so the two never drift apart (J-74). \xA723 CA-7 (J-137): an optional source mark (the landing URL's ?source= / ?utm_source= value, sent as `src`) resolves through sourceMarkHost and WINS over the referrer, because social-app landings carry no referrer at all. \xA724 (J-149): an optional anonymous visitor id (`vid`, shape-validated) and the UA-derived device class are stored on the event row for the console's people-based analytics.",
+    description: "Counts one view for an article. PERK-B: an optional referrer (document.referrer) is stored as HOST ONLY for the paid per-article analytics, and known-bot user agents are excluded from both the counter and the event log so the two never drift apart (J-74). \xA723 CA-7 (J-137): an optional source mark (the landing URL's ?source= / ?utm_source= value, sent as `src`) resolves through sourceMarkHost and WINS over the referrer, because social-app landings carry no referrer at all. \xA724 (J-149): an optional anonymous visitor id (`vid`, shape-validated) and the UA-derived device class are stored on the event row for the console's people-based analytics. J-161: internal views are excluded server-side as well \u2014 requests carrying the pv_exclude cookie, platform admins, and the blog's owners / posters / the article's author never increment the counter or write a view_events row (the current total is still returned).",
     request: object({
       id: number2().int().positive(),
       ref: string2().max(500).optional(),
@@ -34930,6 +34952,9 @@ var Actions = {
       const art = target[0];
       if (!art || art.status !== "published" || art.deletedAt) {
         return { views: art ? await groupViewsOf(ctx, art) : 0 };
+      }
+      if (await isInternalView(ctx, art)) {
+        return { views: await groupViewsOf(ctx, art) };
       }
       const dedupKey = `view:${sourceIp()}:${args.id}`;
       const last = viewDedup.get(dedupKey);
@@ -65646,6 +65671,7 @@ async function handleResolvedInner(req, resolution, path, pathLang) {
           actionArgs = { ...rec, apiKey: headerKeys[0] };
         }
       }
+      const pvExclude = cookieValue(req, "pv_exclude") !== "";
       const presentedVisitor = visitorCookieToken(req);
       const visitor = presentedVisitor || (body2.action === "toggleLike" || body2.action === "votePoll" ? newVisitorToken() : "");
       const proto = url.hostname.endsWith("parumenn.com") ? "https" : req.headers.get("x-forwarded-proto") ?? url.protocol.replace(/:$/, "");
@@ -65654,7 +65680,7 @@ async function handleResolvedInner(req, resolution, path, pathLang) {
         userAgent: req.headers.get("user-agent") ?? "",
         hostKind: resolution.kind
       };
-      const data = await requestIpStorage.run(sourceIpOf(req), () => requestAdminTokenStorage.run(adminCookieToken(req), () => requestUserTokenStorage.run(userCookieToken(req), () => requestMetaStorage.run(meta, () => requestVisitorStorage.run(visitor, () => requestApiKeyCandidatesStorage.run(apiKeyCandidates, () => callAction(body2.action, actionArgs)))))));
+      const data = await requestIpStorage.run(sourceIpOf(req), () => requestAdminTokenStorage.run(adminCookieToken(req), () => requestUserTokenStorage.run(userCookieToken(req), () => requestMetaStorage.run(meta, () => requestVisitorStorage.run(visitor, () => requestApiKeyCandidatesStorage.run(apiKeyCandidates, () => requestPvExcludeStorage.run(pvExclude, () => callAction(body2.action, actionArgs))))))));
       const headers = { "content-type": "application/json" };
       let outData = data;
       let clearLegacySessionCookie = false;
