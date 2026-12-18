@@ -35001,7 +35001,7 @@ async function newBlogIndexableDefault(ctx) {
 }
 var Actions = {
   listArticles: defineAction({
-    description: "Lists articles, newest first, optionally filtered by status, category, tag, or search text.",
+    description: "Lists articles, newest first, optionally filtered by status, category, tag, or search text, or restricted to the session user's own blogs (mine).",
     request: object({
       status: _enum(STATUS).optional(),
       category: string2().max(100).optional(),
@@ -35011,6 +35011,7 @@ var Actions = {
       limit: number2().int().positive().max(100).default(50),
       offset: number2().int().min(0).default(0),
       blogId: number2().int().positive().optional(),
+      mine: boolean2().default(false),
       trashed: boolean2().default(false),
       lang: string2().max(8).optional(),
       publicView: boolean2().default(false),
@@ -35034,7 +35035,12 @@ var Actions = {
         admin = await sessionBlogAccess(ctx, scopedBlogId) !== null;
       }
       const listingAdmin = admin && !args.publicView;
-      const allRows = (await db.select().from(articles)).filter((a) => (scopedBlogId === undefined || (a.blogId ?? 1) === scopedBlogId) && (args.trashed ? listingAdmin && a.deletedAt !== null : a.deletedAt === null));
+      let mineBlogIds = null;
+      if (args.mine) {
+        const resolvedMine = await resolveUserSession(ctx);
+        mineBlogIds = new Set(resolvedMine ? (await myBlogs(ctx, resolvedMine.user)).map((m) => m.blog.id) : []);
+      }
+      const allRows = (await db.select().from(articles)).filter((a) => (scopedBlogId === undefined || (a.blogId ?? 1) === scopedBlogId) && (mineBlogIds === null || mineBlogIds.has(a.blogId ?? 1)) && (args.trashed ? listingAdmin && a.deletedAt !== null : a.deletedAt === null));
       let all = listingAdmin ? allRows : allRows.filter((a) => isListedInBlog(a));
       if (args.grouped && listingAdmin) {
         const totals = groupViewTotalsOf(allRows);
@@ -37577,13 +37583,13 @@ Sitemap: ${base}/sitemap.xml`;
       const db = ctx.db();
       const [article] = await db.select().from(articles).where(eq(articles.id, args.articleId));
       if (!article)
-        throw new Error("\u8A18\u4E8B\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+        throw httpError(404, "\u8A18\u4E8B\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
       const [account] = await db.select().from(accounts).where(eq(accounts.id, args.accountId));
       if (!account)
-        throw new Error("\u30A2\u30AB\u30A6\u30F3\u30C8\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+        throw httpError(404, "\u30A2\u30AB\u30A6\u30F3\u30C8\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
       const [articleBlog] = await db.select().from(blogs).where(eq(blogs.id, article.blogId ?? 1));
       if (!resolveBlogXHandle(articleBlog, account)) {
-        throw new Error("\u305D\u306E\u30D6\u30ED\u30B0\u306B\u3082\u30A2\u30AB\u30A6\u30F3\u30C8\u306B\u3082X\u306E\u30CF\u30F3\u30C9\u30EB\u304C\u8A2D\u5B9A\u3055\u308C\u3066\u3044\u307E\u305B\u3093\u3002");
+        throw httpError(400, "\u305D\u306E\u30D6\u30ED\u30B0\u306B\u3082\u30A2\u30AB\u30A6\u30F3\u30C8\u306B\u3082X\u306E\u30CF\u30F3\u30C9\u30EB\u304C\u8A2D\u5B9A\u3055\u308C\u3066\u3044\u307E\u305B\u3093\u3002\u6295\u7A3F\u30A2\u30AB\u30A6\u30F3\u30C8\u307E\u305F\u306F\u30D6\u30ED\u30B0\u8A2D\u5B9A\u3067X\u306E\u30CF\u30F3\u30C9\u30EB\u3092\u8A2D\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044\u3002");
       }
       const settings2 = await loadSettings(ctx);
       const [inserted] = await db.insert(xPosts).values({
@@ -65440,9 +65446,8 @@ function pageHtml(opts) {
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>${escapeHtml(opts.title)}</title>
     <meta name="description" content="${escapeHtml(opts.description)}" />
-    <meta name="robots" content="max-image-preview:large" />
-    ${opts.noindex ? `<meta name="robots" content="noindex" />
-    ` : ""}<link rel="canonical" href="${escapeHtml(opts.canonical)}" />
+    <meta name="robots" content="${opts.noindex ? "noindex, max-image-preview:large" : "max-image-preview:large"}" />
+    <link rel="canonical" href="${escapeHtml(opts.canonical)}" />
     <link rel="icon" href="${escapeHtml(faviconHrefSync())}" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <meta property="og:title" content="${escapeHtml(opts.title)}" />
@@ -66234,7 +66239,7 @@ function getSpaHtml(head) {
     `<meta property="og:url" content="${escapeHtml(head.canonical)}" />`,
     `<meta property="og:site_name" content="${escapeHtml(head.siteName)}" />`,
     `<meta property="og:locale" content="${SSR_OG_LOCALES[head.lang ?? PLATFORM_LANG] ?? "ja_JP"}" />`,
-    `<meta name="robots" content="max-image-preview:large" />`,
+    head.noindex ? `<meta name="robots" content="noindex, nofollow, max-image-preview:large" />` : `<meta name="robots" content="max-image-preview:large" />`,
     `<meta name="twitter:card" content="summary_large_image" />`,
     `<meta name="twitter:title" content="${title}" />`,
     `<meta name="twitter:description" content="${desc}" />`,
@@ -66245,8 +66250,7 @@ function getSpaHtml(head) {
     `<meta name="csp-nonce" content="__CSP_NONCE__" />`,
     `<script nonce="__CSP_NONCE__">try{var t=localStorage.getItem("blog-theme");var d=t==="dark"||(t!=="light"&&window.matchMedia&&matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.setAttribute("data-theme",d?"dark":"light")}catch(e){}</script>`,
     `<link rel="canonical" href="${escapeHtml(head.canonical)}" />`,
-    ...head.jsonLd ? [`<script type="application/ld+json">${head.jsonLd}</script>`] : [],
-    ...head.noindex ? [`<meta name="robots" content="noindex, nofollow" />`] : []
+    ...head.jsonLd ? [`<script type="application/ld+json">${head.jsonLd}</script>`] : []
   ].join(`
     `);
   html = html.replace("</head>", `    ${extra}
