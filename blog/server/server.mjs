@@ -30290,6 +30290,8 @@ var viewEvents = sqliteTable("view_events", {
   referrerHost: text("referrer_host").notNull().default(""),
   visitorId: text("visitor_id"),
   device: text("device").notNull().default(""),
+  ip: text("ip"),
+  sourceClass: text("source_class"),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date)
 });
 var scrollEvents = sqliteTable("scroll_events", {
@@ -30602,6 +30604,377 @@ var auditLog = sqliteTable("audit_log", {
 var requestIpStorage = new AsyncLocalStorage;
 function sourceIp() {
   return requestIpStorage.getStore() ?? "unknown";
+}
+function viewEventIp() {
+  const ip = sourceIp();
+  return ip && ip !== "unknown" ? ip.slice(0, 64) : null;
+}
+function ipToBigInt(ip) {
+  const s = ip.trim().toLowerCase();
+  if (s.includes(".")) {
+    const parts = s.split(".");
+    if (parts.length !== 4)
+      return null;
+    let n = 0n;
+    for (const p of parts) {
+      if (!/^\d{1,3}$/.test(p))
+        return null;
+      const v = Number(p);
+      if (v > 255)
+        return null;
+      n = n << 8n | BigInt(v);
+    }
+    return n;
+  }
+  if (!s.includes(":"))
+    return null;
+  let v6 = s;
+  let v4Tail = null;
+  if (v6.includes(".")) {
+    const idx = v6.lastIndexOf(":");
+    const v4 = ipToBigInt(v6.slice(idx + 1));
+    if (v4 === null)
+      return null;
+    v4Tail = v4;
+    v6 = v6.slice(0, idx + 1) + "0:0";
+  }
+  const halves = v6.split("::");
+  if (halves.length > 2)
+    return null;
+  const parseSide = (side) => {
+    if (side === "")
+      return [];
+    const out = [];
+    for (const g of side.split(":")) {
+      if (!/^[0-9a-f]{1,4}$/.test(g))
+        return null;
+      out.push(Number.parseInt(g, 16));
+    }
+    return out;
+  };
+  const left = parseSide(halves[0]);
+  const right = halves.length === 2 ? parseSide(halves[1]) : [];
+  if (left === null || right === null)
+    return null;
+  const missing = 8 - left.length - right.length;
+  if (halves.length === 2 ? missing < 1 : missing !== 0)
+    return null;
+  const groups = [...left, ...new Array(missing).fill(0), ...right];
+  let n = 0n;
+  for (const g of groups)
+    n = n << 16n | BigInt(g);
+  if (v4Tail !== null)
+    n = n & ~0xffffffffn | v4Tail;
+  return n;
+}
+function cidrContains(ip, cidr) {
+  const m = /^(.+)\/(\d{1,3})$/.exec(cidr.trim());
+  if (!m)
+    return false;
+  const base = ipToBigInt(m[1]);
+  const addr = ipToBigInt(ip);
+  if (base === null || addr === null)
+    return false;
+  const bits = ip.includes(":") ? 128 : 32;
+  if (m[1].includes(":") !== ip.includes(":"))
+    return false;
+  const prefix = Number(m[2]);
+  if (prefix < 0 || prefix > bits)
+    return false;
+  if (prefix === 0)
+    return true;
+  const shift = BigInt(bits - prefix);
+  return addr >> shift === base >> shift;
+}
+function ipMatchesPrefixEntry(ip, entry) {
+  const e = entry.trim();
+  if (!e)
+    return false;
+  if (e.includes("/"))
+    return cidrContains(ip, e);
+  return ip.toLowerCase().startsWith(e.toLowerCase());
+}
+var WARP_CIDR_RANGES = ["2606:54c0::/20", "104.28.0.0/16"];
+var CRAWLER_UA_SUBSTRINGS = [
+  "meta-webindexer",
+  "hatchfeed",
+  "facebookexternalhit",
+  "googlebot",
+  "bingbot",
+  "duckduckbot",
+  "yandexbot",
+  "baiduspider",
+  "twitterbot",
+  "slackbot",
+  "discordbot",
+  "whatsapp",
+  "telegrambot",
+  "applebot",
+  "petalbot",
+  "semrushbot",
+  "ahrefsbot",
+  "mj12bot",
+  "dotbot",
+  "gptbot",
+  "claudebot",
+  "ccbot",
+  "bytespider",
+  "amazonbot",
+  "ia_archiver",
+  "uptimerobot",
+  "pingdom",
+  "gtmetrix",
+  "lighthouse"
+];
+async function classifyViewSource(ctx, ip, ua) {
+  if (ip) {
+    const prefixes = (await getRawSetting(ctx, "internal_ip_prefixes")).split(",").map((s) => s.trim()).filter(Boolean);
+    if (prefixes.some((p) => ipMatchesPrefixEntry(ip, p)))
+      return "internal";
+    if (WARP_CIDR_RANGES.some((c) => cidrContains(ip, c)))
+      return "warp";
+  }
+  const low = ua.toLowerCase();
+  if (CRAWLER_UA_SUBSTRINGS.some((p) => low.includes(p)))
+    return "crawler";
+  return "reader";
+}
+var accessLogRowSchema = object({
+  id: number2(),
+  at: string2(),
+  ip: string2().nullable(),
+  sourceClass: string2().nullable(),
+  articleId: number2(),
+  slug: string2(),
+  title: string2(),
+  blogId: number2(),
+  blogSlug: string2(),
+  blogName: string2(),
+  referrerHost: string2(),
+  device: string2()
+});
+function accessLogPeriodMs(date, days) {
+  let fromMs;
+  let dayCount;
+  if (date) {
+    const start = jstDayStartMs(date);
+    if (!Number.isFinite(start) || jstDayKey(start) !== date || start > jstDayStartMs(jstDayKey(Date.now()))) {
+      throw new Error("\u65E5\u4ED8\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093\uFF08\u5B9F\u5728\u3059\u308B\u904E\u53BB\u307E\u305F\u306F\u5F53\u65E5\u306E\u65E5\u4ED8\u3092\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044\uFF09");
+    }
+    fromMs = start;
+    dayCount = 1;
+  } else {
+    fromMs = jstDayStartMs(jstDayKey(Date.now())) - (days - 1) * ANALYTICS_DAY_MS;
+    dayCount = days;
+  }
+  return { fromMs, toMs: fromMs + dayCount * ANALYTICS_DAY_MS };
+}
+var ACCESS_LOG_INDEXES = {
+  blog: { description: "\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9 view_events\uFF08\u8A18\u4E8B\u306E\u95B2\u89A7\u8A18\u9332\uFF09" }
+};
+var SPL_FIELDS = [
+  "ip",
+  "blog",
+  "slug",
+  "referrer",
+  "device",
+  "visitor",
+  "class"
+];
+function splSplitPipes(query) {
+  const parts = [];
+  let cur = "";
+  let quote = null;
+  for (const ch of query) {
+    if (quote) {
+      cur += ch;
+      if (ch === quote)
+        quote = null;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+      cur += ch;
+    } else if (ch === "|") {
+      parts.push(cur);
+      cur = "";
+    } else {
+      cur += ch;
+    }
+  }
+  parts.push(cur);
+  return parts;
+}
+function splTokenize(segment) {
+  const tokens = [];
+  let cur = "";
+  let quote = null;
+  let has = false;
+  for (const ch of segment) {
+    if (quote) {
+      if (ch === quote)
+        quote = null;
+      else
+        cur += ch;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+      has = true;
+    } else if (/\s/.test(ch)) {
+      if (has || cur)
+        tokens.push(cur);
+      cur = "";
+      has = false;
+    } else {
+      cur += ch;
+      has = true;
+    }
+  }
+  if (has || cur)
+    tokens.push(cur);
+  return tokens;
+}
+function splField(name) {
+  if (SPL_FIELDS.includes(name))
+    return name;
+  throw httpError(400, `\u672A\u77E5\u306E\u30D5\u30A3\u30FC\u30EB\u30C9\u3067\u3059: ${name}\uFF08\u4F7F\u3048\u308B\u30D5\u30A3\u30FC\u30EB\u30C9: ${SPL_FIELDS.join(" / ")}\uFF09`);
+}
+function parseSplQuery(query) {
+  const segments = splSplitPipes(query);
+  const searchTokens = splTokenize(segments[0] ?? "");
+  let index = "blog";
+  const groups = [[]];
+  for (const tok of searchTokens) {
+    if (tok.toUpperCase() === "OR") {
+      groups.push([]);
+      continue;
+    }
+    const m = /^([A-Za-z_][A-Za-z0-9_]*)(!=|=)([\s\S]*)$/.exec(tok);
+    if (!m) {
+      throw httpError(400, `\u6761\u4EF6\u306F field=value \u306E\u5F62\u5F0F\u3067\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044: ${tok}`);
+    }
+    const [, fieldRaw, op, value] = m;
+    if (fieldRaw === "index") {
+      if (!value)
+        throw httpError(400, "index \u306E\u5024\u304C\u7A7A\u3067\u3059");
+      index = value;
+      continue;
+    }
+    groups[groups.length - 1].push({
+      field: splField(fieldRaw),
+      op,
+      value
+    });
+  }
+  const pipes = [];
+  let aggSeen = false;
+  for (const seg of segments.slice(1)) {
+    const tokens = splTokenize(seg);
+    if (tokens.length === 0)
+      continue;
+    const cmd = tokens[0].toLowerCase();
+    if (cmd === "stats") {
+      if (aggSeen)
+        throw httpError(400, "\u96C6\u8A08\u30B3\u30DE\u30F3\u30C9\uFF08stats / timechart\uFF09\u306F1\u3064\u307E\u3067\u3067\u3059");
+      aggSeen = true;
+      const rest = tokens.slice(1);
+      const byIdx = rest.findIndex((t) => t.toLowerCase() === "by");
+      const aggStr = (byIdx >= 0 ? rest.slice(0, byIdx) : rest).join("");
+      const byToks = byIdx >= 0 ? rest.slice(byIdx + 1) : [];
+      let agg = "count";
+      let dcField = null;
+      if (aggStr === "count") {
+        agg = "count";
+      } else {
+        const dm = /^dc\(([A-Za-z_][A-Za-z0-9_]*)\)$/.exec(aggStr);
+        if (!dm) {
+          throw httpError(400, `stats \u306E\u96C6\u8A08\u306F count \u307E\u305F\u306F dc(field) \u3092\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044: ${aggStr}`);
+        }
+        agg = "dc";
+        dcField = splField(dm[1]);
+      }
+      const by = byToks.join(" ").split(",").map((s) => s.trim()).filter(Boolean).map((f) => splField(f));
+      if (by.length > 2)
+        throw httpError(400, "stats \u306E by \u306F2\u30D5\u30A3\u30FC\u30EB\u30C9\u307E\u3067\u3067\u3059");
+      pipes.push({ type: "stats", agg, dcField, by });
+    } else if (cmd === "timechart") {
+      if (aggSeen)
+        throw httpError(400, "\u96C6\u8A08\u30B3\u30DE\u30F3\u30C9\uFF08stats / timechart\uFF09\u306F1\u3064\u307E\u3067\u3067\u3059");
+      aggSeen = true;
+      let spanMs = null;
+      let sawCount = false;
+      let by = null;
+      for (let i = 1;i < tokens.length; i++) {
+        const t = tokens[i];
+        const sm = /^span=(\d+)([mhd])$/.exec(t);
+        if (sm) {
+          const n = Number(sm[1]);
+          spanMs = n * (sm[2] === "m" ? 60000 : sm[2] === "h" ? 3600000 : 86400000);
+        } else if (t === "count") {
+          sawCount = true;
+        } else if (t.toLowerCase() === "by" && tokens[i + 1]) {
+          by = splField(tokens[i + 1]);
+          i++;
+        } else {
+          throw httpError(400, `timechart \u306E\u5F15\u6570\u3092\u89E3\u91C8\u3067\u304D\u307E\u305B\u3093: ${t}`);
+        }
+      }
+      if (spanMs === null || spanMs < 60000) {
+        throw httpError(400, "timechart \u306B\u306F span=<n>m|<n>h|<n>d\uFF081\u5206\u4EE5\u4E0A\uFF09\u304C\u5FC5\u8981\u3067\u3059");
+      }
+      if (!sawCount)
+        throw httpError(400, "timechart \u306B\u306F count \u304C\u5FC5\u8981\u3067\u3059");
+      pipes.push({ type: "timechart", spanMs, by });
+    } else if (cmd === "sort") {
+      const raw = tokens[1];
+      if (!raw)
+        throw httpError(400, "sort \u306B\u306F\u30D5\u30A3\u30FC\u30EB\u30C9\u304C\u5FC5\u8981\u3067\u3059");
+      const desc = raw.startsWith("-");
+      const field = desc ? raw.slice(1) : raw;
+      if (!field)
+        throw httpError(400, "sort \u306B\u306F\u30D5\u30A3\u30FC\u30EB\u30C9\u304C\u5FC5\u8981\u3067\u3059");
+      pipes.push({ type: "sort", field, desc });
+    } else if (cmd === "head") {
+      const n = Number(tokens[1]);
+      if (!Number.isInteger(n) || n < 1 || n > 1000) {
+        throw httpError(400, "head \u306B\u306F1\u301C1000\u306E\u6574\u6570\u304C\u5FC5\u8981\u3067\u3059");
+      }
+      pipes.push({ type: "head", n });
+    } else {
+      throw httpError(400, `\u672A\u77E5\u306E\u30D1\u30A4\u30D7\u30B3\u30DE\u30F3\u30C9\u3067\u3059: ${cmd}\uFF08\u4F7F\u3048\u308B\u30B3\u30DE\u30F3\u30C9: stats / timechart / sort / head\uFF09`);
+    }
+  }
+  return {
+    index,
+    groups: groups.filter((g) => g.length > 0),
+    pipes
+  };
+}
+function splLikePattern(value) {
+  return value.replace(/\\/g, "\\\\").replace(/%/g, "\\%").replace(/_/g, "\\_").replace(/\*/g, "%");
+}
+function accessLogFieldColumn(field) {
+  switch (field) {
+    case "ip":
+      return viewEvents.ip;
+    case "blog":
+      return blogs.slug;
+    case "slug":
+      return articles.slug;
+    case "referrer":
+      return viewEvents.referrerHost;
+    case "device":
+      return viewEvents.device;
+    case "visitor":
+      return viewEvents.visitorId;
+    case "class":
+      return viewEvents.sourceClass;
+  }
+}
+function splTermCondition(term) {
+  const col = accessLogFieldColumn(term.field);
+  if (term.value.includes("*")) {
+    const pat = splLikePattern(term.value);
+    return term.op === "=" ? sql`${col} like ${pat} escape '\\'` : sql`(${col} is null or ${col} not like ${pat} escape '\\')`;
+  }
+  return term.op === "=" ? eq(col, term.value) : sql`(${col} is null or ${col} <> ${term.value})`;
 }
 var requestAdminTokenStorage = new AsyncLocalStorage;
 function cookieAdminToken() {
@@ -34994,7 +35367,7 @@ var Actions = {
     }
   }),
   recordView: defineAction({
-    description: "Counts one view for an article. PERK-B: an optional referrer (document.referrer) is stored as HOST ONLY for the paid per-article analytics, and known-bot user agents are excluded from both the counter and the event log so the two never drift apart (J-74). \xA723 CA-7 (J-137): an optional source mark (the landing URL's ?source= / ?utm_source= value, sent as `src`) resolves through sourceMarkHost and WINS over the referrer, because social-app landings carry no referrer at all. \xA724 (J-149): an optional anonymous visitor id (`vid`, shape-validated) and the UA-derived device class are stored on the event row for the console's people-based analytics. J-161: internal views are excluded server-side as well \u2014 requests carrying the pv_exclude cookie, platform admins, and the blog's owners / posters / the article's author never increment the counter or write a view_events row (the current total is still returned).",
+    description: "Counts one view for an article. PERK-B: an optional referrer (document.referrer) is stored as HOST ONLY for the paid per-article analytics, and known-bot user agents are excluded from both the counter and the event log so the two never drift apart (J-74). \xA723 CA-7 (J-137): an optional source mark (the landing URL's ?source= / ?utm_source= value, sent as `src`) resolves through sourceMarkHost and WINS over the referrer, because social-app landings carry no referrer at all. \xA724 (J-149): an optional anonymous visitor id (`vid`, shape-validated) and the UA-derived device class are stored on the event row for the console's people-based analytics. J-161: internal views are excluded server-side as well \u2014 requests carrying the pv_exclude cookie, platform admins, and the blog's owners / posters / the article's author never increment the counter or write a view_events row (the current total is still returned). \xA733 (J-165): a recorded row also stores the request's source IP (NULL when unresolvable) for the console access log.",
     request: object({
       id: number2().int().positive(),
       ref: string2().max(500).optional(),
@@ -35059,11 +35432,14 @@ var Actions = {
         }
       }
       await db.update(articles).set({ views: sql`${articles.views} + 1` }).where(eq(articles.id, args.id));
+      const veIp = viewEventIp();
       await db.insert(viewEvents).values({
         articleId: args.id,
         referrerHost,
         visitorId: validateVisitorId(args.vid),
-        device: deviceTypeOf(requestUserAgent())
+        device: deviceTypeOf(requestUserAgent()),
+        ip: veIp,
+        sourceClass: await classifyViewSource(ctx, veIp, requestUserAgent())
       });
       return { views: await groupViewsOf(ctx, art) };
     }
@@ -41975,6 +42351,356 @@ Sitemap: ${base}/sitemap.xml`;
       return adminAnalyticsImpl(ctx, args.days, args.blogId, args.groupId, singleDate);
     }
   }),
+  adminGetAccessLog: defineAction({
+    description: 'Operator: console access log (\xA733, J-165) \u2014 raw view_events rows with the recorded source IP, Splunk-style. The period follows adminGetAnalytics (7/30/90 JST days ending today, or a single JST `date`); filters are blog, IP (exact), article slug (substring, case-insensitive) and referrer host (substring, case-insensitive), combined with AND. Rows page with limit (<= 200) + offset, newest first; `total` counts the whole filtered set. ipSummary aggregates the same filtered set per IP (views, distinct articles, last access, top 100 by views); rows recorded before IP logging carry ip = NULL and aggregate under "". Platform admin only.',
+    request: object({
+      token: string2().max(200).default(""),
+      days: number2().int().refine((d) => d === 7 || d === 30 || d === 90, "days must be 7, 30 or 90").default(30),
+      date: string2().regex(/^\d{4}-\d{2}-\d{2}$/, "date must be YYYY-MM-DD").optional(),
+      blogId: number2().int().min(0).default(0),
+      ip: string2().max(64).default(""),
+      slug: string2().max(200).default(""),
+      referrer: string2().max(200).default(""),
+      limit: number2().int().min(1).max(200).default(50),
+      offset: number2().int().min(0).default(0)
+    }),
+    response: object({
+      startDate: string2(),
+      endDate: string2(),
+      total: number2(),
+      limit: number2(),
+      offset: number2(),
+      blogs: array(object({ id: number2(), slug: string2(), name: string2() })),
+      rows: array(accessLogRowSchema),
+      ipSummary: array(object({
+        ip: string2(),
+        views: number2(),
+        articles: number2(),
+        lastAt: string2()
+      }))
+    }),
+    async handler(ctx, args) {
+      await requirePlatformAdmin(ctx, args.token || undefined);
+      const db = ctx.db();
+      const { fromMs, toMs } = accessLogPeriodMs(args.date, args.days);
+      const conds = [
+        gte(viewEvents.createdAt, new Date(fromMs)),
+        lt(viewEvents.createdAt, new Date(toMs))
+      ];
+      if (args.blogId > 0) {
+        conds.push(sql`coalesce(${articles.blogId}, 1) = ${args.blogId}`);
+      }
+      if (args.ip) {
+        conds.push(eq(viewEvents.ip, args.ip));
+      }
+      if (args.slug) {
+        conds.push(sql`instr(lower(${articles.slug}), lower(${args.slug})) > 0`);
+      }
+      if (args.referrer) {
+        conds.push(sql`instr(lower(${viewEvents.referrerHost}), lower(${args.referrer})) > 0`);
+      }
+      const where = and(...conds);
+      const totalRows = await db.select({ n: sql`count(*)` }).from(viewEvents).innerJoin(articles, eq(viewEvents.articleId, articles.id)).where(where);
+      const page = await db.select({
+        id: viewEvents.id,
+        createdAt: viewEvents.createdAt,
+        ip: viewEvents.ip,
+        sourceClass: viewEvents.sourceClass,
+        articleId: viewEvents.articleId,
+        referrerHost: viewEvents.referrerHost,
+        device: viewEvents.device,
+        slug: articles.slug,
+        title: articles.title,
+        blogId: sql`coalesce(${articles.blogId}, 1)`,
+        blogSlug: blogs.slug,
+        blogName: blogs.name
+      }).from(viewEvents).innerJoin(articles, eq(viewEvents.articleId, articles.id)).innerJoin(blogs, sql`coalesce(${articles.blogId}, 1) = ${blogs.id}`).where(where).orderBy(desc(viewEvents.createdAt), desc(viewEvents.id)).limit(args.limit).offset(args.offset);
+      const ipKey = sql`coalesce(${viewEvents.ip}, '')`;
+      const summary = await db.select({
+        ip: ipKey,
+        views: sql`count(*)`,
+        articles: sql`count(distinct ${viewEvents.articleId})`,
+        lastMs: sql`max(${viewEvents.createdAt})`
+      }).from(viewEvents).innerJoin(articles, eq(viewEvents.articleId, articles.id)).where(where).groupBy(ipKey).orderBy(desc(sql`count(*)`)).limit(100);
+      const blogRows = await db.select({
+        id: blogs.id,
+        slug: blogs.slug,
+        name: blogs.name
+      }).from(blogs).orderBy(blogs.id);
+      return {
+        startDate: jstDayKey(fromMs),
+        endDate: jstDayKey(toMs - ANALYTICS_DAY_MS),
+        total: Number(totalRows[0]?.n ?? 0),
+        limit: args.limit,
+        offset: args.offset,
+        blogs: blogRows.map((b) => ({ id: b.id, slug: b.slug, name: b.name })),
+        rows: page.map((r) => ({
+          id: r.id,
+          at: new Date(r.createdAt).toISOString(),
+          ip: r.ip ?? null,
+          sourceClass: r.sourceClass ?? null,
+          articleId: r.articleId,
+          slug: r.slug,
+          title: r.title,
+          blogId: r.blogId,
+          blogSlug: r.blogSlug,
+          blogName: r.blogName,
+          referrerHost: r.referrerHost,
+          device: r.device
+        })),
+        ipSummary: summary.map((s) => ({
+          ip: s.ip,
+          views: Number(s.views),
+          articles: Number(s.articles),
+          lastAt: new Date(Number(s.lastMs)).toISOString()
+        }))
+      };
+    }
+  }),
+  adminQueryAccessLog: defineAction({
+    description: "Operator: run an SPL-like query (\xA733, J-165) over a named index (only `blog` = view_events is defined; unknown index names are a 400). Search part: index=blog plus field conditions ip/blog/slug/referrer/device/visitor/class with = / !=, `*` wildcards and quoted values; spaces are AND, OR starts a new group (AND binds tighter). Pipes: `stats count [by f[,f]]`, `stats dc(field) [by f]`, `timechart span=<n>m|h|d count [by f]` (JST-aligned buckets, top 10 series + other), `sort [-]field`, `head N`. No aggregation pipe returns raw events (limit/offset paging). The period args (days/date) scope every query the same way as adminGetAccessLog. Response discriminates kind: events / stats / timechart. Platform admin only.",
+    request: object({
+      token: string2().max(200).default(""),
+      query: string2().max(2000).default(""),
+      days: number2().int().refine((d) => d === 7 || d === 30 || d === 90, "days must be 7, 30 or 90").default(30),
+      date: string2().regex(/^\d{4}-\d{2}-\d{2}$/, "date must be YYYY-MM-DD").optional(),
+      limit: number2().int().min(1).max(200).default(50),
+      offset: number2().int().min(0).default(0)
+    }),
+    response: object({
+      kind: _enum(["events", "stats", "timechart"]),
+      total: number2(),
+      rows: array(accessLogRowSchema),
+      stats: object({
+        agg: _enum(["count", "dc"]),
+        dcField: string2().nullable(),
+        by: array(string2()),
+        rows: array(object({
+          group: record(string2(), string2()),
+          count: number2().nullable(),
+          dc: number2().nullable()
+        }))
+      }).nullable(),
+      timechart: object({
+        spanMs: number2(),
+        buckets: array(string2()),
+        series: array(object({
+          name: string2(),
+          other: boolean2(),
+          data: array(number2())
+        }))
+      }).nullable()
+    }),
+    async handler(ctx, args) {
+      await requirePlatformAdmin(ctx, args.token || undefined);
+      const db = ctx.db();
+      const parsed = parseSplQuery(args.query);
+      if (!(parsed.index in ACCESS_LOG_INDEXES)) {
+        throw httpError(400, `\u5B9A\u7FA9\u3055\u308C\u3066\u3044\u306A\u3044 index \u3067\u3059: ${parsed.index}`);
+      }
+      const { fromMs, toMs } = accessLogPeriodMs(args.date, args.days);
+      const conds = [
+        gte(viewEvents.createdAt, new Date(fromMs)),
+        lt(viewEvents.createdAt, new Date(toMs))
+      ];
+      if (parsed.groups.length > 0) {
+        const groupSql = parsed.groups.map((g) => and(...g.map(splTermCondition)));
+        conds.push(groupSql.length === 1 ? groupSql[0] : or(...groupSql));
+      }
+      const where = and(...conds);
+      const statsPipe = parsed.pipes.find((p) => p.type === "stats");
+      const timechartPipe = parsed.pipes.find((p) => p.type === "timechart");
+      const sortPipe = [...parsed.pipes].reverse().find((p) => p.type === "sort");
+      const headPipe = [...parsed.pipes].reverse().find((p) => p.type === "head");
+      if (timechartPipe) {
+        if (sortPipe || headPipe) {
+          throw httpError(400, "timechart \u306E\u5F8C\u306B sort / head \u306F\u4F7F\u3048\u307E\u305B\u3093");
+        }
+        const spanMs = timechartPipe.spanMs;
+        const bucketExpr = sql`cast((${viewEvents.createdAt} + 32400000) / ${spanMs} as integer) * ${spanMs} - 32400000`;
+        const byCol = timechartPipe.by ? accessLogFieldColumn(timechartPipe.by) : null;
+        const aggRows = await db.select({
+          bucket: bucketExpr,
+          byVal: byCol ? sql`coalesce(${byCol}, '')` : sql`''`,
+          n: sql`count(*)`
+        }).from(viewEvents).innerJoin(articles, eq(viewEvents.articleId, articles.id)).innerJoin(blogs, sql`coalesce(${articles.blogId}, 1) = ${blogs.id}`).where(where).groupBy(bucketExpr, ...byCol ? [sql`coalesce(${byCol}, '')`] : []);
+        const bucketSet = new Set;
+        const perSeries = new Map;
+        const seriesTotals = new Map;
+        for (const r of aggRows) {
+          const b = Number(r.bucket);
+          bucketSet.add(b);
+          const name = String(r.byVal ?? "");
+          if (!perSeries.has(name))
+            perSeries.set(name, new Map);
+          perSeries.get(name).set(b, Number(r.n));
+          seriesTotals.set(name, (seriesTotals.get(name) ?? 0) + Number(r.n));
+        }
+        const sortedBuckets = [...bucketSet].sort((a, b) => a - b);
+        if (sortedBuckets.length > 1000) {
+          throw httpError(400, "\u30D0\u30B1\u30C3\u30C8\u6570\u304C\u591A\u3059\u304E\u307E\u3059\u3002span \u3092\u5927\u304D\u304F\u3059\u308B\u304B\u671F\u9593\u3092\u7D5E\u3063\u3066\u304F\u3060\u3055\u3044");
+        }
+        const buckets = [];
+        if (sortedBuckets.length > 0) {
+          for (let b = sortedBuckets[0];b <= sortedBuckets[sortedBuckets.length - 1]; b += spanMs) {
+            buckets.push(b);
+          }
+        }
+        let series = [];
+        if (!timechartPipe.by) {
+          const m = perSeries.get("") ?? new Map;
+          series = [
+            {
+              name: "count",
+              other: false,
+              data: buckets.map((b) => m.get(b) ?? 0)
+            }
+          ];
+        } else {
+          const names = [...seriesTotals.entries()].sort((a, b) => b[1] - a[1]).map(([n]) => n);
+          const keep = names.slice(0, 10);
+          const rest = names.slice(10);
+          series = keep.map((name) => {
+            const m = perSeries.get(name);
+            return {
+              name,
+              other: false,
+              data: buckets.map((b) => m.get(b) ?? 0)
+            };
+          });
+          if (rest.length > 0) {
+            series.push({
+              name: "",
+              other: true,
+              data: buckets.map((b) => rest.reduce((sum, n) => sum + (perSeries.get(n).get(b) ?? 0), 0))
+            });
+          }
+        }
+        return {
+          kind: "timechart",
+          total: aggRows.reduce((s, r) => s + Number(r.n), 0),
+          rows: [],
+          stats: null,
+          timechart: {
+            spanMs,
+            buckets: buckets.map((b) => new Date(b).toISOString()),
+            series
+          }
+        };
+      }
+      if (statsPipe) {
+        const groupExpr = (f) => sql`coalesce(${accessLogFieldColumn(f)}, '')`;
+        const aggExpr = statsPipe.agg === "count" ? sql`count(*)` : sql`count(distinct ${accessLogFieldColumn(statsPipe.dcField)})`;
+        const fromJoined = (sel) => db.select(sel).from(viewEvents).innerJoin(articles, eq(viewEvents.articleId, articles.id)).innerJoin(blogs, sql`coalesce(${articles.blogId}, 1) = ${blogs.id}`).where(where);
+        let aggRows;
+        if (statsPipe.by.length === 0) {
+          aggRows = await fromJoined({ n: aggExpr }).limit(500);
+        } else if (statsPipe.by.length === 1) {
+          aggRows = await fromJoined({
+            g0: groupExpr(statsPipe.by[0]),
+            n: aggExpr
+          }).groupBy(groupExpr(statsPipe.by[0])).orderBy(desc(sql`count(*)`)).limit(500);
+        } else {
+          aggRows = await fromJoined({
+            g0: groupExpr(statsPipe.by[0]),
+            g1: groupExpr(statsPipe.by[1]),
+            n: aggExpr
+          }).groupBy(groupExpr(statsPipe.by[0]), groupExpr(statsPipe.by[1])).orderBy(desc(sql`count(*)`)).limit(500);
+        }
+        let rows = aggRows.map((r) => {
+          const group = {};
+          statsPipe.by.forEach((f, i) => {
+            group[f] = String(r[`g${i}`] ?? "");
+          });
+          return {
+            group,
+            count: statsPipe.agg === "count" ? Number(r.n ?? 0) : null,
+            dc: statsPipe.agg === "dc" ? Number(r.n ?? 0) : null
+          };
+        });
+        if (sortPipe) {
+          const f = sortPipe.field;
+          const val = (r) => {
+            if (f === "count")
+              return r.count ?? r.dc ?? 0;
+            if (f === "dc")
+              return r.dc ?? r.count ?? 0;
+            if (SPL_FIELDS.includes(f)) {
+              return r.group[f] ?? "";
+            }
+            throw httpError(400, `stats \u306E\u7D50\u679C\u306F ${f} \u3067\u30BD\u30FC\u30C8\u3067\u304D\u307E\u305B\u3093`);
+          };
+          rows = [...rows].sort((a, b) => {
+            const va = val(a);
+            const vb = val(b);
+            const c = typeof va === "number" && typeof vb === "number" ? va - vb : String(va).localeCompare(String(vb));
+            return sortPipe.desc ? -c : c;
+          });
+        }
+        if (headPipe)
+          rows = rows.slice(0, headPipe.n);
+        return {
+          kind: "stats",
+          total: rows.length,
+          rows: [],
+          stats: {
+            agg: statsPipe.agg,
+            dcField: statsPipe.dcField,
+            by: [...statsPipe.by],
+            rows
+          },
+          timechart: null
+        };
+      }
+      const totalRows = await db.select({ n: sql`count(*)` }).from(viewEvents).innerJoin(articles, eq(viewEvents.articleId, articles.id)).innerJoin(blogs, sql`coalesce(${articles.blogId}, 1) = ${blogs.id}`).where(where);
+      let order = [
+        desc(viewEvents.createdAt),
+        desc(viewEvents.id)
+      ];
+      if (sortPipe) {
+        const f = sortPipe.field;
+        const col = f === "time" ? viewEvents.createdAt : SPL_FIELDS.includes(f) ? accessLogFieldColumn(f) : null;
+        if (!col) {
+          throw httpError(400, `\u30A4\u30D9\u30F3\u30C8\u306F ${f} \u3067\u30BD\u30FC\u30C8\u3067\u304D\u307E\u305B\u3093\uFF08time / ${SPL_FIELDS.join(" / ")}\uFF09`);
+        }
+        order = [sortPipe.desc ? desc(col) : asc(col), desc(viewEvents.id)];
+      }
+      const page = await db.select({
+        id: viewEvents.id,
+        createdAt: viewEvents.createdAt,
+        ip: viewEvents.ip,
+        sourceClass: viewEvents.sourceClass,
+        articleId: viewEvents.articleId,
+        referrerHost: viewEvents.referrerHost,
+        device: viewEvents.device,
+        slug: articles.slug,
+        title: articles.title,
+        blogId: sql`coalesce(${articles.blogId}, 1)`,
+        blogSlug: blogs.slug,
+        blogName: blogs.name
+      }).from(viewEvents).innerJoin(articles, eq(viewEvents.articleId, articles.id)).innerJoin(blogs, sql`coalesce(${articles.blogId}, 1) = ${blogs.id}`).where(where).orderBy(...order).limit(headPipe ? headPipe.n : args.limit).offset(headPipe ? 0 : args.offset);
+      return {
+        kind: "events",
+        total: Number(totalRows[0]?.n ?? 0),
+        rows: page.map((r) => ({
+          id: r.id,
+          at: new Date(r.createdAt).toISOString(),
+          ip: r.ip ?? null,
+          sourceClass: r.sourceClass ?? null,
+          articleId: r.articleId,
+          slug: r.slug,
+          title: r.title,
+          blogId: r.blogId,
+          blogSlug: r.blogSlug,
+          blogName: r.blogName,
+          referrerHost: r.referrerHost,
+          device: r.device
+        })),
+        stats: null,
+        timechart: null
+      };
+    }
+  }),
   adminImportScMetrics: defineAction({
     description: "Operator: bulk-import Search Console daily metrics (\xA724 CB-11, J-149) into sc_metrics. Rows are (url, date) keyed; re-importing a day upserts instead of duplicating. The daily SC job owns the actual data feed \u2014 this action is only the intake. Platform admin (with second factor) required.",
     request: object({
@@ -42234,7 +42960,8 @@ Sitemap: ${base}/sitemap.xml`;
       portalSpotPriceJpy: number2(),
       portalSpotDays: number2(),
       portalSpotMaxSlots: number2(),
-      apiPaidGate: boolean2()
+      apiPaidGate: boolean2(),
+      internalIpPrefixes: string2()
     }),
     async handler(ctx, args) {
       await requirePlatformAdmin(ctx, args.token || undefined);
@@ -42242,6 +42969,7 @@ Sitemap: ${base}/sitemap.xml`;
       return {
         registrationOpen: await getRawSetting(ctx, "registration_open") === "1",
         apiPaidGate: await getRawSetting(ctx, "api_paid_gate") === "1",
+        internalIpPrefixes: await getRawSetting(ctx, "internal_ip_prefixes"),
         blogDefaultLimit: Number.parseInt(await getRawSetting(ctx, "blog_default_limit") || "3", 10) || 3,
         blogGlobalLimit: Number.parseInt(await getRawSetting(ctx, "blog_global_limit") || "0", 10) || 0,
         mediaQuotaMb: Number.parseInt(await getRawSetting(ctx, "media_quota_mb") || "0", 10) || 0,
@@ -42276,7 +43004,8 @@ Sitemap: ${base}/sitemap.xml`;
       portalSpotPriceJpy: number2().int().min(50).max(1e6).optional(),
       portalSpotDays: number2().int().min(1).max(90).optional(),
       portalSpotMaxSlots: number2().int().min(1).max(10).optional(),
-      apiPaidGate: boolean2().optional()
+      apiPaidGate: boolean2().optional(),
+      internalIpPrefixes: string2().max(4000).optional()
     }),
     response: object({ ok: literal(true) }),
     async handler(ctx, args) {
@@ -42296,6 +43025,7 @@ Sitemap: ${base}/sitemap.xml`;
       await put("maintenance_register_off", args.maintenanceRegisterOff === undefined ? undefined : args.maintenanceRegisterOff ? "1" : "0");
       await put("maintenance_post_off", args.maintenancePostOff === undefined ? undefined : args.maintenancePostOff ? "1" : "0");
       await put("api_paid_gate", args.apiPaidGate === undefined ? undefined : args.apiPaidGate ? "1" : "0");
+      await put("internal_ip_prefixes", args.internalIpPrefixes);
       await put("portal_spot_price_jpy", args.portalSpotPriceJpy === undefined ? undefined : String(args.portalSpotPriceJpy));
       await put("portal_spot_days", args.portalSpotDays === undefined ? undefined : String(args.portalSpotDays));
       await put("portal_spot_max_slots", args.portalSpotMaxSlots === undefined ? undefined : String(args.portalSpotMaxSlots));
@@ -44295,6 +45025,35 @@ var ja_default = {
   backToTop: "\u30C8\u30C3\u30D7\u3078\u623B\u308B",
   blogInfoLabel: "\u30D6\u30ED\u30B0\u60C5\u5831",
   blogList: "\u30D6\u30ED\u30B0\u4E00\u89A7",
+  consAccessLogArticles: "\u8A18\u4E8B\u6570",
+  consAccessLogClass: "\u5206\u985E",
+  consAccessLogClassInternal: "\u5185\u90E8",
+  consAccessLogClassWarp: "WARP",
+  consAccessLogClassCrawler: "\u30AF\u30ED\u30FC\u30E9",
+  consAccessLogClassReader: "\u8AAD\u8005",
+  consAccessLogQueryLabel: "SPL\u98A8\u30AF\u30A8\u30EA",
+  consAccessLogQueryRun: "\u5B9F\u884C",
+  consAccessLogQueryHint: "\u4F8B: index=blog class=reader | stats count by ip\u3002\u30D5\u30A3\u30FC\u30EB\u30C9: ip / blog / slug / referrer / device / visitor / class\uFF08= \u3068 !=\u3001* \u30EF\u30A4\u30EB\u30C9\u30AB\u30FC\u30C9\u3001OR \u5BFE\u5FDC\uFF09\u3002\u30D1\u30A4\u30D7: stats count [by \u2026]\u3001stats dc(ip) [by \u2026]\u3001timechart span=1h count [by \u2026]\u3001sort [-]field\u3001head N\u3002\u671F\u9593\u306F\u4E0A\u306E\u671F\u9593\u6307\u5B9A\u304C\u9069\u7528\u3055\u308C\u307E\u3059\u3002",
+  consAccessLogQueryStatsTitle: "\u96C6\u8A08\u7D50\u679C",
+  consAccessLogQueryChartTitle: "\u6642\u7CFB\u5217",
+  consAccessLogOtherSeries: "\u305D\u306E\u4ED6",
+  consAccessLogBlog: "\u30D6\u30ED\u30B0",
+  consAccessLogDevice: "\u30C7\u30D0\u30A4\u30B9",
+  consAccessLogEmpty: "\u6761\u4EF6\u306B\u4E00\u81F4\u3059\u308B\u8A18\u9332\u304C\u3042\u308A\u307E\u305B\u3093",
+  consAccessLogIp: "IP\u30A2\u30C9\u30EC\u30B9",
+  consAccessLogIpSummary: "IP\u5225\u96C6\u8A08",
+  consAccessLogLastAccess: "\u6700\u7D42\u30A2\u30AF\u30BB\u30B9",
+  consAccessLogList: "\u95B2\u89A7\u4E00\u89A7",
+  consAccessLogNext: "\u6B21\u3078",
+  consAccessLogNote: "IP\u306F\u8A18\u9332\u3092\u958B\u59CB\u3057\u305F\u5F8C\u306E\u95B2\u89A7\u306B\u3060\u3051\u4ED8\u304D\u307E\u3059\u3002IP\u306E\u7121\u3044\u884C\u306F\u300C\u4E0D\u660E\u300D\u3068\u8868\u793A\u3055\u308C\u307E\u3059\u3002",
+  consAccessLogPrev: "\u524D\u3078",
+  consAccessLogReferrer: "\u6D41\u5165\u5143",
+  consAccessLogSearch: "\u7D5E\u308A\u8FBC\u3080",
+  consAccessLogSlug: "\u8A18\u4E8B\u30B9\u30E9\u30C3\u30B0",
+  consAccessLogTime: "\u6642\u523B",
+  consAccessLogTotal: "\u5168 {total} \u4EF6",
+  consAccessLogUnknownIp: "\u4E0D\u660E",
+  consAccessLogViews: "\u4EF6\u6570",
   consAnalyticsArticleReferrers: "\u8A18\u4E8B\u5225\u306E\u6D41\u5165\u5143\u5185\u8A33",
   consAnalyticsDevices: "\u30C7\u30D0\u30A4\u30B9\u5225",
   consAnalyticsEngagement: "\u8CFC\u8AAD\u3068\u30B3\u30E1\u30F3\u30C8",
@@ -44321,6 +45080,8 @@ var ja_default = {
   consApiAccessUpdated: "API\u6A29\u9650\u3092\u66F4\u65B0\u3057\u307E\u3057\u305F\u3002",
   consApiGateLabel: "\u6295\u7A3FAPI\u3092\u6709\u6599\u30D7\u30E9\u30F3\u9650\u5B9A\u306B\u3059\u308B",
   consApiGateNote: "\u30AA\u30F3\u306B\u3059\u308B\u3068\u3001\u6709\u6599\u30D7\u30E9\u30F3\u52A0\u5165\u4E2D\uFF08\u307E\u305F\u306F\u904B\u55B6\u4ED8\u4E0E\uFF09\u306E\u30A2\u30AB\u30A6\u30F3\u30C8\u306EAPI\u30AD\u30FC\u3060\u3051\u304C\u6295\u7A3FAPI\u3092\u4F7F\u3048\u307E\u3059\u3002\u30AA\u30D5\u306E\u9593\u306F\u5168\u3066\u306E\u6709\u52B9\u306AAPI\u30AD\u30FC\u304C\u5F93\u6765\u3069\u304A\u308A\u4F7F\u3048\u307E\u3059\u3002",
+  consInternalIpLabel: "\u5185\u90E8IP\u30D7\u30EC\u30D5\u30A3\u30C3\u30AF\u30B9\uFF08\u30A2\u30AF\u30BB\u30B9\u30ED\u30B0\u5206\u985E\uFF09",
+  consInternalIpNote: "\u95B2\u89A7\u306E\u767A\u751F\u6E90\u5206\u985E\u3067\u300C\u5185\u90E8\u300D\u3068\u5224\u5B9A\u3059\u308B\u9001\u4FE1\u5143IP\u306E\u30D7\u30EC\u30D5\u30A3\u30C3\u30AF\u30B9\u307E\u305F\u306FCIDR\u3092\u30AB\u30F3\u30DE\u533A\u5207\u308A\u3067\u6307\u5B9A\u3057\u307E\u3059(\u4F8B: 192.168.0., 2001:db8::/32)\u3002\u7A7A\u6B04\u306A\u3089\u5185\u90E8\u5224\u5B9A\u306F\u3057\u307E\u305B\u3093\u3002\u5206\u985E\u306F\u8A18\u9332\u6642\u306B\u306E\u307F\u884C\u308F\u308C\u3001\u904E\u53BB\u306E\u8A18\u9332\u306B\u306F\u9069\u7528\u3055\u308C\u307E\u305B\u3093\u3002",
   consArticleFilterLabel: "\u8A18\u4E8B\u30BF\u30A4\u30C8\u30EB\u3067\u7D5E\u308A\u8FBC\u307F",
   consColCommentRate: "\u30B3\u30E1\u30F3\u30C8\u7387",
   consColEstRevenue: "\u63A8\u5B9A\u53CE\u76CA",
@@ -44545,6 +45306,7 @@ var ja_default = {
   consStatViews30d: "\u95B2\u89A7\uFF0830\u65E5\uFF09",
   consStatViews7d: "\u95B2\u89A7\uFF087\u65E5\uFF09",
   consStatViewsTotal: "\u7DCF\u95B2\u89A7\u6570",
+  consSectionAccessLog: "\u30A2\u30AF\u30BB\u30B9\u30ED\u30B0",
   consSectionAnalytics: "\u30A2\u30AF\u30BB\u30B9\u89E3\u6790",
   consSectionXAccounts: "X\u30A2\u30AB\u30A6\u30F3\u30C8",
   consXAccountsRegisteredLabel: "X\u30CF\u30F3\u30C9\u30EB\u767B\u9332\u6E08\u307F",
@@ -45799,6 +46561,35 @@ var en_default2 = {
   backToTop: "Back to top",
   blogInfoLabel: "Blog information",
   blogList: "Blogs",
+  consAccessLogArticles: "Articles",
+  consAccessLogClass: "Class",
+  consAccessLogClassInternal: "Internal",
+  consAccessLogClassWarp: "WARP",
+  consAccessLogClassCrawler: "Crawler",
+  consAccessLogClassReader: "Reader",
+  consAccessLogQueryLabel: "SPL-style query",
+  consAccessLogQueryRun: "Run",
+  consAccessLogQueryHint: "Example: index=blog class=reader | stats count by ip. Fields: ip / blog / slug / referrer / device / visitor / class (= and !=, * wildcard, OR supported). Pipes: stats count [by ...], stats dc(ip) [by ...], timechart span=1h count [by ...], sort [-]field, head N. The period picker above scopes the query.",
+  consAccessLogQueryStatsTitle: "Aggregation result",
+  consAccessLogQueryChartTitle: "Time series",
+  consAccessLogOtherSeries: "Other",
+  consAccessLogBlog: "Blog",
+  consAccessLogDevice: "Device",
+  consAccessLogEmpty: "No records match the filters",
+  consAccessLogIp: "IP address",
+  consAccessLogIpSummary: "Views by IP",
+  consAccessLogLastAccess: "Last access",
+  consAccessLogList: "View log",
+  consAccessLogNext: "Next",
+  consAccessLogNote: "IPs are attached only to views recorded after IP logging started. Rows without an IP are shown as Unknown.",
+  consAccessLogPrev: "Prev",
+  consAccessLogReferrer: "Referrer",
+  consAccessLogSearch: "Filter",
+  consAccessLogSlug: "Article slug",
+  consAccessLogTime: "Time",
+  consAccessLogTotal: "{total} records",
+  consAccessLogUnknownIp: "Unknown",
+  consAccessLogViews: "Views",
   consAnalyticsArticleReferrers: "Referrer breakdown by article",
   consAnalyticsDevices: "By device",
   consAnalyticsEngagement: "Subscriptions and comments",
@@ -45825,6 +46616,8 @@ var en_default2 = {
   consApiAccessUpdated: "API access updated.",
   consApiGateLabel: "Restrict the posting API to paid plans",
   consApiGateNote: "While on, only API keys of accounts on a paid plan (or with an operator grant) can use the posting API. While off, every valid API key works as before.",
+  consInternalIpLabel: "Internal IP prefixes (access-log classification)",
+  consInternalIpNote: "Comma-separated source IP prefixes or CIDRs classified as \u201Cinternal\u201D in the access log's source classification (e.g. 192.168.0., 2001:db8::/32). Leave empty to disable internal classification. Classification happens at record time only and is not applied to past rows.",
   consArticleFilterLabel: "Filter by article title",
   consColCommentRate: "Comment rate",
   consColEstRevenue: "Est. revenue",
@@ -46049,6 +46842,7 @@ var en_default2 = {
   consStatViews30d: "Views (30 days)",
   consStatViews7d: "Views (7 days)",
   consStatViewsTotal: "Total views",
+  consSectionAccessLog: "Access log",
   consSectionAnalytics: "Analytics",
   consSectionXAccounts: "X accounts",
   consXAccountsRegisteredLabel: "With X handle",
@@ -47303,6 +48097,35 @@ var zh_default = {
   backToTop: "\u56DE\u5230\u9876\u90E8",
   blogInfoLabel: "\u535A\u5BA2\u4FE1\u606F",
   blogList: "\u535A\u5BA2\u5217\u8868",
+  consAccessLogArticles: "\u6587\u7AE0\u6570",
+  consAccessLogClass: "\u5206\u7C7B",
+  consAccessLogClassInternal: "\u5185\u90E8",
+  consAccessLogClassWarp: "WARP",
+  consAccessLogClassCrawler: "\u722C\u866B",
+  consAccessLogClassReader: "\u8BFB\u8005",
+  consAccessLogQueryLabel: "SPL \u98CE\u683C\u67E5\u8BE2",
+  consAccessLogQueryRun: "\u6267\u884C",
+  consAccessLogQueryHint: "\u793A\u4F8B:index=blog class=reader | stats count by ip\u3002\u5B57\u6BB5:ip / blog / slug / referrer / device / visitor / class(\u652F\u6301 = \u4E0E !=\u3001* \u901A\u914D\u7B26\u3001OR)\u3002\u7BA1\u9053:stats count [by ...]\u3001stats dc(ip) [by ...]\u3001timechart span=1h count [by ...]\u3001sort [-]field\u3001head N\u3002\u671F\u95F4\u7531\u4E0A\u65B9\u671F\u95F4\u9009\u62E9\u5668\u51B3\u5B9A\u3002",
+  consAccessLogQueryStatsTitle: "\u805A\u5408\u7ED3\u679C",
+  consAccessLogQueryChartTitle: "\u65F6\u95F4\u5E8F\u5217",
+  consAccessLogOtherSeries: "\u5176\u4ED6",
+  consAccessLogBlog: "\u535A\u5BA2",
+  consAccessLogDevice: "\u8BBE\u5907",
+  consAccessLogEmpty: "\u6CA1\u6709\u7B26\u5408\u6761\u4EF6\u7684\u8BB0\u5F55",
+  consAccessLogIp: "IP \u5730\u5740",
+  consAccessLogIpSummary: "\u6309 IP \u6C47\u603B",
+  consAccessLogLastAccess: "\u6700\u540E\u8BBF\u95EE",
+  consAccessLogList: "\u6D4F\u89C8\u8BB0\u5F55",
+  consAccessLogNext: "\u4E0B\u4E00\u9875",
+  consAccessLogNote: "IP \u4EC5\u8BB0\u5F55\u5728\u5F00\u59CB\u8BB0\u5F55\u4E4B\u540E\u7684\u6D4F\u89C8\u3002\u6CA1\u6709 IP \u7684\u884C\u663E\u793A\u4E3A\u201C\u672A\u77E5\u201D\u3002",
+  consAccessLogPrev: "\u4E0A\u4E00\u9875",
+  consAccessLogReferrer: "\u6765\u6E90",
+  consAccessLogSearch: "\u7B5B\u9009",
+  consAccessLogSlug: "\u6587\u7AE0 slug",
+  consAccessLogTime: "\u65F6\u95F4",
+  consAccessLogTotal: "\u5171 {total} \u6761",
+  consAccessLogUnknownIp: "\u672A\u77E5",
+  consAccessLogViews: "\u6B21\u6570",
   consAnalyticsArticleReferrers: "\u6309\u6587\u7AE0\u5212\u5206\u7684\u6765\u6E90\u6784\u6210",
   consAnalyticsDevices: "\u6309\u8BBE\u5907",
   consAnalyticsEngagement: "\u8BA2\u9605\u4E0E\u8BC4\u8BBA",
@@ -47329,6 +48152,8 @@ var zh_default = {
   consApiAccessUpdated: "\u5DF2\u66F4\u65B0 API \u6743\u9650\u3002",
   consApiGateLabel: "\u5C06\u53D1\u5E03 API \u9650\u5B9A\u4E3A\u4ED8\u8D39\u65B9\u6848",
   consApiGateNote: "\u5F00\u542F\u540E\uFF0C\u53EA\u6709\u4ED8\u8D39\u65B9\u6848\u8BA2\u9605\u4E2D\uFF08\u6216\u83B7\u5F97\u8FD0\u8425\u6388\u4E88\uFF09\u7684\u8D26\u6237\u7684 API \u5BC6\u94A5\u624D\u80FD\u4F7F\u7528\u53D1\u5E03 API\u3002\u5173\u95ED\u671F\u95F4\uFF0C\u6240\u6709\u6709\u6548\u7684 API \u5BC6\u94A5\u5747\u53EF\u7167\u5E38\u4F7F\u7528\u3002",
+  consInternalIpLabel: "\u5185\u90E8 IP \u524D\u7F00(\u8BBF\u95EE\u65E5\u5FD7\u5206\u7C7B)",
+  consInternalIpNote: "\u4EE5\u9017\u53F7\u5206\u9694\u7684\u6E90 IP \u524D\u7F00\u6216 CIDR,\u5728\u8BBF\u95EE\u65E5\u5FD7\u7684\u6765\u6E90\u5206\u7C7B\u4E2D\u5224\u5B9A\u4E3A\u201C\u5185\u90E8\u201D(\u4F8B\u5982 192.168.0.\u30012001:db8::/32)\u3002\u7559\u7A7A\u5219\u4E0D\u8FDB\u884C\u5185\u90E8\u5224\u5B9A\u3002\u5206\u7C7B\u4EC5\u5728\u8BB0\u5F55\u65F6\u8FDB\u884C,\u4E0D\u9002\u7528\u4E8E\u8FC7\u53BB\u7684\u8BB0\u5F55\u3002",
   consArticleFilterLabel: "\u6309\u6587\u7AE0\u6807\u9898\u7B5B\u9009",
   consColCommentRate: "\u8BC4\u8BBA\u7387",
   consColEstRevenue: "\u9884\u4F30\u6536\u5165",
@@ -47553,6 +48378,7 @@ var zh_default = {
   consStatViews30d: "\u6D4F\u89C8\u91CF\uFF0830 \u5929\uFF09",
   consStatViews7d: "\u6D4F\u89C8\u91CF\uFF087 \u5929\uFF09",
   consStatViewsTotal: "\u603B\u6D4F\u89C8\u91CF",
+  consSectionAccessLog: "\u8BBF\u95EE\u65E5\u5FD7",
   consSectionAnalytics: "\u8BBF\u95EE\u5206\u6790",
   consSectionXAccounts: "X \u8D26\u53F7",
   consXAccountsRegisteredLabel: "\u5DF2\u767B\u8BB0 X \u8D26\u53F7",
@@ -48807,6 +49633,35 @@ var ko_default = {
   backToTop: "\uB9E8 \uC704\uB85C",
   blogInfoLabel: "\uBE14\uB85C\uADF8 \uC815\uBCF4",
   blogList: "\uBE14\uB85C\uADF8 \uBAA9\uB85D",
+  consAccessLogArticles: "\uAE00 \uC218",
+  consAccessLogClass: "\uBD84\uB958",
+  consAccessLogClassInternal: "\uB0B4\uBD80",
+  consAccessLogClassWarp: "WARP",
+  consAccessLogClassCrawler: "\uD06C\uB864\uB7EC",
+  consAccessLogClassReader: "\uB3C5\uC790",
+  consAccessLogQueryLabel: "SPL \uC2A4\uD0C0\uC77C \uCFFC\uB9AC",
+  consAccessLogQueryRun: "\uC2E4\uD589",
+  consAccessLogQueryHint: "\uC608: index=blog class=reader | stats count by ip. \uD544\uB4DC: ip / blog / slug / referrer / device / visitor / class(= \uC640 !=, * \uC640\uC77C\uB4DC\uCE74\uB4DC, OR \uC9C0\uC6D0). \uD30C\uC774\uD504: stats count [by ...], stats dc(ip) [by ...], timechart span=1h count [by ...], sort [-]field, head N. \uAE30\uAC04\uC740 \uC704\uC758 \uAE30\uAC04 \uC120\uD0DD\uC774 \uC801\uC6A9\uB429\uB2C8\uB2E4.",
+  consAccessLogQueryStatsTitle: "\uC9D1\uACC4 \uACB0\uACFC",
+  consAccessLogQueryChartTitle: "\uC2DC\uACC4\uC5F4",
+  consAccessLogOtherSeries: "\uAE30\uD0C0",
+  consAccessLogBlog: "\uBE14\uB85C\uADF8",
+  consAccessLogDevice: "\uAE30\uAE30",
+  consAccessLogEmpty: "\uC870\uAC74\uC5D0 \uB9DE\uB294 \uAE30\uB85D\uC774 \uC5C6\uC2B5\uB2C8\uB2E4",
+  consAccessLogIp: "IP \uC8FC\uC18C",
+  consAccessLogIpSummary: "IP\uBCC4 \uC9D1\uACC4",
+  consAccessLogLastAccess: "\uB9C8\uC9C0\uB9C9 \uC811\uC18D",
+  consAccessLogList: "\uC5F4\uB78C \uBAA9\uB85D",
+  consAccessLogNext: "\uB2E4\uC74C",
+  consAccessLogNote: "IP\uB294 \uAE30\uB85D \uC2DC\uC791 \uC774\uD6C4\uC758 \uC5F4\uB78C\uC5D0\uB9CC \uAE30\uB85D\uB429\uB2C8\uB2E4. IP\uAC00 \uC5C6\uB294 \uD589\uC740 '\uC54C \uC218 \uC5C6\uC74C'\uC73C\uB85C \uD45C\uC2DC\uB429\uB2C8\uB2E4.",
+  consAccessLogPrev: "\uC774\uC804",
+  consAccessLogReferrer: "\uC720\uC785 \uACBD\uB85C",
+  consAccessLogSearch: "\uD544\uD130",
+  consAccessLogSlug: "\uAE00 \uC2AC\uB7EC\uADF8",
+  consAccessLogTime: "\uC2DC\uAC01",
+  consAccessLogTotal: "\uC804\uCCB4 {total}\uAC74",
+  consAccessLogUnknownIp: "\uC54C \uC218 \uC5C6\uC74C",
+  consAccessLogViews: "\uAC74\uC218",
   consAnalyticsArticleReferrers: "\uAE00\uBCC4 \uC720\uC785 \uACBD\uB85C \uAD6C\uC131",
   consAnalyticsDevices: "\uAE30\uAE30\uBCC4",
   consAnalyticsEngagement: "\uAD6C\uB3C5\uACFC \uB313\uAE00",
@@ -48833,6 +49688,8 @@ var ko_default = {
   consApiAccessUpdated: "API \uAD8C\uD55C\uC774 \uC5C5\uB370\uC774\uD2B8\uB418\uC5C8\uC2B5\uB2C8\uB2E4.",
   consApiGateLabel: "\uAC8C\uC2DC API\uB97C \uC720\uB8CC \uD50C\uB79C\uC73C\uB85C \uC81C\uD55C",
   consApiGateNote: "\uCF1C\uBA74 \uC720\uB8CC \uD50C\uB79C \uAC00\uC785 \uC911\uC774\uAC70\uB098 \uC6B4\uC601\uC790 \uBD80\uC5EC\uB97C \uBC1B\uC740 \uACC4\uC815\uC758 API \uD0A4\uB9CC \uAC8C\uC2DC API\uB97C \uC0AC\uC6A9\uD560 \uC218 \uC788\uC2B5\uB2C8\uB2E4. \uB044\uBA74 \uBAA8\uB4E0 \uC720\uD6A8\uD55C API \uD0A4\uAC00 \uC774\uC804\uACFC \uB3D9\uC77C\uD558\uAC8C \uC791\uB3D9\uD569\uB2C8\uB2E4.",
+  consInternalIpLabel: "\uB0B4\uBD80 IP \uC811\uB450\uC0AC(\uC561\uC138\uC2A4 \uB85C\uADF8 \uBD84\uB958)",
+  consInternalIpNote: "\uC561\uC138\uC2A4 \uB85C\uADF8\uC758 \uCD9C\uCC98 \uBD84\uB958\uC5D0\uC11C \u201C\uB0B4\uBD80\u201D\uB85C \uD310\uC815\uD560 \uCD9C\uBC1C\uC9C0 IP \uC811\uB450\uC0AC \uB610\uB294 CIDR\uC744 \uC27C\uD45C\uB85C \uAD6C\uBD84\uD574 \uC9C0\uC815\uD569\uB2C8\uB2E4(\uC608: 192.168.0., 2001:db8::/32). \uBE44\uC6CC \uB450\uBA74 \uB0B4\uBD80 \uD310\uC815\uC744 \uD558\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4. \uBD84\uB958\uB294 \uAE30\uB85D \uC2DC\uC5D0\uB9CC \uC218\uD589\uB418\uBA70 \uACFC\uAC70 \uAE30\uB85D\uC5D0\uB294 \uC801\uC6A9\uB418\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",
   consArticleFilterLabel: "\uAE00 \uC81C\uBAA9\uC73C\uB85C \uD544\uD130",
   consColCommentRate: "\uB313\uAE00\uB960",
   consColEstRevenue: "\uCD94\uC815 \uC218\uC775",
@@ -49057,6 +49914,7 @@ var ko_default = {
   consStatViews30d: "\uC870\uD68C\uC218 (30\uC77C)",
   consStatViews7d: "\uC870\uD68C\uC218 (7\uC77C)",
   consStatViewsTotal: "\uCD1D \uC870\uD68C\uC218",
+  consSectionAccessLog: "\uC561\uC138\uC2A4 \uB85C\uADF8",
   consSectionAnalytics: "\uC561\uC138\uC2A4 \uBD84\uC11D",
   consSectionXAccounts: "X \uACC4\uC815",
   consXAccountsRegisteredLabel: "X \uD578\uB4E4 \uB4F1\uB85D\uB428",
@@ -50311,6 +51169,35 @@ var zh_Hant_default = {
   backToTop: "\u56DE\u5230\u9802\u7AEF",
   blogInfoLabel: "\u90E8\u843D\u683C\u8CC7\u8A0A",
   blogList: "\u90E8\u843D\u683C\u5217\u8868",
+  consAccessLogArticles: "\u6587\u7AE0\u6578",
+  consAccessLogClass: "\u5206\u985E",
+  consAccessLogClassInternal: "\u5167\u90E8",
+  consAccessLogClassWarp: "WARP",
+  consAccessLogClassCrawler: "\u722C\u87F2",
+  consAccessLogClassReader: "\u8B80\u8005",
+  consAccessLogQueryLabel: "SPL \u98A8\u683C\u67E5\u8A62",
+  consAccessLogQueryRun: "\u57F7\u884C",
+  consAccessLogQueryHint: "\u7BC4\u4F8B:index=blog class=reader | stats count by ip\u3002\u6B04\u4F4D:ip / blog / slug / referrer / device / visitor / class(\u652F\u63F4 = \u8207 !=\u3001* \u842C\u7528\u5B57\u5143\u3001OR)\u3002\u7BA1\u9053:stats count [by ...]\u3001stats dc(ip) [by ...]\u3001timechart span=1h count [by ...]\u3001sort [-]field\u3001head N\u3002\u671F\u9593\u7531\u4E0A\u65B9\u671F\u9593\u9078\u64C7\u5668\u6C7A\u5B9A\u3002",
+  consAccessLogQueryStatsTitle: "\u805A\u5408\u7D50\u679C",
+  consAccessLogQueryChartTitle: "\u6642\u9593\u5E8F\u5217",
+  consAccessLogOtherSeries: "\u5176\u4ED6",
+  consAccessLogBlog: "\u90E8\u843D\u683C",
+  consAccessLogDevice: "\u88DD\u7F6E",
+  consAccessLogEmpty: "\u6C92\u6709\u7B26\u5408\u689D\u4EF6\u7684\u8A18\u9304",
+  consAccessLogIp: "IP \u4F4D\u5740",
+  consAccessLogIpSummary: "\u4F9D IP \u5F59\u7E3D",
+  consAccessLogLastAccess: "\u6700\u5F8C\u5B58\u53D6",
+  consAccessLogList: "\u700F\u89BD\u8A18\u9304",
+  consAccessLogNext: "\u4E0B\u4E00\u9801",
+  consAccessLogNote: "IP \u50C5\u8A18\u9304\u5728\u958B\u59CB\u8A18\u9304\u4E4B\u5F8C\u7684\u700F\u89BD\u3002\u6C92\u6709 IP \u7684\u884C\u986F\u793A\u70BA\u300C\u672A\u77E5\u300D\u3002",
+  consAccessLogPrev: "\u4E0A\u4E00\u9801",
+  consAccessLogReferrer: "\u4F86\u6E90",
+  consAccessLogSearch: "\u7BE9\u9078",
+  consAccessLogSlug: "\u6587\u7AE0 slug",
+  consAccessLogTime: "\u6642\u9593",
+  consAccessLogTotal: "\u5171 {total} \u7B46",
+  consAccessLogUnknownIp: "\u672A\u77E5",
+  consAccessLogViews: "\u6B21\u6578",
   consAnalyticsArticleReferrers: "\u6309\u6587\u7AE0\u5283\u5206\u7684\u4F86\u6E90\u69CB\u6210",
   consAnalyticsDevices: "\u6309\u88DD\u7F6E",
   consAnalyticsEngagement: "\u8A02\u95B1\u8207\u7559\u8A00",
@@ -50337,6 +51224,8 @@ var zh_Hant_default = {
   consApiAccessUpdated: "\u5DF2\u66F4\u65B0 API \u6B0A\u9650\u3002",
   consApiGateLabel: "\u5C07\u767C\u4F48 API \u9650\u5B9A\u70BA\u4ED8\u8CBB\u65B9\u6848",
   consApiGateNote: "\u958B\u555F\u5F8C\uFF0C\u53EA\u6709\u4ED8\u8CBB\u65B9\u6848\u8A02\u95B1\u4E2D\uFF08\u6216\u7372\u5F97\u71DF\u904B\u6388\u4E88\uFF09\u7684\u5E33\u6236\u7684 API \u91D1\u9470\u624D\u80FD\u4F7F\u7528\u767C\u4F48 API\u3002\u95DC\u9589\u671F\u9593\uFF0C\u6240\u6709\u6709\u6548\u7684 API \u91D1\u9470\u5747\u53EF\u7167\u5E38\u4F7F\u7528\u3002",
+  consInternalIpLabel: "\u5167\u90E8 IP \u524D\u7DB4(\u5B58\u53D6\u65E5\u8A8C\u5206\u985E)",
+  consInternalIpNote: "\u4EE5\u9017\u865F\u5206\u9694\u7684\u4F86\u6E90 IP \u524D\u7DB4\u6216 CIDR,\u5728\u5B58\u53D6\u65E5\u8A8C\u7684\u4F86\u6E90\u5206\u985E\u4E2D\u5224\u5B9A\u70BA\u201C\u5167\u90E8\u201D(\u4F8B\u5982 192.168.0.\u30012001:db8::/32)\u3002\u7559\u7A7A\u5247\u4E0D\u9032\u884C\u5167\u90E8\u5224\u5B9A\u3002\u5206\u985E\u50C5\u5728\u8A18\u9304\u6642\u9032\u884C,\u4E0D\u9069\u7528\u65BC\u904E\u53BB\u7684\u8A18\u9304\u3002",
   consArticleFilterLabel: "\u6309\u6587\u7AE0\u6A19\u984C\u7BE9\u9078",
   consColCommentRate: "\u7559\u8A00\u7387",
   consColEstRevenue: "\u9810\u4F30\u6536\u5165",
@@ -50561,6 +51450,7 @@ var zh_Hant_default = {
   consStatViews30d: "\u700F\u89BD\u6578\uFF0830 \u5929\uFF09",
   consStatViews7d: "\u700F\u89BD\u6578\uFF087 \u5929\uFF09",
   consStatViewsTotal: "\u7E3D\u700F\u89BD\u6578",
+  consSectionAccessLog: "\u5B58\u53D6\u65E5\u8A8C",
   consSectionAnalytics: "\u9020\u8A2A\u5206\u6790",
   consSectionXAccounts: "X \u5E33\u865F",
   consXAccountsRegisteredLabel: "\u5DF2\u767B\u8A18 X \u5E33\u865F",
@@ -51815,6 +52705,35 @@ var es_default = {
   backToTop: "Volver arriba",
   blogInfoLabel: "Informaci\xF3n del blog",
   blogList: "Blogs",
+  consAccessLogArticles: "Art\xEDculos",
+  consAccessLogClass: "Clase",
+  consAccessLogClassInternal: "Interno",
+  consAccessLogClassWarp: "WARP",
+  consAccessLogClassCrawler: "Rastreador",
+  consAccessLogClassReader: "Lector",
+  consAccessLogQueryLabel: "Consulta estilo SPL",
+  consAccessLogQueryRun: "Ejecutar",
+  consAccessLogQueryHint: "Ejemplo: index=blog class=reader | stats count by ip. Campos: ip / blog / slug / referrer / device / visitor / class (= y !=, comod\xEDn *, OR). Tuber\xEDas: stats count [by ...], stats dc(ip) [by ...], timechart span=1h count [by ...], sort [-]field, head N. El per\xEDodo lo define el selector superior.",
+  consAccessLogQueryStatsTitle: "Resultado de la agregaci\xF3n",
+  consAccessLogQueryChartTitle: "Serie temporal",
+  consAccessLogOtherSeries: "Otros",
+  consAccessLogBlog: "Blog",
+  consAccessLogDevice: "Dispositivo",
+  consAccessLogEmpty: "No hay registros que coincidan",
+  consAccessLogIp: "Direcci\xF3n IP",
+  consAccessLogIpSummary: "Por IP",
+  consAccessLogLastAccess: "\xDAltimo acceso",
+  consAccessLogList: "Registro de visitas",
+  consAccessLogNext: "Siguiente",
+  consAccessLogNote: "La IP solo se registra en las visitas posteriores al inicio del registro. Las filas sin IP se muestran como desconocidas.",
+  consAccessLogPrev: "Anterior",
+  consAccessLogReferrer: "Origen",
+  consAccessLogSearch: "Filtrar",
+  consAccessLogSlug: "Slug del art\xEDculo",
+  consAccessLogTime: "Hora",
+  consAccessLogTotal: "{total} registros",
+  consAccessLogUnknownIp: "Desconocida",
+  consAccessLogViews: "Visitas",
   consAnalyticsArticleReferrers: "Fuentes de tr\xE1fico por art\xEDculo",
   consAnalyticsDevices: "Por dispositivo",
   consAnalyticsEngagement: "Suscripciones y comentarios",
@@ -51841,6 +52760,8 @@ var es_default = {
   consApiAccessUpdated: "Acceso a la API actualizado.",
   consApiGateLabel: "Restringir la API de publicaci\xF3n a los planes de pago",
   consApiGateNote: "Mientras est\xE1 activado, solo las claves API de cuentas con un plan de pago activo (o con una concesi\xF3n del operador) pueden usar la API de publicaci\xF3n. Mientras est\xE1 desactivado, toda clave API v\xE1lida funciona como antes.",
+  consInternalIpLabel: "Prefijos IP internos (clasificaci\xF3n del registro de acceso)",
+  consInternalIpNote: "Prefijos IP de origen o CIDR separados por comas que se clasifican como \xABinternos\xBB en la clasificaci\xF3n de origen del registro de acceso (p. ej., 192.168.0., 2001:db8::/32). D\xE9jelo vac\xEDo para desactivar la clasificaci\xF3n interna. La clasificaci\xF3n se realiza solo al registrar y no se aplica a filas anteriores.",
   consArticleFilterLabel: "Filtrar por t\xEDtulo del art\xEDculo",
   consColCommentRate: "Tasa de comentarios",
   consColEstRevenue: "Ingresos estimados",
@@ -52065,6 +52986,7 @@ var es_default = {
   consStatViews30d: "Visitas (30 d\xEDas)",
   consStatViews7d: "Visitas (7 d\xEDas)",
   consStatViewsTotal: "Total de visitas",
+  consSectionAccessLog: "Registro de acceso",
   consSectionAnalytics: "Anal\xEDtica",
   consSectionXAccounts: "Cuentas de X",
   consXAccountsRegisteredLabel: "Con identificador de X",
@@ -53319,6 +54241,35 @@ var fr_default = {
   backToTop: "Retour en haut",
   blogInfoLabel: "Informations du blog",
   blogList: "Blogs",
+  consAccessLogArticles: "Articles",
+  consAccessLogClass: "Classe",
+  consAccessLogClassInternal: "Interne",
+  consAccessLogClassWarp: "WARP",
+  consAccessLogClassCrawler: "Robot d'indexation",
+  consAccessLogClassReader: "Lecteur",
+  consAccessLogQueryLabel: "Requ\xEAte de type SPL",
+  consAccessLogQueryRun: "Ex\xE9cuter",
+  consAccessLogQueryHint: "Exemple : index=blog class=reader | stats count by ip. Champs : ip / blog / slug / referrer / device / visitor / class (= et !=, joker *, OR). Tubes : stats count [by ...], stats dc(ip) [by ...], timechart span=1h count [by ...], sort [-]field, head N. La p\xE9riode est celle du s\xE9lecteur ci-dessus.",
+  consAccessLogQueryStatsTitle: "R\xE9sultat de l'agr\xE9gation",
+  consAccessLogQueryChartTitle: "S\xE9rie temporelle",
+  consAccessLogOtherSeries: "Autres",
+  consAccessLogBlog: "Blog",
+  consAccessLogDevice: "Appareil",
+  consAccessLogEmpty: "Aucun enregistrement ne correspond",
+  consAccessLogIp: "Adresse IP",
+  consAccessLogIpSummary: "Par IP",
+  consAccessLogLastAccess: "Dernier acc\xE8s",
+  consAccessLogList: "Journal des vues",
+  consAccessLogNext: "Suivant",
+  consAccessLogNote: "L'IP n'est enregistr\xE9e que pour les vues post\xE9rieures au d\xE9but de l'enregistrement. Les lignes sans IP s'affichent comme inconnues.",
+  consAccessLogPrev: "Pr\xE9c\xE9dent",
+  consAccessLogReferrer: "Provenance",
+  consAccessLogSearch: "Filtrer",
+  consAccessLogSlug: "Slug de l'article",
+  consAccessLogTime: "Heure",
+  consAccessLogTotal: "{total} enregistrements",
+  consAccessLogUnknownIp: "Inconnue",
+  consAccessLogViews: "Vues",
   consAnalyticsArticleReferrers: "Sources de trafic par article",
   consAnalyticsDevices: "Par appareil",
   consAnalyticsEngagement: "Abonnements et commentaires",
@@ -53345,6 +54296,8 @@ var fr_default = {
   consApiAccessUpdated: "Acc\xE8s \xE0 l'API mis \xE0 jour.",
   consApiGateLabel: "R\xE9server l'API de publication aux abonnements payants",
   consApiGateNote: "Lorsqu'elle est activ\xE9e, seules les cl\xE9s API des comptes disposant d'un abonnement payant actif (ou d'une attribution de l'op\xE9rateur) peuvent utiliser l'API de publication. Lorsqu'elle est d\xE9sactiv\xE9e, toute cl\xE9 API valide fonctionne comme avant.",
+  consInternalIpLabel: "Pr\xE9fixes IP internes (classification du journal d'acc\xE8s)",
+  consInternalIpNote: "Pr\xE9fixes IP source ou CIDR s\xE9par\xE9s par des virgules, class\xE9s comme \xAB internes \xBB dans la classification des sources du journal d'acc\xE8s (ex. : 192.168.0., 2001:db8::/32). Laissez vide pour d\xE9sactiver la classification interne. La classification a lieu uniquement \xE0 l'enregistrement et ne s'applique pas aux lignes pass\xE9es.",
   consArticleFilterLabel: "Filtrer par titre d'article",
   consColCommentRate: "Taux de commentaires",
   consColEstRevenue: "Revenus estim\xE9s",
@@ -53569,6 +54522,7 @@ var fr_default = {
   consStatViews30d: "Vues (30 jours)",
   consStatViews7d: "Vues (7 jours)",
   consStatViewsTotal: "Total des vues",
+  consSectionAccessLog: "Journal d'acc\xE8s",
   consSectionAnalytics: "Analyse d'audience",
   consSectionXAccounts: "Comptes X",
   consXAccountsRegisteredLabel: "Avec identifiant X",
@@ -54823,6 +55777,35 @@ var de_default = {
   backToTop: "Nach oben",
   blogInfoLabel: "Blog-Informationen",
   blogList: "Blogs",
+  consAccessLogArticles: "Artikel",
+  consAccessLogClass: "Klasse",
+  consAccessLogClassInternal: "Intern",
+  consAccessLogClassWarp: "WARP",
+  consAccessLogClassCrawler: "Crawler",
+  consAccessLogClassReader: "Leser",
+  consAccessLogQueryLabel: "SPL-\xE4hnliche Abfrage",
+  consAccessLogQueryRun: "Ausf\xFChren",
+  consAccessLogQueryHint: "Beispiel: index=blog class=reader | stats count by ip. Felder: ip / blog / slug / referrer / device / visitor / class (= und !=, *-Platzhalter, OR). Pipes: stats count [by ...], stats dc(ip) [by ...], timechart span=1h count [by ...], sort [-]field, head N. Der Zeitraum folgt der Auswahl oben.",
+  consAccessLogQueryStatsTitle: "Aggregationsergebnis",
+  consAccessLogQueryChartTitle: "Zeitreihe",
+  consAccessLogOtherSeries: "Sonstige",
+  consAccessLogBlog: "Blog",
+  consAccessLogDevice: "Ger\xE4t",
+  consAccessLogEmpty: "Keine \xFCbereinstimmenden Eintr\xE4ge",
+  consAccessLogIp: "IP-Adresse",
+  consAccessLogIpSummary: "Nach IP",
+  consAccessLogLastAccess: "Letzter Zugriff",
+  consAccessLogList: "Aufrufliste",
+  consAccessLogNext: "Weiter",
+  consAccessLogNote: "Die IP wird nur bei Aufrufen nach Beginn der Aufzeichnung gespeichert. Zeilen ohne IP erscheinen als unbekannt.",
+  consAccessLogPrev: "Zur\xFCck",
+  consAccessLogReferrer: "Herkunft",
+  consAccessLogSearch: "Filtern",
+  consAccessLogSlug: "Artikel-Slug",
+  consAccessLogTime: "Zeit",
+  consAccessLogTotal: "{total} Eintr\xE4ge",
+  consAccessLogUnknownIp: "Unbekannt",
+  consAccessLogViews: "Aufrufe",
   consAnalyticsArticleReferrers: "Traffic-Quellen pro Artikel",
   consAnalyticsDevices: "Nach Ger\xE4t",
   consAnalyticsEngagement: "Abos und Kommentare",
@@ -54849,6 +55832,8 @@ var de_default = {
   consApiAccessUpdated: "API-Zugriff aktualisiert.",
   consApiGateLabel: "Posting-API auf Bezahlpl\xE4ne beschr\xE4nken",
   consApiGateNote: "Wenn aktiviert, k\xF6nnen nur API-Schl\xFCssel von Konten mit aktivem Bezahlplan (oder einer Betreiber-Freigabe) die Posting-API nutzen. Wenn deaktiviert, funktioniert jeder g\xFCltige API-Schl\xFCssel wie bisher.",
+  consInternalIpLabel: "Interne IP-Pr\xE4fixe (Klassifizierung des Zugriffsprotokolls)",
+  consInternalIpNote: "Kommagetrennte Quell-IP-Pr\xE4fixe oder CIDRs, die in der Quellenklassifizierung des Zugriffsprotokolls als \u201Eintern\u201C gelten (z. B. 192.168.0., 2001:db8::/32). Leer lassen, um die interne Klassifizierung zu deaktivieren. Die Klassifizierung erfolgt nur beim Aufzeichnen und gilt nicht f\xFCr vergangene Zeilen.",
   consArticleFilterLabel: "Nach Artikeltitel filtern",
   consColCommentRate: "Kommentarrate",
   consColEstRevenue: "Gesch. Umsatz",
@@ -55073,6 +56058,7 @@ var de_default = {
   consStatViews30d: "Aufrufe (30 Tage)",
   consStatViews7d: "Aufrufe (7 Tage)",
   consStatViewsTotal: "Aufrufe gesamt",
+  consSectionAccessLog: "Zugriffsprotokoll",
   consSectionAnalytics: "Zugriffsanalyse",
   consSectionXAccounts: "X-Konten",
   consXAccountsRegisteredLabel: "Mit X-Handle",
@@ -56327,6 +57313,35 @@ var pt_default = {
   backToTop: "Voltar ao topo",
   blogInfoLabel: "Informa\xE7\xF5es do blog",
   blogList: "Blogs",
+  consAccessLogArticles: "Artigos",
+  consAccessLogClass: "Classe",
+  consAccessLogClassInternal: "Interno",
+  consAccessLogClassWarp: "WARP",
+  consAccessLogClassCrawler: "Rastreador",
+  consAccessLogClassReader: "Leitor",
+  consAccessLogQueryLabel: "Consulta estilo SPL",
+  consAccessLogQueryRun: "Executar",
+  consAccessLogQueryHint: "Exemplo: index=blog class=reader | stats count by ip. Campos: ip / blog / slug / referrer / device / visitor / class (= e !=, curinga *, OR). Pipes: stats count [by ...], stats dc(ip) [by ...], timechart span=1h count [by ...], sort [-]field, head N. O per\xEDodo \xE9 o do seletor acima.",
+  consAccessLogQueryStatsTitle: "Resultado da agrega\xE7\xE3o",
+  consAccessLogQueryChartTitle: "S\xE9rie temporal",
+  consAccessLogOtherSeries: "Outros",
+  consAccessLogBlog: "Blog",
+  consAccessLogDevice: "Dispositivo",
+  consAccessLogEmpty: "Nenhum registro corresponde",
+  consAccessLogIp: "Endere\xE7o IP",
+  consAccessLogIpSummary: "Por IP",
+  consAccessLogLastAccess: "\xDAltimo acesso",
+  consAccessLogList: "Registro de visualiza\xE7\xF5es",
+  consAccessLogNext: "Seguinte",
+  consAccessLogNote: "O IP s\xF3 \xE9 registado nas visualiza\xE7\xF5es ap\xF3s o in\xEDcio do registo. As linhas sem IP aparecem como desconhecidas.",
+  consAccessLogPrev: "Anterior",
+  consAccessLogReferrer: "Origem",
+  consAccessLogSearch: "Filtrar",
+  consAccessLogSlug: "Slug do artigo",
+  consAccessLogTime: "Hora",
+  consAccessLogTotal: "{total} registos",
+  consAccessLogUnknownIp: "Desconhecido",
+  consAccessLogViews: "Visualiza\xE7\xF5es",
   consAnalyticsArticleReferrers: "Origens de tr\xE1fego por artigo",
   consAnalyticsDevices: "Por dispositivo",
   consAnalyticsEngagement: "Assinaturas e coment\xE1rios",
@@ -56353,6 +57368,8 @@ var pt_default = {
   consApiAccessUpdated: "Acesso \xE0 API atualizado.",
   consApiGateLabel: "Restringir a API de publica\xE7\xE3o aos planos pagos",
   consApiGateNote: "Quando ativado, apenas as chaves API de contas com um plano pago ativo (ou com uma concess\xE3o do operador) podem usar a API de publica\xE7\xE3o. Quando desativado, toda chave API v\xE1lida funciona como antes.",
+  consInternalIpLabel: "Prefixos IP internos (classifica\xE7\xE3o do log de acesso)",
+  consInternalIpNote: "Prefixos IP de origem ou CIDRs separados por v\xEDrgulas classificados como \u201Cinternos\u201D na classifica\xE7\xE3o de origem do log de acesso (p. ex., 192.168.0., 2001:db8::/32). Deixe vazio para desativar a classifica\xE7\xE3o interna. A classifica\xE7\xE3o ocorre apenas no momento do registro e n\xE3o se aplica a registros anteriores.",
   consArticleFilterLabel: "Filtrar por t\xEDtulo do artigo",
   consColCommentRate: "Taxa de coment\xE1rios",
   consColEstRevenue: "Receita estimada",
@@ -56577,6 +57594,7 @@ var pt_default = {
   consStatViews30d: "Visualiza\xE7\xF5es (30 dias)",
   consStatViews7d: "Visualiza\xE7\xF5es (7 dias)",
   consStatViewsTotal: "Total de visualiza\xE7\xF5es",
+  consSectionAccessLog: "Registo de acessos",
   consSectionAnalytics: "An\xE1lise de acessos",
   consSectionXAccounts: "Contas do X",
   consXAccountsRegisteredLabel: "Com identificador do X",
@@ -57831,6 +58849,35 @@ var ru_default = {
   backToTop: "\u041D\u0430\u0432\u0435\u0440\u0445",
   blogInfoLabel: "\u0418\u043D\u0444\u043E\u0440\u043C\u0430\u0446\u0438\u044F \u043E \u0431\u043B\u043E\u0433\u0435",
   blogList: "\u0411\u043B\u043E\u0433\u0438",
+  consAccessLogArticles: "\u0421\u0442\u0430\u0442\u044C\u0438",
+  consAccessLogClass: "\u041A\u043B\u0430\u0441\u0441",
+  consAccessLogClassInternal: "\u0412\u043D\u0443\u0442\u0440\u0435\u043D\u043D\u0438\u0439",
+  consAccessLogClassWarp: "WARP",
+  consAccessLogClassCrawler: "\u041A\u0440\u0430\u0443\u043B\u0435\u0440",
+  consAccessLogClassReader: "\u0427\u0438\u0442\u0430\u0442\u0435\u043B\u044C",
+  consAccessLogQueryLabel: "\u0417\u0430\u043F\u0440\u043E\u0441 \u0432 \u0441\u0442\u0438\u043B\u0435 SPL",
+  consAccessLogQueryRun: "\u0412\u044B\u043F\u043E\u043B\u043D\u0438\u0442\u044C",
+  consAccessLogQueryHint: "\u041F\u0440\u0438\u043C\u0435\u0440: index=blog class=reader | stats count by ip. \u041F\u043E\u043B\u044F: ip / blog / slug / referrer / device / visitor / class (= \u0438 !=, \u043F\u043E\u0434\u0441\u0442\u0430\u043D\u043E\u0432\u043E\u0447\u043D\u044B\u0439 *, OR). \u041A\u043E\u043D\u0432\u0435\u0439\u0435\u0440\u044B: stats count [by ...], stats dc(ip) [by ...], timechart span=1h count [by ...], sort [-]field, head N. \u041F\u0435\u0440\u0438\u043E\u0434 \u0437\u0430\u0434\u0430\u0451\u0442\u0441\u044F \u0432\u044B\u0431\u043E\u0440\u043E\u043C \u0432\u044B\u0448\u0435.",
+  consAccessLogQueryStatsTitle: "\u0420\u0435\u0437\u0443\u043B\u044C\u0442\u0430\u0442 \u0430\u0433\u0440\u0435\u0433\u0430\u0446\u0438\u0438",
+  consAccessLogQueryChartTitle: "\u0412\u0440\u0435\u043C\u0435\u043D\u043D\u043E\u0439 \u0440\u044F\u0434",
+  consAccessLogOtherSeries: "\u041F\u0440\u043E\u0447\u0438\u0435",
+  consAccessLogBlog: "\u0411\u043B\u043E\u0433",
+  consAccessLogDevice: "\u0423\u0441\u0442\u0440\u043E\u0439\u0441\u0442\u0432\u043E",
+  consAccessLogEmpty: "\u041D\u0435\u0442 \u0437\u0430\u043F\u0438\u0441\u0435\u0439, \u0441\u043E\u043E\u0442\u0432\u0435\u0442\u0441\u0442\u0432\u0443\u044E\u0449\u0438\u0445 \u0443\u0441\u043B\u043E\u0432\u0438\u044F\u043C",
+  consAccessLogIp: "IP-\u0430\u0434\u0440\u0435\u0441",
+  consAccessLogIpSummary: "\u041F\u043E IP",
+  consAccessLogLastAccess: "\u041F\u043E\u0441\u043B\u0435\u0434\u043D\u0438\u0439 \u0434\u043E\u0441\u0442\u0443\u043F",
+  consAccessLogList: "\u0416\u0443\u0440\u043D\u0430\u043B \u043F\u0440\u043E\u0441\u043C\u043E\u0442\u0440\u043E\u0432",
+  consAccessLogNext: "\u0414\u0430\u043B\u0435\u0435",
+  consAccessLogNote: "IP \u0437\u0430\u043F\u0438\u0441\u044B\u0432\u0430\u0435\u0442\u0441\u044F \u0442\u043E\u043B\u044C\u043A\u043E \u0434\u043B\u044F \u043F\u0440\u043E\u0441\u043C\u043E\u0442\u0440\u043E\u0432 \u043F\u043E\u0441\u043B\u0435 \u043D\u0430\u0447\u0430\u043B\u0430 \u0437\u0430\u043F\u0438\u0441\u0438. \u0421\u0442\u0440\u043E\u043A\u0438 \u0431\u0435\u0437 IP \u043E\u0442\u043E\u0431\u0440\u0430\u0436\u0430\u044E\u0442\u0441\u044F \u043A\u0430\u043A \u043D\u0435\u0438\u0437\u0432\u0435\u0441\u0442\u043D\u044B\u0435.",
+  consAccessLogPrev: "\u041D\u0430\u0437\u0430\u0434",
+  consAccessLogReferrer: "\u0418\u0441\u0442\u043E\u0447\u043D\u0438\u043A",
+  consAccessLogSearch: "\u0424\u0438\u043B\u044C\u0442\u0440\u043E\u0432\u0430\u0442\u044C",
+  consAccessLogSlug: "\u0421\u043B\u0430\u0433 \u0441\u0442\u0430\u0442\u044C\u0438",
+  consAccessLogTime: "\u0412\u0440\u0435\u043C\u044F",
+  consAccessLogTotal: "\u0412\u0441\u0435\u0433\u043E: {total}",
+  consAccessLogUnknownIp: "\u041D\u0435\u0438\u0437\u0432\u0435\u0441\u0442\u0435\u043D",
+  consAccessLogViews: "\u041F\u0440\u043E\u0441\u043C\u043E\u0442\u0440\u044B",
   consAnalyticsArticleReferrers: "\u0418\u0441\u0442\u043E\u0447\u043D\u0438\u043A\u0438 \u0442\u0440\u0430\u0444\u0438\u043A\u0430 \u043F\u043E \u0441\u0442\u0430\u0442\u044C\u044F\u043C",
   consAnalyticsDevices: "\u041F\u043E \u0443\u0441\u0442\u0440\u043E\u0439\u0441\u0442\u0432\u0430\u043C",
   consAnalyticsEngagement: "\u041F\u043E\u0434\u043F\u0438\u0441\u043A\u0438 \u0438 \u043A\u043E\u043C\u043C\u0435\u043D\u0442\u0430\u0440\u0438\u0438",
@@ -57857,6 +58904,8 @@ var ru_default = {
   consApiAccessUpdated: "\u0414\u043E\u0441\u0442\u0443\u043F \u043A API \u043E\u0431\u043D\u043E\u0432\u043B\u0451\u043D.",
   consApiGateLabel: "\u041E\u0433\u0440\u0430\u043D\u0438\u0447\u0438\u0442\u044C API \u043F\u0443\u0431\u043B\u0438\u043A\u0430\u0446\u0438\u0439 \u043F\u043B\u0430\u0442\u043D\u044B\u043C\u0438 \u043F\u043B\u0430\u043D\u0430\u043C\u0438",
   consApiGateNote: "\u041A\u043E\u0433\u0434\u0430 \u0432\u043A\u043B\u044E\u0447\u0435\u043D\u043E, \u0442\u043E\u043B\u044C\u043A\u043E \u043A\u043B\u044E\u0447\u0438 API \u0430\u043A\u043A\u0430\u0443\u043D\u0442\u043E\u0432 \u0441 \u0430\u043A\u0442\u0438\u0432\u043D\u044B\u043C \u043F\u043B\u0430\u0442\u043D\u044B\u043C \u043F\u043B\u0430\u043D\u043E\u043C (\u0438\u043B\u0438 \u0441 \u0432\u044B\u0434\u0430\u0447\u0435\u0439 \u043E\u043F\u0435\u0440\u0430\u0442\u043E\u0440\u0430) \u043C\u043E\u0433\u0443\u0442 \u0438\u0441\u043F\u043E\u043B\u044C\u0437\u043E\u0432\u0430\u0442\u044C API \u043F\u0443\u0431\u043B\u0438\u043A\u0430\u0446\u0438\u0439. \u041A\u043E\u0433\u0434\u0430 \u0432\u044B\u043A\u043B\u044E\u0447\u0435\u043D\u043E, \u043B\u044E\u0431\u043E\u0439 \u0434\u0435\u0439\u0441\u0442\u0432\u0438\u0442\u0435\u043B\u044C\u043D\u044B\u0439 \u043A\u043B\u044E\u0447 API \u0440\u0430\u0431\u043E\u0442\u0430\u0435\u0442 \u043A\u0430\u043A \u043F\u0440\u0435\u0436\u0434\u0435.",
+  consInternalIpLabel: "\u0412\u043D\u0443\u0442\u0440\u0435\u043D\u043D\u0438\u0435 IP-\u043F\u0440\u0435\u0444\u0438\u043A\u0441\u044B (\u043A\u043B\u0430\u0441\u0441\u0438\u0444\u0438\u043A\u0430\u0446\u0438\u044F \u0436\u0443\u0440\u043D\u0430\u043B\u0430 \u0434\u043E\u0441\u0442\u0443\u043F\u0430)",
+  consInternalIpNote: "\u041F\u0440\u0435\u0444\u0438\u043A\u0441\u044B \u0438\u0441\u0445\u043E\u0434\u043D\u044B\u0445 IP \u0438\u043B\u0438 CIDR \u0447\u0435\u0440\u0435\u0437 \u0437\u0430\u043F\u044F\u0442\u0443\u044E, \u043A\u043E\u0442\u043E\u0440\u044B\u0435 \u043A\u043B\u0430\u0441\u0441\u0438\u0444\u0438\u0446\u0438\u0440\u0443\u044E\u0442\u0441\u044F \u043A\u0430\u043A \xAB\u0432\u043D\u0443\u0442\u0440\u0435\u043D\u043D\u0438\u0435\xBB \u0432 \u043A\u043B\u0430\u0441\u0441\u0438\u0444\u0438\u043A\u0430\u0446\u0438\u0438 \u0438\u0441\u0442\u043E\u0447\u043D\u0438\u043A\u043E\u0432 \u0436\u0443\u0440\u043D\u0430\u043B\u0430 \u0434\u043E\u0441\u0442\u0443\u043F\u0430 (\u043D\u0430\u043F\u0440\u0438\u043C\u0435\u0440, 192.168.0., 2001:db8::/32). \u041E\u0441\u0442\u0430\u0432\u044C\u0442\u0435 \u043F\u0443\u0441\u0442\u044B\u043C, \u0447\u0442\u043E\u0431\u044B \u043E\u0442\u043A\u043B\u044E\u0447\u0438\u0442\u044C \u0432\u043D\u0443\u0442\u0440\u0435\u043D\u043D\u044E\u044E \u043A\u043B\u0430\u0441\u0441\u0438\u0444\u0438\u043A\u0430\u0446\u0438\u044E. \u041A\u043B\u0430\u0441\u0441\u0438\u0444\u0438\u043A\u0430\u0446\u0438\u044F \u0432\u044B\u043F\u043E\u043B\u043D\u044F\u0435\u0442\u0441\u044F \u0442\u043E\u043B\u044C\u043A\u043E \u043F\u0440\u0438 \u0437\u0430\u043F\u0438\u0441\u0438 \u0438 \u043D\u0435 \u043F\u0440\u0438\u043C\u0435\u043D\u044F\u0435\u0442\u0441\u044F \u043A \u043F\u0440\u043E\u0448\u043B\u044B\u043C \u0441\u0442\u0440\u043E\u043A\u0430\u043C.",
   consArticleFilterLabel: "\u0424\u0438\u043B\u044C\u0442\u0440 \u043F\u043E \u0437\u0430\u0433\u043E\u043B\u043E\u0432\u043A\u0443 \u0441\u0442\u0430\u0442\u044C\u0438",
   consColCommentRate: "\u0414\u043E\u043B\u044F \u043A\u043E\u043C\u043C\u0435\u043D\u0442\u0430\u0440\u0438\u0435\u0432",
   consColEstRevenue: "\u041E\u0446\u0435\u043D. \u0434\u043E\u0445\u043E\u0434",
@@ -58081,6 +59130,7 @@ var ru_default = {
   consStatViews30d: "\u041F\u0440\u043E\u0441\u043C\u043E\u0442\u0440\u044B \u0437\u0430 30 \u0434\u043D\u0435\u0439",
   consStatViews7d: "\u041F\u0440\u043E\u0441\u043C\u043E\u0442\u0440\u044B \u0437\u0430 7 \u0434\u043D\u0435\u0439",
   consStatViewsTotal: "\u0412\u0441\u0435\u0433\u043E \u043F\u0440\u043E\u0441\u043C\u043E\u0442\u0440\u043E\u0432",
+  consSectionAccessLog: "\u0416\u0443\u0440\u043D\u0430\u043B \u0434\u043E\u0441\u0442\u0443\u043F\u0430",
   consSectionAnalytics: "\u0410\u043D\u0430\u043B\u0438\u0442\u0438\u043A\u0430 \u043F\u043E\u0441\u0435\u0449\u0435\u043D\u0438\u0439",
   consSectionXAccounts: "\u0410\u043A\u043A\u0430\u0443\u043D\u0442\u044B X",
   consXAccountsRegisteredLabel: "\u0421 \u0443\u043A\u0430\u0437\u0430\u043D\u043D\u044B\u043C \u0430\u043A\u043A\u0430\u0443\u043D\u0442\u043E\u043C X",
@@ -59335,6 +60385,35 @@ var id_default = {
   backToTop: "Kembali ke atas",
   blogInfoLabel: "Informasi blog",
   blogList: "Daftar blog",
+  consAccessLogArticles: "Artikel",
+  consAccessLogClass: "Kelas",
+  consAccessLogClassInternal: "Internal",
+  consAccessLogClassWarp: "WARP",
+  consAccessLogClassCrawler: "Perayap",
+  consAccessLogClassReader: "Pembaca",
+  consAccessLogQueryLabel: "Kueri gaya SPL",
+  consAccessLogQueryRun: "Jalankan",
+  consAccessLogQueryHint: "Contoh: index=blog class=reader | stats count by ip. Kolom: ip / blog / slug / referrer / device / visitor / class (= dan !=, wildcard *, OR). Pipe: stats count [by ...], stats dc(ip) [by ...], timechart span=1h count [by ...], sort [-]field, head N. Periode mengikuti pemilih di atas.",
+  consAccessLogQueryStatsTitle: "Hasil agregasi",
+  consAccessLogQueryChartTitle: "Deret waktu",
+  consAccessLogOtherSeries: "Lainnya",
+  consAccessLogBlog: "Blog",
+  consAccessLogDevice: "Perangkat",
+  consAccessLogEmpty: "Tidak ada catatan yang cocok",
+  consAccessLogIp: "Alamat IP",
+  consAccessLogIpSummary: "Per IP",
+  consAccessLogLastAccess: "Akses terakhir",
+  consAccessLogList: "Daftar tampilan",
+  consAccessLogNext: "Berikutnya",
+  consAccessLogNote: "IP hanya dicatat pada tampilan setelah pencatatan dimulai. Baris tanpa IP ditampilkan sebagai tidak diketahui.",
+  consAccessLogPrev: "Sebelumnya",
+  consAccessLogReferrer: "Sumber",
+  consAccessLogSearch: "Filter",
+  consAccessLogSlug: "Slug artikel",
+  consAccessLogTime: "Waktu",
+  consAccessLogTotal: "{total} catatan",
+  consAccessLogUnknownIp: "Tidak diketahui",
+  consAccessLogViews: "Tampilan",
   consAnalyticsArticleReferrers: "Rincian sumber kunjungan per artikel",
   consAnalyticsDevices: "Berdasarkan perangkat",
   consAnalyticsEngagement: "Langganan dan komentar",
@@ -59361,6 +60440,8 @@ var id_default = {
   consApiAccessUpdated: "Akses API diperbarui.",
   consApiGateLabel: "Batasi API posting ke paket berbayar",
   consApiGateNote: "Saat aktif, hanya kunci API dari akun dengan paket berbayar aktif (atau pemberian operator) yang dapat menggunakan API posting. Saat nonaktif, setiap kunci API yang valid berfungsi seperti sebelumnya.",
+  consInternalIpLabel: "Awalan IP internal (klasifikasi log akses)",
+  consInternalIpNote: "Awalan IP sumber atau CIDR yang dipisahkan koma yang diklasifikasikan sebagai \u201Cinternal\u201D dalam klasifikasi sumber log akses (mis. 192.168.0., 2001:db8::/32). Kosongkan untuk menonaktifkan klasifikasi internal. Klasifikasi hanya dilakukan saat pencatatan dan tidak berlaku untuk baris lama.",
   consArticleFilterLabel: "Filter menurut judul artikel",
   consColCommentRate: "Tingkat komentar",
   consColEstRevenue: "Perkiraan pendapatan",
@@ -59585,6 +60666,7 @@ var id_default = {
   consStatViews30d: "Penayangan (30 hari)",
   consStatViews7d: "Penayangan (7 hari)",
   consStatViewsTotal: "Total penayangan",
+  consSectionAccessLog: "Log akses",
   consSectionAnalytics: "Analitik akses",
   consSectionXAccounts: "Akun X",
   consXAccountsRegisteredLabel: "Dengan handle X",
@@ -60839,6 +61921,35 @@ var th_default = {
   backToTop: "\u0E01\u0E25\u0E31\u0E1A\u0E02\u0E36\u0E49\u0E19\u0E14\u0E49\u0E32\u0E19\u0E1A\u0E19",
   blogInfoLabel: "\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E1A\u0E25\u0E47\u0E2D\u0E01",
   blogList: "\u0E1A\u0E25\u0E47\u0E2D\u0E01\u0E17\u0E31\u0E49\u0E07\u0E2B\u0E21\u0E14",
+  consAccessLogArticles: "\u0E1A\u0E17\u0E04\u0E27\u0E32\u0E21",
+  consAccessLogClass: "\u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17",
+  consAccessLogClassInternal: "\u0E20\u0E32\u0E22\u0E43\u0E19",
+  consAccessLogClassWarp: "WARP",
+  consAccessLogClassCrawler: "\u0E42\u0E1B\u0E23\u0E41\u0E01\u0E23\u0E21\u0E23\u0E27\u0E1A\u0E23\u0E27\u0E21\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25",
+  consAccessLogClassReader: "\u0E1C\u0E39\u0E49\u0E2D\u0E48\u0E32\u0E19",
+  consAccessLogQueryLabel: "\u0E04\u0E34\u0E27\u0E23\u0E35\u0E41\u0E1A\u0E1A SPL",
+  consAccessLogQueryRun: "\u0E40\u0E23\u0E35\u0E22\u0E01\u0E43\u0E0A\u0E49",
+  consAccessLogQueryHint: "\u0E15\u0E31\u0E27\u0E2D\u0E22\u0E48\u0E32\u0E07: index=blog class=reader | stats count by ip \u0E1F\u0E34\u0E25\u0E14\u0E4C: ip / blog / slug / referrer / device / visitor / class (\u0E23\u0E2D\u0E07\u0E23\u0E31\u0E1A = \u0E41\u0E25\u0E30 !=, \u0E44\u0E27\u0E25\u0E14\u0E4C\u0E01\u0E32\u0E23\u0E4C\u0E14 *, OR) \u0E44\u0E1B\u0E1B\u0E4C: stats count [by ...], stats dc(ip) [by ...], timechart span=1h count [by ...], sort [-]field, head N \u0E0A\u0E48\u0E27\u0E07\u0E40\u0E27\u0E25\u0E32\u0E15\u0E32\u0E21\u0E15\u0E31\u0E27\u0E40\u0E25\u0E37\u0E2D\u0E01\u0E14\u0E49\u0E32\u0E19\u0E1A\u0E19",
+  consAccessLogQueryStatsTitle: "\u0E1C\u0E25\u0E01\u0E32\u0E23\u0E23\u0E27\u0E21\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25",
+  consAccessLogQueryChartTitle: "\u0E2D\u0E19\u0E38\u0E01\u0E23\u0E21\u0E40\u0E27\u0E25\u0E32",
+  consAccessLogOtherSeries: "\u0E2D\u0E37\u0E48\u0E19\u0E46",
+  consAccessLogBlog: "\u0E1A\u0E25\u0E47\u0E2D\u0E01",
+  consAccessLogDevice: "\u0E2D\u0E38\u0E1B\u0E01\u0E23\u0E13\u0E4C",
+  consAccessLogEmpty: "\u0E44\u0E21\u0E48\u0E21\u0E35\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01\u0E17\u0E35\u0E48\u0E15\u0E23\u0E07\u0E15\u0E32\u0E21\u0E40\u0E07\u0E37\u0E48\u0E2D\u0E19\u0E44\u0E02",
+  consAccessLogIp: "\u0E17\u0E35\u0E48\u0E2D\u0E22\u0E39\u0E48 IP",
+  consAccessLogIpSummary: "\u0E2A\u0E23\u0E38\u0E1B\u0E15\u0E32\u0E21 IP",
+  consAccessLogLastAccess: "\u0E40\u0E02\u0E49\u0E32\u0E16\u0E36\u0E07\u0E25\u0E48\u0E32\u0E2A\u0E38\u0E14",
+  consAccessLogList: "\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E01\u0E32\u0E23\u0E40\u0E02\u0E49\u0E32\u0E0A\u0E21",
+  consAccessLogNext: "\u0E16\u0E31\u0E14\u0E44\u0E1B",
+  consAccessLogNote: "IP \u0E08\u0E30\u0E16\u0E39\u0E01\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01\u0E40\u0E09\u0E1E\u0E32\u0E30\u0E01\u0E32\u0E23\u0E40\u0E02\u0E49\u0E32\u0E0A\u0E21\u0E2B\u0E25\u0E31\u0E07\u0E08\u0E32\u0E01\u0E40\u0E23\u0E34\u0E48\u0E21\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01\u0E40\u0E17\u0E48\u0E32\u0E19\u0E31\u0E49\u0E19 \u0E41\u0E16\u0E27\u0E17\u0E35\u0E48\u0E44\u0E21\u0E48\u0E21\u0E35 IP \u0E08\u0E30\u0E41\u0E2A\u0E14\u0E07\u0E40\u0E1B\u0E47\u0E19 \u0E44\u0E21\u0E48\u0E17\u0E23\u0E32\u0E1A",
+  consAccessLogPrev: "\u0E01\u0E48\u0E2D\u0E19\u0E2B\u0E19\u0E49\u0E32",
+  consAccessLogReferrer: "\u0E41\u0E2B\u0E25\u0E48\u0E07\u0E17\u0E35\u0E48\u0E21\u0E32",
+  consAccessLogSearch: "\u0E01\u0E23\u0E2D\u0E07",
+  consAccessLogSlug: "\u0E2A\u0E25\u0E31\u0E01\u0E1A\u0E17\u0E04\u0E27\u0E32\u0E21",
+  consAccessLogTime: "\u0E40\u0E27\u0E25\u0E32",
+  consAccessLogTotal: "\u0E17\u0E31\u0E49\u0E07\u0E2B\u0E21\u0E14 {total} \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23",
+  consAccessLogUnknownIp: "\u0E44\u0E21\u0E48\u0E17\u0E23\u0E32\u0E1A",
+  consAccessLogViews: "\u0E08\u0E33\u0E19\u0E27\u0E19",
   consAnalyticsArticleReferrers: "\u0E41\u0E2B\u0E25\u0E48\u0E07\u0E17\u0E35\u0E48\u0E21\u0E32\u0E02\u0E2D\u0E07\u0E1C\u0E39\u0E49\u0E40\u0E02\u0E49\u0E32\u0E0A\u0E21\u0E41\u0E22\u0E01\u0E15\u0E32\u0E21\u0E1A\u0E17\u0E04\u0E27\u0E32\u0E21",
   consAnalyticsDevices: "\u0E41\u0E22\u0E01\u0E15\u0E32\u0E21\u0E2D\u0E38\u0E1B\u0E01\u0E23\u0E13\u0E4C",
   consAnalyticsEngagement: "\u0E01\u0E32\u0E23\u0E2A\u0E21\u0E31\u0E04\u0E23\u0E23\u0E31\u0E1A\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E41\u0E25\u0E30\u0E04\u0E27\u0E32\u0E21\u0E04\u0E34\u0E14\u0E40\u0E2B\u0E47\u0E19",
@@ -60865,6 +61976,8 @@ var th_default = {
   consApiAccessUpdated: "\u0E2D\u0E31\u0E1B\u0E40\u0E14\u0E15\u0E2A\u0E34\u0E17\u0E18\u0E34\u0E4C API \u0E41\u0E25\u0E49\u0E27",
   consApiGateLabel: "\u0E08\u0E33\u0E01\u0E31\u0E14 API \u0E42\u0E1E\u0E2A\u0E15\u0E4C\u0E40\u0E09\u0E1E\u0E32\u0E30\u0E41\u0E1E\u0E47\u0E01\u0E40\u0E01\u0E08\u0E0A\u0E33\u0E23\u0E30\u0E40\u0E07\u0E34\u0E19",
   consApiGateNote: "\u0E40\u0E21\u0E37\u0E48\u0E2D\u0E40\u0E1B\u0E34\u0E14\u0E43\u0E0A\u0E49 \u0E40\u0E09\u0E1E\u0E32\u0E30\u0E04\u0E35\u0E22\u0E4C API \u0E02\u0E2D\u0E07\u0E1A\u0E31\u0E0D\u0E0A\u0E35\u0E17\u0E35\u0E48\u0E43\u0E0A\u0E49\u0E41\u0E1E\u0E47\u0E01\u0E40\u0E01\u0E08\u0E0A\u0E33\u0E23\u0E30\u0E40\u0E07\u0E34\u0E19\u0E2D\u0E22\u0E39\u0E48 (\u0E2B\u0E23\u0E37\u0E2D\u0E44\u0E14\u0E49\u0E23\u0E31\u0E1A\u0E2A\u0E34\u0E17\u0E18\u0E34\u0E4C\u0E08\u0E32\u0E01\u0E1C\u0E39\u0E49\u0E14\u0E39\u0E41\u0E25) \u0E40\u0E17\u0E48\u0E32\u0E19\u0E31\u0E49\u0E19\u0E17\u0E35\u0E48\u0E08\u0E30\u0E43\u0E0A\u0E49 API \u0E42\u0E1E\u0E2A\u0E15\u0E4C\u0E44\u0E14\u0E49 \u0E40\u0E21\u0E37\u0E48\u0E2D\u0E1B\u0E34\u0E14\u0E43\u0E0A\u0E49 \u0E04\u0E35\u0E22\u0E4C API \u0E17\u0E35\u0E48\u0E16\u0E39\u0E01\u0E15\u0E49\u0E2D\u0E07\u0E17\u0E38\u0E01\u0E04\u0E35\u0E22\u0E4C\u0E08\u0E30\u0E43\u0E0A\u0E49\u0E07\u0E32\u0E19\u0E44\u0E14\u0E49\u0E15\u0E32\u0E21\u0E40\u0E14\u0E34\u0E21",
+  consInternalIpLabel: "\u0E04\u0E33\u0E19\u0E33\u0E2B\u0E19\u0E49\u0E32 IP \u0E20\u0E32\u0E22\u0E43\u0E19 (\u0E01\u0E32\u0E23\u0E08\u0E31\u0E14\u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01\u0E01\u0E32\u0E23\u0E40\u0E02\u0E49\u0E32\u0E16\u0E36\u0E07)",
+  consInternalIpNote: "\u0E04\u0E33\u0E19\u0E33\u0E2B\u0E19\u0E49\u0E32 IP \u0E15\u0E49\u0E19\u0E17\u0E32\u0E07\u0E2B\u0E23\u0E37\u0E2D CIDR \u0E17\u0E35\u0E48\u0E04\u0E31\u0E48\u0E19\u0E14\u0E49\u0E27\u0E22\u0E08\u0E38\u0E25\u0E20\u0E32\u0E04 \u0E0B\u0E36\u0E48\u0E07\u0E08\u0E31\u0E14\u0E40\u0E1B\u0E47\u0E19 \u201C\u0E20\u0E32\u0E22\u0E43\u0E19\u201D \u0E43\u0E19\u0E01\u0E32\u0E23\u0E08\u0E31\u0E14\u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17\u0E41\u0E2B\u0E25\u0E48\u0E07\u0E17\u0E35\u0E48\u0E21\u0E32\u0E02\u0E2D\u0E07\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01\u0E01\u0E32\u0E23\u0E40\u0E02\u0E49\u0E32\u0E16\u0E36\u0E07 (\u0E40\u0E0A\u0E48\u0E19 192.168.0., 2001:db8::/32) \u0E40\u0E27\u0E49\u0E19\u0E27\u0E48\u0E32\u0E07\u0E44\u0E27\u0E49\u0E40\u0E1E\u0E37\u0E48\u0E2D\u0E1B\u0E34\u0E14\u0E01\u0E32\u0E23\u0E08\u0E31\u0E14\u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17\u0E20\u0E32\u0E22\u0E43\u0E19 \u0E01\u0E32\u0E23\u0E08\u0E31\u0E14\u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17\u0E17\u0E33\u0E40\u0E09\u0E1E\u0E32\u0E30\u0E15\u0E2D\u0E19\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01\u0E41\u0E25\u0E30\u0E44\u0E21\u0E48\u0E22\u0E49\u0E2D\u0E19\u0E43\u0E0A\u0E49\u0E01\u0E31\u0E1A\u0E41\u0E16\u0E27\u0E43\u0E19\u0E2D\u0E14\u0E35\u0E15",
   consArticleFilterLabel: "\u0E01\u0E23\u0E2D\u0E07\u0E15\u0E32\u0E21\u0E0A\u0E37\u0E48\u0E2D\u0E1A\u0E17\u0E04\u0E27\u0E32\u0E21",
   consColCommentRate: "\u0E2D\u0E31\u0E15\u0E23\u0E32\u0E04\u0E27\u0E32\u0E21\u0E04\u0E34\u0E14\u0E40\u0E2B\u0E47\u0E19",
   consColEstRevenue: "\u0E23\u0E32\u0E22\u0E44\u0E14\u0E49\u0E42\u0E14\u0E22\u0E1B\u0E23\u0E30\u0E21\u0E32\u0E13",
@@ -61089,6 +62202,7 @@ var th_default = {
   consStatViews30d: "\u0E22\u0E2D\u0E14\u0E40\u0E02\u0E49\u0E32\u0E0A\u0E21 (30 \u0E27\u0E31\u0E19)",
   consStatViews7d: "\u0E22\u0E2D\u0E14\u0E40\u0E02\u0E49\u0E32\u0E0A\u0E21 (7 \u0E27\u0E31\u0E19)",
   consStatViewsTotal: "\u0E22\u0E2D\u0E14\u0E40\u0E02\u0E49\u0E32\u0E0A\u0E21\u0E17\u0E31\u0E49\u0E07\u0E2B\u0E21\u0E14",
+  consSectionAccessLog: "\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01\u0E01\u0E32\u0E23\u0E40\u0E02\u0E49\u0E32\u0E16\u0E36\u0E07",
   consSectionAnalytics: "\u0E27\u0E34\u0E40\u0E04\u0E23\u0E32\u0E30\u0E2B\u0E4C\u0E01\u0E32\u0E23\u0E40\u0E02\u0E49\u0E32\u0E0A\u0E21",
   consSectionXAccounts: "\u0E1A\u0E31\u0E0D\u0E0A\u0E35 X",
   consXAccountsRegisteredLabel: "\u0E25\u0E07\u0E17\u0E30\u0E40\u0E1A\u0E35\u0E22\u0E19\u0E41\u0E2E\u0E19\u0E40\u0E14\u0E34\u0E25 X \u0E41\u0E25\u0E49\u0E27",
@@ -62343,6 +63457,35 @@ var vi_default = {
   backToTop: "V\u1EC1 \u0111\u1EA7u trang",
   blogInfoLabel: "Th\xF4ng tin blog",
   blogList: "Danh s\xE1ch blog",
+  consAccessLogArticles: "B\xE0i vi\u1EBFt",
+  consAccessLogClass: "Ph\xE2n lo\u1EA1i",
+  consAccessLogClassInternal: "N\u1ED9i b\u1ED9",
+  consAccessLogClassWarp: "WARP",
+  consAccessLogClassCrawler: "Tr\xECnh thu th\u1EADp",
+  consAccessLogClassReader: "\u0110\u1ED9c gi\u1EA3",
+  consAccessLogQueryLabel: "Truy v\u1EA5n ki\u1EC3u SPL",
+  consAccessLogQueryRun: "Ch\u1EA1y",
+  consAccessLogQueryHint: "V\xED d\u1EE5: index=blog class=reader | stats count by ip. Tr\u01B0\u1EDDng: ip / blog / slug / referrer / device / visitor / class (= v\xE0 !=, k\xFD t\u1EF1 \u0111\u1EA1i di\u1EC7n *, OR). Pipe: stats count [by ...], stats dc(ip) [by ...], timechart span=1h count [by ...], sort [-]field, head N. Kho\u1EA3ng th\u1EDDi gian theo b\u1ED9 ch\u1ECDn \u1EDF tr\xEAn.",
+  consAccessLogQueryStatsTitle: "K\u1EBFt qu\u1EA3 t\u1ED5ng h\u1EE3p",
+  consAccessLogQueryChartTitle: "Chu\u1ED7i th\u1EDDi gian",
+  consAccessLogOtherSeries: "Kh\xE1c",
+  consAccessLogBlog: "Blog",
+  consAccessLogDevice: "Thi\u1EBFt b\u1ECB",
+  consAccessLogEmpty: "Kh\xF4ng c\xF3 b\u1EA3n ghi ph\xF9 h\u1EE3p",
+  consAccessLogIp: "\u0110\u1ECBa ch\u1EC9 IP",
+  consAccessLogIpSummary: "Theo IP",
+  consAccessLogLastAccess: "Truy c\u1EADp cu\u1ED1i",
+  consAccessLogList: "Danh s\xE1ch l\u01B0\u1EE3t xem",
+  consAccessLogNext: "Ti\u1EBFp",
+  consAccessLogNote: "IP ch\u1EC9 \u0111\u01B0\u1EE3c ghi cho c\xE1c l\u01B0\u1EE3t xem sau khi b\u1EAFt \u0111\u1EA7u ghi. D\xF2ng kh\xF4ng c\xF3 IP hi\u1EC3n th\u1ECB l\xE0 kh\xF4ng r\xF5.",
+  consAccessLogPrev: "Tr\u01B0\u1EDBc",
+  consAccessLogReferrer: "Ngu\u1ED3n",
+  consAccessLogSearch: "L\u1ECDc",
+  consAccessLogSlug: "Slug b\xE0i vi\u1EBFt",
+  consAccessLogTime: "Th\u1EDDi gian",
+  consAccessLogTotal: "T\u1ED5ng {total} b\u1EA3n ghi",
+  consAccessLogUnknownIp: "Kh\xF4ng r\xF5",
+  consAccessLogViews: "L\u01B0\u1EE3t xem",
   consAnalyticsArticleReferrers: "Ngu\u1ED3n truy c\u1EADp theo b\xE0i vi\u1EBFt",
   consAnalyticsDevices: "Theo thi\u1EBFt b\u1ECB",
   consAnalyticsEngagement: "\u0110\u0103ng k\xFD v\xE0 b\xECnh lu\u1EADn",
@@ -62369,6 +63512,8 @@ var vi_default = {
   consApiAccessUpdated: "\u0110\xE3 c\u1EADp nh\u1EADt quy\u1EC1n API.",
   consApiGateLabel: "Gi\u1EDBi h\u1EA1n API \u0111\u0103ng b\xE0i cho g\xF3i tr\u1EA3 ph\xED",
   consApiGateNote: "Khi b\u1EADt, ch\u1EC9 kh\xF3a API c\u1EE7a c\xE1c t\xE0i kho\u1EA3n \u0111ang d\xF9ng g\xF3i tr\u1EA3 ph\xED (ho\u1EB7c \u0111\u01B0\u1EE3c nh\xE0 \u0111i\u1EC1u h\xE0nh c\u1EA5p quy\u1EC1n) m\u1EDBi c\xF3 th\u1EC3 d\xF9ng API \u0111\u0103ng b\xE0i. Khi t\u1EAFt, m\u1ECDi kh\xF3a API h\u1EE3p l\u1EC7 \u0111\u1EC1u ho\u1EA1t \u0111\u1ED9ng nh\u01B0 tr\u01B0\u1EDBc.",
+  consInternalIpLabel: "Ti\u1EC1n t\u1ED1 IP n\u1ED9i b\u1ED9 (ph\xE2n lo\u1EA1i nh\u1EADt k\xFD truy c\u1EADp)",
+  consInternalIpNote: "C\xE1c ti\u1EC1n t\u1ED1 IP ngu\u1ED3n ho\u1EB7c CIDR ph\xE2n t\xE1ch b\u1EB1ng d\u1EA5u ph\u1EA9y \u0111\u01B0\u1EE3c ph\xE2n lo\u1EA1i l\xE0 \u201Cn\u1ED9i b\u1ED9\u201D trong ph\xE2n lo\u1EA1i ngu\u1ED3n c\u1EE7a nh\u1EADt k\xFD truy c\u1EADp (v\xED d\u1EE5: 192.168.0., 2001:db8::/32). \u0110\u1EC3 tr\u1ED1ng \u0111\u1EC3 t\u1EAFt ph\xE2n lo\u1EA1i n\u1ED9i b\u1ED9. Vi\u1EC7c ph\xE2n lo\u1EA1i ch\u1EC9 di\u1EC5n ra khi ghi v\xE0 kh\xF4ng \xE1p d\u1EE5ng cho c\xE1c h\xE0ng trong qu\xE1 kh\u1EE9.",
   consArticleFilterLabel: "L\u1ECDc theo ti\xEAu \u0111\u1EC1 b\xE0i vi\u1EBFt",
   consColCommentRate: "T\u1EF7 l\u1EC7 b\xECnh lu\u1EADn",
   consColEstRevenue: "Doanh thu \u01B0\u1EDBc t\xEDnh",
@@ -62593,6 +63738,7 @@ var vi_default = {
   consStatViews30d: "L\u01B0\u1EE3t xem (30 ng\xE0y)",
   consStatViews7d: "L\u01B0\u1EE3t xem (7 ng\xE0y)",
   consStatViewsTotal: "T\u1ED5ng l\u01B0\u1EE3t xem",
+  consSectionAccessLog: "Nh\u1EADt k\xFD truy c\u1EADp",
   consSectionAnalytics: "Ph\xE2n t\xEDch truy c\u1EADp",
   consSectionXAccounts: "T\xE0i kho\u1EA3n X",
   consXAccountsRegisteredLabel: "\u0110\xE3 \u0111\u0103ng k\xFD t\xEAn X",
