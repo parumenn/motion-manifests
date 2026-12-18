@@ -876,6 +876,13 @@ button, input, select, textarea {
   cursor: default;
 }
 
+.chart-switch-sep {
+  color: var(--dim, #6b7280);
+  align-self:  center;
+  margin: 0 6px 0 14px;
+  font-size: 12px;
+}
+
 .chart {
   display: block;
   width: 100%;

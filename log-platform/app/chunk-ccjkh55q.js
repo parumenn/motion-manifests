@@ -24349,10 +24349,25 @@ function Axes({
     ]
   }, undefined, true, undefined, this);
 }
+function smoothPath(pts) {
+  if (pts.length === 0)
+    return "";
+  if (pts.length === 1)
+    return `M ${pts[0][0]},${pts[0][1]}`;
+  let d = `M ${pts[0][0]},${pts[0][1]}`;
+  for (let k = 1;k < pts.length - 1; k++) {
+    const mx = (pts[k][0] + pts[k + 1][0]) / 2;
+    const my = (pts[k][1] + pts[k + 1][1]) / 2;
+    d += ` Q ${pts[k][0]},${pts[k][1]} ${mx},${my}`;
+  }
+  const last = pts[pts.length - 1];
+  return `${d} L ${last[0]},${last[1]}`;
+}
 function LineChart({
   labels,
   series,
-  area
+  area,
+  zeroMode = "skip"
 }) {
   const { max, x, y } = scales(labels, series);
   return /* @__PURE__ */ jsx_dev_runtime4.jsxDEV("div", {
@@ -24368,35 +24383,42 @@ function LineChart({
             y
           }, undefined, false, undefined, this),
           series.map((s, si) => {
-            const pts = s.data.map((v, i) => `${x(i)},${y(v)}`).join(" ");
+            const kept = s.data.map((v, i) => ({ v, i })).filter((p) => zeroMode === "zero" || p.v !== 0);
+            const pts = kept.map((p) => [
+              x(p.i),
+              y(p.v)
+            ]);
+            const areaPts = pts.map(([px, py]) => `${px},${py}`).join(" ");
             return /* @__PURE__ */ jsx_dev_runtime4.jsxDEV("g", {
               children: [
-                area && /* @__PURE__ */ jsx_dev_runtime4.jsxDEV("polygon", {
-                  points: `${PAD.l},${y(0)} ${pts} ${x(s.data.length - 1)},${y(0)}`,
+                area && pts.length > 0 && /* @__PURE__ */ jsx_dev_runtime4.jsxDEV("polygon", {
+                  points: `${pts[0][0]},${y(0)} ${areaPts} ${pts[pts.length - 1][0]},${y(0)}`,
                   fill: colorAt(si),
                   opacity: 0.18
                 }, undefined, false, undefined, this),
-                /* @__PURE__ */ jsx_dev_runtime4.jsxDEV("polyline", {
-                  points: pts,
+                pts.length > 1 ? /* @__PURE__ */ jsx_dev_runtime4.jsxDEV("path", {
+                  d: smoothPath(pts),
                   fill: "none",
                   stroke: colorAt(si),
-                  strokeWidth: 1.8
-                }, undefined, false, undefined, this),
-                s.data.map((v, i) => /* @__PURE__ */ jsx_dev_runtime4.jsxDEV("circle", {
-                  cx: x(i),
-                  cy: y(v),
-                  r: 2.2,
+                  strokeWidth: 1.8,
+                  strokeLinejoin: "round",
+                  strokeLinecap: "round"
+                }, undefined, false, undefined, this) : null,
+                kept.map((p) => /* @__PURE__ */ jsx_dev_runtime4.jsxDEV("circle", {
+                  cx: x(p.i),
+                  cy: y(p.v),
+                  r: 2,
                   fill: colorAt(si),
                   children: /* @__PURE__ */ jsx_dev_runtime4.jsxDEV("title", {
                     children: [
                       s.name,
                       " / ",
-                      labels[i],
+                      labels[p.i],
                       ": ",
-                      v
+                      p.v
                     ]
                   }, undefined, true, undefined, this)
-                }, i, false, undefined, this))
+                }, p.i, false, undefined, this))
               ]
             }, s.name, true, undefined, this);
           })
@@ -24658,6 +24680,7 @@ function SearchPage() {
   const [fieldValues, setFieldValues] = import_react5.useState(null);
   const [tab, setTab] = import_react5.useState("events");
   const [chartType, setChartType] = import_react5.useState("line");
+  const [zeroMode, setZeroMode] = import_react5.useState("skip");
   const [selectedFields, setSelectedFields] = import_react5.useState([]);
   const [sortState, setSortState] = import_react5.useState(null);
   const [sidebarTab, setSidebarTab] = import_react5.useState("fields");
@@ -25314,14 +25337,33 @@ function SearchPage() {
                 children: [
                   /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("div", {
                     className: "chart-switch",
-                    children: ["line", "bar", "area", "pie"].map((t) => /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("button", {
-                      type: "button",
-                      className: chartType === t ? "sel" : "",
-                      disabled: result?.kind === "timechart" && t === "pie",
-                      onClick: () => setChartType(t),
-                      children: t === "line" ? "折れ線" : t === "bar" ? "棒" : t === "area" ? "面" : "円"
-                    }, t, false, undefined, this))
-                  }, undefined, false, undefined, this),
+                    children: [
+                      ["line", "bar", "area", "pie"].map((t) => /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("button", {
+                        type: "button",
+                        className: chartType === t ? "sel" : "",
+                        disabled: result?.kind === "timechart" && t === "pie",
+                        onClick: () => setChartType(t),
+                        children: t === "line" ? "折れ線" : t === "bar" ? "棒" : t === "area" ? "面" : "円"
+                      }, t, false, undefined, this)),
+                      (chartType === "line" || chartType === "area") && /* @__PURE__ */ jsx_dev_runtime6.jsxDEV(jsx_dev_runtime6.Fragment, {
+                        children: [
+                          /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("span", {
+                            className: "chart-switch-sep",
+                            children: "ゼロの扱い"
+                          }, undefined, false, undefined, this),
+                          [
+                            ["skip", "飛ばしてつなぐ"],
+                            ["zero", "0として表示"]
+                          ].map(([m, label]) => /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("button", {
+                            type: "button",
+                            className: zeroMode === m ? "sel" : "",
+                            onClick: () => setZeroMode(m),
+                            children: label
+                          }, m, false, undefined, this))
+                        ]
+                      }, undefined, true, undefined, this)
+                    ]
+                  }, undefined, true, undefined, this),
                   result?.kind === "timechart" && result.timechart ? chartType === "bar" ? /* @__PURE__ */ jsx_dev_runtime6.jsxDEV(BarChart, {
                     labels: result.timechart.buckets.map(fmtBucket),
                     series: result.timechart.series.map((s) => ({
@@ -25334,7 +25376,8 @@ function SearchPage() {
                       name: s.other ? "その他" : s.name,
                       data: s.data
                     })),
-                    area: chartType === "area"
+                    area: chartType === "area",
+                    zeroMode
                   }, undefined, false, undefined, this) : result?.kind === "stats" ? chartType === "pie" ? /* @__PURE__ */ jsx_dev_runtime6.jsxDEV(PieChart, {
                     items: statsItems
                   }, undefined, false, undefined, this) : chartType === "bar" ? /* @__PURE__ */ jsx_dev_runtime6.jsxDEV(BarChart, {
@@ -25343,7 +25386,8 @@ function SearchPage() {
                   }, undefined, false, undefined, this) : /* @__PURE__ */ jsx_dev_runtime6.jsxDEV(LineChart, {
                     labels: statsItems.map((i) => i.label),
                     series: [{ name: "count", data: statsItems.map((i) => i.value) }],
-                    area: chartType === "area"
+                    area: chartType === "area",
+                    zeroMode
                   }, undefined, false, undefined, this) : /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("div", {
                     className: "guidance",
                     children: [
@@ -25488,7 +25532,8 @@ function PanelResult({
       return /* @__PURE__ */ jsx_dev_runtime7.jsxDEV(LineChart, {
         labels: items.map((i) => i.label),
         series: [{ name: "count", data: items.map((i) => i.value) }],
-        area: panel.chart === "area"
+        area: panel.chart === "area",
+        zeroMode: panel.zeroMode ?? "skip"
       }, undefined, false, undefined, this);
     return /* @__PURE__ */ jsx_dev_runtime7.jsxDEV(HBars, {
       items
@@ -25508,7 +25553,8 @@ function PanelResult({
     return /* @__PURE__ */ jsx_dev_runtime7.jsxDEV(LineChart, {
       labels,
       series,
-      area: panel.chart === "area"
+      area: panel.chart === "area",
+      zeroMode: panel.zeroMode ?? "skip"
     }, undefined, false, undefined, this);
   }
   return /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("p", {
@@ -25906,6 +25952,23 @@ function DashboardEditor({
                   /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("option", {
                     value: "pie",
                     children: "円"
+                  }, undefined, false, undefined, this)
+                ]
+              }, undefined, true, undefined, this),
+              (p.chart === "line" || p.chart === "area") && /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("select", {
+                value: p.zeroMode ?? "skip",
+                onChange: (e) => setPanel(i, {
+                  zeroMode: e.target.value
+                }),
+                title: "ゼロの扱い",
+                children: [
+                  /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("option", {
+                    value: "skip",
+                    children: "ゼロは飛ばしてつなぐ"
+                  }, undefined, false, undefined, this),
+                  /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("option", {
+                    value: "zero",
+                    children: "ゼロは0として表示"
                   }, undefined, false, undefined, this)
                 ]
               }, undefined, true, undefined, this),
