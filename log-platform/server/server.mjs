@@ -283,6 +283,7 @@ var init_indexes = __esm(() => {
       service: { expr: `'${BLOG_SERVICE}'`, label: "\u30B5\u30FC\u30D3\u30B9" },
       ip: { expr: "ve.ip", label: "IP\u30A2\u30C9\u30EC\u30B9" },
       blog: { expr: "b.slug", label: "\u30D6\u30ED\u30B0" },
+      lang: { expr: "a.lang", label: "\u8A00\u8A9E" },
       slug: { expr: "a.slug", label: "\u8A18\u4E8B\u30B9\u30E9\u30C3\u30B0" },
       title: { expr: "a.title", label: "\u8A18\u4E8B\u30BF\u30A4\u30C8\u30EB" },
       referrer: { expr: "ve.referrer_host", label: "\u6D41\u5165\u5143" },
