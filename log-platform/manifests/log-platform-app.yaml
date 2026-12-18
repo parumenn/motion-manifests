@@ -1,0 +1,206 @@
+# ログ基盤 (splunk.parumenn.com) — Splunk風ログ検索基盤
+# コードは motion-manifests の log-platform/server/ と log-platform/app/ に置き、
+# git-sync で配信する (books / blog と同じ方式。新規イメージは焼かない)。
+# ブログDB (~/blog-data/app.db) は認証のセッション検証と index=blog の読み取りに使う。
+# アプリ側は DB を読み取り専用で開く (openReadonly)。ボリューム自体は WAL の
+# -shm を扱う必要があるため readOnly マウントにはしない。
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: log-platform-git-pv
+  labels:
+    app: log-platform
+spec:
+  capacity:
+    storage: 2Gi
+  accessModes:
+    - ReadWriteOnce
+  persistentVolumeReclaimPolicy: Retain
+  hostPath:
+    path: /home/parumenn-admin/log-platform-git
+    type: DirectoryOrCreate
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: log-platform-git
+  namespace: default
+  labels:
+    app: log-platform
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 2Gi
+  volumeName: log-platform-git-pv
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: log-platform-data-pv
+  labels:
+    app: log-platform
+spec:
+  capacity:
+    storage: 1Gi
+  accessModes:
+    - ReadWriteOnce
+  persistentVolumeReclaimPolicy: Retain
+  hostPath:
+    path: /home/parumenn-admin/log-platform-data
+    type: DirectoryOrCreate
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: log-platform-data
+  namespace: default
+  labels:
+    app: log-platform
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+  volumeName: log-platform-data-pv
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: blog-data-ro-pv
+  labels:
+    app: log-platform
+spec:
+  capacity:
+    storage: 1Gi
+  accessModes:
+    - ReadWriteOnce
+  persistentVolumeReclaimPolicy: Retain
+  hostPath:
+    path: /home/parumenn-admin/blog-data
+    type: Directory
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: blog-data-ro
+  namespace: default
+  labels:
+    app: log-platform
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+  volumeName: blog-data-ro-pv
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: log-platform-app
+  namespace: default
+  labels:
+    app: log-platform-app
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: log-platform-app
+  template:
+    metadata:
+      labels:
+        app: log-platform-app
+      annotations:
+        # server.mjs を差し替えたらこの値を更新して Pod をロールさせる（値は log-platform/server/server.mjs の sha256 先頭16桁）
+        log-platform/src-sha256: "38afdf4cf0320c0c"
+    spec:
+      automountServiceAccountToken: false
+      imagePullSecrets:
+      - name: ghcr-pull
+      containers:
+      - name: git-sync
+        image: registry.k8s.io/git-sync/git-sync:v4.2.4
+        # 永続化先の hostPath は kubelet が root 所有で作るため、既定ユーザ (65533) では
+        # .git を作れず clone が失敗する。git-sync だけ root で動かす (書込先はこの専用PVのみ)。
+        securityContext:
+          runAsUser: 0
+        args:
+        - --repo=https://github.com/parumenn/motion-manifests
+        - --ref=main
+        - --root=/git
+        - --link=logplatformcurrent
+        - --period=120s
+        - --max-failures=30
+        resources:
+          requests: { memory: "32Mi", cpu: "10m" }
+          limits: { memory: "128Mi", cpu: "200m" }
+        volumeMounts:
+        - name: content
+          mountPath: /git
+      - name: app
+        image: oven/bun:1-alpine@sha256:da816670775f4c2b4e990b6b1847cf5540dcdc721a42033dd331ce7a88ba6a3b
+        command:
+        - sh
+        - -c
+        - while [ ! -f /git/logplatformcurrent/log-platform/server/server.mjs ]; do sleep 2; done; exec bun /git/logplatformcurrent/log-platform/server/server.mjs
+        ports:
+        - containerPort: 8080
+        readinessProbe:
+          httpGet:
+            path: /
+            port: 8080
+          initialDelaySeconds: 5
+          periodSeconds: 5
+          failureThreshold: 12
+        env:
+        - name: PORT
+          value: "8080"
+        - name: BLOG_DB_PATH
+          value: /blogdata/app.db
+        - name: LP_DB_PATH
+          value: /data/log-platform.db
+        - name: LP_CLIENT_DIST
+          value: /git/logplatformcurrent/log-platform/app
+        resources:
+          requests: { memory: "64Mi", cpu: "50m" }
+          limits: { memory: "512Mi", cpu: "500m" }
+        volumeMounts:
+        - name: content
+          mountPath: /git
+          readOnly: true
+        - name: blogdata
+          mountPath: /blogdata
+        - name: data
+          mountPath: /data
+      volumes:
+      - name: content
+        persistentVolumeClaim:
+          claimName: log-platform-git
+      - name: blogdata
+        persistentVolumeClaim:
+          claimName: blog-data-ro
+      - name: data
+        persistentVolumeClaim:
+          claimName: log-platform-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: log-platform-svc
+  namespace: default
+spec:
+  selector:
+    app: log-platform-app
+  ports:
+  - protocol: TCP
+    port: 8080
+    targetPort: 8080
+  type: ClusterIP

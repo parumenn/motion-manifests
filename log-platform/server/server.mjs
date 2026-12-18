@@ -1,0 +1,1479 @@
+// @bun
+var __esm = (fn, res, err) => () => {
+  if (fn)
+    try {
+      res = fn(fn = 0);
+    } catch (e) {
+      err = [e];
+    }
+  if (err)
+    throw err[0];
+  return res;
+};
+
+// src/spl.ts
+function splSplitPipes(query) {
+  const parts = [];
+  let cur = "";
+  let curStart = 0;
+  let quote = null;
+  for (let i = 0;i < query.length; i++) {
+    const ch = query[i];
+    if (quote) {
+      cur += ch;
+      if (ch === quote)
+        quote = null;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+      cur += ch;
+    } else if (ch === "|") {
+      parts.push({ text: cur, start: curStart });
+      cur = "";
+      curStart = i + 1;
+    } else {
+      cur += ch;
+    }
+  }
+  parts.push({ text: cur, start: curStart });
+  return parts;
+}
+function splTokenize(segment) {
+  const tokens = [];
+  let cur = "";
+  let quote = null;
+  let has = false;
+  let start = 0;
+  for (let i = 0;i < segment.length; i++) {
+    const ch = segment[i];
+    if (quote) {
+      if (ch === quote)
+        quote = null;
+      else
+        cur += ch;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+      if (!has)
+        start = i;
+      has = true;
+    } else if (/\s/.test(ch)) {
+      if (has || cur)
+        tokens.push({ text: cur, start, end: i });
+      cur = "";
+      has = false;
+    } else {
+      if (!has && !cur)
+        start = i;
+      cur += ch;
+      has = true;
+    }
+  }
+  if (has || cur)
+    tokens.push({ text: cur, start, end: segment.length });
+  return tokens;
+}
+function fieldOrError(name, fields, pos, indexName) {
+  if (fields.includes(name))
+    return name;
+  throw new SplError(`\u672A\u77E5\u306E\u30D5\u30A3\u30FC\u30EB\u30C9\u3067\u3059: ${name}\uFF08index=${indexName} \u3067\u4F7F\u3048\u308B\u30D5\u30A3\u30FC\u30EB\u30C9: ${fields.join(" / ")}\uFF09`, pos, name.length);
+}
+function parseSpl(query, registry) {
+  const segments = splSplitPipes(query);
+  const searchSeg = segments[0] ?? { text: "", start: 0 };
+  const searchTokens = splTokenize(searchSeg.text);
+  let index = registry.defaultIndex;
+  let indexPos = 0;
+  for (const tok of searchTokens) {
+    const m = TERM_RE.exec(tok.text);
+    if (m && m[1] === "index") {
+      if (!m[3]) {
+        throw new SplError("index \u306E\u5024\u304C\u7A7A\u3067\u3059", searchSeg.start + tok.start, tok.text.length);
+      }
+      index = m[3];
+      indexPos = searchSeg.start + tok.start + tok.text.indexOf(m[3]);
+    }
+  }
+  const indexDef = registry.indexes[index];
+  if (!indexDef) {
+    throw new SplError(`\u5B9A\u7FA9\u3055\u308C\u3066\u3044\u306A\u3044 index \u3067\u3059: ${index}\uFF08\u4F7F\u3048\u308B index: ${Object.keys(registry.indexes).join(" / ")}\uFF09`, indexPos, index.length);
+  }
+  const fields = indexDef.fields;
+  const groups = [[]];
+  for (const tok of searchTokens) {
+    const absPos = searchSeg.start + tok.start;
+    if (tok.text.toUpperCase() === "OR") {
+      groups.push([]);
+      continue;
+    }
+    const m = TERM_RE.exec(tok.text);
+    if (!m) {
+      throw new SplError(`\u6761\u4EF6\u306F field=value \u306E\u5F62\u5F0F\u3067\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044: ${tok.text}`, absPos, tok.text.length);
+    }
+    const [, fieldRaw, op, value] = m;
+    if (fieldRaw === "index")
+      continue;
+    const field = fieldOrError(fieldRaw, fields, absPos, index);
+    groups[groups.length - 1].push({
+      field,
+      op,
+      value,
+      pos: absPos
+    });
+  }
+  const pipes = [];
+  let aggSeen = false;
+  for (const seg of segments.slice(1)) {
+    const tokens = splTokenize(seg.text);
+    if (tokens.length === 0)
+      continue;
+    const cmdTok = tokens[0];
+    const cmdPos = seg.start + cmdTok.start;
+    const cmd = cmdTok.text.toLowerCase();
+    if (cmd === "stats") {
+      if (aggSeen) {
+        throw new SplError("\u96C6\u8A08\u30B3\u30DE\u30F3\u30C9\uFF08stats / timechart\uFF09\u306F1\u3064\u307E\u3067\u3067\u3059", cmdPos, cmdTok.text.length);
+      }
+      aggSeen = true;
+      const rest = tokens.slice(1);
+      const byIdx = rest.findIndex((t) => t.text.toLowerCase() === "by");
+      const aggToks = byIdx >= 0 ? rest.slice(0, byIdx) : rest;
+      const aggStr = aggToks.map((t) => t.text).join("");
+      const byToks = byIdx >= 0 ? rest.slice(byIdx + 1) : [];
+      let agg = "count";
+      let dcField = null;
+      if (aggStr === "" || aggStr === "count") {
+        agg = "count";
+      } else {
+        const dm = /^dc\(([A-Za-z_][A-Za-z0-9_]*)\)$/.exec(aggStr);
+        if (!dm) {
+          const at = aggToks[0];
+          throw new SplError(`stats \u306E\u96C6\u8A08\u306F count \u307E\u305F\u306F dc(field) \u3092\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044: ${aggStr}`, at ? seg.start + at.start : cmdPos, aggStr.length);
+        }
+        agg = "dc";
+        dcField = fieldOrError(dm[1], fields, (aggToks[0] ? seg.start + aggToks[0].start : cmdPos) + aggStr.indexOf(dm[1]), index);
+      }
+      const byJoined = byToks.map((t) => t.text).join(" ");
+      const by = byJoined.split(",").map((s) => s.trim()).filter(Boolean).map((f) => {
+        const tokForField = byToks.find((t) => t.text.includes(f));
+        return fieldOrError(f, fields, tokForField ? seg.start + tokForField.start : cmdPos, index);
+      });
+      if (by.length > 2) {
+        throw new SplError("stats \u306E by \u306F2\u30D5\u30A3\u30FC\u30EB\u30C9\u307E\u3067\u3067\u3059", cmdPos);
+      }
+      pipes.push({ type: "stats", agg, dcField, by, pos: cmdPos });
+    } else if (cmd === "timechart") {
+      if (aggSeen) {
+        throw new SplError("\u96C6\u8A08\u30B3\u30DE\u30F3\u30C9\uFF08stats / timechart\uFF09\u306F1\u3064\u307E\u3067\u3067\u3059", cmdPos, cmdTok.text.length);
+      }
+      aggSeen = true;
+      let spanMs = null;
+      let sawCount = false;
+      let by = null;
+      for (let i = 1;i < tokens.length; i++) {
+        const t = tokens[i];
+        const tPos = seg.start + t.start;
+        const sm = /^span=(\d+)([mhd])$/.exec(t.text);
+        if (sm) {
+          const n = Number(sm[1]);
+          spanMs = n * (sm[2] === "m" ? 60000 : sm[2] === "h" ? 3600000 : 86400000);
+        } else if (t.text === "count") {
+          sawCount = true;
+        } else if (t.text.toLowerCase() === "by" && tokens[i + 1]) {
+          by = fieldOrError(tokens[i + 1].text, fields, seg.start + tokens[i + 1].start, index);
+          i++;
+        } else {
+          throw new SplError(`timechart \u306E\u5F15\u6570\u3092\u89E3\u91C8\u3067\u304D\u307E\u305B\u3093: ${t.text}`, tPos, t.text.length);
+        }
+      }
+      if (spanMs === null || spanMs < 60000) {
+        throw new SplError("timechart \u306B\u306F span=<n>m|<n>h|<n>d\uFF081\u5206\u4EE5\u4E0A\uFF09\u304C\u5FC5\u8981\u3067\u3059", cmdPos, cmdTok.text.length);
+      }
+      if (!sawCount) {
+        throw new SplError("timechart \u306B\u306F count \u304C\u5FC5\u8981\u3067\u3059", cmdPos);
+      }
+      pipes.push({ type: "timechart", spanMs, by, pos: cmdPos });
+    } else if (cmd === "sort") {
+      const raw = tokens[1];
+      if (!raw) {
+        throw new SplError("sort \u306B\u306F\u30D5\u30A3\u30FC\u30EB\u30C9\u304C\u5FC5\u8981\u3067\u3059", cmdPos);
+      }
+      const desc = raw.text.startsWith("-");
+      const field = desc ? raw.text.slice(1) : raw.text;
+      if (!field) {
+        throw new SplError("sort \u306B\u306F\u30D5\u30A3\u30FC\u30EB\u30C9\u304C\u5FC5\u8981\u3067\u3059", seg.start + raw.start, raw.text.length);
+      }
+      if (field !== "time" && field !== "count" && field !== "dc" && !fields.includes(field)) {
+        throw new SplError(`\u672A\u77E5\u306E\u30D5\u30A3\u30FC\u30EB\u30C9\u3067\u3059: ${field}\uFF08\u4F7F\u3048\u308B\u30D5\u30A3\u30FC\u30EB\u30C9: time / ${fields.join(" / ")}\uFF09`, seg.start + raw.start + (desc ? 1 : 0), field.length);
+      }
+      pipes.push({ type: "sort", field, desc, pos: cmdPos });
+    } else if (cmd === "head") {
+      const nTok = tokens[1];
+      const n = nTok ? Number(nTok.text) : NaN;
+      if (!nTok || !Number.isInteger(n) || n < 1 || n > 1000) {
+        throw new SplError("head \u306B\u306F1\u301C1000\u306E\u6574\u6570\u304C\u5FC5\u8981\u3067\u3059", nTok ? seg.start + nTok.start : cmdPos, nTok ? nTok.text.length : 0);
+      }
+      pipes.push({ type: "head", n, pos: cmdPos });
+    } else {
+      throw new SplError(`\u672A\u77E5\u306E\u30D1\u30A4\u30D7\u30B3\u30DE\u30F3\u30C9\u3067\u3059: ${cmd}\uFF08\u4F7F\u3048\u308B\u30B3\u30DE\u30F3\u30C9: stats / timechart / sort / head\uFF09`, cmdPos, cmdTok.text.length);
+    }
+  }
+  return {
+    index,
+    groups: groups.filter((g) => g.length > 0),
+    pipes
+  };
+}
+function splLikePattern(value) {
+  return value.replace(/\\/g, "\\\\").replace(/%/g, "\\%").replace(/_/g, "\\_").replace(/\*/g, "%");
+}
+var SplError, TERM_RE;
+var init_spl = __esm(() => {
+  SplError = class SplError extends Error {
+    position;
+    length;
+    constructor(message, position, length = 0) {
+      super(message);
+      this.position = position;
+      this.length = length;
+    }
+  };
+  TERM_RE = /^([A-Za-z_][A-Za-z0-9_]*)(!=|=)([\s\S]*)$/;
+});
+
+// src/indexes.ts
+import { Database as Database2 } from "bun:sqlite";
+function openReadonly(key, path) {
+  const cached = dbCache.get(key);
+  if (cached)
+    return cached;
+  if (!path) {
+    throw new Error(`index "${key}" \u306EDB\u30D1\u30B9\u304C\u8A2D\u5B9A\u3055\u308C\u3066\u3044\u307E\u305B\u3093\uFF08\u74B0\u5883\u5909\u6570\u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044\uFF09`);
+  }
+  const db = new Database2(path, { readonly: true });
+  dbCache.set(key, db);
+  return db;
+}
+function fieldNamesOf(def) {
+  return ["time", ...Object.keys(def.fields)];
+}
+function parserRegistry() {
+  const indexes = {};
+  for (const [name, def] of Object.entries(INDEXES)) {
+    indexes[name] = { fields: fieldNamesOf(def) };
+  }
+  return { indexes, defaultIndex: DEFAULT_INDEX };
+}
+function getIndex(name) {
+  const def = INDEXES[name];
+  if (!def)
+    throw new Error(`\u5B9A\u7FA9\u3055\u308C\u3066\u3044\u306A\u3044 index \u3067\u3059: ${name}`);
+  return def;
+}
+var dbCache, BLOG_SERVICE = "blog", blogIndex, INDEXES, DEFAULT_INDEX = "blog";
+var init_indexes = __esm(() => {
+  dbCache = new Map;
+  blogIndex = {
+    name: "blog",
+    description: "\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9 view_events\uFF08\u8A18\u4E8B\u306E\u95B2\u89A7\u8A18\u9332\uFF09",
+    service: BLOG_SERVICE,
+    openDb: () => openReadonly("blog", process.env.BLOG_DB_PATH),
+    from: "view_events ve JOIN articles a ON a.id = ve.article_id JOIN blogs b ON b.id = coalesce(a.blog_id, 1)",
+    timeExpr: "ve.created_at",
+    idExpr: "ve.id",
+    fields: {
+      service: { expr: `'${BLOG_SERVICE}'`, label: "\u30B5\u30FC\u30D3\u30B9" },
+      ip: { expr: "ve.ip", label: "IP\u30A2\u30C9\u30EC\u30B9" },
+      blog: { expr: "b.slug", label: "\u30D6\u30ED\u30B0" },
+      slug: { expr: "a.slug", label: "\u8A18\u4E8B\u30B9\u30E9\u30C3\u30B0" },
+      title: { expr: "a.title", label: "\u8A18\u4E8B\u30BF\u30A4\u30C8\u30EB" },
+      referrer: { expr: "ve.referrer_host", label: "\u6D41\u5165\u5143" },
+      device: { expr: "ve.device", label: "\u30C7\u30D0\u30A4\u30B9" },
+      visitor: { expr: "ve.visitor_id", label: "\u8A2A\u554F\u8005ID" },
+      class: { expr: "ve.source_class", label: "\u767A\u751F\u6E90\u5206\u985E" }
+    },
+    eventFields: ["service", "ip", "class", "blog", "slug", "title", "referrer", "device", "visitor"],
+    notes: [
+      {
+        beforeMs: Date.parse("2026-12-18T00:00:00+09:00"),
+        text: "ip / class \u306F 2026-12-18\uFF08J-165\uFF09\u4EE5\u964D\u306E\u8A18\u9332\u306B\u306E\u307F\u5024\u304C\u5165\u308A\u307E\u3059\u3002\u305D\u308C\u4EE5\u524D\u306E\u884C\u3067\u306F\u7A7A\u3067\u3059\u3002"
+      }
+    ]
+  };
+  INDEXES = {
+    blog: blogIndex
+  };
+});
+
+// src/limits.ts
+var LIMITS;
+var init_limits = __esm(() => {
+  LIMITS = {
+    MAX_RANGE_MS: 365 * 86400000,
+    MAX_EVENT_ROWS: 1e4,
+    SEARCH_PAGE_LIMIT: 200,
+    QUERY_TIMEOUT_MS: 1e4,
+    MAX_CONCURRENT_SEARCHES: 4,
+    AUDIT_RETENTION_MS: 30 * 86400000,
+    AUDIT_PURGE_INTERVAL_MS: 24 * 3600000
+  };
+});
+
+// src/engine.ts
+function fieldExpr(def, field) {
+  if (field === "time")
+    return def.timeExpr;
+  const f = def.fields[field];
+  if (!f)
+    throw new SplError(`\u672A\u77E5\u306E\u30D5\u30A3\u30FC\u30EB\u30C9\u3067\u3059: ${field}`, 0);
+  return f.expr;
+}
+function parseTimeTermValue(term) {
+  const v = term.value;
+  if (/^\d+$/.test(v))
+    return Number(v);
+  if (!v.includes("*")) {
+    const ms = Date.parse(v);
+    if (Number.isFinite(ms))
+      return ms;
+  }
+  throw new SplError(`time \u306E\u5024\u306F epoch \u30DF\u30EA\u79D2\u304B ISO \u65E5\u6642\u3067\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044: ${v}`, term.pos, v.length);
+}
+function buildWhere(def, parsed, from, to) {
+  const params = [from, to];
+  let sql = `${def.timeExpr} >= ? AND ${def.timeExpr} < ?`;
+  if (parsed.groups.length > 0) {
+    const groupSqls = [];
+    for (const group of parsed.groups) {
+      const termSqls = [];
+      for (const term of group) {
+        if (term.field === "time") {
+          params.push(parseTimeTermValue(term));
+          termSqls.push(term.op === "=" ? `${def.timeExpr} = ?` : `${def.timeExpr} <> ?`);
+          continue;
+        }
+        const expr = fieldExpr(def, term.field);
+        if (term.value.includes("*")) {
+          const pat = splLikePattern(term.value);
+          params.push(pat);
+          termSqls.push(term.op === "=" ? `${expr} LIKE ? ESCAPE '\\'` : `(${expr} IS NULL OR ${expr} NOT LIKE ? ESCAPE '\\')`);
+        } else {
+          params.push(term.value);
+          termSqls.push(term.op === "=" ? `${expr} = ?` : `(${expr} IS NULL OR ${expr} <> ?)`);
+        }
+      }
+      groupSqls.push(`(${termSqls.join(" AND ")})`);
+    }
+    sql += ` AND (${groupSqls.join(" OR ")})`;
+  }
+  return { sql, params };
+}
+function applicableNotes(def, from) {
+  return (def.notes ?? []).filter((n) => from < n.beforeMs).map((n) => n.text);
+}
+function baseResult(def, from) {
+  return {
+    kind: "events",
+    index: def.name,
+    total: 0,
+    rows: [],
+    stats: null,
+    timechart: null,
+    fields: [...def.eventFields],
+    notes: applicableNotes(def, from)
+  };
+}
+function runSearch(db, def, parsedIn, opts) {
+  const parsed = opts.baseOnly ? { ...parsedIn, pipes: [] } : parsedIn;
+  const { from, to } = opts;
+  const where = buildWhere(def, parsed, from, to);
+  const result = baseResult(def, from);
+  const statsPipe = parsed.pipes.find((p) => p.type === "stats");
+  const timechartPipe = parsed.pipes.find((p) => p.type === "timechart");
+  const sortPipe = [...parsed.pipes].reverse().find((p) => p.type === "sort");
+  const headPipe = [...parsed.pipes].reverse().find((p) => p.type === "head");
+  if (timechartPipe) {
+    if (sortPipe || headPipe) {
+      throw new SplError("timechart \u306E\u5F8C\u306B sort / head \u306F\u4F7F\u3048\u307E\u305B\u3093", (sortPipe ?? headPipe).pos);
+    }
+    const spanMs = timechartPipe.spanMs;
+    const bucketExpr = `cast((${def.timeExpr} + ${JST_OFFSET_MS}) / ${spanMs} as integer) * ${spanMs} - ${JST_OFFSET_MS}`;
+    const byExpr = timechartPipe.by ? `coalesce(${fieldExpr(def, timechartPipe.by)}, '')` : `''`;
+    const aggRows = db.query(`SELECT ${bucketExpr} AS bucket, ${byExpr} AS byVal, count(*) AS n
+         FROM ${def.from} WHERE ${where.sql}
+         GROUP BY bucket, byVal`).all(...where.params);
+    const bucketSet = new Set;
+    const perSeries = new Map;
+    const seriesTotals = new Map;
+    for (const r of aggRows) {
+      const b = Number(r.bucket);
+      bucketSet.add(b);
+      const name = String(r.byVal ?? "");
+      if (!perSeries.has(name))
+        perSeries.set(name, new Map);
+      perSeries.get(name).set(b, Number(r.n));
+      seriesTotals.set(name, (seriesTotals.get(name) ?? 0) + Number(r.n));
+    }
+    const sortedBuckets = [...bucketSet].sort((a, b) => a - b);
+    if (sortedBuckets.length > 1000) {
+      throw new SplError("\u30D0\u30B1\u30C3\u30C8\u6570\u304C\u591A\u3059\u304E\u307E\u3059\u3002span \u3092\u5927\u304D\u304F\u3059\u308B\u304B\u671F\u9593\u3092\u7D5E\u3063\u3066\u304F\u3060\u3055\u3044", timechartPipe.pos);
+    }
+    const buckets = [];
+    if (sortedBuckets.length > 0) {
+      for (let b = sortedBuckets[0];b <= sortedBuckets[sortedBuckets.length - 1]; b += spanMs) {
+        buckets.push(b);
+      }
+    }
+    let series = [];
+    if (!timechartPipe.by) {
+      const m = perSeries.get("") ?? new Map;
+      series = [
+        { name: "count", other: false, data: buckets.map((b) => m.get(b) ?? 0) }
+      ];
+    } else {
+      const names = [...seriesTotals.entries()].sort((a, b) => b[1] - a[1]).map(([n]) => n);
+      const keep = names.slice(0, 10);
+      const rest = names.slice(10);
+      series = keep.map((name) => {
+        const m = perSeries.get(name);
+        return {
+          name,
+          other: false,
+          data: buckets.map((b) => m.get(b) ?? 0)
+        };
+      });
+      if (rest.length > 0) {
+        series.push({
+          name: "",
+          other: true,
+          data: buckets.map((b) => rest.reduce((sum, n) => sum + (perSeries.get(n).get(b) ?? 0), 0))
+        });
+      }
+    }
+    result.kind = "timechart";
+    result.total = aggRows.reduce((s, r) => s + Number(r.n), 0);
+    result.timechart = {
+      spanMs,
+      buckets: buckets.map((b) => new Date(b).toISOString()),
+      series
+    };
+    return result;
+  }
+  if (statsPipe) {
+    const groupExprs = statsPipe.by.map((f) => `coalesce(${fieldExpr(def, f)}, '')`);
+    const aggExpr = statsPipe.agg === "count" ? "count(*)" : `count(distinct ${fieldExpr(def, statsPipe.dcField)})`;
+    const selectGroups = groupExprs.map((g, i) => `${g} AS g${i}`).join(", ");
+    const sqlText = groupExprs.length === 0 ? `SELECT ${aggExpr} AS n FROM ${def.from} WHERE ${where.sql}` : `SELECT ${selectGroups}, ${aggExpr} AS n FROM ${def.from} WHERE ${where.sql} GROUP BY ${groupExprs.join(", ")} ORDER BY count(*) DESC LIMIT 500`;
+    const aggRows = db.query(sqlText).all(...where.params);
+    let rows = aggRows.map((r) => {
+      const group = {};
+      statsPipe.by.forEach((f, i) => {
+        group[f] = String(r[`g${i}`] ?? "");
+      });
+      return {
+        group,
+        count: statsPipe.agg === "count" ? Number(r.n ?? 0) : null,
+        dc: statsPipe.agg === "dc" ? Number(r.n ?? 0) : null
+      };
+    });
+    if (sortPipe) {
+      const f = sortPipe.field;
+      const val = (r) => {
+        if (f === "count")
+          return r.count ?? r.dc ?? 0;
+        if (f === "dc")
+          return r.dc ?? r.count ?? 0;
+        if (statsPipe.by.includes(f))
+          return r.group[f] ?? "";
+        throw new SplError(`stats \u306E\u7D50\u679C\u306F ${f} \u3067\u30BD\u30FC\u30C8\u3067\u304D\u307E\u305B\u3093`, sortPipe.pos);
+      };
+      rows = [...rows].sort((a, b) => {
+        const va = val(a);
+        const vb = val(b);
+        const c = typeof va === "number" && typeof vb === "number" ? va - vb : String(va).localeCompare(String(vb));
+        return sortPipe.desc ? -c : c;
+      });
+    }
+    if (headPipe)
+      rows = rows.slice(0, headPipe.n);
+    result.kind = "stats";
+    result.total = rows.length;
+    result.stats = {
+      agg: statsPipe.agg,
+      dcField: statsPipe.dcField,
+      by: [...statsPipe.by],
+      rows
+    };
+    return result;
+  }
+  const totalRow = db.query(`SELECT count(*) AS n FROM ${def.from} WHERE ${where.sql}`).get(...where.params);
+  result.total = Number(totalRow?.n ?? 0);
+  let orderBy = `${def.timeExpr} DESC, ${def.idExpr} DESC`;
+  if (sortPipe) {
+    const f = sortPipe.field;
+    if (f === "count" || f === "dc") {
+      throw new SplError(`\u30A4\u30D9\u30F3\u30C8\u306F ${f} \u3067\u30BD\u30FC\u30C8\u3067\u304D\u307E\u305B\u3093`, sortPipe.pos);
+    }
+    const expr = f === "time" ? def.timeExpr : fieldExpr(def, f);
+    orderBy = `${expr} ${sortPipe.desc ? "DESC" : "ASC"}, ${def.idExpr} DESC`;
+  }
+  const offset = headPipe ? 0 : opts.offset;
+  const limit = headPipe ? headPipe.n : Math.max(0, Math.min(opts.limit, LIMITS.MAX_EVENT_ROWS - Math.max(0, offset)));
+  const selectFields = def.eventFields.map((f) => `${fieldExpr(def, f)} AS "${f}"`).join(", ");
+  const page = db.query(`SELECT ${def.idExpr} AS id, ${def.timeExpr} AS time, ${selectFields}
+       FROM ${def.from} WHERE ${where.sql}
+       ORDER BY ${orderBy} LIMIT ? OFFSET ?`).all(...where.params, limit, offset);
+  result.rows = page.map((r) => {
+    const row = { id: Number(r.id), time: Number(r.time) };
+    for (const f of def.eventFields) {
+      const v = r[f];
+      row[f] = v === null || v === undefined ? null : String(v);
+    }
+    return row;
+  });
+  if (!headPipe && result.total > LIMITS.MAX_EVENT_ROWS && offset + result.rows.length >= LIMITS.MAX_EVENT_ROWS) {
+    result.notes.push(`\u30A4\u30D9\u30F3\u30C8\u53D6\u5F97\u304C\u4E0A\u9650\uFF08${LIMITS.MAX_EVENT_ROWS.toLocaleString()}\u4EF6\uFF09\u306B\u9054\u3057\u305F\u305F\u3081\u6253\u3061\u5207\u308A\u307E\u3057\u305F\u3002\u7DCF\u4EF6\u6570\u306F ${result.total.toLocaleString()} \u4EF6\u3067\u3059\u3002`);
+  }
+  return result;
+}
+function runTimeline(db, def, parsed, from, to) {
+  const spanMs = TIMELINE_SPANS.find((s) => (to - from) / s <= 120) ?? TIMELINE_SPANS[TIMELINE_SPANS.length - 1];
+  const where = buildWhere(def, { ...parsed, pipes: [] }, from, to);
+  const bucketExpr = `cast((${def.timeExpr} + ${JST_OFFSET_MS}) / ${spanMs} as integer) * ${spanMs} - ${JST_OFFSET_MS}`;
+  const rows = db.query(`SELECT ${bucketExpr} AS bucket, count(*) AS n FROM ${def.from} WHERE ${where.sql} GROUP BY bucket`).all(...where.params);
+  const counts = new Map(rows.map((r) => [Number(r.bucket), Number(r.n)]));
+  const first = Math.floor((from + JST_OFFSET_MS) / spanMs) * spanMs - JST_OFFSET_MS;
+  const last = Math.floor((Math.max(from, to - 1) + JST_OFFSET_MS) / spanMs) * spanMs - JST_OFFSET_MS;
+  const buckets = [];
+  let total = 0;
+  for (let b = first;b <= last; b += spanMs) {
+    const c = counts.get(b) ?? 0;
+    total += c;
+    buckets.push({ start: b, count: c });
+  }
+  return { spanMs, total, buckets };
+}
+function runFields(db, def, parsed, from, to, field) {
+  const where = buildWhere(def, { ...parsed, pipes: [] }, from, to);
+  const totalRow = db.query(`SELECT count(*) AS n FROM ${def.from} WHERE ${where.sql}`).get(...where.params);
+  const total = Number(totalRow?.n ?? 0);
+  if (field) {
+    const expr = fieldExpr(def, field);
+    const rows = db.query(`SELECT coalesce(${expr}, '') AS v, count(*) AS n FROM ${def.from} WHERE ${where.sql} GROUP BY v ORDER BY n DESC LIMIT 20`).all(...where.params);
+    return {
+      total,
+      values: rows.map((r) => ({
+        value: String(r.v ?? ""),
+        count: Number(r.n),
+        pct: total > 0 ? Math.round(Number(r.n) / total * 1000) / 10 : 0
+      }))
+    };
+  }
+  const fields = [];
+  {
+    const row = db.query(`SELECT count(*) AS present, count(distinct ${def.timeExpr}) AS dc FROM ${def.from} WHERE ${where.sql} AND ${def.timeExpr} IS NOT NULL`).get(...where.params);
+    fields.push({
+      name: "time",
+      label: "\u6642\u523B",
+      coverage: total > 0 ? Math.round(Number(row.present) / total * 1000) / 10 : 0,
+      distinct: Number(row.dc)
+    });
+  }
+  for (const [name, fdef] of Object.entries(def.fields)) {
+    const row = db.query(`SELECT count(*) AS present, count(distinct ${fdef.expr}) AS dc FROM ${def.from} WHERE ${where.sql} AND ${fdef.expr} IS NOT NULL AND ${fdef.expr} <> ''`).get(...where.params);
+    fields.push({
+      name,
+      label: fdef.label,
+      coverage: total > 0 ? Math.round(Number(row.present) / total * 1000) / 10 : 0,
+      distinct: Number(row.dc)
+    });
+  }
+  return { total, fields };
+}
+function topValues(db, def, field, from, to, limit = 50) {
+  const expr = fieldExpr(def, field);
+  const rows = db.query(`SELECT coalesce(${expr}, '') AS v, count(*) AS n FROM ${def.from} WHERE ${def.timeExpr} >= ? AND ${def.timeExpr} < ? GROUP BY v ORDER BY n DESC LIMIT ?`).all(from, to, limit);
+  return rows.map((r) => String(r.v ?? ""));
+}
+function quoteIfNeeded(v) {
+  return v === "" || /[\s"|]/.test(v) ? `"${v.replace(/"/g, "")}"` : v;
+}
+function runComplete(query, cursor, from, to) {
+  const empty = {
+    candidates: [],
+    replaceFrom: cursor,
+    replaceTo: cursor
+  };
+  const before = query.slice(0, cursor);
+  const segments = splSplitPipes(before);
+  const seg = segments[segments.length - 1];
+  const segIndex = segments.length - 1;
+  const tokens = splTokenize(seg.text);
+  const endsWithSpace = before.length === 0 || /\s/.test(before[before.length - 1]);
+  const searchTokens = splTokenize(splSplitPipes(query)[0]?.text ?? "");
+  let indexName = "blog";
+  for (const t of searchTokens) {
+    const m = /^index=([\s\S]*)$/.exec(t.text);
+    if (m && m[1])
+      indexName = m[1];
+  }
+  const def = INDEXES[indexName];
+  const fieldNames = def ? fieldNamesOf(def) : [];
+  let curText = "";
+  let curStart = cursor;
+  if (!endsWithSpace && tokens.length > 0) {
+    const last = tokens[tokens.length - 1];
+    curText = last.text;
+    curStart = seg.start + last.start;
+  }
+  const filterByPrefix = (cands, prefix, rangeFrom, rangeTo) => ({
+    candidates: cands.filter((c) => c.insert.toLowerCase().startsWith(prefix.toLowerCase())),
+    replaceFrom: rangeFrom,
+    replaceTo: rangeTo
+  });
+  if (segIndex === 0) {
+    const eqAt = curText.indexOf("=");
+    if (eqAt >= 0 && !curText.startsWith("index=")) {
+      const fieldName = curText.slice(0, eqAt).replace(/!$/, "");
+      if (fieldName === "time")
+        return empty;
+      if (def && fieldNames.includes(fieldName)) {
+        const valuePart = curText.slice(eqAt + 1).replace(/^["']/, "");
+        const values = topValues(def.openDb(), def, fieldName, from, to);
+        return filterByPrefix(values.map((v) => ({
+          insert: quoteIfNeeded(v),
+          label: v === "" ? "(\u7A7A)" : v,
+          kind: "value"
+        })), valuePart, curStart + eqAt + 1, cursor);
+      }
+      return empty;
+    }
+    if (curText.startsWith("index=")) {
+      const valuePart = curText.slice("index=".length);
+      return filterByPrefix(Object.keys(INDEXES).map((n) => ({
+        insert: n,
+        label: INDEXES[n].description,
+        kind: "index"
+      })), valuePart, curStart + "index=".length, cursor);
+    }
+    const cands = [
+      ...fieldNames.map((f) => ({
+        insert: `${f}=`,
+        label: def?.fields[f]?.label ?? f,
+        kind: "field"
+      })),
+      { insert: "index=", label: "index \u306E\u6307\u5B9A", kind: "keyword" }
+    ];
+    if (searchTokens.some((t) => t.text.includes("=") && !t.text.startsWith("index="))) {
+      cands.push({ insert: "OR", label: "\u6761\u4EF6\u306E OR", kind: "keyword" });
+    }
+    return filterByPrefix(cands, curText, curStart, cursor);
+  }
+  const isFirstToken = tokens.length === 0 || tokens.length === 1 && !endsWithSpace;
+  if (isFirstToken) {
+    return filterByPrefix(PIPE_COMMANDS.map((c) => ({
+      insert: c,
+      label: c,
+      kind: "command"
+    })), curText, curStart, cursor);
+  }
+  const cmd = tokens[0].text.toLowerCase();
+  const prevText = tokens.length >= 2 ? tokens[tokens.length - 2].text : "";
+  const fieldCands = fieldNames.map((f) => ({
+    insert: f,
+    label: def?.fields[f]?.label ?? f,
+    kind: "field"
+  }));
+  if (cmd === "stats") {
+    if (curText.startsWith("dc(") && !curText.includes(")")) {
+      const inner = curText.slice(3);
+      return filterByPrefix(fieldCands.map((c) => ({ ...c, insert: `${c.insert})` })), inner, curStart + 3, cursor);
+    }
+    if (prevText.toLowerCase() === "by" || curText.includes(",")) {
+      return filterByPrefix(fieldCands, curText.split(",").pop() ?? "", curStart, cursor);
+    }
+    return filterByPrefix([
+      { insert: "count", label: "\u4EF6\u6570", kind: "keyword" },
+      { insert: "dc(", label: "dc(field) \u30E6\u30CB\u30FC\u30AF\u6570", kind: "keyword" },
+      { insert: "by", label: "\u30B0\u30EB\u30FC\u30D4\u30F3\u30B0", kind: "keyword" }
+    ], curText, curStart, cursor);
+  }
+  if (cmd === "timechart") {
+    if (prevText.toLowerCase() === "by") {
+      return filterByPrefix(fieldCands, curText, curStart, cursor);
+    }
+    if (curText.startsWith("span=")) {
+      return filterByPrefix(SPAN_VALUES.map((s) => ({
+        insert: s,
+        label: s,
+        kind: "keyword"
+      })), curText, curStart, cursor);
+    }
+    return filterByPrefix([
+      ...SPAN_VALUES.map((s) => ({
+        insert: s,
+        label: s,
+        kind: "keyword"
+      })),
+      { insert: "count", label: "\u4EF6\u6570", kind: "keyword" },
+      { insert: "by", label: "\u7CFB\u5217\u5206\u3051", kind: "keyword" }
+    ], curText, curStart, cursor);
+  }
+  if (cmd === "sort") {
+    const neg = curText.startsWith("-");
+    const base = neg ? curText.slice(1) : curText;
+    const cands = [
+      { insert: "time", label: "\u6642\u523B", kind: "field" },
+      { insert: "count", label: "\u4EF6\u6570\uFF08stats\u7D50\u679C\uFF09", kind: "field" },
+      ...fieldCands
+    ].map((c) => neg ? { ...c, insert: `-${c.insert}` } : c);
+    return {
+      candidates: cands.filter((c) => (neg ? c.insert.slice(1) : c.insert).toLowerCase().startsWith(base.toLowerCase())),
+      replaceFrom: curStart,
+      replaceTo: cursor
+    };
+  }
+  if (cmd === "head") {
+    return filterByPrefix(["10", "50", "100", "500", "1000"].map((n) => ({
+      insert: n,
+      label: n,
+      kind: "keyword"
+    })), curText, curStart, cursor);
+  }
+  return empty;
+}
+function formatExport(res, def, format) {
+  if (res.kind !== "events") {
+    throw new SplError("\u66F8\u304D\u51FA\u3057\u306F\u30A4\u30D9\u30F3\u30C8\u7D50\u679C\u3067\u306E\u307F\u4F7F\u3048\u307E\u3059", 0);
+  }
+  if (format === "json") {
+    return {
+      contentType: "application/json; charset=utf-8",
+      filename: "events.json",
+      body: JSON.stringify(res.rows.map((r) => ({
+        time: new Date(r.time).toISOString(),
+        ...r
+      })), null, 2)
+    };
+  }
+  const esc = (v) => /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
+  const header = ["time", ...def.eventFields];
+  const lines = [header.join(",")];
+  for (const r of res.rows) {
+    lines.push(header.map((h) => esc(h === "time" ? new Date(r.time).toISOString() : String(r[h] ?? ""))).join(","));
+  }
+  return {
+    contentType: "text/csv; charset=utf-8",
+    filename: "events.csv",
+    body: lines.join(`
+`) + `
+`
+  };
+}
+function parseForQuery(query) {
+  const parsed = parseSpl(query, parserRegistry());
+  return { parsed, def: getIndex(parsed.index) };
+}
+var JST_OFFSET_MS = 32400000, TIMELINE_SPANS, PIPE_COMMANDS, SPAN_VALUES;
+var init_engine = __esm(() => {
+  init_spl();
+  init_indexes();
+  init_limits();
+  TIMELINE_SPANS = [
+    60000,
+    300000,
+    900000,
+    3600000,
+    10800000,
+    21600000,
+    43200000,
+    86400000,
+    604800000
+  ];
+  PIPE_COMMANDS = ["stats", "timechart", "sort", "head"];
+  SPAN_VALUES = ["span=5m", "span=15m", "span=1h", "span=6h", "span=1d"];
+});
+
+// server.ts
+import { existsSync as existsSync2 } from "fs";
+import { join, normalize } from "path";
+
+// src/auth.ts
+import { Database } from "bun:sqlite";
+import { createHash } from "crypto";
+var SESSION_COOKIES = ["__Secure-blog_session", "__Host-blog_session"];
+var blogDb = null;
+function openBlogDb() {
+  if (blogDb)
+    return blogDb;
+  const path = process.env.BLOG_DB_PATH;
+  if (!path)
+    return null;
+  try {
+    blogDb = new Database(path, { readonly: true });
+    return blogDb;
+  } catch {
+    return null;
+  }
+}
+function sha256Hex(text) {
+  return createHash("sha256").update(text).digest("hex");
+}
+function sessionTokenFromRequest(req) {
+  const auth = req.headers.get("authorization");
+  if (auth?.startsWith("Bearer "))
+    return auth.slice("Bearer ".length).trim();
+  const header = req.headers.get("cookie");
+  if (!header)
+    return "";
+  const jar = new Map;
+  for (const part of header.split(";")) {
+    const eqAt = part.indexOf("=");
+    if (eqAt < 0)
+      continue;
+    jar.set(part.slice(0, eqAt).trim(), decodeURIComponent(part.slice(eqAt + 1).trim()));
+  }
+  for (const name of SESSION_COOKIES) {
+    const v = jar.get(name);
+    if (v)
+      return v;
+  }
+  return "";
+}
+function authenticate(req) {
+  const db = openBlogDb();
+  if (!db)
+    return { user: null, reason: "unavailable" };
+  const token = sessionTokenFromRequest(req);
+  if (!token)
+    return { user: null, reason: "no-session" };
+  const row = db.query(`SELECT s.user_id AS userId, s.token_version AS sessionTokenVersion,
+              s.expires_at AS expiresAt, u.email AS email, u.role AS role,
+              u.status AS status, u.token_version AS userTokenVersion,
+              u.totp_enabled_at AS totpEnabledAt
+       FROM user_sessions s JOIN users u ON u.id = s.user_id
+       WHERE s.token_hash = ?`).get(sha256Hex(token));
+  if (!row)
+    return { user: null, reason: "no-session" };
+  if (Number(row.expiresAt) <= Date.now()) {
+    return { user: null, reason: "no-session" };
+  }
+  if (row.status !== "active")
+    return { user: null, reason: "no-session" };
+  if (Number(row.sessionTokenVersion) !== Number(row.userTokenVersion)) {
+    return { user: null, reason: "no-session" };
+  }
+  if (row.role !== "admin")
+    return { user: null, reason: "not-admin" };
+  if (!row.totpEnabledAt) {
+    const pk = db.query(`SELECT id FROM passkeys WHERE user_id = ? LIMIT 1`).get(row.userId);
+    if (!pk)
+      return { user: null, reason: "no-second-factor" };
+  }
+  return { user: { id: Number(row.userId), email: String(row.email) } };
+}
+
+// src/api.ts
+init_spl();
+init_indexes();
+init_engine();
+
+// src/search-runner.ts
+init_limits();
+init_spl();
+import { existsSync } from "fs";
+import { fileURLToPath } from "url";
+
+class SearchTimeoutError extends Error {
+  status = 504;
+  constructor() {
+    super(`\u691C\u7D22\u304C\u30BF\u30A4\u30E0\u30A2\u30A6\u30C8\u3057\u307E\u3057\u305F\uFF08${LIMITS.QUERY_TIMEOUT_MS / 1000}\u79D2\uFF09\u3002\u671F\u9593\u3092\u7D5E\u308B\u304B\u6761\u4EF6\u3092\u898B\u76F4\u3057\u3066\u304F\u3060\u3055\u3044\u3002`);
+  }
+}
+var running = 0;
+var waiters = [];
+async function acquireSlot() {
+  if (running < LIMITS.MAX_CONCURRENT_SEARCHES) {
+    running++;
+    return;
+  }
+  await new Promise((resolve) => waiters.push(resolve));
+  running++;
+}
+function releaseSlot() {
+  running--;
+  const next = waiters.shift();
+  if (next)
+    next();
+}
+function workerPath() {
+  const bundled = fileURLToPath(new URL("./search-worker.mjs", import.meta.url));
+  if (existsSync(bundled))
+    return bundled;
+  return fileURLToPath(new URL("./search-worker.ts", import.meta.url));
+}
+function dbPathEnv() {
+  const out = {};
+  for (const [k, v] of Object.entries(process.env)) {
+    if (/_DB_PATH$/.test(k) && typeof v === "string" && v)
+      out[k] = v;
+  }
+  return out;
+}
+async function runSearchWithTimeout(job, timeoutMs = LIMITS.QUERY_TIMEOUT_MS) {
+  await acquireSlot();
+  let worker = null;
+  try {
+    try {
+      worker = new Worker(workerPath());
+    } catch {
+      worker = null;
+    }
+    if (!worker) {
+      await Promise.resolve().then(() => init_engine());
+      const { parsed, def } = parseForQuery(job.query);
+      return runSearch(def.openDb(), def, parsed, {
+        from: job.from,
+        to: job.to,
+        limit: job.limit,
+        offset: job.offset,
+        baseOnly: job.baseOnly
+      });
+    }
+    const w = worker;
+    return await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        try {
+          w.terminate();
+        } catch {}
+        reject(new SearchTimeoutError);
+      }, timeoutMs);
+      w.onmessage = (e) => {
+        clearTimeout(timer);
+        const msg = e.data;
+        if (msg.ok && msg.result) {
+          resolve(msg.result);
+        } else if (msg.error && msg.error.position !== undefined) {
+          reject(new SplError(msg.error.message, msg.error.position, msg.error.length ?? 0));
+        } else {
+          reject(new Error(msg.error?.message ?? "\u691C\u7D22\u306B\u5931\u6557\u3057\u307E\u3057\u305F"));
+        }
+      };
+      w.onerror = (e) => {
+        clearTimeout(timer);
+        reject(new Error(e.message || "\u691C\u7D22\u30EF\u30FC\u30AB\u30FC\u3067\u30A8\u30E9\u30FC\u304C\u767A\u751F\u3057\u307E\u3057\u305F"));
+      };
+      w.postMessage({ ...job, env: dbPathEnv() });
+    });
+  } finally {
+    try {
+      worker?.terminate();
+    } catch {}
+    releaseSlot();
+  }
+}
+
+// src/api.ts
+init_limits();
+
+// src/store.ts
+init_limits();
+import { Database as Database3 } from "bun:sqlite";
+import { mkdirSync } from "fs";
+import { dirname } from "path";
+var db = null;
+function ownDb() {
+  if (db)
+    return db;
+  const path = process.env.LP_DB_PATH ?? "data/log-platform.db";
+  if (path !== ":memory:") {
+    mkdirSync(dirname(path), { recursive: true });
+  }
+  db = new Database3(path, { create: true });
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS saved_searches (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL,
+      name TEXT NOT NULL,
+      query TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS saved_searches_user ON saved_searches(user_id);
+    CREATE TABLE IF NOT EXISTS search_history (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL,
+      query TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS search_history_user ON search_history(user_id, id DESC);
+    CREATE TABLE IF NOT EXISTS dashboards (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL,
+      name TEXT NOT NULL,
+      definition TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS dashboards_user ON dashboards(user_id);
+    CREATE TABLE IF NOT EXISTS audit_log (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL,
+      user_email TEXT NOT NULL DEFAULT '',
+      query TEXT NOT NULL,
+      from_ms INTEGER NOT NULL,
+      to_ms INTEGER NOT NULL,
+      result_count INTEGER NOT NULL DEFAULT 0,
+      kind TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS audit_log_created ON audit_log(created_at);
+  `);
+  return db;
+}
+function listSavedSearches(userId) {
+  const rows = ownDb().query(`SELECT id, name, query, created_at AS createdAt FROM saved_searches WHERE user_id = ? ORDER BY id DESC`).all(userId);
+  return rows.map((r) => ({ ...r, id: Number(r.id), createdAt: Number(r.createdAt) }));
+}
+function createSavedSearch(userId, name, query) {
+  const now = Date.now();
+  const row = ownDb().query(`INSERT INTO saved_searches (user_id, name, query, created_at) VALUES (?, ?, ?, ?) RETURNING id, name, query, created_at AS createdAt`).get(userId, name, query, now);
+  return { ...row, id: Number(row.id), createdAt: Number(row.createdAt) };
+}
+function deleteSavedSearch(userId, id) {
+  const res = ownDb().query(`DELETE FROM saved_searches WHERE id = ? AND user_id = ?`).run(id, userId);
+  return res.changes > 0;
+}
+var HISTORY_KEEP = 200;
+function recordHistory(userId, query) {
+  const d = ownDb();
+  d.query(`INSERT INTO search_history (user_id, query, created_at) VALUES (?, ?, ?)`).run(userId, query, Date.now());
+  d.query(`DELETE FROM search_history WHERE user_id = ? AND id NOT IN (
+       SELECT id FROM search_history WHERE user_id = ? ORDER BY id DESC LIMIT ?
+     )`).run(userId, userId, HISTORY_KEEP);
+}
+function listHistory(userId, limit = 50) {
+  const rows = ownDb().query(`SELECT id, query, created_at AS createdAt FROM search_history WHERE user_id = ? ORDER BY id DESC LIMIT ?`).all(userId, limit);
+  return rows.map((r) => ({ ...r, id: Number(r.id), createdAt: Number(r.createdAt) }));
+}
+function clearHistory(userId) {
+  ownDb().query(`DELETE FROM search_history WHERE user_id = ?`).run(userId);
+}
+function validateDashboardDefinition(def) {
+  if (!def || typeof def !== "object") {
+    throw new Error("\u30C0\u30C3\u30B7\u30E5\u30DC\u30FC\u30C9\u5B9A\u7FA9\u304C\u4E0D\u6B63\u3067\u3059");
+  }
+  const d = def;
+  const name = typeof d.name === "string" ? d.name : "";
+  if (!name.trim())
+    throw new Error("\u30C0\u30C3\u30B7\u30E5\u30DC\u30FC\u30C9\u540D\u304C\u5FC5\u8981\u3067\u3059");
+  const panelsIn = Array.isArray(d.panels) ? d.panels : [];
+  const panels = panelsIn.map((p, i) => {
+    const pp = p ?? {};
+    const viz = pp.viz === "stats" || pp.viz === "timechart" ? pp.viz : "events";
+    const chart = pp.chart === "bar" || pp.chart === "area" || pp.chart === "pie" ? pp.chart : "line";
+    return {
+      id: typeof pp.id === "string" && pp.id ? pp.id : `panel-${i + 1}`,
+      title: typeof pp.title === "string" ? pp.title : "",
+      query: typeof pp.query === "string" ? pp.query : "",
+      viz,
+      chart
+    };
+  });
+  const varsIn = Array.isArray(d.variables) ? d.variables : [];
+  const variables = varsIn.map((v) => {
+    const vv = v ?? {};
+    return {
+      name: typeof vv.name === "string" ? vv.name : "",
+      type: vv.type === "dropdown" ? "dropdown" : "text",
+      field: typeof vv.field === "string" ? vv.field : undefined,
+      index: typeof vv.index === "string" ? vv.index : undefined,
+      default: typeof vv.default === "string" ? vv.default : undefined
+    };
+  }).filter((v) => v.name);
+  return {
+    name,
+    panels,
+    variables,
+    defaultPeriod: typeof d.defaultPeriod === "string" ? d.defaultPeriod : "24h"
+  };
+}
+function rowToDashboard(r) {
+  return {
+    id: Number(r.id),
+    name: r.name,
+    definition: JSON.parse(r.definition),
+    createdAt: Number(r.createdAt),
+    updatedAt: Number(r.updatedAt)
+  };
+}
+function listDashboards(userId) {
+  const rows = ownDb().query(`SELECT id, name, definition, created_at AS createdAt, updated_at AS updatedAt FROM dashboards WHERE user_id = ? ORDER BY updated_at DESC`).all(userId);
+  return rows.map(rowToDashboard);
+}
+function getDashboard(userId, id) {
+  const row = ownDb().query(`SELECT id, name, definition, created_at AS createdAt, updated_at AS updatedAt FROM dashboards WHERE id = ? AND user_id = ?`).get(id, userId);
+  return row ? rowToDashboard(row) : null;
+}
+function createDashboard(userId, def) {
+  const now = Date.now();
+  const row = ownDb().query(`INSERT INTO dashboards (user_id, name, definition, created_at, updated_at) VALUES (?, ?, ?, ?, ?) RETURNING id, name, definition, created_at AS createdAt, updated_at AS updatedAt`).get(userId, def.name, JSON.stringify(def), now, now);
+  return rowToDashboard(row);
+}
+function updateDashboard(userId, id, def) {
+  const res = ownDb().query(`UPDATE dashboards SET name = ?, definition = ?, updated_at = ? WHERE id = ? AND user_id = ?`).run(def.name, JSON.stringify(def), Date.now(), id, userId);
+  if (res.changes === 0)
+    return null;
+  return getDashboard(userId, id);
+}
+function deleteDashboard(userId, id) {
+  const res = ownDb().query(`DELETE FROM dashboards WHERE id = ? AND user_id = ?`).run(id, userId);
+  return res.changes > 0;
+}
+function recordAudit(entry) {
+  ownDb().query(`INSERT INTO audit_log (user_id, user_email, query, from_ms, to_ms, result_count, kind, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(entry.userId, entry.userEmail, entry.query, entry.fromMs, entry.toMs, entry.resultCount, entry.kind, entry.createdAt ?? Date.now());
+}
+function purgeAuditLog(now = Date.now()) {
+  const res = ownDb().query(`DELETE FROM audit_log WHERE created_at < ?`).run(now - LIMITS.AUDIT_RETENTION_MS);
+  return res.changes;
+}
+
+// src/api.ts
+function json(body, status = 200, headers = {}) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8", ...headers }
+  });
+}
+function errorResponse(e) {
+  if (e instanceof SearchTimeoutError) {
+    return json({ error: e.message }, 504);
+  }
+  if (e instanceof SplError) {
+    return json({ error: e.message, position: e.position, length: e.length }, 400);
+  }
+  if (e instanceof Error)
+    return json({ error: e.message }, 400);
+  return json({ error: "\u4E0D\u660E\u306A\u30A8\u30E9\u30FC\u304C\u767A\u751F\u3057\u307E\u3057\u305F" }, 500);
+}
+async function readBody(req) {
+  try {
+    const parsed = await req.json();
+    if (parsed && typeof parsed === "object") {
+      return parsed;
+    }
+  } catch {}
+  throw new Error("JSON \u30DC\u30C7\u30A3\u304C\u4E0D\u6B63\u3067\u3059");
+}
+function periodOf(body) {
+  const from = Number(body.from);
+  const to = Number(body.to);
+  if (!Number.isFinite(from) || !Number.isFinite(to) || from >= to) {
+    throw new Error("\u671F\u9593\uFF08from / to\uFF09\u304C\u4E0D\u6B63\u3067\u3059");
+  }
+  if (to - from > LIMITS.MAX_RANGE_MS) {
+    throw new Error("\u671F\u9593\u304C\u9577\u3059\u304E\u307E\u3059\uFF08\u6700\u59271\u5E74\u307E\u3067\uFF09");
+  }
+  return { from, to };
+}
+function requireQuery(body) {
+  const q = body.query;
+  if (typeof q !== "string")
+    throw new Error("query \u304C\u5FC5\u8981\u3067\u3059");
+  return q;
+}
+async function handleApi(req, url) {
+  const auth = authenticate(req);
+  if (!auth.user) {
+    if (auth.reason === "unavailable") {
+      return json({ error: "\u8A8D\u8A3C\u57FA\u76E4\uFF08\u30D6\u30ED\u30B0DB\uFF09\u306B\u63A5\u7D9A\u3067\u304D\u307E\u305B\u3093\u3002BLOG_DB_PATH \u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044\u3002", reason: auth.reason }, 503);
+    }
+    if (auth.reason === "not-admin") {
+      return json({ error: "\u904B\u55B6\u8005\u6A29\u9650\u304C\u5FC5\u8981\u3067\u3059\u3002", reason: auth.reason }, 403);
+    }
+    if (auth.reason === "no-second-factor") {
+      return json({ error: "\u904B\u55B6\u8005\u30A2\u30AB\u30A6\u30F3\u30C8\u306B\u306F2\u8981\u7D20\u8A8D\u8A3C\uFF08TOTP\u307E\u305F\u306F\u30D1\u30B9\u30AD\u30FC\uFF09\u306E\u8A2D\u5B9A\u304C\u5FC5\u8981\u3067\u3059\u3002", reason: auth.reason }, 403);
+    }
+    return json({ error: "\u30ED\u30B0\u30A4\u30F3\u304C\u5FC5\u8981\u3067\u3059\u3002", reason: auth.reason }, 401);
+  }
+  const user = auth.user;
+  const path = url.pathname;
+  const method = req.method;
+  try {
+    if (path === "/api/me" && method === "GET") {
+      return json({ id: user.id, email: user.email });
+    }
+    if (path === "/api/indexes" && method === "GET") {
+      return json({
+        indexes: Object.values(INDEXES).map((d) => ({
+          name: d.name,
+          description: d.description,
+          fields: [
+            { name: "time", label: "\u6642\u523B" },
+            ...Object.entries(d.fields).map(([name, f]) => ({
+              name,
+              label: f.label
+            }))
+          ],
+          eventFields: d.eventFields
+        }))
+      });
+    }
+    if (path === "/api/search" && method === "POST") {
+      const body = await readBody(req);
+      const query = requireQuery(body);
+      const { from, to } = periodOf(body);
+      const limit = Math.min(LIMITS.SEARCH_PAGE_LIMIT, Math.max(1, Number(body.limit ?? 50) || 50));
+      const offset = Math.max(0, Number(body.offset ?? 0) || 0);
+      const baseOnly = body.baseOnly === true;
+      const result = await runSearchWithTimeout({
+        query,
+        from,
+        to,
+        limit,
+        offset,
+        baseOnly
+      });
+      if (body.recordHistory !== false) {
+        recordHistory(user.id, query);
+      }
+      if (!baseOnly) {
+        recordAudit({
+          userId: user.id,
+          userEmail: user.email,
+          query,
+          fromMs: from,
+          toMs: to,
+          resultCount: result.total,
+          kind: result.kind
+        });
+      }
+      return json(result);
+    }
+    if (path === "/api/timeline" && method === "POST") {
+      const body = await readBody(req);
+      const query = requireQuery(body);
+      const { from, to } = periodOf(body);
+      const { parsed, def } = parseForQuery(query);
+      return json(runTimeline(def.openDb(), def, parsed, from, to));
+    }
+    if (path === "/api/fields" && method === "POST") {
+      const body = await readBody(req);
+      const query = requireQuery(body);
+      const { from, to } = periodOf(body);
+      const field = typeof body.field === "string" && body.field ? body.field : undefined;
+      const { parsed, def } = parseForQuery(query);
+      if (field && !def.fields[field]) {
+        throw new Error(`\u672A\u77E5\u306E\u30D5\u30A3\u30FC\u30EB\u30C9\u3067\u3059: ${field}`);
+      }
+      return json(runFields(def.openDb(), def, parsed, from, to, field));
+    }
+    if (path === "/api/complete" && method === "POST") {
+      const body = await readBody(req);
+      const query = requireQuery(body);
+      const cursor = Math.max(0, Math.min(query.length, Number(body.cursor ?? query.length) || 0));
+      const now = Date.now();
+      const from = Number.isFinite(Number(body.from)) ? Number(body.from) : now - 30 * 86400000;
+      const to = Number.isFinite(Number(body.to)) ? Number(body.to) : now;
+      return json(runComplete(query, cursor, from, to));
+    }
+    if (path === "/api/validate" && method === "POST") {
+      const body = await readBody(req);
+      const query = requireQuery(body);
+      try {
+        parseForQuery(query);
+        return json({ ok: true });
+      } catch (e) {
+        if (e instanceof SplError) {
+          return json({
+            ok: false,
+            position: e.position,
+            length: e.length,
+            message: e.message
+          });
+        }
+        throw e;
+      }
+    }
+    if (path === "/api/export" && method === "GET") {
+      const query = url.searchParams.get("query") ?? "";
+      const { from, to } = periodOf({
+        from: Number(url.searchParams.get("from")),
+        to: Number(url.searchParams.get("to"))
+      });
+      const format = url.searchParams.get("format") === "json" ? "json" : "csv";
+      const { def } = parseForQuery(query);
+      const res = await runSearchWithTimeout({
+        query,
+        from,
+        to,
+        limit: LIMITS.MAX_EVENT_ROWS,
+        offset: 0
+      });
+      const out = formatExport(res, def, format);
+      recordAudit({
+        userId: user.id,
+        userEmail: user.email,
+        query,
+        fromMs: from,
+        toMs: to,
+        resultCount: res.rows.length,
+        kind: "export"
+      });
+      return new Response(out.body, {
+        headers: {
+          "content-type": out.contentType,
+          "content-disposition": `attachment; filename="${out.filename}"`
+        }
+      });
+    }
+    if (path === "/api/saved" && method === "GET") {
+      return json({ saved: listSavedSearches(user.id) });
+    }
+    if (path === "/api/saved" && method === "POST") {
+      const body = await readBody(req);
+      const name = typeof body.name === "string" ? body.name.trim() : "";
+      const query = requireQuery(body);
+      if (!name)
+        throw new Error("\u540D\u524D\u304C\u5FC5\u8981\u3067\u3059");
+      return json({ saved: createSavedSearch(user.id, name, query) }, 201);
+    }
+    const savedDel = /^\/api\/saved\/(\d+)$/.exec(path);
+    if (savedDel && method === "DELETE") {
+      const ok = deleteSavedSearch(user.id, Number(savedDel[1]));
+      return json({ ok }, ok ? 200 : 404);
+    }
+    if (path === "/api/history" && method === "GET") {
+      return json({ history: listHistory(user.id) });
+    }
+    if (path === "/api/history" && method === "DELETE") {
+      clearHistory(user.id);
+      return json({ ok: true });
+    }
+    if (path === "/api/dashboards" && method === "GET") {
+      return json({ dashboards: listDashboards(user.id) });
+    }
+    if (path === "/api/dashboards" && method === "POST") {
+      const body = await readBody(req);
+      const def = validateDashboardDefinition(body.definition);
+      return json({ dashboard: createDashboard(user.id, def) }, 201);
+    }
+    const dashMatch = /^\/api\/dashboards\/(\d+)$/.exec(path);
+    if (dashMatch && method === "GET") {
+      const dash = getDashboard(user.id, Number(dashMatch[1]));
+      return dash ? json({ dashboard: dash }) : json({ error: "\u898B\u3064\u304B\u308A\u307E\u305B\u3093" }, 404);
+    }
+    if (dashMatch && method === "PUT") {
+      const body = await readBody(req);
+      const def = validateDashboardDefinition(body.definition);
+      const dash = updateDashboard(user.id, Number(dashMatch[1]), def);
+      return dash ? json({ dashboard: dash }) : json({ error: "\u898B\u3064\u304B\u308A\u307E\u305B\u3093" }, 404);
+    }
+    if (dashMatch && method === "DELETE") {
+      const ok = deleteDashboard(user.id, Number(dashMatch[1]));
+      return json({ ok }, ok ? 200 : 404);
+    }
+    return json({ error: "\u672A\u5B9A\u7FA9\u306E\u30A8\u30F3\u30C9\u30DD\u30A4\u30F3\u30C8\u3067\u3059" }, 404);
+  } catch (e) {
+    return errorResponse(e);
+  }
+}
+
+// server.ts
+init_limits();
+function resolveClientDist() {
+  if (process.env.LP_CLIENT_DIST)
+    return process.env.LP_CLIENT_DIST;
+  const candidates = [
+    join(import.meta.dir, "client-dist"),
+    join(import.meta.dir, "..", "client-dist")
+  ];
+  for (const c of candidates) {
+    if (existsSync2(join(c, "index.html")))
+      return c;
+  }
+  return candidates[0];
+}
+var CLIENT_DIST = resolveClientDist();
+var MIME = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".webp": "image/webp",
+  ".ico": "image/x-icon"
+};
+function originOk(req, url) {
+  const sfs = req.headers.get("sec-fetch-site");
+  if (sfs && sfs === "cross-site")
+    return false;
+  const origin = req.headers.get("origin");
+  if (origin) {
+    try {
+      if (new URL(origin).host !== url.host)
+        return false;
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+async function serveStatic(pathname) {
+  const rel = pathname === "/" ? "index.html" : pathname.slice(1);
+  const safe = normalize(rel);
+  if (safe.startsWith(".."))
+    return new Response("not found", { status: 404 });
+  const file = Bun.file(join(CLIENT_DIST, safe));
+  if (await file.exists()) {
+    const ext = safe.slice(safe.lastIndexOf("."));
+    return new Response(file, {
+      headers: { "content-type": MIME[ext] ?? "application/octet-stream" }
+    });
+  }
+  const index = Bun.file(join(CLIENT_DIST, "index.html"));
+  if (await index.exists()) {
+    return new Response(index, {
+      headers: { "content-type": MIME[".html"] }
+    });
+  }
+  return new Response("log platform client is not built yet (run: bun run build:client)", { status: 503, headers: { "content-type": "text/plain; charset=utf-8" } });
+}
+async function handleRequest(req) {
+  const url = new URL(req.url);
+  if (url.pathname.startsWith("/api/")) {
+    if (req.method !== "GET" && !originOk(req, url)) {
+      return new Response(JSON.stringify({ error: "cross-site request refused" }), {
+        status: 403,
+        headers: { "content-type": "application/json; charset=utf-8" }
+      });
+    }
+    return handleApi(req, url);
+  }
+  if (req.method !== "GET" && req.method !== "HEAD") {
+    return new Response("method not allowed", { status: 405 });
+  }
+  return serveStatic(url.pathname);
+}
+if (import.meta.main) {
+  const port = Number(process.env.PORT ?? 8741);
+  try {
+    const removed = purgeAuditLog();
+    if (removed > 0)
+      console.log(`audit log purged: ${removed} rows`);
+  } catch (e) {
+    console.error("audit log purge failed", e);
+  }
+  const purgeTimer = setInterval(() => {
+    try {
+      purgeAuditLog();
+    } catch (e) {
+      console.error("audit log purge failed", e);
+    }
+  }, LIMITS.AUDIT_PURGE_INTERVAL_MS);
+  purgeTimer.unref?.();
+  Bun.serve({ port, fetch: handleRequest });
+  console.log(`parumenn log platform listening on :${port}`);
+}
+export {
+  handleRequest
+};

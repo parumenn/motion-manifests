@@ -1,0 +1,21 @@
+# ログ基盤専用 ArgoCD Application
+# motion-app（path=.）がこのマニフェストを適用して log-platform-site アプリを登録する（app-of-apps）。
+# log-platform-site は log-platform/manifests/ 配下だけを管理する。実ファイルは log-platform/app/ と log-platform/server/（git-sync が配信）。
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: log-platform-site
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/parumenn/motion-manifests
+    targetRevision: HEAD
+    path: log-platform/manifests
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: default
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
