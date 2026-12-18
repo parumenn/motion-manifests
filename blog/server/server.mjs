@@ -32091,6 +32091,14 @@ function isListedInBlog(a) {
 function isPubliclyIndexed(a) {
   return isLiveArticle(a) && visibilityOf(a) === "public";
 }
+function blogIdsWithPublicArticles(rows) {
+  const ids = new Set;
+  for (const a of rows) {
+    if (isPubliclyIndexed(a))
+      ids.add(a.blogId ?? 1);
+  }
+  return ids;
+}
 function clampedModified(a) {
   const pub = a.publishedAt ?? a.createdAt;
   return a.updatedAt.getTime() >= pub.getTime() ? a.updatedAt : pub;
@@ -35469,7 +35477,7 @@ var Actions = {
     }
   }),
   getSeoFiles: defineAction({
-    description: "Generates sitemap.xml, RSS, and robots.txt from the published articles of one blog (defaults to the host-resolved / legacy blog). A non-indexable blog gets an empty sitemap, an empty feed, and a Disallow-all robots.txt.",
+    description: "Generates sitemap.xml, RSS, and robots.txt from the published articles of one blog (defaults to the host-resolved / legacy blog). A non-indexable blog gets an empty sitemap, an empty feed, and a Disallow-all robots.txt. J-162: an indexable blog with no published article yet is served exactly the same way until its first article is published.",
     request: object({
       blogId: number2().int().positive().optional(),
       lang: string2().max(8).optional()
@@ -35490,7 +35498,8 @@ var Actions = {
       const feedLang = args.lang && languageDef(args.lang) ? args.lang : null;
       const siteTitle = blog ? blogNameFor(blog, feedLang, isLegacy ? settings2.siteTitle : blog.name) : settings2.siteTitle;
       const siteDescription = blog ? blogDescriptionFor(blog, feedLang, isLegacy ? settings2.siteDescription : blog.description) : settings2.siteDescription;
-      if (blog && !isLegacy && !blog.indexable) {
+      const allLive = (await db.select().from(articles).where(eq(articles.status, "published")).orderBy(desc(articles.publishedAt))).filter((a) => (a.blogId ?? 1) === blogId && isPubliclyIndexed(a));
+      if (blog && !isLegacy && (!blog.indexable || allLive.length === 0)) {
         return {
           sitemap: `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
@@ -35507,7 +35516,6 @@ var Actions = {
 Disallow: /`
         };
       }
-      const allLive = (await db.select().from(articles).where(eq(articles.status, "published")).orderBy(desc(articles.publishedAt))).filter((a) => (a.blogId ?? 1) === blogId && isPubliclyIndexed(a));
       const rows = allLive.filter((a) => isDefaultEdition(a));
       const byGroup = new Map;
       for (const a of allLive) {
@@ -36113,7 +36121,7 @@ Sitemap: ${base}/sitemap.xml`;
     }
   }),
   getPortalInfo: defineAction({
-    description: "Public portal payload: platform name/description, the directory of public blogs (active + indexable) with article counts and owners, the PERK-M priority-display spots currently in their window (PR-flagged, rotation order), and the newest published articles across those blogs. The `latest` representatives follow the edition preference order for displayLang (display language \u2192 English \u2192 default edition, J-128); without displayLang they are the default editions.",
+    description: "Public portal payload: platform name/description, the directory of public blogs (active + indexable + at least one published article, J-162) with article counts and owners, the PERK-M priority-display spots currently in their window (PR-flagged, rotation order), and the newest published articles across those blogs. The `latest` representatives follow the edition preference order for displayLang (display language \u2192 English \u2192 default edition, J-128); without displayLang they are the default editions.",
     request: object({
       displayLang: string2().max(8).optional()
     }),
@@ -36141,10 +36149,11 @@ Sitemap: ${base}/sitemap.xml`;
       const name = (await getRawSetting(ctx, "portal_name")).trim() || "\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9";
       const description = (await getRawSetting(ctx, "portal_description")).trim() || "\u500B\u4EBA\u30D6\u30ED\u30B0\u3084\u500B\u4EBA\u30CB\u30E5\u30FC\u30B9\u30B5\u30A4\u30C8\u3092\u4F5C\u308C\u308B\u30D6\u30ED\u30B0\u30D7\u30E9\u30C3\u30C8\u30D5\u30A9\u30FC\u30E0\u3002";
       const blogRows = await db.select().from(blogs);
-      const eligible = blogRows.filter((b) => b.status === "active" && !b.deletedAt && (b.indexable || b.slug === LEGACY_BLOG_SLUG));
+      const publishedRows = (await db.select().from(articles).where(eq(articles.status, "published"))).filter((a) => isPubliclyIndexed(a));
+      const blogsWithPublic = blogIdsWithPublicArticles(publishedRows);
+      const eligible = blogRows.filter((b) => b.status === "active" && !b.deletedAt && (b.indexable || b.slug === LEGACY_BLOG_SLUG) && (b.slug === LEGACY_BLOG_SLUG || blogsWithPublic.has(b.id)));
       const accountRows = await db.select().from(accounts);
       const userRows = await db.select().from(users);
-      const publishedRows = (await db.select().from(articles).where(eq(articles.status, "published"))).filter((a) => isPubliclyIndexed(a));
       const published = publishedRows.filter((a) => isDefaultEdition(a));
       const byBlog = new Map;
       for (const a of published) {
@@ -63782,6 +63791,27 @@ async function blogPathRedirectTarget(blog, path) {
 function isPublicLiveRow(r) {
   return isLiveRow(r) && visibilityOf(r) === "public";
 }
+var blogsWithPublicCache = null;
+async function blogIdsWithPublicLiveArticles() {
+  if (blogsWithPublicCache && Date.now() - blogsWithPublicCache.at < 30000) {
+    return blogsWithPublicCache.ids;
+  }
+  const rows = await db.select().from(articles).where(eq(articles.status, "published"));
+  const ids = new Set;
+  for (const a of rows) {
+    if (isPublicLiveRow(a))
+      ids.add(a.blogId ?? 1);
+  }
+  blogsWithPublicCache = { at: Date.now(), ids };
+  return ids;
+}
+async function ssrBlogNoindex(blog) {
+  if (!blog || blog.slug === LEGACY_BLOG_SLUG)
+    return false;
+  if (!blog.indexable)
+    return true;
+  return !(await blogIdsWithPublicLiveArticles()).has(blog.id);
+}
 var SSR_UI = {
   ja: ja_default,
   en: en_default2,
@@ -64632,7 +64662,7 @@ async function smartFormatFeed(resolution) {
     channelBase = baseForBlog(blog);
     channelLink = `${channelBase}/`;
     channelDescription = blog.description;
-    eligible = blog.indexable || blog.slug === LEGACY_BLOG_SLUG ? [blog] : [];
+    eligible = (blog.indexable || blog.slug === LEGACY_BLOG_SLUG) && (blog.slug === LEGACY_BLOG_SLUG || (await blogIdsWithPublicLiveArticles()).has(blog.id)) ? [blog] : [];
   } else {
     return null;
   }
@@ -65042,7 +65072,7 @@ ${sections}`
   if (!def)
     return null;
   const blogs2 = blogsOf(def);
-  const memberList = blogs2.map((b) => `        <li><a href="${escapeHtml(baseForBlog(b))}/">${escapeHtml(blogNameFor(b, uiLang))}</a> \u2014 ${escapeHtml(blogDescriptionFor(b, uiLang))}\uFF08${(byBlog.get(b.id) ?? []).length}${ssrT(uiLang, "articlesCountSuffix")}\uFF09</li>`).join(`
+  const memberList = blogs2.filter((b) => (byBlog.get(b.id) ?? []).length > 0).map((b) => `        <li><a href="${escapeHtml(baseForBlog(b))}/">${escapeHtml(blogNameFor(b, uiLang))}</a> \u2014 ${escapeHtml(blogDescriptionFor(b, uiLang))}\uFF08${(byBlog.get(b.id) ?? []).length}${ssrT(uiLang, "articlesCountSuffix")}\uFF09</li>`).join(`
 `);
   const latest = blogs2.flatMap((b) => (byBlog.get(b.id) ?? []).map((a) => ({ a, b }))).sort((x, y) => newestFirst(x.a, y.a)).slice(0, 15);
   const perBlog = blogs2.filter((b) => (byBlog.get(b.id) ?? []).length > 0).map((b) => `      <h2>${escapeHtml(blogNameFor(b, uiLang))}</h2>
@@ -66178,7 +66208,7 @@ ${approvedComments.map((c) => `          <div>
         redirectHash: requestedLang ? `#/${langUrlPrefix(requestedLang)}/article/${a.slug}` : `#/article/${a.slug}`,
         siteName: ssrSiteTitle(site, uiLang),
         logoSrc: logoSrcFor(site.blog, mediaKeys, uiLang),
-        noindex: !!site.blog && site.blog.slug !== LEGACY_BLOG_SLUG && !site.blog.indexable,
+        noindex: await ssrBlogNoindex(site.blog),
         body: `${breadcrumbHtml}
 ${site.blog && site.blog.slug !== LEGACY_BLOG_SLUG ? ssrBlogIdentity(site.blog, mediaKeys, true, uiLang) : ""}
       <article>
@@ -66402,7 +66432,7 @@ ${list}
       redirectHash: hashForLang(`#/author/${account.id}`),
       siteName: ssrSiteTitle(site, uiLang),
       logoSrc: logoSrcFor(site.blog, mediaKeys, uiLang),
-      noindex: !!site.blog && site.blog.slug !== LEGACY_BLOG_SLUG && !site.blog.indexable,
+      noindex: await ssrBlogNoindex(site.blog),
       uiLang,
       body: `      <h1>${escapeHtml(displayName)}</h1>${profileHtml}
       <p><a href="${PORTAL_BASE}/author/${account.id}">${ssrT(uiLang, "allBlogsAuthorPage")}</a></p>
@@ -66454,7 +66484,7 @@ ${list}
       canonical: `${site.base}${path}`,
       siteName: ssrSiteTitle(site, uiLang),
       logoSrc: logoSrcFor(site.blog, mediaKeys, uiLang),
-      noindex: !!site.blog && site.blog.slug !== LEGACY_BLOG_SLUG && !site.blog.indexable,
+      noindex: await ssrBlogNoindex(site.blog),
       uiLang,
       body: `${site.blog && site.blog.slug !== LEGACY_BLOG_SLUG ? ssrBlogIdentity(site.blog, mediaKeys, true, uiLang) : ""}
       <h1>${escapeHtml(ssrT(uiLang, isCat ? "categoryHeading" : "tagHeading", { name }))}</h1>
@@ -66537,7 +66567,7 @@ ${items}
       canonical: `${site.base}/archive`,
       siteName: ssrSiteTitle(site, uiLang),
       logoSrc: logoSrcFor(site.blog, mediaKeys, uiLang),
-      noindex: !!site.blog && site.blog.slug !== LEGACY_BLOG_SLUG && !site.blog.indexable,
+      noindex: await ssrBlogNoindex(site.blog),
       uiLang,
       body: `${site.blog && site.blog.slug !== LEGACY_BLOG_SLUG ? ssrBlogIdentity(site.blog, mediaKeys, true, uiLang) : ""}
       <h1>${ssrT(uiLang, "archiveTitle")}</h1>
@@ -66580,7 +66610,7 @@ ${sections}`
       redirectHash: hashForLang(`#/archive/${archiveMatch[1]}-${archiveMatch[2]}`),
       siteName: ssrSiteTitle(site, uiLang),
       logoSrc: logoSrcFor(site.blog, mediaKeys, uiLang),
-      noindex: !!site.blog && site.blog.slug !== LEGACY_BLOG_SLUG && !site.blog.indexable,
+      noindex: await ssrBlogNoindex(site.blog),
       uiLang,
       body: `${site.blog && site.blog.slug !== LEGACY_BLOG_SLUG ? ssrBlogIdentity(site.blog, mediaKeys, true, uiLang) : ""}
       <h1>${ssrT(uiLang, "monthArticlesHeading", { month: monthLabel, n: rows.length })}</h1>
@@ -66623,7 +66653,7 @@ ${list}
     }
   }
   if (path === "/") {
-    const noindex = !!site.blog && site.blog.slug !== LEGACY_BLOG_SLUG && !site.blog.indexable;
+    const noindex = await ssrBlogNoindex(site.blog);
     const ssrLang = resolveSsrUiLang(req);
     let homeMediaKeys;
     if (resolution.kind === "blog") {
