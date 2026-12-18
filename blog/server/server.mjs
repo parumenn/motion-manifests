@@ -36510,7 +36510,8 @@ Sitemap: ${base}/sitemap.xml`;
     response: object({ apiKey: string2() }),
     async handler(ctx, args) {
       let actor = null;
-      if (!await isAdmin(ctx, args.token)) {
+      const adminPath = await isAdmin(ctx, args.token);
+      if (!adminPath) {
         const { user } = await requireUser(ctx);
         const mine = await myAuthorAccountIds(ctx, user.id);
         if (!mine.includes(args.accountId)) {
@@ -36525,6 +36526,13 @@ Sitemap: ${base}/sitemap.xml`;
       if (actor)
         requireStepUp(actor);
       const db = ctx.db();
+      if (!adminPath && await apiPaidGateOn(ctx)) {
+        const rows = await db.select().from(accounts).where(eq(accounts.id, args.accountId));
+        const account = rows[0];
+        if (!account || await effectiveApiAccess(ctx, account) === 0) {
+          throw apiPaidPlanRequiredError();
+        }
+      }
       const apiKey = `blog_${randomToken(20)}`;
       await db.update(accounts).set({ apiKeyHash: await sha256Hex(apiKey) }).where(eq(accounts.id, args.accountId));
       if (actor) {
@@ -39637,16 +39645,19 @@ Sitemap: ${base}/sitemap.xml`;
         canCreateBlogs: boolean2(),
         defaultBlogId: number2().nullable(),
         hasApiKey: boolean2(),
-        apiKeyLastUsedAt: string2().nullable()
-      }))
+        apiKeyLastUsedAt: string2().nullable(),
+        apiAccess: number2()
+      })),
+      apiPaidGate: boolean2()
     }),
     async handler(ctx) {
       const { user } = await requireUser(ctx);
       const db = ctx.db();
       await ensureAuthorAccount(ctx, user);
       const rows = await db.select().from(accounts).where(eq(accounts.ownerUserId, user.id));
-      return {
-        accounts: rows.map((a) => ({
+      const accounts2 = [];
+      for (const a of rows) {
+        accounts2.push({
           id: a.id,
           name: a.name,
           note: a.note,
@@ -39662,9 +39673,11 @@ Sitemap: ${base}/sitemap.xml`;
           canCreateBlogs: a.canCreateBlogs,
           defaultBlogId: a.defaultBlogId,
           hasApiKey: a.apiKeyHash.length > 0,
-          apiKeyLastUsedAt: a.apiKeyLastUsedAt ? a.apiKeyLastUsedAt.toISOString() : null
-        }))
-      };
+          apiKeyLastUsedAt: a.apiKeyLastUsedAt ? a.apiKeyLastUsedAt.toISOString() : null,
+          apiAccess: await effectiveApiAccess(ctx, a)
+        });
+      }
+      return { accounts: accounts2, apiPaidGate: await apiPaidGateOn(ctx) };
     }
   }),
   revokeMyApiKey: defineAction({
@@ -45163,7 +45176,7 @@ var ja_default = {
   planAdsShown: "\u8868\u793A\u3055\u308C\u308B",
   planAnalyticsHeading: "\u30A2\u30AF\u30BB\u30B9\u89E3\u6790",
   planAnalyticsLoadFailed: "\u89E3\u6790\u30C7\u30FC\u30BF\u3092\u53D6\u5F97\u3067\u304D\u307E\u305B\u3093\u3067\u3057\u305F\u3002",
-  planApiScheduledPostLabel: "API\u4E88\u7D04\u6295\u7A3F",
+  planApiScheduledPostLabel: "\u6295\u7A3FAPI\uFF08\u4E88\u7D04\u6295\u7A3F\u542B\u3080\uFF09",
   planArticleRanking: "\u8A18\u4E8B\u5225\u30E9\u30F3\u30AD\u30F3\u30B0",
   planAvailableLabel: "\u5229\u7528\u53EF",
   planAwaitingReply: "\uFF08\u8FD4\u7B54\u5F85\u3061\uFF09",
@@ -46667,7 +46680,7 @@ var en_default2 = {
   planAdsShown: "Shown",
   planAnalyticsHeading: "Analytics",
   planAnalyticsLoadFailed: "Could not load analytics data.",
-  planApiScheduledPostLabel: "Scheduled posting via API",
+  planApiScheduledPostLabel: "Posting API (incl. scheduling)",
   planArticleRanking: "Article ranking",
   planAvailableLabel: "Available",
   planAwaitingReply: "(awaiting reply)",
@@ -48171,7 +48184,7 @@ var zh_default = {
   planAdsShown: "\u663E\u793A",
   planAnalyticsHeading: "\u8BBF\u95EE\u5206\u6790",
   planAnalyticsLoadFailed: "\u65E0\u6CD5\u83B7\u53D6\u5206\u6790\u6570\u636E\u3002",
-  planApiScheduledPostLabel: "\u901A\u8FC7API\u5B9A\u65F6\u53D1\u5E03",
+  planApiScheduledPostLabel: "\u53D1\u5E03 API\uFF08\u542B\u5B9A\u65F6\u53D1\u5E03\uFF09",
   planArticleRanking: "\u6587\u7AE0\u6392\u884C",
   planAvailableLabel: "\u53EF\u7528",
   planAwaitingReply: "\uFF08\u7B49\u5F85\u56DE\u590D\uFF09",
@@ -49675,7 +49688,7 @@ var ko_default = {
   planAdsShown: "\uD45C\uC2DC\uB428",
   planAnalyticsHeading: "\uC811\uC18D \uBD84\uC11D",
   planAnalyticsLoadFailed: "\uBD84\uC11D \uB370\uC774\uD130\uB97C \uBD88\uB7EC\uC624\uC9C0 \uBABB\uD588\uC5B4\uC694. \uC7A0\uC2DC \uD6C4 \uB2E4\uC2DC \uC2DC\uB3C4\uD574 \uC8FC\uC138\uC694.",
-  planApiScheduledPostLabel: "API \uC608\uC57D \uBC1C\uD589",
+  planApiScheduledPostLabel: "\uAC8C\uC2DC API (\uC608\uC57D \uBC1C\uD589 \uD3EC\uD568)",
   planArticleRanking: "\uAE00\uBCC4 \uC21C\uC704",
   planAvailableLabel: "\uC774\uC6A9 \uAC00\uB2A5",
   planAwaitingReply: "(\uC751\uB2F5 \uB300\uAE30 \uC911)",
@@ -51179,7 +51192,7 @@ var zh_Hant_default = {
   planAdsShown: "\u986F\u793A",
   planAnalyticsHeading: "\u6D41\u91CF\u5206\u6790",
   planAnalyticsLoadFailed: "\u7121\u6CD5\u8F09\u5165\u5206\u6790\u8CC7\u6599\u3002",
-  planApiScheduledPostLabel: "\u900F\u904E API \u6392\u7A0B\u767C\u5E03",
+  planApiScheduledPostLabel: "\u767C\u6587 API\uFF08\u542B\u6392\u7A0B\u767C\u5E03\uFF09",
   planArticleRanking: "\u6587\u7AE0\u6392\u884C\u699C",
   planAvailableLabel: "\u53EF\u4F7F\u7528",
   planAwaitingReply: "\uFF08\u7B49\u5F85\u56DE\u8986\uFF09",
@@ -52683,7 +52696,7 @@ var es_default = {
   planAdsShown: "Se muestran",
   planAnalyticsHeading: "Estad\xEDsticas",
   planAnalyticsLoadFailed: "No se pudieron cargar los datos de estad\xEDsticas.",
-  planApiScheduledPostLabel: "Publicaci\xF3n programada por API",
+  planApiScheduledPostLabel: "API de publicaci\xF3n (incl. programaci\xF3n)",
   planArticleRanking: "Ranking de art\xEDculos",
   planAvailableLabel: "Disponible",
   planAwaitingReply: "(en espera de respuesta)",
@@ -54187,7 +54200,7 @@ var fr_default = {
   planAdsShown: "Affich\xE9es",
   planAnalyticsHeading: "Statistiques",
   planAnalyticsLoadFailed: "Impossible de charger les statistiques.",
-  planApiScheduledPostLabel: "Publication programm\xE9e via API",
+  planApiScheduledPostLabel: "API de publication (planification incluse)",
   planArticleRanking: "Classement des articles",
   planAvailableLabel: "Disponible",
   planAwaitingReply: "(en attente de r\xE9ponse)",
@@ -55691,7 +55704,7 @@ var de_default = {
   planAdsShown: "Wird angezeigt",
   planAnalyticsHeading: "Statistiken",
   planAnalyticsLoadFailed: "Statistikdaten konnten nicht geladen werden.",
-  planApiScheduledPostLabel: "Geplantes Posten \xFCber die API",
+  planApiScheduledPostLabel: "Posten \xFCber die API (inkl. Planung)",
   planArticleRanking: "Artikelrangliste",
   planAvailableLabel: "Verf\xFCgbar",
   planAwaitingReply: "(Antwort ausstehend)",
@@ -57195,7 +57208,7 @@ var pt_default = {
   planAdsShown: "Exibidos",
   planAnalyticsHeading: "An\xE1lise de acesso",
   planAnalyticsLoadFailed: "N\xE3o foi poss\xEDvel carregar os dados de an\xE1lise.",
-  planApiScheduledPostLabel: "Publica\xE7\xE3o agendada via API",
+  planApiScheduledPostLabel: "API de publica\xE7\xE3o (incl. agendamento)",
   planArticleRanking: "Ranking de artigos",
   planAvailableLabel: "Dispon\xEDvel",
   planAwaitingReply: "(aguardando resposta)",
@@ -58699,7 +58712,7 @@ var ru_default = {
   planAdsShown: "\u041F\u043E\u043A\u0430\u0437\u044B\u0432\u0430\u0435\u0442\u0441\u044F",
   planAnalyticsHeading: "\u0410\u043D\u0430\u043B\u0438\u0442\u0438\u043A\u0430",
   planAnalyticsLoadFailed: "\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u0437\u0430\u0433\u0440\u0443\u0437\u0438\u0442\u044C \u0434\u0430\u043D\u043D\u044B\u0435 \u0430\u043D\u0430\u043B\u0438\u0442\u0438\u043A\u0438.",
-  planApiScheduledPostLabel: "\u0417\u0430\u043F\u043B\u0430\u043D\u0438\u0440\u043E\u0432\u0430\u043D\u043D\u0430\u044F \u043F\u0443\u0431\u043B\u0438\u043A\u0430\u0446\u0438\u044F \u0447\u0435\u0440\u0435\u0437 API",
+  planApiScheduledPostLabel: "API \u043F\u0443\u0431\u043B\u0438\u043A\u0430\u0446\u0438\u0439 (\u0432\u043A\u043B\u044E\u0447\u0430\u044F \u043F\u043B\u0430\u043D\u0438\u0440\u043E\u0432\u0430\u043D\u0438\u0435)",
   planArticleRanking: "\u0420\u0435\u0439\u0442\u0438\u043D\u0433 \u0441\u0442\u0430\u0442\u0435\u0439",
   planAvailableLabel: "\u0414\u043E\u0441\u0442\u0443\u043F\u043D\u043E",
   planAwaitingReply: "(\u043E\u0436\u0438\u0434\u0430\u0435\u0442\u0441\u044F \u043E\u0442\u0432\u0435\u0442)",
@@ -60203,7 +60216,7 @@ var id_default = {
   planAdsShown: "Ditampilkan",
   planAnalyticsHeading: "Analitik",
   planAnalyticsLoadFailed: "Gagal memuat data analitik.",
-  planApiScheduledPostLabel: "Penjadwalan artikel melalui API",
+  planApiScheduledPostLabel: "API posting (termasuk penjadwalan)",
   planArticleRanking: "Peringkat artikel",
   planAvailableLabel: "Tersedia",
   planAwaitingReply: "(menunggu balasan)",
@@ -61707,7 +61720,7 @@ var th_default = {
   planAdsShown: "\u0E41\u0E2A\u0E14\u0E07",
   planAnalyticsHeading: "\u0E2A\u0E16\u0E34\u0E15\u0E34\u0E01\u0E32\u0E23\u0E40\u0E02\u0E49\u0E32\u0E0A\u0E21",
   planAnalyticsLoadFailed: "\u0E42\u0E2B\u0E25\u0E14\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E2A\u0E16\u0E34\u0E15\u0E34\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49",
-  planApiScheduledPostLabel: "\u0E01\u0E32\u0E23\u0E40\u0E1C\u0E22\u0E41\u0E1E\u0E23\u0E48\u0E15\u0E32\u0E21\u0E01\u0E33\u0E2B\u0E19\u0E14\u0E40\u0E27\u0E25\u0E32\u0E1C\u0E48\u0E32\u0E19 API",
+  planApiScheduledPostLabel: "API \u0E2A\u0E33\u0E2B\u0E23\u0E31\u0E1A\u0E42\u0E1E\u0E2A\u0E15\u0E4C (\u0E23\u0E27\u0E21\u0E01\u0E32\u0E23\u0E15\u0E31\u0E49\u0E07\u0E40\u0E27\u0E25\u0E32)",
   planArticleRanking: "\u0E2D\u0E31\u0E19\u0E14\u0E31\u0E1A\u0E1A\u0E17\u0E04\u0E27\u0E32\u0E21",
   planAvailableLabel: "\u0E43\u0E0A\u0E49\u0E07\u0E32\u0E19\u0E44\u0E14\u0E49",
   planAwaitingReply: "(\u0E23\u0E2D\u0E01\u0E32\u0E23\u0E15\u0E2D\u0E1A\u0E01\u0E25\u0E31\u0E1A)",
@@ -63211,7 +63224,7 @@ var vi_default = {
   planAdsShown: "Hi\u1EC3n th\u1ECB",
   planAnalyticsHeading: "Ph\xE2n t\xEDch",
   planAnalyticsLoadFailed: "Kh\xF4ng th\u1EC3 t\u1EA3i d\u1EEF li\u1EC7u ph\xE2n t\xEDch.",
-  planApiScheduledPostLabel: "H\u1EB9n gi\u1EDD \u0111\u0103ng qua API",
+  planApiScheduledPostLabel: "API \u0111\u0103ng b\xE0i (g\u1ED3m h\u1EB9n gi\u1EDD)",
   planArticleRanking: "B\u1EA3ng x\u1EBFp h\u1EA1ng b\xE0i vi\u1EBFt",
   planAvailableLabel: "C\xF3 s\u1EB5n",
   planAwaitingReply: "(\u0111ang ch\u1EDD tr\u1EA3 l\u1EDDi)",
