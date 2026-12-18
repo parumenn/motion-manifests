@@ -30197,6 +30197,7 @@ var accounts = sqliteTable("accounts", {
   xTemplate: text("x_template").notNull().default(""),
   apiKeyHash: text("api_key_hash").notNull().default(""),
   apiKeyLastUsedAt: integer("api_key_last_used_at", { mode: "timestamp_ms" }),
+  apiAccess: integer("api_access").notNull().default(0),
   isDefault: integer("is_default", { mode: "boolean" }).notNull().default(false),
   canCreateBlogs: integer("can_create_blogs", { mode: "boolean" }).notNull().default(false),
   defaultBlogId: integer("default_blog_id"),
@@ -31067,6 +31068,45 @@ async function isAdmin(ctx, token) {
     return false;
   }
 }
+async function apiPaidGateOn(ctx) {
+  return await getRawSetting(ctx, "api_paid_gate") === "1";
+}
+function apiPaidPlanRequiredError() {
+  return Object.assign(new Error("API\u306E\u3054\u5229\u7528\u306B\u306F\u6709\u6599\u30D7\u30E9\u30F3\u304C\u5FC5\u8981\u3067\u3059\u3002"), {
+    status: 403,
+    code: "API_PAID_PLAN_REQUIRED"
+  });
+}
+async function subscriptionApiAccess(ctx, account) {
+  if (!account.ownerUserId)
+    return 0;
+  const owner = await getUserById(ctx, account.ownerUserId);
+  return owner && isPaidEffective(owner) ? 1 : 0;
+}
+async function effectiveApiAccess(ctx, account) {
+  if (account.apiAccess === 2)
+    return 2;
+  const expected = await subscriptionApiAccess(ctx, account);
+  if (expected !== account.apiAccess) {
+    const db = ctx.db();
+    await db.update(accounts).set({ apiAccess: expected }).where(eq(accounts.id, account.id));
+    account.apiAccess = expected;
+  }
+  return expected;
+}
+async function syncApiAccessForUser(ctx, userId) {
+  const user = await getUserById(ctx, userId);
+  if (!user)
+    return;
+  const expected = isPaidEffective(user) ? 1 : 0;
+  const db = ctx.db();
+  const rows = await db.select().from(accounts).where(eq(accounts.ownerUserId, userId));
+  for (const a of rows) {
+    if (a.apiAccess !== 2 && a.apiAccess !== expected) {
+      await db.update(accounts).set({ apiAccess: expected }).where(eq(accounts.id, a.id));
+    }
+  }
+}
 async function accountByApiKeyHash(ctx, apiKey) {
   if (!apiKey)
     return null;
@@ -31091,11 +31131,19 @@ async function accountByApiKey(ctx, apiKey) {
       add(k);
   }
   add(apiKey);
+  let gatedMatch = false;
   for (const candidate of candidates) {
     const account = await accountByApiKeyHash(ctx, candidate);
-    if (account)
+    if (!account)
+      continue;
+    if (!await apiPaidGateOn(ctx))
       return account;
+    if (await effectiveApiAccess(ctx, account) > 0)
+      return account;
+    gatedMatch = true;
   }
+  if (gatedMatch)
+    throw apiPaidPlanRequiredError();
   return null;
 }
 var requestBlogStorage = new AsyncLocalStorage;
@@ -36297,6 +36345,7 @@ Sitemap: ${base}/sitemap.xml`;
         autoX: boolean2(),
         xTemplate: string2(),
         hasApiKey: boolean2(),
+        apiAccess: number2(),
         isDefault: boolean2(),
         canCreateBlogs: boolean2(),
         defaultBlogId: number2().nullable(),
@@ -36322,6 +36371,7 @@ Sitemap: ${base}/sitemap.xml`;
           autoX: a.autoX,
           xTemplate: a.xTemplate,
           hasApiKey: a.apiKeyHash.length > 0,
+          apiAccess: a.apiAccess ?? 0,
           isDefault: a.isDefault,
           canCreateBlogs: a.canCreateBlogs ?? false,
           defaultBlogId: a.defaultBlogId ?? null,
@@ -41011,7 +41061,13 @@ Sitemap: ${base}/sitemap.xml`;
         articleCount: number2(),
         lastActiveAt: string2().nullable(),
         lastLoginAt: string2().nullable(),
-        totpEnabled: boolean2()
+        totpEnabled: boolean2(),
+        apiAccounts: array(object({
+          id: number2(),
+          name: string2(),
+          hasApiKey: boolean2(),
+          apiAccess: number2()
+        }))
       }))
     }),
     async handler(ctx, args) {
@@ -41043,7 +41099,13 @@ Sitemap: ${base}/sitemap.xml`;
             articleCount: articles2.filter((a) => a.accountId !== null && accIds.has(a.accountId)).length,
             lastActiveAt: lastByUser.has(u.id) ? new Date(lastByUser.get(u.id)).toISOString() : null,
             lastLoginAt: u.lastLoginAt ? u.lastLoginAt.toISOString() : null,
-            totpEnabled: totpEnabledFor(u)
+            totpEnabled: totpEnabledFor(u),
+            apiAccounts: accounts2.filter((a) => a.ownerUserId === u.id).map((a) => ({
+              id: a.id,
+              name: a.name,
+              hasApiKey: a.apiKeyHash.length > 0,
+              apiAccess: a.apiAccess ?? 0
+            }))
           };
         })
       };
@@ -41071,7 +41133,7 @@ Sitemap: ${base}/sitemap.xml`;
         createdAt: string2()
       }),
       blogs: array(object({ id: number2(), slug: string2(), name: string2(), status: string2(), indexable: boolean2() })),
-      accounts: array(object({ id: number2(), name: string2(), hasApiKey: boolean2() })),
+      accounts: array(object({ id: number2(), name: string2(), hasApiKey: boolean2(), apiAccess: number2() })),
       sessionCount: number2(),
       passkeyCount: number2()
     }),
@@ -41103,7 +41165,7 @@ Sitemap: ${base}/sitemap.xml`;
           createdAt: u.createdAt.toISOString()
         },
         blogs: blogs2.map((b) => ({ id: b.id, slug: b.slug, name: b.name, status: b.status, indexable: b.indexable })),
-        accounts: accs.map((a) => ({ id: a.id, name: a.name, hasApiKey: a.apiKeyHash.length > 0 })),
+        accounts: accs.map((a) => ({ id: a.id, name: a.name, hasApiKey: a.apiKeyHash.length > 0, apiAccess: a.apiAccess ?? 0 })),
         sessionCount: sessions.length,
         passkeyCount: passkeys2.length
       };
@@ -42158,13 +42220,15 @@ Sitemap: ${base}/sitemap.xml`;
       callerIp: string2(),
       portalSpotPriceJpy: number2(),
       portalSpotDays: number2(),
-      portalSpotMaxSlots: number2()
+      portalSpotMaxSlots: number2(),
+      apiPaidGate: boolean2()
     }),
     async handler(ctx, args) {
       await requirePlatformAdmin(ctx, args.token || undefined);
       const extra = await getRawSetting(ctx, "reserved_slugs_extra") || "";
       return {
         registrationOpen: await getRawSetting(ctx, "registration_open") === "1",
+        apiPaidGate: await getRawSetting(ctx, "api_paid_gate") === "1",
         blogDefaultLimit: Number.parseInt(await getRawSetting(ctx, "blog_default_limit") || "3", 10) || 3,
         blogGlobalLimit: Number.parseInt(await getRawSetting(ctx, "blog_global_limit") || "0", 10) || 0,
         mediaQuotaMb: Number.parseInt(await getRawSetting(ctx, "media_quota_mb") || "0", 10) || 0,
@@ -42198,7 +42262,8 @@ Sitemap: ${base}/sitemap.xml`;
       adminIpAllowlist: string2().max(4000).optional(),
       portalSpotPriceJpy: number2().int().min(50).max(1e6).optional(),
       portalSpotDays: number2().int().min(1).max(90).optional(),
-      portalSpotMaxSlots: number2().int().min(1).max(10).optional()
+      portalSpotMaxSlots: number2().int().min(1).max(10).optional(),
+      apiPaidGate: boolean2().optional()
     }),
     response: object({ ok: literal(true) }),
     async handler(ctx, args) {
@@ -42217,6 +42282,7 @@ Sitemap: ${base}/sitemap.xml`;
       await put("reserved_slugs_extra", args.reservedSlugsExtra === undefined ? undefined : args.reservedSlugsExtra.map((s) => s.trim().toLowerCase()).filter(Boolean).join(","));
       await put("maintenance_register_off", args.maintenanceRegisterOff === undefined ? undefined : args.maintenanceRegisterOff ? "1" : "0");
       await put("maintenance_post_off", args.maintenancePostOff === undefined ? undefined : args.maintenancePostOff ? "1" : "0");
+      await put("api_paid_gate", args.apiPaidGate === undefined ? undefined : args.apiPaidGate ? "1" : "0");
       await put("portal_spot_price_jpy", args.portalSpotPriceJpy === undefined ? undefined : String(args.portalSpotPriceJpy));
       await put("portal_spot_days", args.portalSpotDays === undefined ? undefined : String(args.portalSpotDays));
       await put("portal_spot_max_slots", args.portalSpotMaxSlots === undefined ? undefined : String(args.portalSpotMaxSlots));
@@ -42851,6 +42917,7 @@ Sitemap: ${base}/sitemap.xml`;
         }).where(eq(users.id, args.userId));
       }
       await recordPlanTransition(ctx, args.userId, fromPlan, args.plan, "console", `console-${randomToken(12)}`, { actorUserId: actor.id, via: "adminSetUserPlan" });
+      await syncApiAccessForUser(ctx, args.userId);
       await writeAudit(ctx, {
         actorUserId: actor.id,
         actorKind: "admin",
@@ -42861,6 +42928,48 @@ Sitemap: ${base}/sitemap.xml`;
       });
       ctx.invalidateQueries();
       return { ok: true };
+    }
+  }),
+  adminSetAccountApiAccess: defineAction({
+    description: "Operator console (J-164, \xA732): set or clear the OPERATOR GRANT (api_access = 2) on a posting account. Platform admin + step-up required; audited. Granting sets 2 regardless of the subscription. Clearing a grant recomputes the value from the owner user's current subscription state (1 while a paid plan is in force, else 0; ownerless accounts go to 0). The subscription-derived value 1 is system-maintained and cannot be set or cleared by hand \u2014 clearing when the value is not 2 is refused.",
+    request: object({
+      token: string2().max(200).default(""),
+      accountId: number2().int().positive(),
+      grant: boolean2()
+    }),
+    response: object({ ok: literal(true), apiAccess: number2() }),
+    async handler(ctx, args) {
+      const { user: actor } = await requirePlatformAdmin(ctx, args.token || undefined);
+      requireStepUp(actor);
+      const db = ctx.db();
+      const rows = await db.select().from(accounts).where(eq(accounts.id, args.accountId));
+      const account = rows[0];
+      if (!account) {
+        throw httpError(404, "\u30A2\u30AB\u30A6\u30F3\u30C8\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002");
+      }
+      const from = account.apiAccess ?? 0;
+      let to;
+      if (args.grant) {
+        to = 2;
+      } else {
+        if (from !== 2) {
+          throw httpError(400, "\u904B\u55B6\u4ED8\u4E0E\u3067\u306F\u306A\u3044\u305F\u3081\u3001\u624B\u52D5\u3067\u306F\u5909\u66F4\u3067\u304D\u307E\u305B\u3093\uFF08\u6709\u6599\u30D7\u30E9\u30F3\u7531\u6765\u306E\u6A29\u9650\u306F\u8CFC\u8AAD\u72B6\u614B\u3067\u81EA\u52D5\u7684\u306B\u5909\u308F\u308A\u307E\u3059\uFF09\u3002");
+        }
+        to = await subscriptionApiAccess(ctx, account);
+      }
+      if (to !== from) {
+        await db.update(accounts).set({ apiAccess: to }).where(eq(accounts.id, account.id));
+      }
+      await writeAudit(ctx, {
+        actorUserId: actor.id,
+        actorKind: "admin",
+        action: args.grant ? "account.api_access_grant" : "account.api_access_revoke",
+        targetType: "account",
+        targetId: account.id,
+        detail: { from, to }
+      });
+      ctx.invalidateQueries();
+      return { ok: true, apiAccess: to };
     }
   }),
   getBlogAnalytics: defineAction({
@@ -43608,6 +43717,7 @@ async function handleStripeWebhook(ctx, rawBody, signatureHeader) {
     type,
     status: after?.planStatus ?? ""
   });
+  await syncApiAccessForUser(ctx, user.id);
   return { received: true, configured: true, handled, type, userId: user.id };
 }
 var X_BODY = `Muse \u306B X \u306E\u4F5C\u696D\u3092\u983C\u3080\u3068\u3001\u6700\u521D\u306E\u753B\u9762\u3067\u6B62\u307E\u308B\u3053\u3068\u304C\u3042\u308A\u307E\u3059\u3002\u30ED\u30B0\u30A4\u30F3\u3092\u6C42\u3081\u3089\u308C\u3001\u5165\u308C\u76F4\u3057\u3066\u3082\u5F3E\u304B\u308C\u3001\u30DA\u30FC\u30B8\u81EA\u4F53\u304C\u958B\u3051\u306A\u3044\u65E5\u3082\u3042\u308A\u307E\u3057\u305F\u3002\u6307\u793A\u306E\u66F8\u304D\u65B9\u304C\u60AA\u3044\u306E\u304B\u3068\u8003\u3048\u3066\u76F4\u3057\u3066\u307F\u3066\u3082\u7D50\u679C\u306F\u5909\u308F\u3089\u305A\u3001\u30D6\u30E9\u30A6\u30B6\u3092\u5909\u3048\u3066\u8A66\u3059\u307B\u3069\u6DF7\u4E71\u304C\u5897\u3048\u3066\u3044\u304D\u307E\u3057\u305F\u3002\u624B\u5143\u306E\u30D1\u30BD\u30B3\u30F3\u3067\u306F\u666E\u901A\u306B\u4F7F\u3048\u3066\u3044\u308B\u306E\u306B\u3001\u30A8\u30FC\u30B8\u30A7\u30F3\u30C8\u306B\u4EFB\u305B\u305F\u9014\u7AEF\u306B\u901A\u3089\u306A\u304F\u306A\u308B\u3002\u305D\u306E\u9055\u548C\u611F\u304C\u3057\u3070\u3089\u304F\u7D9A\u304D\u307E\u3057\u305F\u3002
@@ -44189,6 +44299,15 @@ var ja_default = {
   consAnalyticsTransitions: "\u3088\u304F\u3042\u308B\u56DE\u904A",
   consAnalyticsVisitorSince: "\u8A2A\u554F\u8005\u6570\u306E\u8A08\u6E2C\u306F {date} \u304B\u3089\u3067\u3059\uFF08\u305D\u308C\u4EE5\u524D\u306E\u8A2A\u554F\u306F\u6570\u3048\u3089\u308C\u307E\u305B\u3093\uFF09",
   consAnalyticsVisitors: "\u8A2A\u554F\u8005\u6570\uFF08UU\uFF09",
+  consApiAccessGrant: "\u904B\u55B6\u4ED8\u4E0E\u3059\u308B",
+  consApiAccessGranted: "\u904B\u55B6\u4ED8\u4E0E",
+  consApiAccessLabel: "API\u6A29\u9650",
+  consApiAccessNone: "\u5229\u7528\u4E0D\u53EF",
+  consApiAccessPaid: "\u6709\u6599\u30D7\u30E9\u30F3\u52A0\u5165\u4E2D",
+  consApiAccessRevoke: "\u904B\u55B6\u4ED8\u4E0E\u3092\u89E3\u9664",
+  consApiAccessUpdated: "API\u6A29\u9650\u3092\u66F4\u65B0\u3057\u307E\u3057\u305F\u3002",
+  consApiGateLabel: "\u6295\u7A3FAPI\u3092\u6709\u6599\u30D7\u30E9\u30F3\u9650\u5B9A\u306B\u3059\u308B",
+  consApiGateNote: "\u30AA\u30F3\u306B\u3059\u308B\u3068\u3001\u6709\u6599\u30D7\u30E9\u30F3\u52A0\u5165\u4E2D\uFF08\u307E\u305F\u306F\u904B\u55B6\u4ED8\u4E0E\uFF09\u306E\u30A2\u30AB\u30A6\u30F3\u30C8\u306EAPI\u30AD\u30FC\u3060\u3051\u304C\u6295\u7A3FAPI\u3092\u4F7F\u3048\u307E\u3059\u3002\u30AA\u30D5\u306E\u9593\u306F\u5168\u3066\u306E\u6709\u52B9\u306AAPI\u30AD\u30FC\u304C\u5F93\u6765\u3069\u304A\u308A\u4F7F\u3048\u307E\u3059\u3002",
   consArticleFilterLabel: "\u8A18\u4E8B\u30BF\u30A4\u30C8\u30EB\u3067\u7D5E\u308A\u8FBC\u307F",
   consColCommentRate: "\u30B3\u30E1\u30F3\u30C8\u7387",
   consColEstRevenue: "\u63A8\u5B9A\u53CE\u76CA",
@@ -44197,6 +44316,7 @@ var ja_default = {
   consColScCtr: "SC CTR",
   consColScImpressions: "SC\u8868\u793A\u56DE\u6570",
   consColScPosition: "SC\u5E73\u5747\u9806\u4F4D",
+  consConfirmApiGateOn: "API\u30B2\u30FC\u30C8\u3092\u30AA\u30F3\u306B\u3059\u308B\u3068\u3001\u6A29\u9650\u306E\u306A\u3044\u30A2\u30AB\u30A6\u30F3\u30C8\u306EAPI\u30AD\u30FC\u306F\u5373\u5EA7\u306B\u62D2\u5426\u3055\u308C\u307E\u3059\u3002\u5BFE\u8C61\u30A2\u30AB\u30A6\u30F3\u30C8\u3078\u306E\u904B\u55B6\u4ED8\u4E0E\u304C\u6E08\u3093\u3067\u3044\u308B\u3053\u3068\u3092\u78BA\u8A8D\u3057\u307E\u3057\u305F\u304B\uFF1F",
   consDeviceDesktop: "PC",
   consDeviceMobile: "\u30E2\u30D0\u30A4\u30EB",
   consDeviceTablet: "\u30BF\u30D6\u30EC\u30C3\u30C8",
@@ -45683,6 +45803,15 @@ var en_default2 = {
   consAnalyticsTransitions: "Common reading paths",
   consAnalyticsVisitorSince: "Visitor counting started on {date}; earlier visits are not counted.",
   consAnalyticsVisitors: "Visitors (unique)",
+  consApiAccessGrant: "Grant access",
+  consApiAccessGranted: "Operator grant",
+  consApiAccessLabel: "API access",
+  consApiAccessNone: "Not allowed",
+  consApiAccessPaid: "Paid plan active",
+  consApiAccessRevoke: "Revoke grant",
+  consApiAccessUpdated: "API access updated.",
+  consApiGateLabel: "Restrict the posting API to paid plans",
+  consApiGateNote: "While on, only API keys of accounts on a paid plan (or with an operator grant) can use the posting API. While off, every valid API key works as before.",
   consArticleFilterLabel: "Filter by article title",
   consColCommentRate: "Comment rate",
   consColEstRevenue: "Est. revenue",
@@ -45691,6 +45820,7 @@ var en_default2 = {
   consColScCtr: "SC CTR",
   consColScImpressions: "SC impressions",
   consColScPosition: "SC avg. position",
+  consConfirmApiGateOn: "Turning the API gate on immediately rejects API keys of accounts without entitlement. Have you finished granting access to every account that needs it?",
   consDeviceDesktop: "Desktop",
   consDeviceMobile: "Mobile",
   consDeviceTablet: "Tablet",
@@ -47177,6 +47307,15 @@ var zh_default = {
   consAnalyticsTransitions: "\u5E38\u89C1\u7AD9\u5185\u8DEF\u5F84",
   consAnalyticsVisitorSince: "\u8BBF\u5BA2\u7EDF\u8BA1\u81EA {date} \u5F00\u59CB\uFF08\u6B64\u524D\u7684\u8BBF\u95EE\u65E0\u6CD5\u7EDF\u8BA1\uFF09",
   consAnalyticsVisitors: "\u8BBF\u5BA2\u6570\uFF08\u72EC\u7ACB\u8BBF\u5BA2\uFF09",
+  consApiAccessGrant: "\u6388\u4E88\u6743\u9650",
+  consApiAccessGranted: "\u8FD0\u8425\u6388\u4E88",
+  consApiAccessLabel: "API \u6743\u9650",
+  consApiAccessNone: "\u4E0D\u53EF\u7528",
+  consApiAccessPaid: "\u4ED8\u8D39\u65B9\u6848\u8BA2\u9605\u4E2D",
+  consApiAccessRevoke: "\u53D6\u6D88\u6388\u4E88",
+  consApiAccessUpdated: "\u5DF2\u66F4\u65B0 API \u6743\u9650\u3002",
+  consApiGateLabel: "\u5C06\u53D1\u5E03 API \u9650\u5B9A\u4E3A\u4ED8\u8D39\u65B9\u6848",
+  consApiGateNote: "\u5F00\u542F\u540E\uFF0C\u53EA\u6709\u4ED8\u8D39\u65B9\u6848\u8BA2\u9605\u4E2D\uFF08\u6216\u83B7\u5F97\u8FD0\u8425\u6388\u4E88\uFF09\u7684\u8D26\u6237\u7684 API \u5BC6\u94A5\u624D\u80FD\u4F7F\u7528\u53D1\u5E03 API\u3002\u5173\u95ED\u671F\u95F4\uFF0C\u6240\u6709\u6709\u6548\u7684 API \u5BC6\u94A5\u5747\u53EF\u7167\u5E38\u4F7F\u7528\u3002",
   consArticleFilterLabel: "\u6309\u6587\u7AE0\u6807\u9898\u7B5B\u9009",
   consColCommentRate: "\u8BC4\u8BBA\u7387",
   consColEstRevenue: "\u9884\u4F30\u6536\u5165",
@@ -47185,6 +47324,7 @@ var zh_default = {
   consColScCtr: "SC CTR",
   consColScImpressions: "SC\u5C55\u793A\u6B21\u6570",
   consColScPosition: "SC\u5E73\u5747\u6392\u540D",
+  consConfirmApiGateOn: "\u5F00\u542F API \u95F8\u95E8\u540E\uFF0C\u6CA1\u6709\u6743\u9650\u7684\u8D26\u6237\u7684 API \u5BC6\u94A5\u5C06\u7ACB\u5373\u88AB\u62D2\u7EDD\u3002\u60A8\u662F\u5426\u5DF2\u786E\u8BA4\u6240\u6709\u9700\u8981\u7684\u8D26\u6237\u90FD\u5DF2\u83B7\u5F97\u6388\u4E88\uFF1F",
   consDeviceDesktop: "\u7535\u8111",
   consDeviceMobile: "\u79FB\u52A8\u8BBE\u5907",
   consDeviceTablet: "\u5E73\u677F",
@@ -48671,6 +48811,15 @@ var ko_default = {
   consAnalyticsTransitions: "\uC790\uC8FC \uC788\uB294 \uC774\uB3D9 \uACBD\uB85C",
   consAnalyticsVisitorSince: "\uBC29\uBB38\uC790 \uC218 \uC9D1\uACC4\uB294 {date}\uBD80\uD130\uC785\uB2C8\uB2E4(\uC774 \uC774\uC804 \uBC29\uBB38\uC740 \uC140 \uC218 \uC5C6\uC2B5\uB2C8\uB2E4)",
   consAnalyticsVisitors: "\uBC29\uBB38\uC790 \uC218(\uC21C \uBC29\uBB38\uC790)",
+  consApiAccessGrant: "\uC6B4\uC601 \uBD80\uC5EC\uD558\uAE30",
+  consApiAccessGranted: "\uC6B4\uC601\uC790 \uBD80\uC5EC",
+  consApiAccessLabel: "API \uAD8C\uD55C",
+  consApiAccessNone: "\uC774\uC6A9 \uBD88\uAC00",
+  consApiAccessPaid: "\uC720\uB8CC \uD50C\uB79C \uAC00\uC785 \uC911",
+  consApiAccessRevoke: "\uC6B4\uC601 \uBD80\uC5EC \uD574\uC81C",
+  consApiAccessUpdated: "API \uAD8C\uD55C\uC774 \uC5C5\uB370\uC774\uD2B8\uB418\uC5C8\uC2B5\uB2C8\uB2E4.",
+  consApiGateLabel: "\uAC8C\uC2DC API\uB97C \uC720\uB8CC \uD50C\uB79C\uC73C\uB85C \uC81C\uD55C",
+  consApiGateNote: "\uCF1C\uBA74 \uC720\uB8CC \uD50C\uB79C \uAC00\uC785 \uC911\uC774\uAC70\uB098 \uC6B4\uC601\uC790 \uBD80\uC5EC\uB97C \uBC1B\uC740 \uACC4\uC815\uC758 API \uD0A4\uB9CC \uAC8C\uC2DC API\uB97C \uC0AC\uC6A9\uD560 \uC218 \uC788\uC2B5\uB2C8\uB2E4. \uB044\uBA74 \uBAA8\uB4E0 \uC720\uD6A8\uD55C API \uD0A4\uAC00 \uC774\uC804\uACFC \uB3D9\uC77C\uD558\uAC8C \uC791\uB3D9\uD569\uB2C8\uB2E4.",
   consArticleFilterLabel: "\uAE00 \uC81C\uBAA9\uC73C\uB85C \uD544\uD130",
   consColCommentRate: "\uB313\uAE00\uB960",
   consColEstRevenue: "\uCD94\uC815 \uC218\uC775",
@@ -48679,6 +48828,7 @@ var ko_default = {
   consColScCtr: "SC CTR",
   consColScImpressions: "SC \uB178\uCD9C \uC218",
   consColScPosition: "SC \uD3C9\uADE0 \uC21C\uC704",
+  consConfirmApiGateOn: "API \uAC8C\uC774\uD2B8\uB97C \uCF1C\uBA74 \uAD8C\uD55C\uC774 \uC5C6\uB294 \uACC4\uC815\uC758 API \uD0A4\uAC00 \uC989\uC2DC \uAC70\uBD80\uB429\uB2C8\uB2E4. \uD544\uC694\uD55C \uBAA8\uB4E0 \uACC4\uC815\uC5D0 \uBD80\uC5EC\uAC00 \uC644\uB8CC\uB418\uC5C8\uB294\uC9C0 \uD655\uC778\uD588\uC2B5\uB2C8\uAE4C?",
   consDeviceDesktop: "PC",
   consDeviceMobile: "\uBAA8\uBC14\uC77C",
   consDeviceTablet: "\uD0DC\uBE14\uB9BF",
@@ -50165,6 +50315,15 @@ var zh_Hant_default = {
   consAnalyticsTransitions: "\u5E38\u898B\u7AD9\u5167\u8DEF\u5F91",
   consAnalyticsVisitorSince: "\u8A2A\u5BA2\u7D71\u8A08\u81EA {date} \u958B\u59CB\uFF08\u6B64\u524D\u7684\u9020\u8A2A\u7121\u6CD5\u7D71\u8A08\uFF09",
   consAnalyticsVisitors: "\u8A2A\u5BA2\u4EBA\u6578\uFF08\u4E0D\u91CD\u8907\uFF09",
+  consApiAccessGrant: "\u6388\u4E88\u6B0A\u9650",
+  consApiAccessGranted: "\u71DF\u904B\u6388\u4E88",
+  consApiAccessLabel: "API \u6B0A\u9650",
+  consApiAccessNone: "\u4E0D\u53EF\u7528",
+  consApiAccessPaid: "\u4ED8\u8CBB\u65B9\u6848\u8A02\u95B1\u4E2D",
+  consApiAccessRevoke: "\u53D6\u6D88\u6388\u4E88",
+  consApiAccessUpdated: "\u5DF2\u66F4\u65B0 API \u6B0A\u9650\u3002",
+  consApiGateLabel: "\u5C07\u767C\u4F48 API \u9650\u5B9A\u70BA\u4ED8\u8CBB\u65B9\u6848",
+  consApiGateNote: "\u958B\u555F\u5F8C\uFF0C\u53EA\u6709\u4ED8\u8CBB\u65B9\u6848\u8A02\u95B1\u4E2D\uFF08\u6216\u7372\u5F97\u71DF\u904B\u6388\u4E88\uFF09\u7684\u5E33\u6236\u7684 API \u91D1\u9470\u624D\u80FD\u4F7F\u7528\u767C\u4F48 API\u3002\u95DC\u9589\u671F\u9593\uFF0C\u6240\u6709\u6709\u6548\u7684 API \u91D1\u9470\u5747\u53EF\u7167\u5E38\u4F7F\u7528\u3002",
   consArticleFilterLabel: "\u6309\u6587\u7AE0\u6A19\u984C\u7BE9\u9078",
   consColCommentRate: "\u7559\u8A00\u7387",
   consColEstRevenue: "\u9810\u4F30\u6536\u5165",
@@ -50173,6 +50332,7 @@ var zh_Hant_default = {
   consColScCtr: "SC CTR",
   consColScImpressions: "SC\u66DD\u5149\u6B21\u6578",
   consColScPosition: "SC\u5E73\u5747\u6392\u540D",
+  consConfirmApiGateOn: "\u958B\u555F API \u9598\u9580\u5F8C\uFF0C\u6C92\u6709\u6B0A\u9650\u7684\u5E33\u6236\u7684 API \u91D1\u9470\u5C07\u7ACB\u5373\u88AB\u62D2\u7D55\u3002\u60A8\u662F\u5426\u5DF2\u78BA\u8A8D\u6240\u6709\u9700\u8981\u7684\u5E33\u6236\u90FD\u5DF2\u7372\u5F97\u6388\u4E88\uFF1F",
   consDeviceDesktop: "\u96FB\u8166",
   consDeviceMobile: "\u884C\u52D5\u88DD\u7F6E",
   consDeviceTablet: "\u5E73\u677F",
@@ -51659,6 +51819,15 @@ var es_default = {
   consAnalyticsTransitions: "Recorridos frecuentes",
   consAnalyticsVisitorSince: "El conteo de visitantes comenz\xF3 el {date}; las visitas anteriores no se cuentan.",
   consAnalyticsVisitors: "Visitantes (\xFAnicos)",
+  consApiAccessGrant: "Conceder acceso",
+  consApiAccessGranted: "Concesi\xF3n del operador",
+  consApiAccessLabel: "Acceso a la API",
+  consApiAccessNone: "No permitido",
+  consApiAccessPaid: "Plan de pago activo",
+  consApiAccessRevoke: "Revocar concesi\xF3n",
+  consApiAccessUpdated: "Acceso a la API actualizado.",
+  consApiGateLabel: "Restringir la API de publicaci\xF3n a los planes de pago",
+  consApiGateNote: "Mientras est\xE1 activado, solo las claves API de cuentas con un plan de pago activo (o con una concesi\xF3n del operador) pueden usar la API de publicaci\xF3n. Mientras est\xE1 desactivado, toda clave API v\xE1lida funciona como antes.",
   consArticleFilterLabel: "Filtrar por t\xEDtulo del art\xEDculo",
   consColCommentRate: "Tasa de comentarios",
   consColEstRevenue: "Ingresos estimados",
@@ -51667,6 +51836,7 @@ var es_default = {
   consColScCtr: "CTR de SC",
   consColScImpressions: "Impresiones SC",
   consColScPosition: "Posici\xF3n media SC",
+  consConfirmApiGateOn: "Al activar la puerta de la API, las claves API de las cuentas sin derecho se rechazan de inmediato. \xBFHa terminado de conceder acceso a todas las cuentas que lo necesitan?",
   consDeviceDesktop: "Escritorio",
   consDeviceMobile: "M\xF3vil",
   consDeviceTablet: "Tableta",
@@ -53153,6 +53323,15 @@ var fr_default = {
   consAnalyticsTransitions: "Parcours de lecture fr\xE9quents",
   consAnalyticsVisitorSince: "Le comptage des visiteurs a commenc\xE9 le {date} ; les visites ant\xE9rieures ne sont pas compt\xE9es.",
   consAnalyticsVisitors: "Visiteurs (uniques)",
+  consApiAccessGrant: "Attribuer l'acc\xE8s",
+  consApiAccessGranted: "Attribution de l'op\xE9rateur",
+  consApiAccessLabel: "Acc\xE8s \xE0 l'API",
+  consApiAccessNone: "Non autoris\xE9",
+  consApiAccessPaid: "Abonnement payant actif",
+  consApiAccessRevoke: "Retirer l'attribution",
+  consApiAccessUpdated: "Acc\xE8s \xE0 l'API mis \xE0 jour.",
+  consApiGateLabel: "R\xE9server l'API de publication aux abonnements payants",
+  consApiGateNote: "Lorsqu'elle est activ\xE9e, seules les cl\xE9s API des comptes disposant d'un abonnement payant actif (ou d'une attribution de l'op\xE9rateur) peuvent utiliser l'API de publication. Lorsqu'elle est d\xE9sactiv\xE9e, toute cl\xE9 API valide fonctionne comme avant.",
   consArticleFilterLabel: "Filtrer par titre d'article",
   consColCommentRate: "Taux de commentaires",
   consColEstRevenue: "Revenus estim\xE9s",
@@ -53161,6 +53340,7 @@ var fr_default = {
   consColScCtr: "CTR SC",
   consColScImpressions: "Impressions SC",
   consColScPosition: "Position moyenne SC",
+  consConfirmApiGateOn: "Activer la porte de l'API rejette imm\xE9diatement les cl\xE9s API des comptes sans droit. Avez-vous termin\xE9 d'attribuer l'acc\xE8s \xE0 tous les comptes qui en ont besoin ?",
   consDeviceDesktop: "Ordinateur",
   consDeviceMobile: "Mobile",
   consDeviceTablet: "Tablette",
@@ -54647,6 +54827,15 @@ var de_default = {
   consAnalyticsTransitions: "H\xE4ufige Lesewege",
   consAnalyticsVisitorSince: "Die Besucherz\xE4hlung begann am {date}; fr\xFChere Besuche werden nicht gez\xE4hlt.",
   consAnalyticsVisitors: "Besucher (eindeutig)",
+  consApiAccessGrant: "Zugriff freigeben",
+  consApiAccessGranted: "Betreiber-Freigabe",
+  consApiAccessLabel: "API-Zugriff",
+  consApiAccessNone: "Nicht erlaubt",
+  consApiAccessPaid: "Bezahlplan aktiv",
+  consApiAccessRevoke: "Freigabe entziehen",
+  consApiAccessUpdated: "API-Zugriff aktualisiert.",
+  consApiGateLabel: "Posting-API auf Bezahlpl\xE4ne beschr\xE4nken",
+  consApiGateNote: "Wenn aktiviert, k\xF6nnen nur API-Schl\xFCssel von Konten mit aktivem Bezahlplan (oder einer Betreiber-Freigabe) die Posting-API nutzen. Wenn deaktiviert, funktioniert jeder g\xFCltige API-Schl\xFCssel wie bisher.",
   consArticleFilterLabel: "Nach Artikeltitel filtern",
   consColCommentRate: "Kommentarrate",
   consColEstRevenue: "Gesch. Umsatz",
@@ -54655,6 +54844,7 @@ var de_default = {
   consColScCtr: "SC-CTR",
   consColScImpressions: "SC-Impressionen",
   consColScPosition: "SC \xD8-Position",
+  consConfirmApiGateOn: "Beim Aktivieren des API-Gates werden API-Schl\xFCssel von Konten ohne Berechtigung sofort abgelehnt. Haben Sie allen Konten, die Zugriff ben\xF6tigen, eine Freigabe erteilt?",
   consDeviceDesktop: "Desktop",
   consDeviceMobile: "Mobil",
   consDeviceTablet: "Tablet",
@@ -56141,6 +56331,15 @@ var pt_default = {
   consAnalyticsTransitions: "Percursos de leitura frequentes",
   consAnalyticsVisitorSince: "A contagem de visitantes come\xE7ou em {date}; visitas anteriores n\xE3o s\xE3o contadas.",
   consAnalyticsVisitors: "Visitantes (\xFAnicos)",
+  consApiAccessGrant: "Conceder acesso",
+  consApiAccessGranted: "Concess\xE3o do operador",
+  consApiAccessLabel: "Acesso \xE0 API",
+  consApiAccessNone: "N\xE3o permitido",
+  consApiAccessPaid: "Plano pago ativo",
+  consApiAccessRevoke: "Revogar concess\xE3o",
+  consApiAccessUpdated: "Acesso \xE0 API atualizado.",
+  consApiGateLabel: "Restringir a API de publica\xE7\xE3o aos planos pagos",
+  consApiGateNote: "Quando ativado, apenas as chaves API de contas com um plano pago ativo (ou com uma concess\xE3o do operador) podem usar a API de publica\xE7\xE3o. Quando desativado, toda chave API v\xE1lida funciona como antes.",
   consArticleFilterLabel: "Filtrar por t\xEDtulo do artigo",
   consColCommentRate: "Taxa de coment\xE1rios",
   consColEstRevenue: "Receita estimada",
@@ -56149,6 +56348,7 @@ var pt_default = {
   consColScCtr: "CTR do SC",
   consColScImpressions: "Impress\xF5es SC",
   consColScPosition: "Posi\xE7\xE3o m\xE9dia SC",
+  consConfirmApiGateOn: "Ativar a porta da API rejeita imediatamente as chaves API de contas sem direito. Voc\xEA j\xE1 concedeu acesso a todas as contas que precisam?",
   consDeviceDesktop: "Computador",
   consDeviceMobile: "Celular",
   consDeviceTablet: "Tablet",
@@ -57635,6 +57835,15 @@ var ru_default = {
   consAnalyticsTransitions: "\u0427\u0430\u0441\u0442\u044B\u0435 \u043F\u0435\u0440\u0435\u0445\u043E\u0434\u044B \u043C\u0435\u0436\u0434\u0443 \u0441\u0442\u0430\u0442\u044C\u044F\u043C\u0438",
   consAnalyticsVisitorSince: "\u041F\u043E\u0434\u0441\u0447\u0451\u0442 \u043F\u043E\u0441\u0435\u0442\u0438\u0442\u0435\u043B\u0435\u0439 \u0432\u0435\u0434\u0451\u0442\u0441\u044F \u0441 {date}; \u0431\u043E\u043B\u0435\u0435 \u0440\u0430\u043D\u043D\u0438\u0435 \u043F\u043E\u0441\u0435\u0449\u0435\u043D\u0438\u044F \u043D\u0435 \u0443\u0447\u0438\u0442\u044B\u0432\u0430\u044E\u0442\u0441\u044F.",
   consAnalyticsVisitors: "\u041F\u043E\u0441\u0435\u0442\u0438\u0442\u0435\u043B\u0438 (\u0443\u043D\u0438\u043A\u0430\u043B\u044C\u043D\u044B\u0435)",
+  consApiAccessGrant: "\u0412\u044B\u0434\u0430\u0442\u044C \u0434\u043E\u0441\u0442\u0443\u043F",
+  consApiAccessGranted: "\u0412\u044B\u0434\u0430\u043D\u043E \u043E\u043F\u0435\u0440\u0430\u0442\u043E\u0440\u043E\u043C",
+  consApiAccessLabel: "\u0414\u043E\u0441\u0442\u0443\u043F \u043A API",
+  consApiAccessNone: "\u041D\u0435\u0434\u043E\u0441\u0442\u0443\u043F\u043D\u043E",
+  consApiAccessPaid: "\u041F\u043B\u0430\u0442\u043D\u044B\u0439 \u043F\u043B\u0430\u043D \u0430\u043A\u0442\u0438\u0432\u0435\u043D",
+  consApiAccessRevoke: "\u041E\u0442\u043E\u0437\u0432\u0430\u0442\u044C \u0432\u044B\u0434\u0430\u0447\u0443",
+  consApiAccessUpdated: "\u0414\u043E\u0441\u0442\u0443\u043F \u043A API \u043E\u0431\u043D\u043E\u0432\u043B\u0451\u043D.",
+  consApiGateLabel: "\u041E\u0433\u0440\u0430\u043D\u0438\u0447\u0438\u0442\u044C API \u043F\u0443\u0431\u043B\u0438\u043A\u0430\u0446\u0438\u0439 \u043F\u043B\u0430\u0442\u043D\u044B\u043C\u0438 \u043F\u043B\u0430\u043D\u0430\u043C\u0438",
+  consApiGateNote: "\u041A\u043E\u0433\u0434\u0430 \u0432\u043A\u043B\u044E\u0447\u0435\u043D\u043E, \u0442\u043E\u043B\u044C\u043A\u043E \u043A\u043B\u044E\u0447\u0438 API \u0430\u043A\u043A\u0430\u0443\u043D\u0442\u043E\u0432 \u0441 \u0430\u043A\u0442\u0438\u0432\u043D\u044B\u043C \u043F\u043B\u0430\u0442\u043D\u044B\u043C \u043F\u043B\u0430\u043D\u043E\u043C (\u0438\u043B\u0438 \u0441 \u0432\u044B\u0434\u0430\u0447\u0435\u0439 \u043E\u043F\u0435\u0440\u0430\u0442\u043E\u0440\u0430) \u043C\u043E\u0433\u0443\u0442 \u0438\u0441\u043F\u043E\u043B\u044C\u0437\u043E\u0432\u0430\u0442\u044C API \u043F\u0443\u0431\u043B\u0438\u043A\u0430\u0446\u0438\u0439. \u041A\u043E\u0433\u0434\u0430 \u0432\u044B\u043A\u043B\u044E\u0447\u0435\u043D\u043E, \u043B\u044E\u0431\u043E\u0439 \u0434\u0435\u0439\u0441\u0442\u0432\u0438\u0442\u0435\u043B\u044C\u043D\u044B\u0439 \u043A\u043B\u044E\u0447 API \u0440\u0430\u0431\u043E\u0442\u0430\u0435\u0442 \u043A\u0430\u043A \u043F\u0440\u0435\u0436\u0434\u0435.",
   consArticleFilterLabel: "\u0424\u0438\u043B\u044C\u0442\u0440 \u043F\u043E \u0437\u0430\u0433\u043E\u043B\u043E\u0432\u043A\u0443 \u0441\u0442\u0430\u0442\u044C\u0438",
   consColCommentRate: "\u0414\u043E\u043B\u044F \u043A\u043E\u043C\u043C\u0435\u043D\u0442\u0430\u0440\u0438\u0435\u0432",
   consColEstRevenue: "\u041E\u0446\u0435\u043D. \u0434\u043E\u0445\u043E\u0434",
@@ -57643,6 +57852,7 @@ var ru_default = {
   consColScCtr: "CTR \u0432 SC",
   consColScImpressions: "\u041F\u043E\u043A\u0430\u0437\u044B SC",
   consColScPosition: "\u0421\u0440\u0435\u0434. \u043F\u043E\u0437\u0438\u0446\u0438\u044F SC",
+  consConfirmApiGateOn: "\u0412\u043A\u043B\u044E\u0447\u0435\u043D\u0438\u0435 \u0448\u043B\u044E\u0437\u0430 API \u043D\u0435\u043C\u0435\u0434\u043B\u0435\u043D\u043D\u043E \u043E\u0442\u043A\u043B\u043E\u043D\u044F\u0435\u0442 \u043A\u043B\u044E\u0447\u0438 API \u0430\u043A\u043A\u0430\u0443\u043D\u0442\u043E\u0432 \u0431\u0435\u0437 \u043F\u0440\u0430\u0432\u0430 \u0434\u043E\u0441\u0442\u0443\u043F\u0430. \u0412\u044B \u0432\u044B\u0434\u0430\u043B\u0438 \u0434\u043E\u0441\u0442\u0443\u043F \u0432\u0441\u0435\u043C \u0430\u043A\u043A\u0430\u0443\u043D\u0442\u0430\u043C, \u043A\u043E\u0442\u043E\u0440\u044B\u043C \u043E\u043D \u043D\u0443\u0436\u0435\u043D?",
   consDeviceDesktop: "\u041A\u043E\u043C\u043F\u044C\u044E\u0442\u0435\u0440",
   consDeviceMobile: "\u041C\u043E\u0431\u0438\u043B\u044C\u043D\u044B\u0435",
   consDeviceTablet: "\u041F\u043B\u0430\u043D\u0448\u0435\u0442",
@@ -59129,6 +59339,15 @@ var id_default = {
   consAnalyticsTransitions: "Jalur baca yang umum",
   consAnalyticsVisitorSince: "Penghitungan pengunjung dimulai pada {date}; kunjungan sebelumnya tidak dihitung.",
   consAnalyticsVisitors: "Pengunjung (unik)",
+  consApiAccessGrant: "Berikan akses",
+  consApiAccessGranted: "Pemberian operator",
+  consApiAccessLabel: "Akses API",
+  consApiAccessNone: "Tidak diizinkan",
+  consApiAccessPaid: "Paket berbayar aktif",
+  consApiAccessRevoke: "Cabut pemberian",
+  consApiAccessUpdated: "Akses API diperbarui.",
+  consApiGateLabel: "Batasi API posting ke paket berbayar",
+  consApiGateNote: "Saat aktif, hanya kunci API dari akun dengan paket berbayar aktif (atau pemberian operator) yang dapat menggunakan API posting. Saat nonaktif, setiap kunci API yang valid berfungsi seperti sebelumnya.",
   consArticleFilterLabel: "Filter menurut judul artikel",
   consColCommentRate: "Tingkat komentar",
   consColEstRevenue: "Perkiraan pendapatan",
@@ -59137,6 +59356,7 @@ var id_default = {
   consColScCtr: "CTR SC",
   consColScImpressions: "Tayangan SC",
   consColScPosition: "Posisi rata-rata SC",
+  consConfirmApiGateOn: "Mengaktifkan gerbang API akan langsung menolak kunci API dari akun tanpa hak. Apakah Anda sudah selesai memberikan akses ke semua akun yang membutuhkannya?",
   consDeviceDesktop: "Desktop",
   consDeviceMobile: "Seluler",
   consDeviceTablet: "Tablet",
@@ -60623,6 +60843,15 @@ var th_default = {
   consAnalyticsTransitions: "\u0E40\u0E2A\u0E49\u0E19\u0E17\u0E32\u0E07\u0E01\u0E32\u0E23\u0E2D\u0E48\u0E32\u0E19\u0E17\u0E35\u0E48\u0E1E\u0E1A\u0E1A\u0E48\u0E2D\u0E22",
   consAnalyticsVisitorSince: "\u0E01\u0E32\u0E23\u0E19\u0E31\u0E1A\u0E1C\u0E39\u0E49\u0E40\u0E02\u0E49\u0E32\u0E0A\u0E21\u0E40\u0E23\u0E34\u0E48\u0E21\u0E40\u0E21\u0E37\u0E48\u0E2D {date} \u0E01\u0E32\u0E23\u0E40\u0E02\u0E49\u0E32\u0E0A\u0E21\u0E01\u0E48\u0E2D\u0E19\u0E2B\u0E19\u0E49\u0E32\u0E19\u0E31\u0E49\u0E19\u0E08\u0E30\u0E44\u0E21\u0E48\u0E16\u0E39\u0E01\u0E19\u0E31\u0E1A",
   consAnalyticsVisitors: "\u0E08\u0E33\u0E19\u0E27\u0E19\u0E1C\u0E39\u0E49\u0E40\u0E02\u0E49\u0E32\u0E0A\u0E21 (\u0E44\u0E21\u0E48\u0E0B\u0E49\u0E33)",
+  consApiAccessGrant: "\u0E43\u0E2B\u0E49\u0E2A\u0E34\u0E17\u0E18\u0E34\u0E4C\u0E42\u0E14\u0E22\u0E1C\u0E39\u0E49\u0E14\u0E39\u0E41\u0E25",
+  consApiAccessGranted: "\u0E1C\u0E39\u0E49\u0E14\u0E39\u0E41\u0E25\u0E43\u0E2B\u0E49\u0E2A\u0E34\u0E17\u0E18\u0E34\u0E4C",
+  consApiAccessLabel: "\u0E2A\u0E34\u0E17\u0E18\u0E34\u0E4C API",
+  consApiAccessNone: "\u0E43\u0E0A\u0E49\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49",
+  consApiAccessPaid: "\u0E01\u0E33\u0E25\u0E31\u0E07\u0E43\u0E0A\u0E49\u0E41\u0E1E\u0E47\u0E01\u0E40\u0E01\u0E08\u0E0A\u0E33\u0E23\u0E30\u0E40\u0E07\u0E34\u0E19",
+  consApiAccessRevoke: "\u0E22\u0E01\u0E40\u0E25\u0E34\u0E01\u0E2A\u0E34\u0E17\u0E18\u0E34\u0E4C\u0E1C\u0E39\u0E49\u0E14\u0E39\u0E41\u0E25",
+  consApiAccessUpdated: "\u0E2D\u0E31\u0E1B\u0E40\u0E14\u0E15\u0E2A\u0E34\u0E17\u0E18\u0E34\u0E4C API \u0E41\u0E25\u0E49\u0E27",
+  consApiGateLabel: "\u0E08\u0E33\u0E01\u0E31\u0E14 API \u0E42\u0E1E\u0E2A\u0E15\u0E4C\u0E40\u0E09\u0E1E\u0E32\u0E30\u0E41\u0E1E\u0E47\u0E01\u0E40\u0E01\u0E08\u0E0A\u0E33\u0E23\u0E30\u0E40\u0E07\u0E34\u0E19",
+  consApiGateNote: "\u0E40\u0E21\u0E37\u0E48\u0E2D\u0E40\u0E1B\u0E34\u0E14\u0E43\u0E0A\u0E49 \u0E40\u0E09\u0E1E\u0E32\u0E30\u0E04\u0E35\u0E22\u0E4C API \u0E02\u0E2D\u0E07\u0E1A\u0E31\u0E0D\u0E0A\u0E35\u0E17\u0E35\u0E48\u0E43\u0E0A\u0E49\u0E41\u0E1E\u0E47\u0E01\u0E40\u0E01\u0E08\u0E0A\u0E33\u0E23\u0E30\u0E40\u0E07\u0E34\u0E19\u0E2D\u0E22\u0E39\u0E48 (\u0E2B\u0E23\u0E37\u0E2D\u0E44\u0E14\u0E49\u0E23\u0E31\u0E1A\u0E2A\u0E34\u0E17\u0E18\u0E34\u0E4C\u0E08\u0E32\u0E01\u0E1C\u0E39\u0E49\u0E14\u0E39\u0E41\u0E25) \u0E40\u0E17\u0E48\u0E32\u0E19\u0E31\u0E49\u0E19\u0E17\u0E35\u0E48\u0E08\u0E30\u0E43\u0E0A\u0E49 API \u0E42\u0E1E\u0E2A\u0E15\u0E4C\u0E44\u0E14\u0E49 \u0E40\u0E21\u0E37\u0E48\u0E2D\u0E1B\u0E34\u0E14\u0E43\u0E0A\u0E49 \u0E04\u0E35\u0E22\u0E4C API \u0E17\u0E35\u0E48\u0E16\u0E39\u0E01\u0E15\u0E49\u0E2D\u0E07\u0E17\u0E38\u0E01\u0E04\u0E35\u0E22\u0E4C\u0E08\u0E30\u0E43\u0E0A\u0E49\u0E07\u0E32\u0E19\u0E44\u0E14\u0E49\u0E15\u0E32\u0E21\u0E40\u0E14\u0E34\u0E21",
   consArticleFilterLabel: "\u0E01\u0E23\u0E2D\u0E07\u0E15\u0E32\u0E21\u0E0A\u0E37\u0E48\u0E2D\u0E1A\u0E17\u0E04\u0E27\u0E32\u0E21",
   consColCommentRate: "\u0E2D\u0E31\u0E15\u0E23\u0E32\u0E04\u0E27\u0E32\u0E21\u0E04\u0E34\u0E14\u0E40\u0E2B\u0E47\u0E19",
   consColEstRevenue: "\u0E23\u0E32\u0E22\u0E44\u0E14\u0E49\u0E42\u0E14\u0E22\u0E1B\u0E23\u0E30\u0E21\u0E32\u0E13",
@@ -60631,6 +60860,7 @@ var th_default = {
   consColScCtr: "CTR \u0E02\u0E2D\u0E07 SC",
   consColScImpressions: "\u0E01\u0E32\u0E23\u0E41\u0E2A\u0E14\u0E07\u0E1C\u0E25 SC",
   consColScPosition: "\u0E15\u0E33\u0E41\u0E2B\u0E19\u0E48\u0E07\u0E40\u0E09\u0E25\u0E35\u0E48\u0E22 SC",
+  consConfirmApiGateOn: "\u0E01\u0E32\u0E23\u0E40\u0E1B\u0E34\u0E14\u0E40\u0E01\u0E15 API \u0E08\u0E30\u0E1B\u0E0F\u0E34\u0E40\u0E2A\u0E18\u0E04\u0E35\u0E22\u0E4C API \u0E02\u0E2D\u0E07\u0E1A\u0E31\u0E0D\u0E0A\u0E35\u0E17\u0E35\u0E48\u0E44\u0E21\u0E48\u0E21\u0E35\u0E2A\u0E34\u0E17\u0E18\u0E34\u0E4C\u0E17\u0E31\u0E19\u0E17\u0E35 \u0E04\u0E38\u0E13\u0E44\u0E14\u0E49\u0E43\u0E2B\u0E49\u0E2A\u0E34\u0E17\u0E18\u0E34\u0E4C\u0E41\u0E01\u0E48\u0E1A\u0E31\u0E0D\u0E0A\u0E35\u0E17\u0E35\u0E48\u0E08\u0E33\u0E40\u0E1B\u0E47\u0E19\u0E17\u0E31\u0E49\u0E07\u0E2B\u0E21\u0E14\u0E40\u0E23\u0E35\u0E22\u0E1A\u0E23\u0E49\u0E2D\u0E22\u0E41\u0E25\u0E49\u0E27\u0E2B\u0E23\u0E37\u0E2D\u0E44\u0E21\u0E48?",
   consDeviceDesktop: "\u0E04\u0E2D\u0E21\u0E1E\u0E34\u0E27\u0E40\u0E15\u0E2D\u0E23\u0E4C",
   consDeviceMobile: "\u0E21\u0E37\u0E2D\u0E16\u0E37\u0E2D",
   consDeviceTablet: "\u0E41\u0E17\u0E47\u0E1A\u0E40\u0E25\u0E47\u0E15",
@@ -62117,6 +62347,15 @@ var vi_default = {
   consAnalyticsTransitions: "L\u1ED9 tr\xECnh \u0111\u1ECDc ph\u1ED5 bi\u1EBFn",
   consAnalyticsVisitorSince: "Vi\u1EC7c \u0111\u1EBFm kh\xE1ch truy c\u1EADp b\u1EAFt \u0111\u1EA7u t\u1EEB {date}; c\xE1c l\u01B0\u1EE3t truy c\u1EADp tr\u01B0\u1EDBc \u0111\xF3 kh\xF4ng \u0111\u01B0\u1EE3c t\xEDnh.",
   consAnalyticsVisitors: "Kh\xE1ch truy c\u1EADp (duy nh\u1EA5t)",
+  consApiAccessGrant: "C\u1EA5p quy\u1EC1n",
+  consApiAccessGranted: "C\u1EA5p b\u1EDFi nh\xE0 \u0111i\u1EC1u h\xE0nh",
+  consApiAccessLabel: "Quy\u1EC1n API",
+  consApiAccessNone: "Kh\xF4ng kh\u1EA3 d\u1EE5ng",
+  consApiAccessPaid: "\u0110ang d\xF9ng g\xF3i tr\u1EA3 ph\xED",
+  consApiAccessRevoke: "Thu h\u1ED3i quy\u1EC1n c\u1EA5p",
+  consApiAccessUpdated: "\u0110\xE3 c\u1EADp nh\u1EADt quy\u1EC1n API.",
+  consApiGateLabel: "Gi\u1EDBi h\u1EA1n API \u0111\u0103ng b\xE0i cho g\xF3i tr\u1EA3 ph\xED",
+  consApiGateNote: "Khi b\u1EADt, ch\u1EC9 kh\xF3a API c\u1EE7a c\xE1c t\xE0i kho\u1EA3n \u0111ang d\xF9ng g\xF3i tr\u1EA3 ph\xED (ho\u1EB7c \u0111\u01B0\u1EE3c nh\xE0 \u0111i\u1EC1u h\xE0nh c\u1EA5p quy\u1EC1n) m\u1EDBi c\xF3 th\u1EC3 d\xF9ng API \u0111\u0103ng b\xE0i. Khi t\u1EAFt, m\u1ECDi kh\xF3a API h\u1EE3p l\u1EC7 \u0111\u1EC1u ho\u1EA1t \u0111\u1ED9ng nh\u01B0 tr\u01B0\u1EDBc.",
   consArticleFilterLabel: "L\u1ECDc theo ti\xEAu \u0111\u1EC1 b\xE0i vi\u1EBFt",
   consColCommentRate: "T\u1EF7 l\u1EC7 b\xECnh lu\u1EADn",
   consColEstRevenue: "Doanh thu \u01B0\u1EDBc t\xEDnh",
@@ -62125,6 +62364,7 @@ var vi_default = {
   consColScCtr: "CTR SC",
   consColScImpressions: "L\u01B0\u1EE3t hi\u1EC3n th\u1ECB SC",
   consColScPosition: "V\u1ECB tr\xED TB SC",
+  consConfirmApiGateOn: "B\u1EADt c\u1ED5ng API s\u1EBD t\u1EEB ch\u1ED1i ngay l\u1EADp t\u1EE9c kh\xF3a API c\u1EE7a c\xE1c t\xE0i kho\u1EA3n kh\xF4ng c\xF3 quy\u1EC1n. B\u1EA1n \u0111\xE3 c\u1EA5p quy\u1EC1n cho m\u1ECDi t\xE0i kho\u1EA3n c\u1EA7n thi\u1EBFt ch\u01B0a?",
   consDeviceDesktop: "M\xE1y t\xEDnh",
   consDeviceMobile: "Di \u0111\u1ED9ng",
   consDeviceTablet: "M\xE1y t\xEDnh b\u1EA3ng",
@@ -65739,7 +65979,8 @@ async function handleResolvedInner(req, resolution, path, pathLang) {
     } catch (e) {
       const status = e.status;
       if (status) {
-        return Response.json({ error: e.message }, { status });
+        const code = e.code;
+        return Response.json(typeof code === "string" && code ? { error: e.message, code } : { error: e.message }, { status });
       }
       if (isInternalError(e)) {
         console.error(`[actions] ${actionName || "(unparsed)"} failed:`, e);
