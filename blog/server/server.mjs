@@ -246,7 +246,7 @@ var require_tslib = __commonJS(function(exports, module) {
         step((generator = generator.apply(thisArg, _arguments || [])).next());
       });
     };
-    __generator = function(thisArg, body2) {
+    __generator = function(thisArg, body) {
       var _ = { label: 0, sent: function() {
         if (t[0] & 1)
           throw t[1];
@@ -310,7 +310,7 @@ var require_tslib = __commonJS(function(exports, module) {
                 _.trys.pop();
                 continue;
             }
-            op = body2.call(thisArg, _);
+            op = body.call(thisArg, _);
           } catch (e) {
             op = [6, e];
             y = 0;
@@ -1800,7 +1800,7 @@ var require_tslib2 = __commonJS(function(exports, module) {
         step((generator = generator.apply(thisArg, _arguments || [])).next());
       });
     };
-    __generator = function(thisArg, body2) {
+    __generator = function(thisArg, body) {
       var _ = { label: 0, sent: function() {
         if (t[0] & 1)
           throw t[1];
@@ -1864,7 +1864,7 @@ var require_tslib2 = __commonJS(function(exports, module) {
                 _.trys.pop();
                 continue;
             }
-            op = body2.call(thisArg, _);
+            op = body.call(thisArg, _);
           } catch (e) {
             op = [6, e];
             y = 0;
@@ -12221,12 +12221,12 @@ async function commitLiveRead(ctx, selection, live, startedMs) {
       return row.lists;
     const merged = mergeSavedProductListsCache(row?.lists, fresh);
     const fingerprint = await fingerprintOf(merged);
-    const body2 = JSON.stringify(merged);
+    const body = JSON.stringify(merged);
     const committed = row === null ? await db.all(sql`INSERT INTO hatch_saved_products (selection, revision, started_ms, read_at, fingerprint, lists)
-              VALUES (${selection.key}, 1, ${startedMs}, ${readAt}, ${fingerprint}, ${body2})
+              VALUES (${selection.key}, 1, ${startedMs}, ${readAt}, ${fingerprint}, ${body})
               ON CONFLICT(selection) DO NOTHING RETURNING revision`) : await db.all(sql`UPDATE hatch_saved_products
               SET revision = revision + 1, started_ms = ${startedMs}, read_at = ${readAt},
-                fingerprint = ${fingerprint}, lists = ${body2}
+                fingerprint = ${fingerprint}, lists = ${body}
               WHERE selection = ${selection.key} AND revision = ${row.revision} RETURNING revision`);
     if (committed.length === 0)
       continue;
@@ -17520,9 +17520,9 @@ function detectGroup(text) {
 function detectFormat(text) {
   const trimmed = text.trim();
   const prefix = /^0x/i.test(trimmed) ? "0x" : "";
-  const body2 = prefix ? trimmed.slice(2) : trimmed;
-  const lineSeparator = detectLineSeparator(body2);
-  const lines = body2.split(/\r\n|\n/).filter((line) => line.length > 0);
+  const body = prefix ? trimmed.slice(2) : trimmed;
+  const lineSeparator = detectLineSeparator(body);
+  const lines = body.split(/\r\n|\n/).filter((line) => line.length > 0);
   const sampleLine = lines[0]?.trim() ?? "";
   const group = detectGroup(sampleLine);
   const format = {
@@ -17621,7 +17621,7 @@ function encode4(data, options = {}) {
     const text = byte.toString(16).padStart(2, "0");
     return casing === "upper" ? text.toUpperCase() : text;
   });
-  let body2 = "";
+  let body = "";
   if (options.line) {
     const bytesPerLine = options.line.bytesPerLine;
     if (!Number.isInteger(bytesPerLine) || bytesPerLine < 1) {
@@ -17633,11 +17633,11 @@ function encode4(data, options = {}) {
     for (let index = 0;index < pairs.length; index += bytesPerLine) {
       lines.push(groupPairs(pairs.slice(index, index + bytesPerLine), options.group));
     }
-    body2 = lines.join(separator);
+    body = lines.join(separator);
   } else {
-    body2 = groupPairs(pairs, options.group);
+    body = groupPairs(pairs, options.group);
   }
-  return `${options.prefix ?? ""}${body2}`;
+  return `${options.prefix ?? ""}${body}`;
 }
 function decode3(text, options = {}) {
   const normalized = normalize(text, options);
@@ -17763,8 +17763,8 @@ function wrap(text, lineLength) {
   }
   return result;
 }
-function parseBody(body2) {
-  const normalized = body2.trim().replace(/\r\n/g, `
+function parseBody(body) {
+  const normalized = body.trim().replace(/\r\n/g, `
 `);
   const lines = normalized.split(`
 `).map((line) => line.trim()).filter(Boolean);
@@ -30723,9 +30723,9 @@ async function likeIdentity() {
   };
 }
 var POLL_IP_TOKEN_CAP = 5;
-function parsePolls(body2) {
+function parsePolls(body) {
   const polls = [];
-  const lines = body2.split(`
+  const lines = body.split(`
 `);
   let i = 0;
   while (i < lines.length) {
@@ -30765,8 +30765,8 @@ function parsePolls(body2) {
   }
   return polls;
 }
-async function pollStatesFor(ctx, articleId, body2, visitorHash) {
-  const polls = parsePolls(body2);
+async function pollStatesFor(ctx, articleId, body, visitorHash) {
+  const polls = parsePolls(body);
   if (polls.length === 0)
     return [];
   const db = ctx.db();
@@ -31737,14 +31737,14 @@ async function cfConfig(ctx) {
     fallbackOrigin: (await getRawSetting(ctx, "cf_saas_fallback_origin")).trim()
   };
 }
-async function cfApi(cfg, method, path, body2) {
+async function cfApi(cfg, method, path, body) {
   const res = await fetch(`https://api.cloudflare.com/client/v4/zones/${cfg.zoneId}${path}`, {
     method,
     headers: {
       authorization: `Bearer ${cfg.token}`,
       "content-type": "application/json"
     },
-    body: body2 ? JSON.stringify(body2) : undefined,
+    body: body ? JSON.stringify(body) : undefined,
     signal: AbortSignal.timeout(15000)
   });
   const json = await res.json().catch(() => ({}));
@@ -31971,8 +31971,8 @@ var articleFullSchema = articleSummarySchema.extend({
   ogDescription: string2(),
   ogImageKey: string2()
 });
-function readingMin(body2) {
-  const chars = body2.replace(/\s/g, "").length;
+function readingMin(body) {
+  const chars = body.replace(/\s/g, "").length;
   return Math.max(1, Math.round(chars / 600));
 }
 function parseTags(raw) {
@@ -31984,20 +31984,20 @@ function parseTags(raw) {
   }
 }
 var PAID_MARKER = "<!-- paid -->";
-function paidFreePart(body2, paid) {
+function paidFreePart(body, paid) {
   if (!paid)
-    return body2;
-  const idx = body2.indexOf(PAID_MARKER);
-  return idx >= 0 ? body2.slice(0, idx) : "";
+    return body;
+  const idx = body.indexOf(PAID_MARKER);
+  return idx >= 0 ? body.slice(0, idx) : "";
 }
-function plainTextOf(body2) {
-  return body2.replace(/<!--[\s\S]*?-->/g, " ").replace(/```[\s\S]*?```/g, " ").replace(/!\[[^\]]*\]\([^)]*\)/g, " ").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/[#>*`]/g, " ").replace(/^\s*[-|][-| ]*$/gm, " ").replace(/\|/g, " ").replace(/\s+/g, " ").trim();
+function plainTextOf(body) {
+  return body.replace(/<!--[\s\S]*?-->/g, " ").replace(/```[\s\S]*?```/g, " ").replace(/!\[[^\]]*\]\([^)]*\)/g, " ").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/[#>*`]/g, " ").replace(/^\s*[-|][-| ]*$/gm, " ").replace(/\|/g, " ").replace(/\s+/g, " ").trim();
 }
-function makeExcerpt(body2, paid = false) {
+function makeExcerpt(body, paid = false) {
   if (paid)
-    return plainTextOf(paidFreePart(body2, true)).slice(0, 140);
-  const idx = body2.indexOf(PAID_MARKER);
-  const visible = idx >= 0 ? body2.slice(0, idx) : body2;
+    return plainTextOf(paidFreePart(body, true)).slice(0, 140);
+  const idx = body.indexOf(PAID_MARKER);
+  const visible = idx >= 0 ? body.slice(0, idx) : body;
   return plainTextOf(visible).slice(0, 140);
 }
 function safeExcerpt(row) {
@@ -37338,8 +37338,8 @@ Sitemap: ${base}/sitemap.xml`;
       const now = new Date;
       for (const raw of root.articles) {
         const title = typeof raw.title === "string" ? raw.title : "";
-        const body2 = typeof raw.body === "string" ? raw.body : "";
-        if (!title || !body2) {
+        const body = typeof raw.body === "string" ? raw.body : "";
+        if (!title || !body) {
           skipped += 1;
           continue;
         }
@@ -37354,7 +37354,7 @@ Sitemap: ${base}/sitemap.xml`;
           slug,
           title: title.slice(0, 200),
           subtitle: typeof raw.subtitle === "string" ? raw.subtitle : "",
-          body: body2,
+          body,
           excerpt: typeof raw.excerpt === "string" ? raw.excerpt : "",
           category: typeof raw.category === "string" ? raw.category : "\u672A\u5206\u985E",
           tags: JSON.stringify(tags),
@@ -64009,8 +64009,8 @@ function ssrFontPresentation(fonts, ownerPaid) {
     return { head: "", bodyClass: "" };
   const eff = (key, fallback) => SSR_PREMIUM_FONT_KEYS.has(key) && !ownerPaid ? fallback : key;
   const heading = eff(fonts.heading || "serif", "serif");
-  const body2 = eff(fonts.body || "sans", "sans");
-  const used = [heading, body2].filter((k) => SSR_WEBFONT_FAMILIES[k]);
+  const body = eff(fonts.body || "sans", "sans");
+  const used = [heading, body].filter((k) => SSR_WEBFONT_FAMILIES[k]);
   if (used.length === 0)
     return { head: "", bodyClass: "" };
   const fams = [...new Set(used)].map((k) => `family=${SSR_WEBFONT_FAMILIES[k]}`).join("&");
@@ -64024,7 +64024,7 @@ function ssrFontPresentation(fonts, ownerPaid) {
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?${fams}&display=swap" />
     <style>${rules}</style>
     `,
-    bodyClass: `fonts-heading-${heading} fonts-body-${body2}`
+    bodyClass: `fonts-heading-${heading} fonts-body-${body}`
   };
 }
 function pageHtml(opts) {
@@ -65685,14 +65685,16 @@ async function handleResolvedInner(req, resolution, path, pathLang) {
     if (!actionsOriginOk(req, url)) {
       return Response.json({ error: "cross-site request rejected" }, { status: 403 });
     }
+    let actionName = "";
     try {
-      const body2 = await req.json();
-      if (!body2.action) {
+      const body = await req.json();
+      actionName = body.action ?? "";
+      if (!body.action) {
         return Response.json({ error: "missing action" }, { status: 400 });
       }
-      let actionArgs = body2.args ?? {};
+      let actionArgs = body.args ?? {};
       let apiKeyCandidates = [];
-      if (body2.action.startsWith("api") && actionArgs !== null && typeof actionArgs === "object" && !Array.isArray(actionArgs)) {
+      if (body.action.startsWith("api") && actionArgs !== null && typeof actionArgs === "object" && !Array.isArray(actionArgs)) {
         const rec = actionArgs;
         const bodyKey = typeof rec.apiKey === "string" && rec.apiKey ? rec.apiKey : "";
         const headerKeys = headerApiKeys(req);
@@ -65703,27 +65705,27 @@ async function handleResolvedInner(req, resolution, path, pathLang) {
       }
       const pvExclude = cookieValue(req, "pv_exclude") !== "";
       const presentedVisitor = visitorCookieToken(req);
-      const visitor = presentedVisitor || (body2.action === "toggleLike" || body2.action === "votePoll" ? newVisitorToken() : "");
+      const visitor = presentedVisitor || (body.action === "toggleLike" || body.action === "votePoll" ? newVisitorToken() : "");
       const proto = url.hostname.endsWith("parumenn.com") ? "https" : req.headers.get("x-forwarded-proto") ?? url.protocol.replace(/:$/, "");
       const meta = {
         origin: `${proto}://${url.host}`,
         userAgent: req.headers.get("user-agent") ?? "",
         hostKind: resolution.kind
       };
-      const data = await requestIpStorage.run(sourceIpOf(req), () => requestAdminTokenStorage.run(adminCookieToken(req), () => requestUserTokenStorage.run(userCookieToken(req), () => requestMetaStorage.run(meta, () => requestVisitorStorage.run(visitor, () => requestApiKeyCandidatesStorage.run(apiKeyCandidates, () => requestPvExcludeStorage.run(pvExclude, () => callAction(body2.action, actionArgs))))))));
+      const data = await requestIpStorage.run(sourceIpOf(req), () => requestAdminTokenStorage.run(adminCookieToken(req), () => requestUserTokenStorage.run(userCookieToken(req), () => requestMetaStorage.run(meta, () => requestVisitorStorage.run(visitor, () => requestApiKeyCandidatesStorage.run(apiKeyCandidates, () => requestPvExcludeStorage.run(pvExclude, () => callAction(body.action, actionArgs))))))));
       const headers = { "content-type": "application/json" };
       let outData = data;
       let clearLegacySessionCookie = false;
-      if (SESSION_ISSUING_ACTIONS.has(body2.action) && data !== null && typeof data === "object" && typeof data.sessionToken === "string" && data.sessionToken) {
+      if (SESSION_ISSUING_ACTIONS.has(body.action) && data !== null && typeof data === "object" && typeof data.sessionToken === "string" && data.sessionToken) {
         headers["set-cookie"] = setUserCookie(data.sessionToken);
         outData = { ...data, sessionToken: "" };
-      } else if (body2.action === "logout" || body2.action === "deleteAccount") {
+      } else if (body.action === "logout" || body.action === "deleteAccount") {
         headers["set-cookie"] = clearUserCookie();
         clearLegacySessionCookie = true;
-      } else if ((body2.action === "adminLogin" || body2.action === "setAdminPasscode") && data !== null && typeof data === "object" && typeof data.token === "string" && data.token) {
+      } else if ((body.action === "adminLogin" || body.action === "setAdminPasscode") && data !== null && typeof data === "object" && typeof data.token === "string" && data.token) {
         headers["set-cookie"] = setAdminCookie(data.token);
         outData = { ...data, token: "" };
-      } else if (body2.action === "adminLogout") {
+      } else if (body.action === "adminLogout") {
         headers["set-cookie"] = clearAdminCookie();
       } else if (visitor && !presentedVisitor) {
         headers["set-cookie"] = setVisitorCookie(visitor);
@@ -65740,7 +65742,7 @@ async function handleResolvedInner(req, resolution, path, pathLang) {
         return Response.json({ error: e.message }, { status });
       }
       if (isInternalError(e)) {
-        console.error(`[actions] ${body.action} failed:`, e);
+        console.error(`[actions] ${actionName || "(unparsed)"} failed:`, e);
         return Response.json({ error: "\u51E6\u7406\u306B\u5931\u6557\u3057\u307E\u3057\u305F\u3002\u6642\u9593\u3092\u304A\u3044\u3066\u518D\u5EA6\u304A\u8A66\u3057\u304F\u3060\u3055\u3044\u3002" }, { status: 500 });
       }
       return Response.json({ error: e.message }, { status: 200 });
