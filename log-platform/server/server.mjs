@@ -795,7 +795,7 @@ var init_engine = __esm(() => {
 
 // server.ts
 import { existsSync as existsSync2 } from "fs";
-import { join, normalize } from "path";
+import { join as join2, normalize } from "path";
 
 // src/auth.ts
 import { Database } from "bun:sqlite";
@@ -881,6 +881,7 @@ init_engine();
 init_limits();
 init_spl();
 import { existsSync } from "fs";
+import { dirname, join } from "path";
 import { fileURLToPath } from "url";
 
 class SearchTimeoutError extends Error {
@@ -906,10 +907,31 @@ function releaseSlot() {
     next();
 }
 function workerPath() {
-  const bundled = fileURLToPath(new URL("./search-worker.mjs", import.meta.url));
-  if (existsSync(bundled))
-    return bundled;
-  return fileURLToPath(new URL("./search-worker.ts", import.meta.url));
+  const override = process.env.LP_WORKER_PATH;
+  if (override)
+    return override;
+  const candidates = [];
+  const argv1 = process.argv[1];
+  if (argv1)
+    candidates.push(join(dirname(argv1), "search-worker.mjs"));
+  const here = dirname(fileURLToPath(import.meta.url));
+  candidates.push(join(here, "search-worker.mjs"));
+  candidates.push(join(here, "search-worker.ts"));
+  for (const c of candidates)
+    if (existsSync(c))
+      return c;
+  return candidates[0];
+}
+async function runInProcess(job) {
+  await Promise.resolve().then(() => init_engine());
+  const { parsed, def } = parseForQuery(job.query);
+  return runSearch(def.openDb(), def, parsed, {
+    from: job.from,
+    to: job.to,
+    limit: job.limit,
+    offset: job.offset,
+    baseOnly: job.baseOnly
+  });
 }
 function dbPathEnv() {
   const out = {};
@@ -929,40 +951,53 @@ async function runSearchWithTimeout(job, timeoutMs = LIMITS.QUERY_TIMEOUT_MS) {
       worker = null;
     }
     if (!worker) {
-      await Promise.resolve().then(() => init_engine());
-      const { parsed, def } = parseForQuery(job.query);
-      return runSearch(def.openDb(), def, parsed, {
-        from: job.from,
-        to: job.to,
-        limit: job.limit,
-        offset: job.offset,
-        baseOnly: job.baseOnly
-      });
+      return await runInProcess(job);
     }
     const w = worker;
     return await new Promise((resolve, reject) => {
+      let settled = false;
+      const ok = (r) => {
+        if (settled)
+          return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(r);
+      };
+      const ng = (e) => {
+        if (settled)
+          return;
+        settled = true;
+        clearTimeout(timer);
+        reject(e);
+      };
+      const degrade = () => {
+        if (settled)
+          return;
+        clearTimeout(timer);
+        runInProcess(job).then(ok, ng);
+      };
       const timer = setTimeout(() => {
         try {
           w.terminate();
         } catch {}
-        reject(new SearchTimeoutError);
+        ng(new SearchTimeoutError);
       }, timeoutMs);
       w.onmessage = (e) => {
-        clearTimeout(timer);
         const msg = e.data;
         if (msg.ok && msg.result) {
-          resolve(msg.result);
+          ok(msg.result);
         } else if (msg.error && msg.error.position !== undefined) {
-          reject(new SplError(msg.error.message, msg.error.position, msg.error.length ?? 0));
+          ng(new SplError(msg.error.message, msg.error.position, msg.error.length ?? 0));
         } else {
-          reject(new Error(msg.error?.message ?? "\u691C\u7D22\u306B\u5931\u6557\u3057\u307E\u3057\u305F"));
+          ng(new Error(msg.error?.message ?? "\u691C\u7D22\u306B\u5931\u6557\u3057\u307E\u3057\u305F"));
         }
       };
-      w.onerror = (e) => {
-        clearTimeout(timer);
-        reject(new Error(e.message || "\u691C\u7D22\u30EF\u30FC\u30AB\u30FC\u3067\u30A8\u30E9\u30FC\u304C\u767A\u751F\u3057\u307E\u3057\u305F"));
-      };
-      w.postMessage({ ...job, env: dbPathEnv() });
+      w.onerror = () => degrade();
+      try {
+        w.postMessage({ ...job, env: dbPathEnv() });
+      } catch {
+        degrade();
+      }
     });
   } finally {
     try {
@@ -979,14 +1014,14 @@ init_limits();
 init_limits();
 import { Database as Database3 } from "bun:sqlite";
 import { mkdirSync } from "fs";
-import { dirname } from "path";
+import { dirname as dirname2 } from "path";
 var db = null;
 function ownDb() {
   if (db)
     return db;
   const path = process.env.LP_DB_PATH ?? "data/log-platform.db";
   if (path !== ":memory:") {
-    mkdirSync(dirname(path), { recursive: true });
+    mkdirSync(dirname2(path), { recursive: true });
   }
   db = new Database3(path, { create: true });
   db.exec(`
@@ -1384,11 +1419,11 @@ function resolveClientDist() {
   if (process.env.LP_CLIENT_DIST)
     return process.env.LP_CLIENT_DIST;
   const candidates = [
-    join(import.meta.dir, "client-dist"),
-    join(import.meta.dir, "..", "client-dist")
+    join2(import.meta.dir, "client-dist"),
+    join2(import.meta.dir, "..", "client-dist")
   ];
   for (const c of candidates) {
-    if (existsSync2(join(c, "index.html")))
+    if (existsSync2(join2(c, "index.html")))
       return c;
   }
   return candidates[0];
@@ -1424,14 +1459,14 @@ async function serveStatic(pathname) {
   const safe = normalize(rel);
   if (safe.startsWith(".."))
     return new Response("not found", { status: 404 });
-  const file = Bun.file(join(CLIENT_DIST, safe));
+  const file = Bun.file(join2(CLIENT_DIST, safe));
   if (await file.exists()) {
     const ext = safe.slice(safe.lastIndexOf("."));
     return new Response(file, {
       headers: { "content-type": MIME[ext] ?? "application/octet-stream" }
     });
   }
-  const index = Bun.file(join(CLIENT_DIST, "index.html"));
+  const index = Bun.file(join2(CLIENT_DIST, "index.html"));
   if (await index.exists()) {
     return new Response(index, {
       headers: { "content-type": MIME[".html"] }
