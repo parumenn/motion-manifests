@@ -29,20 +29,22 @@ data:
       # (blog.parumenn.com) へ 301 で一本化する。ads.txt / robots.txt /
       # security.txt / アイコン類だけは apex で従来どおり配信する
       # (ads.txt はルートドメインで読まれるためリダイレクトしない)。
+      # J-173 (2026-12-19): 301 の転送先にクエリ文字列を引き継ぐ
+      # ()。?pv=off / ?source=x が apex 経由で落ちないようにする。
       location = /ads.txt { charset utf-8; try_files /ads.txt =404; }
       location = /robots.txt { charset utf-8; try_files /robots.txt =404; }
       location = /.well-known/security.txt { charset utf-8; try_files /.well-known/security.txt =404; }
       location = /favicon.ico { try_files /favicon.ico =404; }
       location = /favicon.png { try_files /favicon.png =404; }
       location = /apple-touch-icon.png { try_files /apple-touch-icon.png =404; }
-      location = /sitemap.xml { return 301 https://blog.parumenn.com/sitemap.xml; }
-      location = /feed.xml { return 301 https://blog.parumenn.com/feed.xml; }
-      location = /about.html { return 301 https://blog.parumenn.com/about; }
-      location = /privacy.html { return 301 https://blog.parumenn.com/privacy; }
-      location = /terms.html { return 301 https://blog.parumenn.com/terms; }
-      location = /contact.html { return 301 https://blog.parumenn.com/contact; }
-      location = /takedown.html { return 301 https://blog.parumenn.com/takedown; }
-      location / { return 301 https://blog.parumenn.com/; }
+      location = /sitemap.xml { return 301 https://blog.parumenn.com/sitemap.xml$is_args$args; }
+      location = /feed.xml { return 301 https://blog.parumenn.com/feed.xml$is_args$args; }
+      location = /about.html { return 301 https://blog.parumenn.com/about$is_args$args; }
+      location = /privacy.html { return 301 https://blog.parumenn.com/privacy$is_args$args; }
+      location = /terms.html { return 301 https://blog.parumenn.com/terms$is_args$args; }
+      location = /contact.html { return 301 https://blog.parumenn.com/contact$is_args$args; }
+      location = /takedown.html { return 301 https://blog.parumenn.com/takedown$is_args$args; }
+      location / { return 301 https://blog.parumenn.com/$is_args$args; }
     }
     
         # motion.parumenn.com / board.parumenn.com の公開静的ファイル（sitemap/robots/公開説明ページ）
@@ -86,7 +88,7 @@ spec:
         app: portal-app
       annotations:
         # ConfigMap(default.conf) の sha256。conf 変更時は必ず更新し Pod をロールさせる。
-        checksum/portal-nginx-conf: "41ffb7232dd631537d4fea6741fa1579a2cbca2a2d7cc615438df40b470e0143"
+        checksum/portal-nginx-conf: "48511350c9cc881b0fbfb1a37eaae1e9ffb15cd71c05530cbb7f2a225a1a5b66"
     spec:
       containers:
       - name: git-sync
