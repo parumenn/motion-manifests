@@ -35947,30 +35947,18 @@ Disallow: /`
         };
       }
       const rows = allLive.filter((a) => isDefaultEdition(a));
-      const byGroup = new Map;
-      for (const a of allLive) {
-        const g = articleGroupIdOf(a);
-        byGroup.set(g, [...byGroup.get(g) ?? [], a]);
-      }
       const urls = rows.flatMap((d) => {
-        const members = byGroup.get(articleGroupIdOf(d)) ?? [d];
-        const indexed = members.filter((m) => !m.noindex);
-        if (indexed.length === 0)
+        if (d.noindex)
           return [];
-        const xDefault = indexed.includes(d) ? d : indexed[0];
-        const alternates = [
-          ...indexed.map((m) => `    <xhtml:link rel="alternate" hreflang="${articleLangOf(m)}" href="${escapeXml(base + articlePathOf(m))}" />`),
-          `    <xhtml:link rel="alternate" hreflang="x-default" href="${escapeXml(base + articlePathOf(xDefault))}" />`
-        ].join(`
-`);
-        return indexed.map((m) => {
-          const lastmod = clampedModified(m).toISOString().slice(0, 10);
-          return `  <url>
-    <loc>${escapeXml(base + articlePathOf(m))}</loc>
+        const lastmod = clampedModified(d).toISOString().slice(0, 10);
+        const alternates = `    <xhtml:link rel="alternate" hreflang="x-default" href="${escapeXml(base + articlePathOf(d))}" />`;
+        return [
+          `  <url>
+    <loc>${escapeXml(base + articlePathOf(d))}</loc>
     <lastmod>${lastmod}</lastmod>
 ${alternates}
-  </url>`;
-        });
+  </url>`
+        ];
       }).join(`
 `);
       const hubUrls = [];
@@ -65955,22 +65943,14 @@ async function portalSeoFiles() {
     }
     const entries = [];
     for (const members of byGroup.values()) {
-      const def = members.find((m) => m.id === (m.groupId ?? m.id)) ?? members[0];
-      const indexed = members.filter((m) => !m.noindex);
-      if (indexed.length === 0)
+      const def = members.find((m) => isDefaultEdition(m)) ?? members.find((m) => m.id === (m.groupId ?? m.id)) ?? members[0];
+      if (!isDefaultEdition(def) || def.noindex)
         continue;
-      const xDef = indexed.includes(def) ? def : indexed[0];
-      const alternates = [
-        ...indexed.map((m) => `    <xhtml:link rel="alternate" hreflang="${articleLangOf(m)}" href="${xmlEscape(`${baseByBlog.get(m.blogId ?? 1) ?? PORTAL_BASE}${articlePathOf(m)}`)}" />`),
-        `    <xhtml:link rel="alternate" hreflang="x-default" href="${xmlEscape(`${baseByBlog.get(xDef.blogId ?? 1) ?? PORTAL_BASE}${articlePathOf(xDef)}`)}" />`
-      ].join(`
-`);
-      for (const m of indexed) {
-        entries.push(`  <url>
-    <loc>${xmlEscape(`${baseByBlog.get(m.blogId ?? 1) ?? PORTAL_BASE}${articlePathOf(m)}`)}</loc>
+      const alternates = `    <xhtml:link rel="alternate" hreflang="x-default" href="${xmlEscape(`${baseByBlog.get(def.blogId ?? 1) ?? PORTAL_BASE}${articlePathOf(def)}`)}" />`;
+      entries.push(`  <url>
+    <loc>${xmlEscape(`${baseByBlog.get(def.blogId ?? 1) ?? PORTAL_BASE}${articlePathOf(def)}`)}</loc>
 ${alternates}
   </url>`);
-      }
     }
     editionUrls = entries.join(`
 `);
