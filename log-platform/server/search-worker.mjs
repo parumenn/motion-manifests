@@ -96,10 +96,15 @@ function parseSpl(query, registry) {
   }
   const fields = indexDef.fields;
   const groups = [[]];
+  let negateNext = false;
   for (const tok of searchTokens) {
     const absPos = searchSeg.start + tok.start;
     if (tok.text.toUpperCase() === "OR") {
       groups.push([]);
+      continue;
+    }
+    if (tok.text.toUpperCase() === "NOT") {
+      negateNext = true;
       continue;
     }
     const m = TERM_RE.exec(tok.text);
@@ -112,13 +117,15 @@ function parseSpl(query, registry) {
     const field = fieldOrError(fieldRaw, fields, absPos, index);
     groups[groups.length - 1].push({
       field,
-      op,
+      op: negateNext ? op === "=" ? "!=" : "=" : op,
       value,
       pos: absPos
     });
+    negateNext = false;
   }
   const pipes = [];
   let aggSeen = false;
+  let aggAlias = null;
   for (const seg of segments.slice(1)) {
     const tokens = splTokenize(seg.text);
     if (tokens.length === 0)
@@ -133,7 +140,18 @@ function parseSpl(query, registry) {
       aggSeen = true;
       const rest = tokens.slice(1);
       const byIdx = rest.findIndex((t) => t.text.toLowerCase() === "by");
-      const aggToks = byIdx >= 0 ? rest.slice(0, byIdx) : rest;
+      let aggToks = byIdx >= 0 ? rest.slice(0, byIdx) : rest;
+      let alias = null;
+      const asIdx = aggToks.findIndex((t) => t.text.toLowerCase() === "as");
+      if (asIdx >= 0) {
+        const aliasTok = aggToks[asIdx + 1];
+        if (!aliasTok || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(aliasTok.text)) {
+          throw new SplError("as \u306E\u5F8C\u306B\u306F\u5225\u540D\uFF08\u82F1\u6570\u5B57\u3068 _\uFF09\u304C\u5FC5\u8981\u3067\u3059", seg.start + aggToks[asIdx].start, aggToks[asIdx].text.length);
+        }
+        alias = aliasTok.text;
+        aggToks = aggToks.slice(0, asIdx);
+      }
+      aggAlias = alias;
       const aggStr = aggToks.map((t) => t.text).join("");
       const byToks = byIdx >= 0 ? rest.slice(byIdx + 1) : [];
       let agg = "count";
@@ -157,7 +175,7 @@ function parseSpl(query, registry) {
       if (by.length > 2) {
         throw new SplError("stats \u306E by \u306F2\u30D5\u30A3\u30FC\u30EB\u30C9\u307E\u3067\u3067\u3059", cmdPos);
       }
-      pipes.push({ type: "stats", agg, dcField, by, pos: cmdPos });
+      pipes.push({ type: "stats", agg, dcField, alias, by, pos: cmdPos });
     } else if (cmd === "timechart") {
       if (aggSeen) {
         throw new SplError("\u96C6\u8A08\u30B3\u30DE\u30F3\u30C9\uFF08stats / timechart\uFF09\u306F1\u3064\u307E\u3067\u3067\u3059", cmdPos, cmdTok.text.length);
@@ -203,16 +221,24 @@ function parseSpl(query, registry) {
       }
       pipes.push({ type: "timechart", spanMs, by, pos: cmdPos });
     } else if (cmd === "sort") {
-      const raw = tokens[1];
+      let raw = tokens[1];
       if (!raw) {
         throw new SplError("sort \u306B\u306F\u30D5\u30A3\u30FC\u30EB\u30C9\u304C\u5FC5\u8981\u3067\u3059", cmdPos);
       }
-      const desc = raw.text.startsWith("-");
-      const field = desc ? raw.text.slice(1) : raw.text;
+      let signDesc = null;
+      if (raw.text === "-" || raw.text === "+") {
+        signDesc = raw.text === "-";
+        raw = tokens[2];
+        if (!raw) {
+          throw new SplError("sort \u306B\u306F\u30D5\u30A3\u30FC\u30EB\u30C9\u304C\u5FC5\u8981\u3067\u3059", cmdPos);
+        }
+      }
+      const desc = signDesc ?? (raw.text.startsWith("-") ? true : raw.text.startsWith("+") ? false : false);
+      const field = signDesc !== null ? raw.text : raw.text.startsWith("-") || raw.text.startsWith("+") ? raw.text.slice(1) : raw.text;
       if (!field) {
         throw new SplError("sort \u306B\u306F\u30D5\u30A3\u30FC\u30EB\u30C9\u304C\u5FC5\u8981\u3067\u3059", seg.start + raw.start, raw.text.length);
       }
-      if (field !== "time" && field !== "count" && field !== "dc" && !fields.includes(field)) {
+      if (field !== "time" && field !== "count" && field !== "dc" && field !== aggAlias && !fields.includes(field)) {
         throw new SplError(`\u672A\u77E5\u306E\u30D5\u30A3\u30FC\u30EB\u30C9\u3067\u3059: ${field}\uFF08\u4F7F\u3048\u308B\u30D5\u30A3\u30FC\u30EB\u30C9: time / ${fields.join(" / ")}\uFF09`, seg.start + raw.start + (desc ? 1 : 0), field.length);
       }
       pipes.push({ type: "sort", field, desc, pos: cmdPos });
@@ -223,8 +249,72 @@ function parseSpl(query, registry) {
         throw new SplError("head \u306B\u306F1\u301C1000\u306E\u6574\u6570\u304C\u5FC5\u8981\u3067\u3059", nTok ? seg.start + nTok.start : cmdPos, nTok ? nTok.text.length : 0);
       }
       pipes.push({ type: "head", n, pos: cmdPos });
+    } else if (cmd === "top") {
+      if (aggSeen) {
+        throw new SplError("\u96C6\u8A08\u30B3\u30DE\u30F3\u30C9\uFF08stats / timechart / top\uFF09\u306F1\u3064\u307E\u3067\u3067\u3059", cmdPos, cmdTok.text.length);
+      }
+      aggSeen = true;
+      let limit = 10;
+      const fieldToks = [];
+      for (const t of tokens.slice(1)) {
+        const lm = /^limit=(\d+)$/.exec(t.text);
+        if (lm) {
+          limit = Number(lm[1]);
+        } else if (/^\d+$/.test(t.text) && fieldToks.length === 0) {
+          limit = Number(t.text);
+        } else if (/^(showperc|showcount|useother)=/.test(t.text)) {
+          continue;
+        } else {
+          fieldToks.push(t);
+        }
+      }
+      if (!Number.isInteger(limit) || limit < 1 || limit > 1000) {
+        throw new SplError("top \u306E limit \u306F1\u301C1000\u3067\u3059", cmdPos, cmdTok.text.length);
+      }
+      const by = fieldToks.map((t) => t.text).join(" ").split(",").map((x) => x.trim()).filter(Boolean).map((f) => fieldOrError(f, fields, cmdPos, index));
+      if (by.length === 0) {
+        throw new SplError("top \u306B\u306F\u30D5\u30A3\u30FC\u30EB\u30C9\u304C\u5FC5\u8981\u3067\u3059\uFF08\u4F8B: top limit=20 ip\uFF09", cmdPos, cmdTok.text.length);
+      }
+      if (by.length > 2) {
+        throw new SplError("top \u306E\u30D5\u30A3\u30FC\u30EB\u30C9\u306F2\u3064\u307E\u3067\u3067\u3059", cmdPos);
+      }
+      pipes.push({ type: "top", limit, by, pos: cmdPos });
+    } else if (cmd === "where") {
+      const joined = tokens.slice(1).map((t) => t.text).join(" ");
+      const wm = /^([A-Za-z_][A-Za-z0-9_]*)\s*(>=|<=|!=|>|<|=)\s*(.+)$/.exec(joined);
+      if (!wm) {
+        throw new SplError("where \u306F field \u6F14\u7B97\u5B50 value \u306E\u5F62\u5F0F\u3067\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044\uFF08\u4F8B: where count > 5\uFF09", cmdPos, cmdTok.text.length);
+      }
+      const [, wField, wOp, wValueRaw] = wm;
+      const wValue = wValueRaw.trim();
+      if (!aggSeen && (wOp === "=" || wOp === "!=")) {
+        const field = fieldOrError(wField, fields, cmdPos, index);
+        groups[groups.length - 1].push({
+          field,
+          op: wOp,
+          value: wValue,
+          pos: cmdPos
+        });
+        continue;
+      }
+      if (wField !== "count" && wField !== "dc" && wField !== aggAlias && !fields.includes(wField)) {
+        throw new SplError(`\u672A\u77E5\u306E\u30D5\u30A3\u30FC\u30EB\u30C9\u3067\u3059: ${wField}\uFF08\u4F7F\u3048\u308B\u30D5\u30A3\u30FC\u30EB\u30C9: count / ${fields.join(" / ")}\uFF09`, cmdPos, wField.length);
+      }
+      pipes.push({
+        type: "where",
+        field: wField,
+        op: wOp,
+        value: wValue,
+        pos: cmdPos
+      });
+    } else if (cmd === "dedup") {
+      const dedupFields = tokens.slice(1).map((t) => t.text).join(" ").split(",").map((x) => x.trim()).filter(Boolean).map((f) => fieldOrError(f, fields, cmdPos, index));
+      if (dedupFields.length === 0) {
+        throw new SplError("dedup \u306B\u306F\u30D5\u30A3\u30FC\u30EB\u30C9\u304C\u5FC5\u8981\u3067\u3059\uFF08\u4F8B: dedup ip\uFF09", cmdPos, cmdTok.text.length);
+      }
+      pipes.push({ type: "dedup", fields: dedupFields, pos: cmdPos });
     } else {
-      throw new SplError(`\u672A\u77E5\u306E\u30D1\u30A4\u30D7\u30B3\u30DE\u30F3\u30C9\u3067\u3059: ${cmd}\uFF08\u4F7F\u3048\u308B\u30B3\u30DE\u30F3\u30C9: stats / timechart / sort / head\uFF09`, cmdPos, cmdTok.text.length);
+      throw new SplError(`\u672A\u77E5\u306E\u30D1\u30A4\u30D7\u30B3\u30DE\u30F3\u30C9\u3067\u3059: ${cmd}\uFF08\u4F7F\u3048\u308B\u30B3\u30DE\u30F3\u30C9: stats / timechart / top / where / dedup / sort / head\uFF09`, cmdPos, cmdTok.text.length);
     }
   }
   return {
@@ -382,13 +472,23 @@ function runSearch(db, def, parsedIn, opts) {
   const { from, to } = opts;
   const where = buildWhere(def, parsed, from, to);
   const result = baseResult(def, from);
-  const statsPipe = parsed.pipes.find((p) => p.type === "stats");
+  const topPipe = parsed.pipes.find((p) => p.type === "top");
+  const wherePipes = parsed.pipes.filter((p) => p.type === "where");
+  const dedupPipe = parsed.pipes.find((p) => p.type === "dedup");
+  const statsPipe = parsed.pipes.find((p) => p.type === "stats") ?? (topPipe ? {
+    type: "stats",
+    agg: "count",
+    dcField: null,
+    alias: null,
+    by: topPipe.by,
+    pos: topPipe.pos
+  } : undefined);
   const timechartPipe = parsed.pipes.find((p) => p.type === "timechart");
   const sortPipe = [...parsed.pipes].reverse().find((p) => p.type === "sort");
   const headPipe = [...parsed.pipes].reverse().find((p) => p.type === "head");
   if (timechartPipe) {
-    if (sortPipe || headPipe) {
-      throw new SplError("timechart \u306E\u5F8C\u306B sort / head \u306F\u4F7F\u3048\u307E\u305B\u3093", (sortPipe ?? headPipe).pos);
+    if (sortPipe || headPipe || wherePipes.length > 0 || dedupPipe) {
+      throw new SplError("timechart \u306E\u5F8C\u306B sort / head / where / dedup \u306F\u4F7F\u3048\u307E\u305B\u3093", (sortPipe ?? headPipe ?? wherePipes[0] ?? dedupPipe).pos);
     }
     const spanMs = timechartPipe.spanMs ?? autoTimechartSpanMs(from, to);
     if (timechartPipe.spanMs === null) {
@@ -473,10 +573,38 @@ function runSearch(db, def, parsedIn, opts) {
         dc: statsPipe.agg === "dc" ? Number(r.n ?? 0) : null
       };
     });
-    if (sortPipe) {
+    if (dedupPipe) {
+      throw new SplError("dedup \u306F\u30A4\u30D9\u30F3\u30C8\u306B\u5BFE\u3057\u3066\u4F7F\u3063\u3066\u304F\u3060\u3055\u3044\uFF08stats / top \u306E\u5F8C\u3067\u306F\u4F7F\u3048\u307E\u305B\u3093\uFF09", dedupPipe.pos);
+    }
+    for (const wp of wherePipes) {
+      rows = rows.filter((r) => {
+        const actual = wp.field === "count" || wp.field === "dc" || wp.field === statsPipe.alias ? r.count ?? r.dc ?? 0 : statsPipe.by.includes(wp.field) ? r.group[wp.field] ?? "" : (() => {
+          throw new SplError(`where \u306E ${wp.field} \u306F\u96C6\u8A08\u7D50\u679C\u306B\u3042\u308A\u307E\u305B\u3093\uFF08by \u306E\u30D5\u30A3\u30FC\u30EB\u30C9\u304B count \u3092\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044\uFF09`, wp.pos);
+        })();
+        const num = Number(wp.value);
+        const cmp = typeof actual === "number" && Number.isFinite(num) ? actual - num : String(actual).localeCompare(wp.value);
+        switch (wp.op) {
+          case ">":
+            return cmp > 0;
+          case ">=":
+            return cmp >= 0;
+          case "<":
+            return cmp < 0;
+          case "<=":
+            return cmp <= 0;
+          case "=":
+            return cmp === 0;
+          case "!=":
+            return cmp !== 0;
+        }
+      });
+    }
+    const effectiveSort = sortPipe ?? (topPipe ? { type: "sort", field: "count", desc: true, pos: topPipe.pos } : undefined);
+    if (effectiveSort) {
+      const sortPipe = effectiveSort;
       const f = sortPipe.field;
       const val = (r) => {
-        if (f === "count")
+        if (f === "count" || f === statsPipe.alias)
           return r.count ?? r.dc ?? 0;
         if (f === "dc")
           return r.dc ?? r.count ?? 0;
@@ -491,8 +619,9 @@ function runSearch(db, def, parsedIn, opts) {
         return sortPipe.desc ? -c : c;
       });
     }
-    if (headPipe)
-      rows = rows.slice(0, headPipe.n);
+    const effectiveHead = headPipe ?? (topPipe ? { n: topPipe.limit } : undefined);
+    if (effectiveHead)
+      rows = rows.slice(0, effectiveHead.n);
     result.kind = "stats";
     result.total = rows.length;
     result.stats = {
@@ -503,7 +632,11 @@ function runSearch(db, def, parsedIn, opts) {
     };
     return result;
   }
-  const totalRow = db.query(`SELECT count(*) AS n FROM ${def.from} WHERE ${where.sql}`).get(...where.params);
+  if (wherePipes.length > 0) {
+    throw new SplError("where \u306E\u6BD4\u8F03\u6F14\u7B97\u5B50\u306F stats / top \u306E\u5F8C\u3067\u4F7F\u3063\u3066\u304F\u3060\u3055\u3044\uFF08\u30A4\u30D9\u30F3\u30C8\u306E\u7D5E\u308A\u8FBC\u307F\u306F\u691C\u7D22\u6761\u4EF6 field=value \u3067\u66F8\u3051\u307E\u3059\uFF09", wherePipes[0].pos);
+  }
+  const dedupExprs = dedupPipe ? dedupPipe.fields.map((f) => `coalesce(${fieldExpr(def, f)}, '')`) : null;
+  const totalRow = dedupExprs ? db.query(`SELECT count(*) AS n FROM (SELECT 1 FROM ${def.from} WHERE ${where.sql} GROUP BY ${dedupExprs.join(", ")})`).get(...where.params) : db.query(`SELECT count(*) AS n FROM ${def.from} WHERE ${where.sql}`).get(...where.params);
   result.total = Number(totalRow?.n ?? 0);
   let orderBy = `${def.timeExpr} DESC, ${def.idExpr} DESC`;
   if (sortPipe) {
@@ -517,9 +650,18 @@ function runSearch(db, def, parsedIn, opts) {
   const offset = headPipe ? 0 : opts.offset;
   const limit = headPipe ? headPipe.n : Math.max(0, Math.min(opts.limit, LIMITS.MAX_EVENT_ROWS - Math.max(0, offset)));
   const selectFields = def.eventFields.map((f) => `${fieldExpr(def, f)} AS "${f}"`).join(", ");
-  const page = db.query(`SELECT ${def.idExpr} AS id, ${def.timeExpr} AS time, ${selectFields}
-       FROM ${def.from} WHERE ${where.sql}
-       ORDER BY ${orderBy} LIMIT ? OFFSET ?`).all(...where.params, limit, offset);
+  const outerOrderBy = sortPipe && sortPipe.field !== "time" ? `"${sortPipe.field}" ${sortPipe.desc ? "DESC" : "ASC"}, id DESC` : sortPipe ? `time ${sortPipe.desc ? "DESC" : "ASC"}, id DESC` : `time DESC, id DESC`;
+  const page = dedupExprs ? db.query(`SELECT id, time, ${def.eventFields.map((f) => `"${f}"`).join(", ")} FROM (
+             SELECT ${def.idExpr} AS id, ${def.timeExpr} AS time, ${selectFields},
+                    ROW_NUMBER() OVER (
+                      PARTITION BY ${dedupExprs.join(", ")}
+                      ORDER BY ${def.timeExpr} DESC, ${def.idExpr} DESC
+                    ) AS rn
+             FROM ${def.from} WHERE ${where.sql}
+           ) WHERE rn = 1
+           ORDER BY ${outerOrderBy} LIMIT ? OFFSET ?`).all(...where.params, limit, offset) : db.query(`SELECT ${def.idExpr} AS id, ${def.timeExpr} AS time, ${selectFields}
+           FROM ${def.from} WHERE ${where.sql}
+           ORDER BY ${orderBy} LIMIT ? OFFSET ?`).all(...where.params, limit, offset);
   result.rows = page.map((r) => {
     const row = { id: Number(r.id), time: Number(r.time) };
     for (const f of def.eventFields) {
