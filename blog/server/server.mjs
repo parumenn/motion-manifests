@@ -36490,8 +36490,11 @@ Sitemap: ${base}/sitemap.xml`;
     }
   }),
   getAuthorPage: defineAction({
-    description: "Returns one author's public profile plus their published articles IN THE CURRENT BLOG (host-resolved; the legacy blog without host context). The same account may write for several blogs \u2014 only this blog's articles are listed, so an author page never mixes blogs. J-140: the profile's xHandle is resolved FOR THIS BLOG (the blog's own handle wins over the account's).",
-    request: object({ accountId: number2().int().positive() }),
+    description: "Returns one author's public profile plus their published articles. On a blog host the list is scoped to THAT blog (host-resolved; the legacy blog without host context), so an author page never mixes blogs. J-169: on the PORTAL host the page is the cross-blog author hub (mirroring the SSR hub) \u2014 the author's articles across every portal-eligible blog, one representative per article group, each summary carrying its blog identity (blogSlug/blogName/blogNameI18n/blogBaseUrl, the getPortalInfo latest shape). Before J-169 the portal host fell back to the legacy blog's scope, so authors who do not write for the legacy blog showed an empty list in the SPA while the SSR hub listed their articles. J-140: on a blog host the profile's xHandle is resolved FOR THIS BLOG (the blog's own handle wins over the account's); the portal hub uses the account's own handle.",
+    request: object({
+      accountId: number2().int().positive(),
+      displayLang: string2().max(8).optional()
+    }),
     response: object({
       author: object({
         id: number2(),
@@ -36504,36 +36507,71 @@ Sitemap: ${base}/sitemap.xml`;
         bioI18n: record(string2(), string2()),
         avatarI18n: record(string2(), string2())
       }).nullable(),
-      articles: array(articleSummarySchema),
+      articles: array(articleSummarySchema.extend({
+        blogSlug: string2(),
+        blogName: string2(),
+        blogNameI18n: record(string2(), string2()),
+        blogBaseUrl: string2()
+      })),
       total: number2()
     }),
     async handler(ctx, args) {
       await publishDue(ctx);
       const db = ctx.db();
-      const blogId = ctxBlogId() ?? await legacyBlogId(ctx);
       const rows = await db.select().from(accounts).where(eq(accounts.id, args.accountId));
       const account = rows[0];
       if (!account)
         return { author: null, articles: [], total: 0 };
-      const blogRow = (await db.select().from(blogs).where(eq(blogs.id, blogId)).catch(() => []))[0];
-      const mine = (await db.select().from(articles).where(and(eq(articles.accountId, account.id), eq(articles.status, "published")))).filter((a) => (a.blogId ?? 1) === blogId && isDefaultEdition(a) && visibilityOf(a) !== "unlisted").sort((a, b) => {
+      const settings2 = await loadSettings(ctx);
+      const author = {
+        id: account.id,
+        name: account.name,
+        xHandle: account.xHandle ?? "",
+        bio: account.bio ?? "",
+        avatarKey: account.avatarKey ?? "",
+        isDefault: account.isDefault,
+        nameI18n: parseAccountI18n(account.nameI18n),
+        bioI18n: parseAccountI18n(account.bioI18n),
+        avatarI18n: parseAccountI18n(account.avatarI18n)
+      };
+      const sortDesc = (list) => list.sort((a, b) => {
         const da = a.publishedAt?.getTime() ?? a.createdAt.getTime();
         const dbv = b.publishedAt?.getTime() ?? b.createdAt.getTime();
-        return dbv - da;
+        return dbv - da || b.id - a.id;
       });
+      if (ctxHostKind() === "portal") {
+        const blogRows = await db.select().from(blogs);
+        const eligible = new Map(blogRows.filter((b) => b.status === "active" && !b.deletedAt && (b.indexable || b.slug === LEGACY_BLOG_SLUG)).map((b) => [b.id, b]));
+        const mineAll = (await db.select().from(articles).where(and(eq(articles.accountId, account.id), eq(articles.status, "published")))).filter((a) => eligible.has(a.blogId ?? 1) && isPubliclyIndexed(a));
+        const mine = sortDesc(pickGroupRepresentatives(mineAll, args.displayLang));
+        return {
+          author,
+          articles: mine.map((a) => {
+            const b = eligible.get(a.blogId ?? 1);
+            const isLegacy = !b || b.slug === LEGACY_BLOG_SLUG;
+            return {
+              ...toSummary(a),
+              blogSlug: b?.slug ?? LEGACY_BLOG_SLUG,
+              blogName: isLegacy ? settings2.siteTitle : b?.name ?? "",
+              blogNameI18n: b ? parseBlogI18n(b.nameI18n) : {},
+              blogBaseUrl: b ? blogBaseUrl(b, settings2) : settings2.siteUrl.replace(/\/$/, "")
+            };
+          }),
+          total: mine.length
+        };
+      }
+      const blogId = ctxBlogId() ?? await legacyBlogId(ctx);
+      const blogRow = (await db.select().from(blogs).where(eq(blogs.id, blogId)).catch(() => []))[0];
+      const mine = sortDesc((await db.select().from(articles).where(and(eq(articles.accountId, account.id), eq(articles.status, "published")))).filter((a) => (a.blogId ?? 1) === blogId && isDefaultEdition(a) && visibilityOf(a) !== "unlisted"));
       return {
-        author: {
-          id: account.id,
-          name: account.name,
-          xHandle: resolveBlogXHandle(blogRow, account),
-          bio: account.bio ?? "",
-          avatarKey: account.avatarKey ?? "",
-          isDefault: account.isDefault,
-          nameI18n: parseAccountI18n(account.nameI18n),
-          bioI18n: parseAccountI18n(account.bioI18n),
-          avatarI18n: parseAccountI18n(account.avatarI18n)
-        },
-        articles: mine.map(toSummary),
+        author: { ...author, xHandle: resolveBlogXHandle(blogRow, account) },
+        articles: mine.map((a) => ({
+          ...toSummary(a),
+          blogSlug: blogRow?.slug ?? LEGACY_BLOG_SLUG,
+          blogName: blogRow && blogRow.slug !== LEGACY_BLOG_SLUG ? blogRow.name : settings2.siteTitle,
+          blogNameI18n: blogRow ? parseBlogI18n(blogRow.nameI18n) : {},
+          blogBaseUrl: blogRow ? blogBaseUrl(blogRow, settings2) : settings2.siteUrl.replace(/\/$/, "")
+        })),
         total: mine.length
       };
     }
