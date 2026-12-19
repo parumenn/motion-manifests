@@ -141,7 +141,7 @@ spec:
         - --max-failures=30
         # 既定timeout(120s)だと大きなfetch+checkoutが途中で打ち切られ、
         # shallow.lockが残って以後の同期が全滅する (2026-12-19障害)。余裕を持たせる。
-        - --timeout=600s
+        - --sync-timeout=600s
         resources:
           requests: { memory: "32Mi", cpu: "10m" }
           limits: { memory: "128Mi", cpu: "200m" }
