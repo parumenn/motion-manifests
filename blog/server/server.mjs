@@ -36596,6 +36596,12 @@ Sitemap: ${base}/sitemap.xml`;
         blogName: string2(),
         blogNameI18n: record(string2(), string2()),
         blogBaseUrl: string2()
+      })),
+      featured: array(articleSummarySchema.extend({
+        blogSlug: string2(),
+        blogName: string2(),
+        blogNameI18n: record(string2(), string2()),
+        blogBaseUrl: string2()
       }))
     }),
     async handler(ctx, args) {
@@ -36674,11 +36680,7 @@ Sitemap: ${base}/sitemap.xml`;
         endsAt: s.endsAt.toISOString(),
         pr: true
       }));
-      const latest = pickGroupRepresentatives(publishedRows.filter((a) => eligibleIds.has(a.blogId ?? 1)), args.displayLang).sort((x, y) => {
-        const dx = x.publishedAt?.getTime() ?? x.createdAt.getTime();
-        const dy = y.publishedAt?.getTime() ?? y.createdAt.getTime();
-        return dy - dx || y.id - x.id;
-      }).slice(0, 20).map((a) => {
+      const portalEntryOf = (a) => {
         const b = blogById.get(a.blogId ?? 1);
         const isLegacy = !b || b.slug === LEGACY_BLOG_SLUG;
         return {
@@ -36688,8 +36690,21 @@ Sitemap: ${base}/sitemap.xml`;
           blogNameI18n: b ? parseBlogI18n(b.nameI18n) : {},
           blogBaseUrl: b ? blogBaseUrl(b, settings2) : settings2.siteUrl.replace(/\/$/, "")
         };
-      });
-      return { name, description, blogs: blogs2, popular, spots, latest };
+      };
+      const latest = pickGroupRepresentatives(publishedRows.filter((a) => eligibleIds.has(a.blogId ?? 1)), args.displayLang).sort((x, y) => {
+        const dx = x.publishedAt?.getTime() ?? x.createdAt.getTime();
+        const dy = y.publishedAt?.getTime() ?? y.createdAt.getTime();
+        return dy - dx || y.id - x.id;
+      }).slice(0, 20).map(portalEntryOf);
+      const featuredWanted = [
+        ...new Set((await getRawSetting(ctx, "portal_featured_articles")).split(",").map((s) => Number.parseInt(s.trim(), 10)).filter((n) => Number.isInteger(n) && n > 0))
+      ].slice(0, 10);
+      const featuredByGroup = new Map;
+      for (const rep of pickGroupRepresentatives(publishedRows.filter((a) => featuredWanted.includes(articleGroupIdOf(a)) && eligibleIds.has(a.blogId ?? 1)), args.displayLang)) {
+        featuredByGroup.set(articleGroupIdOf(rep), rep);
+      }
+      const featured = featuredWanted.map((gid) => featuredByGroup.get(gid)).filter((a) => !!a).map(portalEntryOf);
+      return { name, description, blogs: blogs2, popular, spots, latest, featured };
     }
   }),
   searchAllBlogs: defineAction({
@@ -42993,7 +43008,8 @@ Sitemap: ${base}/sitemap.xml`;
       portalSpotDays: number2(),
       portalSpotMaxSlots: number2(),
       apiPaidGate: boolean2(),
-      internalIpPrefixes: string2()
+      internalIpPrefixes: string2(),
+      portalFeaturedArticles: string2()
     }),
     async handler(ctx, args) {
       await requirePlatformAdmin(ctx, args.token || undefined);
@@ -43002,6 +43018,7 @@ Sitemap: ${base}/sitemap.xml`;
         registrationOpen: await getRawSetting(ctx, "registration_open") === "1",
         apiPaidGate: await getRawSetting(ctx, "api_paid_gate") === "1",
         internalIpPrefixes: await getRawSetting(ctx, "internal_ip_prefixes"),
+        portalFeaturedArticles: await getRawSetting(ctx, "portal_featured_articles"),
         blogDefaultLimit: Number.parseInt(await getRawSetting(ctx, "blog_default_limit") || "3", 10) || 3,
         blogGlobalLimit: Number.parseInt(await getRawSetting(ctx, "blog_global_limit") || "0", 10) || 0,
         mediaQuotaMb: Number.parseInt(await getRawSetting(ctx, "media_quota_mb") || "0", 10) || 0,
@@ -43037,7 +43054,8 @@ Sitemap: ${base}/sitemap.xml`;
       portalSpotDays: number2().int().min(1).max(90).optional(),
       portalSpotMaxSlots: number2().int().min(1).max(10).optional(),
       apiPaidGate: boolean2().optional(),
-      internalIpPrefixes: string2().max(4000).optional()
+      internalIpPrefixes: string2().max(4000).optional(),
+      portalFeaturedArticles: string2().max(400).optional()
     }),
     response: object({ ok: literal(true) }),
     async handler(ctx, args) {
@@ -43058,6 +43076,7 @@ Sitemap: ${base}/sitemap.xml`;
       await put("maintenance_post_off", args.maintenancePostOff === undefined ? undefined : args.maintenancePostOff ? "1" : "0");
       await put("api_paid_gate", args.apiPaidGate === undefined ? undefined : args.apiPaidGate ? "1" : "0");
       await put("internal_ip_prefixes", args.internalIpPrefixes);
+      await put("portal_featured_articles", args.portalFeaturedArticles);
       await put("portal_spot_price_jpy", args.portalSpotPriceJpy === undefined ? undefined : String(args.portalSpotPriceJpy));
       await put("portal_spot_days", args.portalSpotDays === undefined ? undefined : String(args.portalSpotDays));
       await put("portal_spot_max_slots", args.portalSpotMaxSlots === undefined ? undefined : String(args.portalSpotMaxSlots));
@@ -45112,6 +45131,8 @@ var ja_default = {
   consApiAccessUpdated: "API\u6A29\u9650\u3092\u66F4\u65B0\u3057\u307E\u3057\u305F\u3002",
   consApiGateLabel: "\u6295\u7A3FAPI\u3092\u6709\u6599\u30D7\u30E9\u30F3\u9650\u5B9A\u306B\u3059\u308B",
   consApiGateNote: "\u30AA\u30F3\u306B\u3059\u308B\u3068\u3001\u6709\u6599\u30D7\u30E9\u30F3\u52A0\u5165\u4E2D\uFF08\u307E\u305F\u306F\u904B\u55B6\u4ED8\u4E0E\uFF09\u306E\u30A2\u30AB\u30A6\u30F3\u30C8\u306EAPI\u30AD\u30FC\u3060\u3051\u304C\u6295\u7A3FAPI\u3092\u4F7F\u3048\u307E\u3059\u3002\u30AA\u30D5\u306E\u9593\u306F\u5168\u3066\u306E\u6709\u52B9\u306AAPI\u30AD\u30FC\u304C\u5F93\u6765\u3069\u304A\u308A\u4F7F\u3048\u307E\u3059\u3002",
+  consFeaturedLabel: "\u30DD\u30FC\u30BF\u30EB\u7DE8\u96C6\u90E8\u304A\u3059\u3059\u3081\uFF08\u8A18\u4E8BID\uFF09",
+  consFeaturedNote: "\u30DD\u30FC\u30BF\u30EB\u30C8\u30C3\u30D7\u306E\u300C\u7DE8\u96C6\u90E8\u304A\u3059\u3059\u3081\u300D\u67A0\u306B\u56FA\u5B9A\u8868\u793A\u3059\u308B\u8A18\u4E8B\u306EID\uFF08\u30A2\u30F3\u30AB\u30FC\u8A18\u4E8B\u306EID\uFF09\u3092\u3001\u30AB\u30F3\u30DE\u533A\u5207\u308A\u3067\u8868\u793A\u9806\u306B\u6307\u5B9A\u3057\u307E\u3059\u3002\u6700\u592710\u4EF6\u3002\u7A7A\u306B\u3059\u308B\u3068\u67A0\u306F\u8868\u793A\u3055\u308C\u307E\u305B\u3093\u3002",
   consInternalIpLabel: "\u5185\u90E8IP\u30D7\u30EC\u30D5\u30A3\u30C3\u30AF\u30B9\uFF08\u30A2\u30AF\u30BB\u30B9\u30ED\u30B0\u5206\u985E\uFF09",
   consInternalIpNote: "\u95B2\u89A7\u306E\u767A\u751F\u6E90\u5206\u985E\u3067\u300C\u5185\u90E8\u300D\u3068\u5224\u5B9A\u3059\u308B\u9001\u4FE1\u5143IP\u306E\u30D7\u30EC\u30D5\u30A3\u30C3\u30AF\u30B9\u307E\u305F\u306FCIDR\u3092\u30AB\u30F3\u30DE\u533A\u5207\u308A\u3067\u6307\u5B9A\u3057\u307E\u3059(\u4F8B: 192.168.0., 2001:db8::/32)\u3002\u7A7A\u6B04\u306A\u3089\u5185\u90E8\u5224\u5B9A\u306F\u3057\u307E\u305B\u3093\u3002\u5206\u985E\u306F\u8A18\u9332\u6642\u306B\u306E\u307F\u884C\u308F\u308C\u3001\u904E\u53BB\u306E\u8A18\u9332\u306B\u306F\u9069\u7528\u3055\u308C\u307E\u305B\u3093\u3002",
   consArticleFilterLabel: "\u8A18\u4E8B\u30BF\u30A4\u30C8\u30EB\u3067\u7D5E\u308A\u8FBC\u307F",
@@ -45166,6 +45187,7 @@ var ja_default = {
   consSortByViews: "\u95B2\u89A7\u6570\u9806",
   consSortLabel: "\u4E26\u3073\u66FF\u3048",
   popularBlogs: "\u4EBA\u6C17\u30D6\u30ED\u30B0",
+  editorsPicks: "\u7DE8\u96C6\u90E8\u304A\u3059\u3059\u3081",
   editorialPolicy: "\u7DE8\u96C6\u65B9\u91DD",
   editorialMetaDesc: "{site}\u306E\u7DE8\u96C6\u65B9\u91DD\u3002\u60C5\u5831\u6E90\u306E\u6271\u3044\u3001\u901F\u5831\u3068\u6B63\u78BA\u6027\u3001\u8A02\u6B63\u306E\u65B9\u6CD5\u3001\u5E83\u544A\u3068\u8A18\u4E8B\u306E\u533A\u5225\u306B\u3064\u3044\u3066\u5B9A\u3081\u3066\u3044\u307E\u3059\u3002",
   topicsHeading: "\u30C8\u30D4\u30C3\u30AF\u304B\u3089\u63A2\u3059",
@@ -46648,6 +46670,8 @@ var en_default2 = {
   consApiAccessUpdated: "API access updated.",
   consApiGateLabel: "Restrict the posting API to paid plans",
   consApiGateNote: "While on, only API keys of accounts on a paid plan (or with an operator grant) can use the posting API. While off, every valid API key works as before.",
+  consFeaturedLabel: "Portal editors' picks (article IDs)",
+  consFeaturedNote: "Comma-separated article anchor IDs pinned in the portal top's Editors' picks rail, in display order. Up to 10. Leave empty to hide the rail.",
   consInternalIpLabel: "Internal IP prefixes (access-log classification)",
   consInternalIpNote: "Comma-separated source IP prefixes or CIDRs classified as \u201Cinternal\u201D in the access log's source classification (e.g. 192.168.0., 2001:db8::/32). Leave empty to disable internal classification. Classification happens at record time only and is not applied to past rows.",
   consArticleFilterLabel: "Filter by article title",
@@ -46702,6 +46726,7 @@ var en_default2 = {
   consSortByViews: "By views",
   consSortLabel: "Sort",
   popularBlogs: "Popular blogs",
+  editorsPicks: "Editors' picks",
   editorialPolicy: "Editorial Policy",
   editorialMetaDesc: "The editorial policy of {site}: how sources are handled, speed versus accuracy, how corrections are made, and how advertising is kept separate from articles.",
   topicsHeading: "Browse by Topic",
@@ -48184,6 +48209,8 @@ var zh_default = {
   consApiAccessUpdated: "\u5DF2\u66F4\u65B0 API \u6743\u9650\u3002",
   consApiGateLabel: "\u5C06\u53D1\u5E03 API \u9650\u5B9A\u4E3A\u4ED8\u8D39\u65B9\u6848",
   consApiGateNote: "\u5F00\u542F\u540E\uFF0C\u53EA\u6709\u4ED8\u8D39\u65B9\u6848\u8BA2\u9605\u4E2D\uFF08\u6216\u83B7\u5F97\u8FD0\u8425\u6388\u4E88\uFF09\u7684\u8D26\u6237\u7684 API \u5BC6\u94A5\u624D\u80FD\u4F7F\u7528\u53D1\u5E03 API\u3002\u5173\u95ED\u671F\u95F4\uFF0C\u6240\u6709\u6709\u6548\u7684 API \u5BC6\u94A5\u5747\u53EF\u7167\u5E38\u4F7F\u7528\u3002",
+  consFeaturedLabel: "\u95E8\u6237\u7F16\u8F91\u7CBE\u9009\uFF08\u6587\u7AE0ID\uFF09",
+  consFeaturedNote: "\u5728\u95E8\u6237\u9996\u9875\u201C\u7F16\u8F91\u7CBE\u9009\u201D\u680F\u56FA\u5B9A\u663E\u793A\u7684\u6587\u7AE0ID\uFF08\u951A\u70B9\u6587\u7AE0ID\uFF09\uFF0C\u4EE5\u9017\u53F7\u5206\u9694\u5E76\u6309\u663E\u793A\u987A\u5E8F\u6392\u5217\u3002\u6700\u591A10\u6761\u3002\u7559\u7A7A\u5219\u9690\u85CF\u8BE5\u680F\u3002",
   consInternalIpLabel: "\u5185\u90E8 IP \u524D\u7F00(\u8BBF\u95EE\u65E5\u5FD7\u5206\u7C7B)",
   consInternalIpNote: "\u4EE5\u9017\u53F7\u5206\u9694\u7684\u6E90 IP \u524D\u7F00\u6216 CIDR,\u5728\u8BBF\u95EE\u65E5\u5FD7\u7684\u6765\u6E90\u5206\u7C7B\u4E2D\u5224\u5B9A\u4E3A\u201C\u5185\u90E8\u201D(\u4F8B\u5982 192.168.0.\u30012001:db8::/32)\u3002\u7559\u7A7A\u5219\u4E0D\u8FDB\u884C\u5185\u90E8\u5224\u5B9A\u3002\u5206\u7C7B\u4EC5\u5728\u8BB0\u5F55\u65F6\u8FDB\u884C,\u4E0D\u9002\u7528\u4E8E\u8FC7\u53BB\u7684\u8BB0\u5F55\u3002",
   consArticleFilterLabel: "\u6309\u6587\u7AE0\u6807\u9898\u7B5B\u9009",
@@ -48238,6 +48265,7 @@ var zh_default = {
   consSortByViews: "\u6309\u6D4F\u89C8\u91CF",
   consSortLabel: "\u6392\u5E8F",
   popularBlogs: "\u70ED\u95E8\u535A\u5BA2",
+  editorsPicks: "\u7F16\u8F91\u7CBE\u9009",
   editorialPolicy: "\u7F16\u8F91\u65B9\u9488",
   editorialMetaDesc: "{site}\u7684\u7F16\u8F91\u65B9\u9488\uFF1A\u5173\u4E8E\u4FE1\u606F\u6765\u6E90\u7684\u5904\u7406\u3001\u901F\u62A5\u4E0E\u51C6\u786E\u6027\u3001\u66F4\u6B63\u65B9\u6CD5\uFF0C\u4EE5\u53CA\u5E7F\u544A\u4E0E\u6587\u7AE0\u7684\u533A\u5206\u3002",
   topicsHeading: "\u6309\u4E3B\u9898\u6D4F\u89C8",
@@ -49720,6 +49748,8 @@ var ko_default = {
   consApiAccessUpdated: "API \uAD8C\uD55C\uC774 \uC5C5\uB370\uC774\uD2B8\uB418\uC5C8\uC2B5\uB2C8\uB2E4.",
   consApiGateLabel: "\uAC8C\uC2DC API\uB97C \uC720\uB8CC \uD50C\uB79C\uC73C\uB85C \uC81C\uD55C",
   consApiGateNote: "\uCF1C\uBA74 \uC720\uB8CC \uD50C\uB79C \uAC00\uC785 \uC911\uC774\uAC70\uB098 \uC6B4\uC601\uC790 \uBD80\uC5EC\uB97C \uBC1B\uC740 \uACC4\uC815\uC758 API \uD0A4\uB9CC \uAC8C\uC2DC API\uB97C \uC0AC\uC6A9\uD560 \uC218 \uC788\uC2B5\uB2C8\uB2E4. \uB044\uBA74 \uBAA8\uB4E0 \uC720\uD6A8\uD55C API \uD0A4\uAC00 \uC774\uC804\uACFC \uB3D9\uC77C\uD558\uAC8C \uC791\uB3D9\uD569\uB2C8\uB2E4.",
+  consFeaturedLabel: "\uD3EC\uD138 \uD3B8\uC9D1\uBD80 \uCD94\uCC9C (\uAE30\uC0AC ID)",
+  consFeaturedNote: "\uD3EC\uD138 \uC0C1\uB2E8\uC758 '\uD3B8\uC9D1\uBD80 \uCD94\uCC9C'\u6B04\uC5D0 \uACE0\uC815 \uD45C\uC2DC\uD560 \uAE30\uC0AC ID(\uC575\uCEE4 \uAE30\uC0AC ID)\uB97C \uC27C\uD45C\uB85C \uAD6C\uBD84\uD574 \uD45C\uC2DC \uC21C\uC11C\uB300\uB85C \uC9C0\uC815\uD569\uB2C8\uB2E4. \uCD5C\uB300 10\uAC74. \uBE44\uC6B0\uBA74\u6B04\uC774 \uD45C\uC2DC\uB418\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",
   consInternalIpLabel: "\uB0B4\uBD80 IP \uC811\uB450\uC0AC(\uC561\uC138\uC2A4 \uB85C\uADF8 \uBD84\uB958)",
   consInternalIpNote: "\uC561\uC138\uC2A4 \uB85C\uADF8\uC758 \uCD9C\uCC98 \uBD84\uB958\uC5D0\uC11C \u201C\uB0B4\uBD80\u201D\uB85C \uD310\uC815\uD560 \uCD9C\uBC1C\uC9C0 IP \uC811\uB450\uC0AC \uB610\uB294 CIDR\uC744 \uC27C\uD45C\uB85C \uAD6C\uBD84\uD574 \uC9C0\uC815\uD569\uB2C8\uB2E4(\uC608: 192.168.0., 2001:db8::/32). \uBE44\uC6CC \uB450\uBA74 \uB0B4\uBD80 \uD310\uC815\uC744 \uD558\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4. \uBD84\uB958\uB294 \uAE30\uB85D \uC2DC\uC5D0\uB9CC \uC218\uD589\uB418\uBA70 \uACFC\uAC70 \uAE30\uB85D\uC5D0\uB294 \uC801\uC6A9\uB418\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.",
   consArticleFilterLabel: "\uAE00 \uC81C\uBAA9\uC73C\uB85C \uD544\uD130",
@@ -49774,6 +49804,7 @@ var ko_default = {
   consSortByViews: "\uC870\uD68C\uC218\uC21C",
   consSortLabel: "\uC815\uB82C",
   popularBlogs: "\uC778\uAE30 \uBE14\uB85C\uADF8",
+  editorsPicks: "\uD3B8\uC9D1\uBD80 \uCD94\uCC9C",
   editorialPolicy: "\uD3B8\uC9D1 \uBC29\uCE68",
   editorialMetaDesc: "{site}\uC758 \uD3B8\uC9D1 \uBC29\uCE68. \uC815\uBCF4\uC6D0\uC758 \uCDE8\uAE09, \uC18D\uBCF4\uC640 \uC815\uD655\uC131, \uC815\uC815 \uBC29\uBC95, \uAD11\uACE0\uC640 \uAE30\uC0AC\uC758 \uAD6C\uBD84\uC5D0 \uB300\uD574 \uC815\uD569\uB2C8\uB2E4.",
   topicsHeading: "\uC8FC\uC81C\uBCC4\uB85C \uCC3E\uAE30",
@@ -51256,6 +51287,8 @@ var zh_Hant_default = {
   consApiAccessUpdated: "\u5DF2\u66F4\u65B0 API \u6B0A\u9650\u3002",
   consApiGateLabel: "\u5C07\u767C\u4F48 API \u9650\u5B9A\u70BA\u4ED8\u8CBB\u65B9\u6848",
   consApiGateNote: "\u958B\u555F\u5F8C\uFF0C\u53EA\u6709\u4ED8\u8CBB\u65B9\u6848\u8A02\u95B1\u4E2D\uFF08\u6216\u7372\u5F97\u71DF\u904B\u6388\u4E88\uFF09\u7684\u5E33\u6236\u7684 API \u91D1\u9470\u624D\u80FD\u4F7F\u7528\u767C\u4F48 API\u3002\u95DC\u9589\u671F\u9593\uFF0C\u6240\u6709\u6709\u6548\u7684 API \u91D1\u9470\u5747\u53EF\u7167\u5E38\u4F7F\u7528\u3002",
+  consFeaturedLabel: "\u5165\u53E3\u7DE8\u8F2F\u7CBE\u9078\uFF08\u6587\u7AE0ID\uFF09",
+  consFeaturedNote: "\u5728\u5165\u53E3\u9996\u9801\u300C\u7DE8\u8F2F\u7CBE\u9078\u300D\u6B04\u56FA\u5B9A\u986F\u793A\u7684\u6587\u7AE0ID\uFF08\u9328\u9EDE\u6587\u7AE0ID\uFF09\uFF0C\u4EE5\u9017\u865F\u5206\u9694\u4E26\u4F9D\u986F\u793A\u9806\u5E8F\u6392\u5217\u3002\u6700\u591A10\u689D\u3002\u7559\u7A7A\u5247\u96B1\u85CF\u8A72\u6B04\u3002",
   consInternalIpLabel: "\u5167\u90E8 IP \u524D\u7DB4(\u5B58\u53D6\u65E5\u8A8C\u5206\u985E)",
   consInternalIpNote: "\u4EE5\u9017\u865F\u5206\u9694\u7684\u4F86\u6E90 IP \u524D\u7DB4\u6216 CIDR,\u5728\u5B58\u53D6\u65E5\u8A8C\u7684\u4F86\u6E90\u5206\u985E\u4E2D\u5224\u5B9A\u70BA\u201C\u5167\u90E8\u201D(\u4F8B\u5982 192.168.0.\u30012001:db8::/32)\u3002\u7559\u7A7A\u5247\u4E0D\u9032\u884C\u5167\u90E8\u5224\u5B9A\u3002\u5206\u985E\u50C5\u5728\u8A18\u9304\u6642\u9032\u884C,\u4E0D\u9069\u7528\u65BC\u904E\u53BB\u7684\u8A18\u9304\u3002",
   consArticleFilterLabel: "\u6309\u6587\u7AE0\u6A19\u984C\u7BE9\u9078",
@@ -51310,6 +51343,7 @@ var zh_Hant_default = {
   consSortByViews: "\u6309\u700F\u89BD\u91CF",
   consSortLabel: "\u6392\u5E8F",
   popularBlogs: "\u71B1\u9580\u90E8\u843D\u683C",
+  editorsPicks: "\u7DE8\u8F2F\u7CBE\u9078",
   editorialPolicy: "\u7DE8\u8F2F\u65B9\u91DD",
   editorialMetaDesc: "{site}\u7684\u7DE8\u8F2F\u65B9\u91DD\uFF1A\u95DC\u65BC\u8CC7\u8A0A\u4F86\u6E90\u7684\u8655\u7406\u3001\u901F\u5831\u8207\u6B63\u78BA\u6027\u3001\u66F4\u6B63\u65B9\u6CD5\uFF0C\u4EE5\u53CA\u5EE3\u544A\u8207\u6587\u7AE0\u7684\u5340\u5206\u3002",
   topicsHeading: "\u6309\u4E3B\u984C\u700F\u89BD",
@@ -52792,6 +52826,8 @@ var es_default = {
   consApiAccessUpdated: "Acceso a la API actualizado.",
   consApiGateLabel: "Restringir la API de publicaci\xF3n a los planes de pago",
   consApiGateNote: "Mientras est\xE1 activado, solo las claves API de cuentas con un plan de pago activo (o con una concesi\xF3n del operador) pueden usar la API de publicaci\xF3n. Mientras est\xE1 desactivado, toda clave API v\xE1lida funciona como antes.",
+  consFeaturedLabel: "Selecci\xF3n del editor del portal (IDs de art\xEDculos)",
+  consFeaturedNote: "IDs de art\xEDculos ancla fijados en el carril \xABSelecci\xF3n del editor\xBB de la portada del portal, separados por comas y en orden de visualizaci\xF3n. Hasta 10. D\xE9jelo vac\xEDo para ocultar el carril.",
   consInternalIpLabel: "Prefijos IP internos (clasificaci\xF3n del registro de acceso)",
   consInternalIpNote: "Prefijos IP de origen o CIDR separados por comas que se clasifican como \xABinternos\xBB en la clasificaci\xF3n de origen del registro de acceso (p. ej., 192.168.0., 2001:db8::/32). D\xE9jelo vac\xEDo para desactivar la clasificaci\xF3n interna. La clasificaci\xF3n se realiza solo al registrar y no se aplica a filas anteriores.",
   consArticleFilterLabel: "Filtrar por t\xEDtulo del art\xEDculo",
@@ -52846,6 +52882,7 @@ var es_default = {
   consSortByViews: "Por visualizaciones",
   consSortLabel: "Ordenar",
   popularBlogs: "Blogs populares",
+  editorsPicks: "Selecci\xF3n del editor",
   editorialPolicy: "Pol\xEDtica editorial",
   editorialMetaDesc: "La pol\xEDtica editorial de {site}: c\xF3mo se tratan las fuentes, la rapidez frente a la exactitud, c\xF3mo se hacen las correcciones y c\xF3mo se separa la publicidad de los art\xEDculos.",
   topicsHeading: "Explorar por tema",
@@ -54328,6 +54365,8 @@ var fr_default = {
   consApiAccessUpdated: "Acc\xE8s \xE0 l'API mis \xE0 jour.",
   consApiGateLabel: "R\xE9server l'API de publication aux abonnements payants",
   consApiGateNote: "Lorsqu'elle est activ\xE9e, seules les cl\xE9s API des comptes disposant d'un abonnement payant actif (ou d'une attribution de l'op\xE9rateur) peuvent utiliser l'API de publication. Lorsqu'elle est d\xE9sactiv\xE9e, toute cl\xE9 API valide fonctionne comme avant.",
+  consFeaturedLabel: "Choix de la r\xE9daction du portail (ID d'articles)",
+  consFeaturedNote: "ID d'articles d'ancrage \xE9pingl\xE9s dans le rail \xAB Choix de la r\xE9daction \xBB de l'accueil du portail, s\xE9par\xE9s par des virgules et dans l'ordre d'affichage. 10 maximum. Laissez vide pour masquer le rail.",
   consInternalIpLabel: "Pr\xE9fixes IP internes (classification du journal d'acc\xE8s)",
   consInternalIpNote: "Pr\xE9fixes IP source ou CIDR s\xE9par\xE9s par des virgules, class\xE9s comme \xAB internes \xBB dans la classification des sources du journal d'acc\xE8s (ex. : 192.168.0., 2001:db8::/32). Laissez vide pour d\xE9sactiver la classification interne. La classification a lieu uniquement \xE0 l'enregistrement et ne s'applique pas aux lignes pass\xE9es.",
   consArticleFilterLabel: "Filtrer par titre d'article",
@@ -54382,6 +54421,7 @@ var fr_default = {
   consSortByViews: "Par vues",
   consSortLabel: "Trier",
   popularBlogs: "Blogs populaires",
+  editorsPicks: "Choix de la r\xE9daction",
   editorialPolicy: "Politique \xE9ditoriale",
   editorialMetaDesc: "La politique \xE9ditoriale de {site} : traitement des sources, rapidit\xE9 et exactitude, corrections, et s\xE9paration entre publicit\xE9 et articles.",
   topicsHeading: "Parcourir par sujet",
@@ -55864,6 +55904,8 @@ var de_default = {
   consApiAccessUpdated: "API-Zugriff aktualisiert.",
   consApiGateLabel: "Posting-API auf Bezahlpl\xE4ne beschr\xE4nken",
   consApiGateNote: "Wenn aktiviert, k\xF6nnen nur API-Schl\xFCssel von Konten mit aktivem Bezahlplan (oder einer Betreiber-Freigabe) die Posting-API nutzen. Wenn deaktiviert, funktioniert jeder g\xFCltige API-Schl\xFCssel wie bisher.",
+  consFeaturedLabel: "Portal-Empfehlungen der Redaktion (Artikel-IDs)",
+  consFeaturedNote: "Kommagetrennte Anker-Artikel-IDs, die in der Rubrik \u201EEmpfehlungen der Redaktion\u201C auf der Portal-Startseite in Anzeigereihenfolge fixiert werden. Maximal 10. Leer lassen, um die Rubrik auszublenden.",
   consInternalIpLabel: "Interne IP-Pr\xE4fixe (Klassifizierung des Zugriffsprotokolls)",
   consInternalIpNote: "Kommagetrennte Quell-IP-Pr\xE4fixe oder CIDRs, die in der Quellenklassifizierung des Zugriffsprotokolls als \u201Eintern\u201C gelten (z. B. 192.168.0., 2001:db8::/32). Leer lassen, um die interne Klassifizierung zu deaktivieren. Die Klassifizierung erfolgt nur beim Aufzeichnen und gilt nicht f\xFCr vergangene Zeilen.",
   consArticleFilterLabel: "Nach Artikeltitel filtern",
@@ -55918,6 +55960,7 @@ var de_default = {
   consSortByViews: "Nach Aufrufen",
   consSortLabel: "Sortierung",
   popularBlogs: "Beliebte Blogs",
+  editorsPicks: "Empfehlungen der Redaktion",
   editorialPolicy: "Redaktionelle Richtlinien",
   editorialMetaDesc: "Die redaktionellen Richtlinien von {site}: Umgang mit Quellen, Schnelligkeit und Genauigkeit, Korrekturen und die Trennung von Werbung und Artikeln.",
   topicsHeading: "Nach Thema st\xF6bern",
@@ -57400,6 +57443,8 @@ var pt_default = {
   consApiAccessUpdated: "Acesso \xE0 API atualizado.",
   consApiGateLabel: "Restringir a API de publica\xE7\xE3o aos planos pagos",
   consApiGateNote: "Quando ativado, apenas as chaves API de contas com um plano pago ativo (ou com uma concess\xE3o do operador) podem usar a API de publica\xE7\xE3o. Quando desativado, toda chave API v\xE1lida funciona como antes.",
+  consFeaturedLabel: "Escolhas do editor do portal (IDs de artigos)",
+  consFeaturedNote: "IDs de artigos \xE2ncora fixados no carril \xABEscolhas do editor\xBB da p\xE1gina inicial do portal, separados por v\xEDrgulas e na ordem de exibi\xE7\xE3o. At\xE9 10. Deixe vazio para ocultar o carril.",
   consInternalIpLabel: "Prefixos IP internos (classifica\xE7\xE3o do log de acesso)",
   consInternalIpNote: "Prefixos IP de origem ou CIDRs separados por v\xEDrgulas classificados como \u201Cinternos\u201D na classifica\xE7\xE3o de origem do log de acesso (p. ex., 192.168.0., 2001:db8::/32). Deixe vazio para desativar a classifica\xE7\xE3o interna. A classifica\xE7\xE3o ocorre apenas no momento do registro e n\xE3o se aplica a registros anteriores.",
   consArticleFilterLabel: "Filtrar por t\xEDtulo do artigo",
@@ -57454,6 +57499,7 @@ var pt_default = {
   consSortByViews: "Por visualiza\xE7\xF5es",
   consSortLabel: "Ordenar",
   popularBlogs: "Blogs populares",
+  editorsPicks: "Escolhas do editor",
   editorialPolicy: "Pol\xEDtica editorial",
   editorialMetaDesc: "A pol\xEDtica editorial de {site}: como as fontes s\xE3o tratadas, rapidez versus exatid\xE3o, como as corre\xE7\xF5es s\xE3o feitas e como a publicidade \xE9 separada dos artigos.",
   topicsHeading: "Explorar por tema",
@@ -58936,6 +58982,8 @@ var ru_default = {
   consApiAccessUpdated: "\u0414\u043E\u0441\u0442\u0443\u043F \u043A API \u043E\u0431\u043D\u043E\u0432\u043B\u0451\u043D.",
   consApiGateLabel: "\u041E\u0433\u0440\u0430\u043D\u0438\u0447\u0438\u0442\u044C API \u043F\u0443\u0431\u043B\u0438\u043A\u0430\u0446\u0438\u0439 \u043F\u043B\u0430\u0442\u043D\u044B\u043C\u0438 \u043F\u043B\u0430\u043D\u0430\u043C\u0438",
   consApiGateNote: "\u041A\u043E\u0433\u0434\u0430 \u0432\u043A\u043B\u044E\u0447\u0435\u043D\u043E, \u0442\u043E\u043B\u044C\u043A\u043E \u043A\u043B\u044E\u0447\u0438 API \u0430\u043A\u043A\u0430\u0443\u043D\u0442\u043E\u0432 \u0441 \u0430\u043A\u0442\u0438\u0432\u043D\u044B\u043C \u043F\u043B\u0430\u0442\u043D\u044B\u043C \u043F\u043B\u0430\u043D\u043E\u043C (\u0438\u043B\u0438 \u0441 \u0432\u044B\u0434\u0430\u0447\u0435\u0439 \u043E\u043F\u0435\u0440\u0430\u0442\u043E\u0440\u0430) \u043C\u043E\u0433\u0443\u0442 \u0438\u0441\u043F\u043E\u043B\u044C\u0437\u043E\u0432\u0430\u0442\u044C API \u043F\u0443\u0431\u043B\u0438\u043A\u0430\u0446\u0438\u0439. \u041A\u043E\u0433\u0434\u0430 \u0432\u044B\u043A\u043B\u044E\u0447\u0435\u043D\u043E, \u043B\u044E\u0431\u043E\u0439 \u0434\u0435\u0439\u0441\u0442\u0432\u0438\u0442\u0435\u043B\u044C\u043D\u044B\u0439 \u043A\u043B\u044E\u0447 API \u0440\u0430\u0431\u043E\u0442\u0430\u0435\u0442 \u043A\u0430\u043A \u043F\u0440\u0435\u0436\u0434\u0435.",
+  consFeaturedLabel: "\u0412\u044B\u0431\u043E\u0440 \u0440\u0435\u0434\u0430\u043A\u0446\u0438\u0438 \u043F\u043E\u0440\u0442\u0430\u043B\u0430 (ID \u0441\u0442\u0430\u0442\u0435\u0439)",
+  consFeaturedNote: "ID \u044F\u043A\u043E\u0440\u043D\u044B\u0445 \u0441\u0442\u0430\u0442\u0435\u0439, \u0437\u0430\u043A\u0440\u0435\u043F\u043B\u0451\u043D\u043D\u044B\u0445 \u0432 \u0440\u0443\u0431\u0440\u0438\u043A\u0435 \xAB\u0412\u044B\u0431\u043E\u0440 \u0440\u0435\u0434\u0430\u043A\u0446\u0438\u0438\xBB \u043D\u0430 \u0433\u043B\u0430\u0432\u043D\u043E\u0439 \u0441\u0442\u0440\u0430\u043D\u0438\u0446\u0435 \u043F\u043E\u0440\u0442\u0430\u043B\u0430, \u0447\u0435\u0440\u0435\u0437 \u0437\u0430\u043F\u044F\u0442\u0443\u044E \u0432 \u043F\u043E\u0440\u044F\u0434\u043A\u0435 \u043E\u0442\u043E\u0431\u0440\u0430\u0436\u0435\u043D\u0438\u044F. \u041D\u0435 \u0431\u043E\u043B\u0435\u0435 10. \u041E\u0441\u0442\u0430\u0432\u044C\u0442\u0435 \u043F\u0443\u0441\u0442\u044B\u043C, \u0447\u0442\u043E\u0431\u044B \u0441\u043A\u0440\u044B\u0442\u044C \u0440\u0443\u0431\u0440\u0438\u043A\u0443.",
   consInternalIpLabel: "\u0412\u043D\u0443\u0442\u0440\u0435\u043D\u043D\u0438\u0435 IP-\u043F\u0440\u0435\u0444\u0438\u043A\u0441\u044B (\u043A\u043B\u0430\u0441\u0441\u0438\u0444\u0438\u043A\u0430\u0446\u0438\u044F \u0436\u0443\u0440\u043D\u0430\u043B\u0430 \u0434\u043E\u0441\u0442\u0443\u043F\u0430)",
   consInternalIpNote: "\u041F\u0440\u0435\u0444\u0438\u043A\u0441\u044B \u0438\u0441\u0445\u043E\u0434\u043D\u044B\u0445 IP \u0438\u043B\u0438 CIDR \u0447\u0435\u0440\u0435\u0437 \u0437\u0430\u043F\u044F\u0442\u0443\u044E, \u043A\u043E\u0442\u043E\u0440\u044B\u0435 \u043A\u043B\u0430\u0441\u0441\u0438\u0444\u0438\u0446\u0438\u0440\u0443\u044E\u0442\u0441\u044F \u043A\u0430\u043A \xAB\u0432\u043D\u0443\u0442\u0440\u0435\u043D\u043D\u0438\u0435\xBB \u0432 \u043A\u043B\u0430\u0441\u0441\u0438\u0444\u0438\u043A\u0430\u0446\u0438\u0438 \u0438\u0441\u0442\u043E\u0447\u043D\u0438\u043A\u043E\u0432 \u0436\u0443\u0440\u043D\u0430\u043B\u0430 \u0434\u043E\u0441\u0442\u0443\u043F\u0430 (\u043D\u0430\u043F\u0440\u0438\u043C\u0435\u0440, 192.168.0., 2001:db8::/32). \u041E\u0441\u0442\u0430\u0432\u044C\u0442\u0435 \u043F\u0443\u0441\u0442\u044B\u043C, \u0447\u0442\u043E\u0431\u044B \u043E\u0442\u043A\u043B\u044E\u0447\u0438\u0442\u044C \u0432\u043D\u0443\u0442\u0440\u0435\u043D\u043D\u044E\u044E \u043A\u043B\u0430\u0441\u0441\u0438\u0444\u0438\u043A\u0430\u0446\u0438\u044E. \u041A\u043B\u0430\u0441\u0441\u0438\u0444\u0438\u043A\u0430\u0446\u0438\u044F \u0432\u044B\u043F\u043E\u043B\u043D\u044F\u0435\u0442\u0441\u044F \u0442\u043E\u043B\u044C\u043A\u043E \u043F\u0440\u0438 \u0437\u0430\u043F\u0438\u0441\u0438 \u0438 \u043D\u0435 \u043F\u0440\u0438\u043C\u0435\u043D\u044F\u0435\u0442\u0441\u044F \u043A \u043F\u0440\u043E\u0448\u043B\u044B\u043C \u0441\u0442\u0440\u043E\u043A\u0430\u043C.",
   consArticleFilterLabel: "\u0424\u0438\u043B\u044C\u0442\u0440 \u043F\u043E \u0437\u0430\u0433\u043E\u043B\u043E\u0432\u043A\u0443 \u0441\u0442\u0430\u0442\u044C\u0438",
@@ -58990,6 +59038,7 @@ var ru_default = {
   consSortByViews: "\u041F\u043E \u043F\u0440\u043E\u0441\u043C\u043E\u0442\u0440\u0430\u043C",
   consSortLabel: "\u0421\u043E\u0440\u0442\u0438\u0440\u043E\u0432\u043A\u0430",
   popularBlogs: "\u041F\u043E\u043F\u0443\u043B\u044F\u0440\u043D\u044B\u0435 \u0431\u043B\u043E\u0433\u0438",
+  editorsPicks: "\u0412\u044B\u0431\u043E\u0440 \u0440\u0435\u0434\u0430\u043A\u0446\u0438\u0438",
   editorialPolicy: "\u0420\u0435\u0434\u0430\u043A\u0446\u0438\u043E\u043D\u043D\u0430\u044F \u043F\u043E\u043B\u0438\u0442\u0438\u043A\u0430",
   editorialMetaDesc: "\u0420\u0435\u0434\u0430\u043A\u0446\u0438\u043E\u043D\u043D\u0430\u044F \u043F\u043E\u043B\u0438\u0442\u0438\u043A\u0430 {site}: \u0440\u0430\u0431\u043E\u0442\u0430 \u0441 \u0438\u0441\u0442\u043E\u0447\u043D\u0438\u043A\u0430\u043C\u0438, \u0441\u043A\u043E\u0440\u043E\u0441\u0442\u044C \u0438 \u0442\u043E\u0447\u043D\u043E\u0441\u0442\u044C, \u043F\u043E\u0440\u044F\u0434\u043E\u043A \u0438\u0441\u043F\u0440\u0430\u0432\u043B\u0435\u043D\u0438\u0439 \u0438 \u043E\u0442\u0434\u0435\u043B\u0435\u043D\u0438\u0435 \u0440\u0435\u043A\u043B\u0430\u043C\u044B \u043E\u0442 \u0441\u0442\u0430\u0442\u0435\u0439.",
   topicsHeading: "\u041E\u0431\u0437\u043E\u0440 \u043F\u043E \u0442\u0435\u043C\u0430\u043C",
@@ -60472,6 +60521,8 @@ var id_default = {
   consApiAccessUpdated: "Akses API diperbarui.",
   consApiGateLabel: "Batasi API posting ke paket berbayar",
   consApiGateNote: "Saat aktif, hanya kunci API dari akun dengan paket berbayar aktif (atau pemberian operator) yang dapat menggunakan API posting. Saat nonaktif, setiap kunci API yang valid berfungsi seperti sebelumnya.",
+  consFeaturedLabel: "Pilihan editor portal (ID artikel)",
+  consFeaturedNote: "ID artikel jangkar yang disematkan di rel 'Pilihan editor' pada beranda portal, dipisahkan koma sesuai urutan tampilan. Maksimal 10. Kosongkan untuk menyembunyikan rel.",
   consInternalIpLabel: "Awalan IP internal (klasifikasi log akses)",
   consInternalIpNote: "Awalan IP sumber atau CIDR yang dipisahkan koma yang diklasifikasikan sebagai \u201Cinternal\u201D dalam klasifikasi sumber log akses (mis. 192.168.0., 2001:db8::/32). Kosongkan untuk menonaktifkan klasifikasi internal. Klasifikasi hanya dilakukan saat pencatatan dan tidak berlaku untuk baris lama.",
   consArticleFilterLabel: "Filter menurut judul artikel",
@@ -60526,6 +60577,7 @@ var id_default = {
   consSortByViews: "Menurut jumlah tampilan",
   consSortLabel: "Urutkan",
   popularBlogs: "Blog populer",
+  editorsPicks: "Pilihan editor",
   editorialPolicy: "Kebijakan Editorial",
   editorialMetaDesc: "Kebijakan editorial {site}: cara menangani sumber, kecepatan versus ketepatan, cara melakukan koreksi, dan pemisahan iklan dari artikel.",
   topicsHeading: "Jelajahi berdasarkan Topik",
@@ -62008,6 +62060,8 @@ var th_default = {
   consApiAccessUpdated: "\u0E2D\u0E31\u0E1B\u0E40\u0E14\u0E15\u0E2A\u0E34\u0E17\u0E18\u0E34\u0E4C API \u0E41\u0E25\u0E49\u0E27",
   consApiGateLabel: "\u0E08\u0E33\u0E01\u0E31\u0E14 API \u0E42\u0E1E\u0E2A\u0E15\u0E4C\u0E40\u0E09\u0E1E\u0E32\u0E30\u0E41\u0E1E\u0E47\u0E01\u0E40\u0E01\u0E08\u0E0A\u0E33\u0E23\u0E30\u0E40\u0E07\u0E34\u0E19",
   consApiGateNote: "\u0E40\u0E21\u0E37\u0E48\u0E2D\u0E40\u0E1B\u0E34\u0E14\u0E43\u0E0A\u0E49 \u0E40\u0E09\u0E1E\u0E32\u0E30\u0E04\u0E35\u0E22\u0E4C API \u0E02\u0E2D\u0E07\u0E1A\u0E31\u0E0D\u0E0A\u0E35\u0E17\u0E35\u0E48\u0E43\u0E0A\u0E49\u0E41\u0E1E\u0E47\u0E01\u0E40\u0E01\u0E08\u0E0A\u0E33\u0E23\u0E30\u0E40\u0E07\u0E34\u0E19\u0E2D\u0E22\u0E39\u0E48 (\u0E2B\u0E23\u0E37\u0E2D\u0E44\u0E14\u0E49\u0E23\u0E31\u0E1A\u0E2A\u0E34\u0E17\u0E18\u0E34\u0E4C\u0E08\u0E32\u0E01\u0E1C\u0E39\u0E49\u0E14\u0E39\u0E41\u0E25) \u0E40\u0E17\u0E48\u0E32\u0E19\u0E31\u0E49\u0E19\u0E17\u0E35\u0E48\u0E08\u0E30\u0E43\u0E0A\u0E49 API \u0E42\u0E1E\u0E2A\u0E15\u0E4C\u0E44\u0E14\u0E49 \u0E40\u0E21\u0E37\u0E48\u0E2D\u0E1B\u0E34\u0E14\u0E43\u0E0A\u0E49 \u0E04\u0E35\u0E22\u0E4C API \u0E17\u0E35\u0E48\u0E16\u0E39\u0E01\u0E15\u0E49\u0E2D\u0E07\u0E17\u0E38\u0E01\u0E04\u0E35\u0E22\u0E4C\u0E08\u0E30\u0E43\u0E0A\u0E49\u0E07\u0E32\u0E19\u0E44\u0E14\u0E49\u0E15\u0E32\u0E21\u0E40\u0E14\u0E34\u0E21",
+  consFeaturedLabel: "\u0E1A\u0E23\u0E23\u0E13\u0E32\u0E18\u0E34\u0E01\u0E32\u0E23\u0E41\u0E19\u0E30\u0E19\u0E33\u0E02\u0E2D\u0E07\u0E1E\u0E2D\u0E23\u0E4C\u0E17\u0E31\u0E25 (ID \u0E1A\u0E17\u0E04\u0E27\u0E32\u0E21)",
+  consFeaturedNote: "ID \u0E1A\u0E17\u0E04\u0E27\u0E32\u0E21\u0E2B\u0E25\u0E31\u0E01\u0E17\u0E35\u0E48\u0E1B\u0E31\u0E01\u0E2B\u0E21\u0E38\u0E14\u0E43\u0E19\u0E41\u0E16\u0E1A '\u0E1A\u0E23\u0E23\u0E13\u0E32\u0E18\u0E34\u0E01\u0E32\u0E23\u0E41\u0E19\u0E30\u0E19\u0E33' \u0E1A\u0E19\u0E2B\u0E19\u0E49\u0E32\u0E41\u0E23\u0E01\u0E02\u0E2D\u0E07\u0E1E\u0E2D\u0E23\u0E4C\u0E17\u0E31\u0E25 \u0E04\u0E31\u0E48\u0E19\u0E14\u0E49\u0E27\u0E22\u0E08\u0E38\u0E25\u0E20\u0E32\u0E04\u0E15\u0E32\u0E21\u0E25\u0E33\u0E14\u0E31\u0E1A\u0E01\u0E32\u0E23\u0E41\u0E2A\u0E14\u0E07 \u0E2A\u0E39\u0E07\u0E2A\u0E38\u0E14 10 \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23 \u0E40\u0E27\u0E49\u0E19\u0E27\u0E48\u0E32\u0E07\u0E44\u0E27\u0E49\u0E40\u0E1E\u0E37\u0E48\u0E2D\u0E0B\u0E48\u0E2D\u0E19\u0E41\u0E16\u0E1A",
   consInternalIpLabel: "\u0E04\u0E33\u0E19\u0E33\u0E2B\u0E19\u0E49\u0E32 IP \u0E20\u0E32\u0E22\u0E43\u0E19 (\u0E01\u0E32\u0E23\u0E08\u0E31\u0E14\u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01\u0E01\u0E32\u0E23\u0E40\u0E02\u0E49\u0E32\u0E16\u0E36\u0E07)",
   consInternalIpNote: "\u0E04\u0E33\u0E19\u0E33\u0E2B\u0E19\u0E49\u0E32 IP \u0E15\u0E49\u0E19\u0E17\u0E32\u0E07\u0E2B\u0E23\u0E37\u0E2D CIDR \u0E17\u0E35\u0E48\u0E04\u0E31\u0E48\u0E19\u0E14\u0E49\u0E27\u0E22\u0E08\u0E38\u0E25\u0E20\u0E32\u0E04 \u0E0B\u0E36\u0E48\u0E07\u0E08\u0E31\u0E14\u0E40\u0E1B\u0E47\u0E19 \u201C\u0E20\u0E32\u0E22\u0E43\u0E19\u201D \u0E43\u0E19\u0E01\u0E32\u0E23\u0E08\u0E31\u0E14\u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17\u0E41\u0E2B\u0E25\u0E48\u0E07\u0E17\u0E35\u0E48\u0E21\u0E32\u0E02\u0E2D\u0E07\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01\u0E01\u0E32\u0E23\u0E40\u0E02\u0E49\u0E32\u0E16\u0E36\u0E07 (\u0E40\u0E0A\u0E48\u0E19 192.168.0., 2001:db8::/32) \u0E40\u0E27\u0E49\u0E19\u0E27\u0E48\u0E32\u0E07\u0E44\u0E27\u0E49\u0E40\u0E1E\u0E37\u0E48\u0E2D\u0E1B\u0E34\u0E14\u0E01\u0E32\u0E23\u0E08\u0E31\u0E14\u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17\u0E20\u0E32\u0E22\u0E43\u0E19 \u0E01\u0E32\u0E23\u0E08\u0E31\u0E14\u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17\u0E17\u0E33\u0E40\u0E09\u0E1E\u0E32\u0E30\u0E15\u0E2D\u0E19\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01\u0E41\u0E25\u0E30\u0E44\u0E21\u0E48\u0E22\u0E49\u0E2D\u0E19\u0E43\u0E0A\u0E49\u0E01\u0E31\u0E1A\u0E41\u0E16\u0E27\u0E43\u0E19\u0E2D\u0E14\u0E35\u0E15",
   consArticleFilterLabel: "\u0E01\u0E23\u0E2D\u0E07\u0E15\u0E32\u0E21\u0E0A\u0E37\u0E48\u0E2D\u0E1A\u0E17\u0E04\u0E27\u0E32\u0E21",
@@ -62062,6 +62116,7 @@ var th_default = {
   consSortByViews: "\u0E15\u0E32\u0E21\u0E08\u0E33\u0E19\u0E27\u0E19\u0E01\u0E32\u0E23\u0E40\u0E02\u0E49\u0E32\u0E0A\u0E21",
   consSortLabel: "\u0E40\u0E23\u0E35\u0E22\u0E07\u0E25\u0E33\u0E14\u0E31\u0E1A",
   popularBlogs: "\u0E1A\u0E25\u0E47\u0E2D\u0E01\u0E22\u0E2D\u0E14\u0E19\u0E34\u0E22\u0E21",
+  editorsPicks: "\u0E1A\u0E23\u0E23\u0E13\u0E32\u0E18\u0E34\u0E01\u0E32\u0E23\u0E41\u0E19\u0E30\u0E19\u0E33",
   editorialPolicy: "\u0E19\u0E42\u0E22\u0E1A\u0E32\u0E22\u0E01\u0E2D\u0E07\u0E1A\u0E23\u0E23\u0E13\u0E32\u0E18\u0E34\u0E01\u0E32\u0E23",
   editorialMetaDesc: "\u0E19\u0E42\u0E22\u0E1A\u0E32\u0E22\u0E01\u0E2D\u0E07\u0E1A\u0E23\u0E23\u0E13\u0E32\u0E18\u0E34\u0E01\u0E32\u0E23\u0E02\u0E2D\u0E07 {site}: \u0E01\u0E32\u0E23\u0E08\u0E31\u0E14\u0E01\u0E32\u0E23\u0E41\u0E2B\u0E25\u0E48\u0E07\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25 \u0E04\u0E27\u0E32\u0E21\u0E23\u0E27\u0E14\u0E40\u0E23\u0E47\u0E27\u0E01\u0E31\u0E1A\u0E04\u0E27\u0E32\u0E21\u0E16\u0E39\u0E01\u0E15\u0E49\u0E2D\u0E07 \u0E27\u0E34\u0E18\u0E35\u0E41\u0E01\u0E49\u0E44\u0E02 \u0E41\u0E25\u0E30\u0E01\u0E32\u0E23\u0E41\u0E22\u0E01\u0E42\u0E06\u0E29\u0E13\u0E32\u0E2D\u0E2D\u0E01\u0E08\u0E32\u0E01\u0E1A\u0E17\u0E04\u0E27\u0E32\u0E21",
   topicsHeading: "\u0E40\u0E23\u0E35\u0E22\u0E01\u0E14\u0E39\u0E15\u0E32\u0E21\u0E2B\u0E31\u0E27\u0E02\u0E49\u0E2D",
@@ -63544,6 +63599,8 @@ var vi_default = {
   consApiAccessUpdated: "\u0110\xE3 c\u1EADp nh\u1EADt quy\u1EC1n API.",
   consApiGateLabel: "Gi\u1EDBi h\u1EA1n API \u0111\u0103ng b\xE0i cho g\xF3i tr\u1EA3 ph\xED",
   consApiGateNote: "Khi b\u1EADt, ch\u1EC9 kh\xF3a API c\u1EE7a c\xE1c t\xE0i kho\u1EA3n \u0111ang d\xF9ng g\xF3i tr\u1EA3 ph\xED (ho\u1EB7c \u0111\u01B0\u1EE3c nh\xE0 \u0111i\u1EC1u h\xE0nh c\u1EA5p quy\u1EC1n) m\u1EDBi c\xF3 th\u1EC3 d\xF9ng API \u0111\u0103ng b\xE0i. Khi t\u1EAFt, m\u1ECDi kh\xF3a API h\u1EE3p l\u1EC7 \u0111\u1EC1u ho\u1EA1t \u0111\u1ED9ng nh\u01B0 tr\u01B0\u1EDBc.",
+  consFeaturedLabel: "Bi\xEAn t\u1EADp vi\xEAn ch\u1ECDn c\u1EE7a c\u1ED5ng th\xF4ng tin (ID b\xE0i vi\u1EBFt)",
+  consFeaturedNote: "ID b\xE0i vi\u1EBFt neo \u0111\u01B0\u1EE3c ghim trong m\u1EE5c 'Bi\xEAn t\u1EADp vi\xEAn ch\u1ECDn' \u1EDF trang ch\u1EE7 c\u1ED5ng th\xF4ng tin, ph\xE2n t\xE1ch b\u1EB1ng d\u1EA5u ph\u1EA9y theo th\u1EE9 t\u1EF1 hi\u1EC3n th\u1ECB. T\u1ED1i \u0111a 10. \u0110\u1EC3 tr\u1ED1ng \u0111\u1EC3 \u1EA9n m\u1EE5c.",
   consInternalIpLabel: "Ti\u1EC1n t\u1ED1 IP n\u1ED9i b\u1ED9 (ph\xE2n lo\u1EA1i nh\u1EADt k\xFD truy c\u1EADp)",
   consInternalIpNote: "C\xE1c ti\u1EC1n t\u1ED1 IP ngu\u1ED3n ho\u1EB7c CIDR ph\xE2n t\xE1ch b\u1EB1ng d\u1EA5u ph\u1EA9y \u0111\u01B0\u1EE3c ph\xE2n lo\u1EA1i l\xE0 \u201Cn\u1ED9i b\u1ED9\u201D trong ph\xE2n lo\u1EA1i ngu\u1ED3n c\u1EE7a nh\u1EADt k\xFD truy c\u1EADp (v\xED d\u1EE5: 192.168.0., 2001:db8::/32). \u0110\u1EC3 tr\u1ED1ng \u0111\u1EC3 t\u1EAFt ph\xE2n lo\u1EA1i n\u1ED9i b\u1ED9. Vi\u1EC7c ph\xE2n lo\u1EA1i ch\u1EC9 di\u1EC5n ra khi ghi v\xE0 kh\xF4ng \xE1p d\u1EE5ng cho c\xE1c h\xE0ng trong qu\xE1 kh\u1EE9.",
   consArticleFilterLabel: "L\u1ECDc theo ti\xEAu \u0111\u1EC1 b\xE0i vi\u1EBFt",
@@ -63598,6 +63655,7 @@ var vi_default = {
   consSortByViews: "Theo l\u01B0\u1EE3t xem",
   consSortLabel: "S\u1EAFp x\u1EBFp",
   popularBlogs: "Blog ph\u1ED5 bi\u1EBFn",
+  editorsPicks: "Bi\xEAn t\u1EADp vi\xEAn ch\u1ECDn",
   editorialPolicy: "Ch\xEDnh s\xE1ch bi\xEAn t\u1EADp",
   editorialMetaDesc: "Ch\xEDnh s\xE1ch bi\xEAn t\u1EADp c\u1EE7a {site}: c\xE1ch x\u1EED l\xFD ngu\u1ED3n tin, t\u1ED1c \u0111\u1ED9 v\xE0 \u0111\u1ED9 ch\xEDnh x\xE1c, c\xE1ch \u0111\xEDnh ch\xEDnh, v\xE0 vi\u1EC7c t\xE1ch qu\u1EA3ng c\xE1o kh\u1ECFi b\xE0i vi\u1EBFt.",
   topicsHeading: "Duy\u1EC7t theo ch\u1EE7 \u0111\u1EC1",
