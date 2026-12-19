@@ -169,10 +169,23 @@ function parseSpl(query, registry) {
       for (let i = 1;i < tokens.length; i++) {
         const t = tokens[i];
         const tPos = seg.start + t.start;
-        const sm = /^span=(\d+)([mhd])$/.exec(t.text);
-        if (sm) {
-          const n = Number(sm[1]);
-          spanMs = n * (sm[2] === "m" ? 60000 : sm[2] === "h" ? 3600000 : 86400000);
+        const sm = /^span=(.*)$/.exec(t.text);
+        if (sm || t.text === "span") {
+          let v = sm ? sm[1] : "";
+          if (v.startsWith("="))
+            v = v.slice(1);
+          while (v === "" && tokens[i + 1]) {
+            i++;
+            v = tokens[i].text;
+            if (v.startsWith("="))
+              v = v.slice(1);
+          }
+          const vm = /^(\d+)([mhd])$/.exec(v);
+          if (!vm) {
+            throw new SplError(`span \u306E\u5024\u3092\u89E3\u91C8\u3067\u304D\u307E\u305B\u3093: ${v || t.text}\uFF08\u4F8B: span=5m\uFF09`, tPos, t.text.length);
+          }
+          const n = Number(vm[1]);
+          spanMs = n * (vm[2] === "m" ? 60000 : vm[2] === "h" ? 3600000 : 86400000);
         } else if (t.text === "count") {
           sawCount = true;
         } else if (t.text.toLowerCase() === "by" && tokens[i + 1]) {
@@ -182,8 +195,8 @@ function parseSpl(query, registry) {
           throw new SplError(`timechart \u306E\u5F15\u6570\u3092\u89E3\u91C8\u3067\u304D\u307E\u305B\u3093: ${t.text}`, tPos, t.text.length);
         }
       }
-      if (spanMs === null || spanMs < 60000) {
-        throw new SplError("timechart \u306B\u306F span=<n>m|<n>h|<n>d\uFF081\u5206\u4EE5\u4E0A\uFF09\u304C\u5FC5\u8981\u3067\u3059", cmdPos, cmdTok.text.length);
+      if (spanMs !== null && spanMs < 60000) {
+        throw new SplError("span \u306F1\u5206\u4EE5\u4E0A\u3067\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044\uFF08\u7701\u7565\u3059\u308B\u3068\u671F\u9593\u304B\u3089\u81EA\u52D5\u3067\u6C7A\u307E\u308A\u307E\u3059\uFF09", cmdPos, cmdTok.text.length);
       }
       if (!sawCount) {
         throw new SplError("timechart \u306B\u306F count \u304C\u5FC5\u8981\u3067\u3059", cmdPos);
@@ -377,7 +390,10 @@ function runSearch(db, def, parsedIn, opts) {
     if (sortPipe || headPipe) {
       throw new SplError("timechart \u306E\u5F8C\u306B sort / head \u306F\u4F7F\u3048\u307E\u305B\u3093", (sortPipe ?? headPipe).pos);
     }
-    const spanMs = timechartPipe.spanMs;
+    const spanMs = timechartPipe.spanMs ?? autoTimechartSpanMs(from, to);
+    if (timechartPipe.spanMs === null) {
+      result.notes.push(`span\u672A\u6307\u5B9A\u306E\u305F\u3081 span=${formatSpan(spanMs)} \u3092\u81EA\u52D5\u3067\u9069\u7528\u3057\u307E\u3057\u305F`);
+    }
     const bucketExpr = `cast((${def.timeExpr} + ${JST_OFFSET_MS}) / ${spanMs} as integer) * ${spanMs} - ${JST_OFFSET_MS}`;
     const byExpr = timechartPipe.by ? `coalesce(${fieldExpr(def, timechartPipe.by)}, '')` : `''`;
     const aggRows = db.query(`SELECT ${bucketExpr} AS bucket, ${byExpr} AS byVal, count(*) AS n
@@ -516,6 +532,29 @@ function runSearch(db, def, parsedIn, opts) {
     result.notes.push(`\u30A4\u30D9\u30F3\u30C8\u53D6\u5F97\u304C\u4E0A\u9650\uFF08${LIMITS.MAX_EVENT_ROWS.toLocaleString()}\u4EF6\uFF09\u306B\u9054\u3057\u305F\u305F\u3081\u6253\u3061\u5207\u308A\u307E\u3057\u305F\u3002\u7DCF\u4EF6\u6570\u306F ${result.total.toLocaleString()} \u4EF6\u3067\u3059\u3002`);
   }
   return result;
+}
+var TIMELINE_SPANS = [
+  60000,
+  300000,
+  900000,
+  3600000,
+  10800000,
+  21600000,
+  43200000,
+  86400000,
+  604800000
+];
+function autoTimechartSpanMs(from, to) {
+  return TIMELINE_SPANS.find((s) => (to - from) / s <= 120) ?? TIMELINE_SPANS[TIMELINE_SPANS.length - 1];
+}
+function formatSpan(ms) {
+  if (ms % 86400000 === 0)
+    return `${ms / 86400000}d`;
+  if (ms % 3600000 === 0)
+    return `${ms / 3600000}h`;
+  if (ms % 60000 === 0)
+    return `${ms / 60000}m`;
+  return `${Math.round(ms / 1000)}s`;
 }
 function parseForQuery(query) {
   const parsed = parseSpl(query, parserRegistry());
