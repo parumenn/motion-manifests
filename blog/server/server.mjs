@@ -70093,9 +70093,21 @@ async function handleRequest(req) {
   const path = decodeURIComponent(url.pathname);
   await refreshFaviconHref();
   if (path === "/favicon.ico") {
+    const href = faviconHrefSync();
+    if (href.startsWith("/favicon.svg")) {
+      try {
+        const bytes = readFileSync(join(STATIC_DIR, "favicon.svg"));
+        return new Response(bytes, {
+          headers: {
+            "content-type": "image/svg+xml",
+            "cache-control": "public, max-age=86400"
+          }
+        });
+      } catch {}
+    }
     return new Response(null, {
       status: 302,
-      headers: { location: faviconHrefSync(), "cache-control": "public, max-age=300" }
+      headers: { location: href, "cache-control": "public, max-age=300" }
     });
   }
   if (path === "/.well-known/security.txt") {
