@@ -30654,7 +30654,10 @@ var campaignMemberships = sqliteTable("campaign_memberships", {
   userId: integer("user_id").notNull(),
   memberNo: text("member_no").notNull().default(""),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date)
-}, (t) => [uniqueIndex("campaign_memberships_user").on(t.userId)]);
+}, (t) => [
+  uniqueIndex("campaign_memberships_user").on(t.userId),
+  uniqueIndex("campaign_memberships_member_no").on(t.memberNo)
+]);
 var auditLog = sqliteTable("audit_log", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   actorUserId: integer("actor_user_id"),
@@ -36031,7 +36034,7 @@ var Actions = {
     }
   }),
   joinCampaign: defineAction({
-    description: "\xA734 (J-178): join the stamp campaign and issue the digital membership card. Idempotent: the first call creates the campaign_memberships row and assigns the printed member number (PM-<issue year>-<user id, zero-padded to 6>); later calls return the existing membership. Returns the card identity plus the current point aggregates.",
+    description: "\xA734 (J-178, numbering J-179): join the stamp campaign and issue the digital membership card. Idempotent: the first call creates the campaign_memberships row and assigns the printed member number (PM-<issue year>-<random 10 digits>, uniqueness-checked against the table); later calls return the existing membership. Returns the card identity plus the current point aggregates.",
     request: object({}),
     response: object({
       joined: boolean2(),
@@ -36050,8 +36053,18 @@ var Actions = {
       const existing = await db.select().from(campaignMemberships).where(eq(campaignMemberships.userId, user.id)).limit(1);
       if (existing.length === 0) {
         const year = new Date().getFullYear();
-        const memberNo = `PM-${year}-${String(user.id).padStart(6, "0")}`;
-        await db.insert(campaignMemberships).values({ userId: user.id, memberNo }).onConflictDoNothing();
+        for (let attempt = 0;attempt < 10; attempt++) {
+          const bytes = crypto.getRandomValues(new Uint8Array(10));
+          let digits = String(1 + bytes[0] % 9);
+          for (let i = 1;i < 10; i++)
+            digits += String(bytes[i] % 10);
+          const memberNo = `PM-${year}-${digits}`;
+          const clash = await db.select({ id: campaignMemberships.id }).from(campaignMemberships).where(eq(campaignMemberships.memberNo, memberNo)).limit(1);
+          if (clash.length > 0)
+            continue;
+          await db.insert(campaignMemberships).values({ userId: user.id, memberNo }).onConflictDoNothing();
+          break;
+        }
       }
       const membership = await campaignMembershipView(ctx, user);
       const agg = await campaignAggregates(ctx, user.id);
@@ -46493,6 +46506,8 @@ var ja_default = {
   monthArticlesHeading: "{month}\u306E\u8A18\u4E8B\uFF08{n}\u4EF6\uFF09",
   monthArticlesTitle: "{month}\u306E\u8A18\u4E8B",
   myBlogsLabel: "\u30DE\u30A4\u30D6\u30ED\u30B0",
+  myPageLead: "\u4F1A\u54E1\u8A3C\u30FB\u5FDC\u52DF\u72B6\u6CC1\u30FB\u30A2\u30AB\u30A6\u30F3\u30C8\u8A2D\u5B9A\u3078\u306E\u5165\u53E3\u3067\u3059\u3002",
+  myPageTitle: "\u30DE\u30A4\u30DA\u30FC\u30B8",
   nameCommentRequired: "\u304A\u540D\u524D\u3068\u30B3\u30E1\u30F3\u30C8\u3092\u5165\u529B\u3057\u3066\u304F\u3060\u3055\u3044\u3002",
   nameLabel: "\u304A\u540D\u524D",
   navArchive: "\u30A2\u30FC\u30AB\u30A4\u30D6",
@@ -46799,7 +46814,7 @@ var ja_default = {
   cpBreakdown: "\u30B9\u30BF\u30F3\u30D7{stamps}\u4EF6 \xD7 100pt \uFF0B \u30B7\u30A7\u30A2{shares}\u4EF6 \xD7 200pt",
   cpCardCta: "\u4F1A\u54E1\u8A3C\u30FB\u5FDC\u52DF\u72B6\u6CC1\u3092\u898B\u308B",
   cpCardEntries: "\u5FDC\u52DF\u53E3\u6570",
-  cpCardHint: "\u30AB\u30FC\u30C9\u3092\u52D5\u304B\u3057\u3066\u5149\u306E\u53CD\u5C04\u3092\u4F53\u9A13",
+  cpCardHint: "\u30AB\u30FC\u30C9\u3092\u30BF\u30C3\u30D7\u3059\u308B\u3068\u3001\u88CF\u9762\u3068\u8868\u9762\u304C\u5207\u308A\u66FF\u308F\u308A\u307E\u3059",
   cpCardIdL: "\u30E1\u30F3\u30D0\u30FCID",
   cpCardName: "\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9 \u30C7\u30B8\u30BF\u30EB\u4F1A\u54E1\u8A3C",
   cpCardPoints: "\u73FE\u5728\u306E\u30DD\u30A4\u30F3\u30C8",
@@ -48187,6 +48202,8 @@ var en_default2 = {
   monthArticlesHeading: "Articles from {month} ({n})",
   monthArticlesTitle: "Articles from {month}",
   myBlogsLabel: "My blogs",
+  myPageLead: "Your hub for the membership card, entry status and account settings.",
+  myPageTitle: "My Page",
   nameCommentRequired: "Please enter your name and a comment.",
   nameLabel: "Name",
   navArchive: "Archive",
@@ -48493,7 +48510,7 @@ var en_default2 = {
   cpBreakdown: "Stamps {stamps} \xD7 100pt + Shares {shares} \xD7 200pt",
   cpCardCta: "View membership card & status",
   cpCardEntries: "Entries",
-  cpCardHint: "Move the card to see the light play",
+  cpCardHint: "Tap the card to flip between the front and back",
   cpCardIdL: "Member ID",
   cpCardName: "Parumenn Press Digital Membership Card",
   cpCardPoints: "Current points",
@@ -49881,6 +49898,8 @@ var zh_default = {
   monthArticlesHeading: "{month}\u7684\u6587\u7AE0\uFF08{n}\u7BC7\uFF09",
   monthArticlesTitle: "{month}\u7684\u6587\u7AE0",
   myBlogsLabel: "\u6211\u7684\u535A\u5BA2",
+  myPageLead: "\u8FD9\u91CC\u53EF\u4EE5\u67E5\u770B\u4F1A\u5458\u8BC1\u3001\u5E94\u52DF\u72B6\u6001\u548C\u8D26\u6237\u8BBE\u7F6E\u3002",
+  myPageTitle: "\u6211\u7684\u9875\u9762",
   nameCommentRequired: "\u8BF7\u8F93\u5165\u59D3\u540D\u548C\u8BC4\u8BBA\u3002",
   nameLabel: "\u59D3\u540D",
   navArchive: "\u5F52\u6863",
@@ -50187,7 +50206,7 @@ var zh_default = {
   cpBreakdown: "\u5370\u7AE0 {stamps} \u679A \xD7 100pt \uFF0B \u5206\u4EAB {shares} \u6B21 \xD7 200pt",
   cpCardCta: "\u67E5\u770B\u4F1A\u5458\u5361\u4E0E\u53C2\u4E0E\u72B6\u6001",
   cpCardEntries: "\u62BD\u5956\u673A\u4F1A",
-  cpCardHint: "\u79FB\u52A8\u5361\u7247\uFF0C\u4F53\u9A8C\u5149\u5F71\u53CD\u5C04",
+  cpCardHint: "\u70B9\u51FB\u5361\u7247\u5373\u53EF\u5728\u6B63\u9762\u548C\u80CC\u9762\u4E4B\u95F4\u5207\u6362",
   cpCardIdL: "\u4F1A\u5458ID",
   cpCardName: "Parumenn Press \u6570\u5B57\u4F1A\u5458\u5361",
   cpCardPoints: "\u5F53\u524D\u79EF\u5206",
@@ -51575,6 +51594,8 @@ var ko_default = {
   monthArticlesHeading: "{month} \uAE00 ({n}\uAC1C)",
   monthArticlesTitle: "{month} \uAE00",
   myBlogsLabel: "\uB0B4 \uBE14\uB85C\uADF8",
+  myPageLead: "\uD68C\uC6D0\uC99D, \uC751\uBAA8 \uD604\uD669, \uACC4\uC815 \uC124\uC815\uC73C\uB85C \uC774\uB3D9\uD560 \uC218 \uC788\uC2B5\uB2C8\uB2E4.",
+  myPageTitle: "\uB9C8\uC774\uD398\uC774\uC9C0",
   nameCommentRequired: "\uC774\uB984\uACFC \uB313\uAE00\uC744 \uC785\uB825\uD574 \uC8FC\uC138\uC694.",
   nameLabel: "\uC774\uB984",
   navArchive: "\uC544\uCE74\uC774\uBE0C",
@@ -51881,7 +51902,7 @@ var ko_default = {
   cpBreakdown: "\uC2A4\uD0EC\uD504 {stamps}\uAC1C \xD7 100pt + \uACF5\uC720 {shares}\uAC74 \xD7 200pt",
   cpCardCta: "\uD68C\uC6D0\uC99D \uBC0F \uC751\uBAA8 \uD604\uD669 \uBCF4\uAE30",
   cpCardEntries: "\uC751\uBAA8 \uAD6C\uC88C",
-  cpCardHint: "\uCE74\uB4DC\uB97C \uC6C0\uC9C1\uC5EC \uBE5B\uC758 \uBC18\uC0AC\uB97C \uCCB4\uD5D8\uD558\uC138\uC694",
+  cpCardHint: "\uCE74\uB4DC\uB97C \uD0ED\uD558\uBA74 \uC55E\uBA74\uACFC \uB4B7\uBA74\uC774 \uC804\uD658\uB429\uB2C8\uB2E4",
   cpCardIdL: "\uD68C\uC6D0 ID",
   cpCardName: "\uD30C\uB8E8\uBA58 \uD504\uB808\uC2A4 \uB514\uC9C0\uD138 \uD68C\uC6D0\uC99D",
   cpCardPoints: "\uD604\uC7AC \uD3EC\uC778\uD2B8",
@@ -53269,6 +53290,8 @@ var zh_Hant_default = {
   monthArticlesHeading: "{month}\u7684\u6587\u7AE0\uFF08{n} \u7BC7\uFF09",
   monthArticlesTitle: "{month}\u7684\u6587\u7AE0",
   myBlogsLabel: "\u6211\u7684\u90E8\u843D\u683C",
+  myPageLead: "\u9019\u88E1\u53EF\u4EE5\u67E5\u770B\u6703\u54E1\u8B49\u3001\u61C9\u52DF\u72C0\u614B\u548C\u5E33\u6236\u8A2D\u5B9A\u3002",
+  myPageTitle: "\u6211\u7684\u9801\u9762",
   nameCommentRequired: "\u8ACB\u8F38\u5165\u59D3\u540D\u548C\u7559\u8A00\u5167\u5BB9\u3002",
   nameLabel: "\u59D3\u540D",
   navArchive: "\u6587\u7AE0\u5F59\u6574",
@@ -53575,7 +53598,7 @@ var zh_Hant_default = {
   cpBreakdown: "\u5370\u7AE0 {stamps} \u679A \xD7 100pt \uFF0B \u5206\u4EAB {shares} \u6B21 \xD7 200pt",
   cpCardCta: "\u67E5\u770B\u6703\u54E1\u5361\u8207\u53C3\u52A0\u72C0\u614B",
   cpCardEntries: "\u62BD\u734E\u6A5F\u6703",
-  cpCardHint: "\u79FB\u52D5\u5361\u7247\uFF0C\u9AD4\u9A57\u5149\u5F71\u53CD\u5C04",
+  cpCardHint: "\u9EDE\u6309\u5361\u7247\u5373\u53EF\u5728\u6B63\u9762\u548C\u80CC\u9762\u4E4B\u9593\u5207\u63DB",
   cpCardIdL: "\u6703\u54E1ID",
   cpCardName: "Parumenn Press \u6578\u4F4D\u6703\u54E1\u5361",
   cpCardPoints: "\u76EE\u524D\u7A4D\u5206",
@@ -54963,6 +54986,8 @@ var es_default = {
   monthArticlesHeading: "Art\xEDculos de {month} ({n})",
   monthArticlesTitle: "Art\xEDculos de {month}",
   myBlogsLabel: "Mis blogs",
+  myPageLead: "Tu acceso a la tarjeta de miembro, el estado de participaci\xF3n y los ajustes de la cuenta.",
+  myPageTitle: "Mi p\xE1gina",
   nameCommentRequired: "Escribe tu nombre y un comentario.",
   nameLabel: "Nombre",
   navArchive: "Archivo",
@@ -55269,7 +55294,7 @@ var es_default = {
   cpBreakdown: "Sellos {stamps} \xD7 100pt + Comparticiones {shares} \xD7 200pt",
   cpCardCta: "Ver tarjeta de miembro y estado",
   cpCardEntries: "Participaciones",
-  cpCardHint: "Mueve la tarjeta para ver el juego de luces",
+  cpCardHint: "Toca la tarjeta para alternar entre el frente y el reverso",
   cpCardIdL: "ID de miembro",
   cpCardName: "Tarjeta digital de miembro de Parumenn Press",
   cpCardPoints: "Puntos actuales",
@@ -56657,6 +56682,8 @@ var fr_default = {
   monthArticlesHeading: "Articles de {month} ({n})",
   monthArticlesTitle: "Articles de {month}",
   myBlogsLabel: "Mes blogs",
+  myPageLead: "Votre acc\xE8s \xE0 la carte de membre, au statut de participation et aux param\xE8tres du compte.",
+  myPageTitle: "Ma page",
   nameCommentRequired: "Saisissez votre nom et un commentaire.",
   nameLabel: "Nom",
   navArchive: "Archives",
@@ -56963,7 +56990,7 @@ var fr_default = {
   cpBreakdown: "Tampons {stamps} \xD7 100pt + Partages {shares} \xD7 200pt",
   cpCardCta: "Voir la carte de membre et le statut",
   cpCardEntries: "Participations",
-  cpCardHint: "Bougez la carte pour voir le jeu de lumi\xE8re",
+  cpCardHint: "Touchez la carte pour basculer entre le recto et le verso",
   cpCardIdL: "ID membre",
   cpCardName: "Carte de membre num\xE9rique Parumenn Press",
   cpCardPoints: "Points actuels",
@@ -58351,6 +58378,8 @@ var de_default = {
   monthArticlesHeading: "Artikel aus {month} ({n})",
   monthArticlesTitle: "Artikel aus {month}",
   myBlogsLabel: "Meine Blogs",
+  myPageLead: "Ihr Zugang zu Mitgliedsausweis, Teilnahmestatus und Kontoeinstellungen.",
+  myPageTitle: "Meine Seite",
   nameCommentRequired: "Bitte gib deinen Namen und einen Kommentar ein.",
   nameLabel: "Name",
   navArchive: "Archiv",
@@ -58657,7 +58686,7 @@ var de_default = {
   cpBreakdown: "Stempel {stamps} \xD7 100 Pkt. + Teilen {shares} \xD7 200 Pkt.",
   cpCardCta: "Mitgliedskarte und Status ansehen",
   cpCardEntries: "Lose",
-  cpCardHint: "Bewegen Sie die Karte, um das Lichtspiel zu sehen",
+  cpCardHint: "Tippen Sie auf die Karte, um zwischen Vorder- und R\xFCckseite zu wechseln",
   cpCardIdL: "Mitglieds-ID",
   cpCardName: "Digitale Mitgliedskarte von Parumenn Press",
   cpCardPoints: "Aktuelle Punkte",
@@ -60045,6 +60074,8 @@ var pt_default = {
   monthArticlesHeading: "Artigos de {month} ({n})",
   monthArticlesTitle: "Artigos de {month}",
   myBlogsLabel: "Meus blogs",
+  myPageLead: "Seu acesso ao cart\xE3o de membro, ao status de participa\xE7\xE3o e \xE0s configura\xE7\xF5es da conta.",
+  myPageTitle: "Minha p\xE1gina",
   nameCommentRequired: "Digite seu nome e um coment\xE1rio.",
   nameLabel: "Nome",
   navArchive: "Arquivo",
@@ -60351,7 +60382,7 @@ var pt_default = {
   cpBreakdown: "Carimbos {stamps} \xD7 100pt + Compartilhamentos {shares} \xD7 200pt",
   cpCardCta: "Ver cart\xE3o de membro e status",
   cpCardEntries: "Participa\xE7\xF5es",
-  cpCardHint: "Mova o cart\xE3o para ver o jogo de luz",
+  cpCardHint: "Toque no cart\xE3o para alternar entre a frente e o verso",
   cpCardIdL: "ID de membro",
   cpCardName: "Cart\xE3o digital de membro da Parumenn Press",
   cpCardPoints: "Pontos atuais",
@@ -61739,6 +61770,8 @@ var ru_default = {
   monthArticlesHeading: "\u0421\u0442\u0430\u0442\u044C\u0438 \u0437\u0430 {month} ({n})",
   monthArticlesTitle: "\u0421\u0442\u0430\u0442\u044C\u0438 \u0437\u0430 {month}",
   myBlogsLabel: "\u041C\u043E\u0438 \u0431\u043B\u043E\u0433\u0438",
+  myPageLead: "\u0414\u043E\u0441\u0442\u0443\u043F \u043A \u0447\u043B\u0435\u043D\u0441\u043A\u043E\u0439 \u043A\u0430\u0440\u0442\u0435, \u0441\u0442\u0430\u0442\u0443\u0441\u0443 \u0443\u0447\u0430\u0441\u0442\u0438\u044F \u0438 \u043D\u0430\u0441\u0442\u0440\u043E\u0439\u043A\u0430\u043C \u0430\u043A\u043A\u0430\u0443\u043D\u0442\u0430.",
+  myPageTitle: "\u041C\u043E\u044F \u0441\u0442\u0440\u0430\u043D\u0438\u0446\u0430",
   nameCommentRequired: "\u0412\u0432\u0435\u0434\u0438\u0442\u0435 \u0438\u043C\u044F \u0438 \u043A\u043E\u043C\u043C\u0435\u043D\u0442\u0430\u0440\u0438\u0439.",
   nameLabel: "\u0418\u043C\u044F",
   navArchive: "\u0410\u0440\u0445\u0438\u0432",
@@ -62045,7 +62078,7 @@ var ru_default = {
   cpBreakdown: "\u0428\u0442\u0430\u043C\u043F\u044B {stamps} \xD7 100 \u0431\u0430\u043B\u043B\u043E\u0432 + \u0420\u0435\u043F\u043E\u0441\u0442\u044B {shares} \xD7 200 \u0431\u0430\u043B\u043B\u043E\u0432",
   cpCardCta: "\u041A\u0430\u0440\u0442\u0430 \u0443\u0447\u0430\u0441\u0442\u043D\u0438\u043A\u0430 \u0438 \u0441\u0442\u0430\u0442\u0443\u0441",
   cpCardEntries: "\u0428\u0430\u043D\u0441\u044B",
-  cpCardHint: "\u0414\u0432\u0438\u0433\u0430\u0439\u0442\u0435 \u043A\u0430\u0440\u0442\u0443, \u0447\u0442\u043E\u0431\u044B \u0443\u0432\u0438\u0434\u0435\u0442\u044C \u0438\u0433\u0440\u0443 \u0441\u0432\u0435\u0442\u0430",
+  cpCardHint: "\u041D\u0430\u0436\u043C\u0438\u0442\u0435 \u043D\u0430 \u043A\u0430\u0440\u0442\u0443, \u0447\u0442\u043E\u0431\u044B \u043F\u0435\u0440\u0435\u043A\u043B\u044E\u0447\u0430\u0442\u044C\u0441\u044F \u043C\u0435\u0436\u0434\u0443 \u043B\u0438\u0446\u0435\u0432\u043E\u0439 \u0438 \u043E\u0431\u043E\u0440\u043E\u0442\u043D\u043E\u0439 \u0441\u0442\u043E\u0440\u043E\u043D\u0430\u043C\u0438",
   cpCardIdL: "ID \u0443\u0447\u0430\u0441\u0442\u043D\u0438\u043A\u0430",
   cpCardName: "\u0426\u0438\u0444\u0440\u043E\u0432\u0430\u044F \u043A\u0430\u0440\u0442\u0430 \u0443\u0447\u0430\u0441\u0442\u043D\u0438\u043A\u0430 Parumenn Press",
   cpCardPoints: "\u0422\u0435\u043A\u0443\u0449\u0438\u0435 \u0431\u0430\u043B\u043B\u044B",
@@ -63433,6 +63466,8 @@ var id_default = {
   monthArticlesHeading: "Artikel dari {month} ({n})",
   monthArticlesTitle: "Artikel dari {month}",
   myBlogsLabel: "Blog saya",
+  myPageLead: "Akses Anda ke kartu keanggotaan, status entri, dan pengaturan akun.",
+  myPageTitle: "Halaman Saya",
   nameCommentRequired: "Silakan masukkan nama dan komentar Anda.",
   nameLabel: "Nama",
   navArchive: "Arsip",
@@ -63739,7 +63774,7 @@ var id_default = {
   cpBreakdown: "Stempel {stamps} \xD7 100pt + Pembagian {shares} \xD7 200pt",
   cpCardCta: "Lihat kartu anggota & status",
   cpCardEntries: "Kesempatan",
-  cpCardHint: "Gerakkan kartu untuk melihat permainan cahaya",
+  cpCardHint: "Ketuk kartu untuk beralih antara sisi depan dan belakang",
   cpCardIdL: "ID Anggota",
   cpCardName: "Kartu Anggota Digital Parumenn Press",
   cpCardPoints: "Poin saat ini",
@@ -65127,6 +65162,8 @@ var th_default = {
   monthArticlesHeading: "\u0E1A\u0E17\u0E04\u0E27\u0E32\u0E21\u0E40\u0E14\u0E37\u0E2D\u0E19{month} ({n} \u0E1A\u0E17\u0E04\u0E27\u0E32\u0E21)",
   monthArticlesTitle: "\u0E1A\u0E17\u0E04\u0E27\u0E32\u0E21\u0E40\u0E14\u0E37\u0E2D\u0E19{month}",
   myBlogsLabel: "\u0E1A\u0E25\u0E47\u0E2D\u0E01\u0E02\u0E2D\u0E07\u0E09\u0E31\u0E19",
+  myPageLead: "\u0E28\u0E39\u0E19\u0E22\u0E4C\u0E23\u0E27\u0E21\u0E1A\u0E31\u0E15\u0E23\u0E2A\u0E21\u0E32\u0E0A\u0E34\u0E01 \u0E2A\u0E16\u0E32\u0E19\u0E30\u0E01\u0E32\u0E23\u0E40\u0E02\u0E49\u0E32\u0E23\u0E48\u0E27\u0E21 \u0E41\u0E25\u0E30\u0E01\u0E32\u0E23\u0E15\u0E31\u0E49\u0E07\u0E04\u0E48\u0E32\u0E1A\u0E31\u0E0D\u0E0A\u0E35\u0E02\u0E2D\u0E07\u0E04\u0E38\u0E13",
+  myPageTitle: "\u0E2B\u0E19\u0E49\u0E32\u0E02\u0E2D\u0E07\u0E09\u0E31\u0E19",
   nameCommentRequired: "\u0E01\u0E23\u0E38\u0E13\u0E32\u0E01\u0E23\u0E2D\u0E01\u0E0A\u0E37\u0E48\u0E2D\u0E41\u0E25\u0E30\u0E04\u0E27\u0E32\u0E21\u0E04\u0E34\u0E14\u0E40\u0E2B\u0E47\u0E19",
   nameLabel: "\u0E0A\u0E37\u0E48\u0E2D",
   navArchive: "\u0E04\u0E25\u0E31\u0E07\u0E1A\u0E17\u0E04\u0E27\u0E32\u0E21",
@@ -65433,7 +65470,7 @@ var th_default = {
   cpBreakdown: "\u0E41\u0E2A\u0E15\u0E21\u0E1B\u0E4C {stamps} \xD7 100pt + \u0E01\u0E32\u0E23\u0E41\u0E0A\u0E23\u0E4C {shares} \xD7 200pt",
   cpCardCta: "\u0E14\u0E39\u0E1A\u0E31\u0E15\u0E23\u0E2A\u0E21\u0E32\u0E0A\u0E34\u0E01\u0E41\u0E25\u0E30\u0E2A\u0E16\u0E32\u0E19\u0E30",
   cpCardEntries: "\u0E2A\u0E34\u0E17\u0E18\u0E34\u0E4C",
-  cpCardHint: "\u0E02\u0E22\u0E31\u0E1A\u0E1A\u0E31\u0E15\u0E23\u0E40\u0E1E\u0E37\u0E48\u0E2D\u0E14\u0E39\u0E01\u0E32\u0E23\u0E40\u0E25\u0E48\u0E19\u0E41\u0E2A\u0E07",
+  cpCardHint: "\u0E41\u0E15\u0E30\u0E01\u0E32\u0E23\u0E4C\u0E14\u0E40\u0E1E\u0E37\u0E48\u0E2D\u0E2A\u0E25\u0E31\u0E1A\u0E23\u0E30\u0E2B\u0E27\u0E48\u0E32\u0E07\u0E14\u0E49\u0E32\u0E19\u0E2B\u0E19\u0E49\u0E32\u0E41\u0E25\u0E30\u0E14\u0E49\u0E32\u0E19\u0E2B\u0E25\u0E31\u0E07",
   cpCardIdL: "\u0E23\u0E2B\u0E31\u0E2A\u0E2A\u0E21\u0E32\u0E0A\u0E34\u0E01",
   cpCardName: "\u0E1A\u0E31\u0E15\u0E23\u0E2A\u0E21\u0E32\u0E0A\u0E34\u0E01\u0E14\u0E34\u0E08\u0E34\u0E17\u0E31\u0E25 Parumenn Press",
   cpCardPoints: "\u0E04\u0E30\u0E41\u0E19\u0E19\u0E1B\u0E31\u0E08\u0E08\u0E38\u0E1A\u0E31\u0E19",
@@ -66821,6 +66858,8 @@ var vi_default = {
   monthArticlesHeading: "B\xE0i vi\u1EBFt {month} ({n})",
   monthArticlesTitle: "B\xE0i vi\u1EBFt {month}",
   myBlogsLabel: "Blog c\u1EE7a t\xF4i",
+  myPageLead: "N\u01A1i truy c\u1EADp th\u1EBB th\xE0nh vi\xEAn, tr\u1EA1ng th\xE1i tham gia v\xE0 c\xE0i \u0111\u1EB7t t\xE0i kho\u1EA3n c\u1EE7a b\u1EA1n.",
+  myPageTitle: "Trang c\u1EE7a t\xF4i",
   nameCommentRequired: "Vui l\xF2ng nh\u1EADp t\xEAn v\xE0 b\xECnh lu\u1EADn c\u1EE7a b\u1EA1n.",
   nameLabel: "T\xEAn",
   navArchive: "L\u01B0u tr\u1EEF",
@@ -67127,7 +67166,7 @@ var vi_default = {
   cpBreakdown: "Tem {stamps} \xD7 100\u0111 + Chia s\u1EBB {shares} \xD7 200\u0111",
   cpCardCta: "Xem th\u1EBB th\xE0nh vi\xEAn & tr\u1EA1ng th\xE1i",
   cpCardEntries: "L\u01B0\u1EE3t tham gia",
-  cpCardHint: "Di chuy\u1EC3n th\u1EBB \u0111\u1EC3 xem hi\u1EC7u \u1EE9ng \xE1nh s\xE1ng",
+  cpCardHint: "Ch\u1EA1m v\xE0o th\u1EBB \u0111\u1EC3 chuy\u1EC3n \u0111\u1ED5i gi\u1EEFa m\u1EB7t tr\u01B0\u1EDBc v\xE0 m\u1EB7t sau",
   cpCardIdL: "ID th\xE0nh vi\xEAn",
   cpCardName: "Th\u1EBB th\xE0nh vi\xEAn k\u1EF9 thu\u1EADt s\u1ED1 Parumenn Press",
   cpCardPoints: "\u0110i\u1EC3m hi\u1EC7n t\u1EA1i",
@@ -68080,15 +68119,19 @@ function ssrFontPresentation(fonts, ownerPaid) {
 function pageHtml(opts) {
   const siteName = opts.siteName ?? SITE_TITLE;
   const redirect = opts.redirectHash ? `<script nonce="${cspNonceSync()}">if(!location.hash){location.replace("/"+location.search+${JSON.stringify(opts.redirectHash)});}</script>` : "";
-  const ssrBaseStyle = `<style>:root{color-scheme:light dark}body{margin:0 auto;max-width:760px;padding:24px 16px 48px;font-family:"Hiragino Kaku Gothic ProN","Hiragino Sans","Noto Sans JP",system-ui,-apple-system,"Segoe UI",sans-serif;line-height:1.8;color:#26221c;background:#fdfcf9}h1,h2,h3{line-height:1.4}a{color:#7a4b21}img{max-width:100%;height:auto}header img{max-width:80vw}pre,code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}table{border-collapse:collapse}th,td{border:1px solid #d8d2c4;padding:4px 8px}@media (prefers-color-scheme:dark){body{background:#171512;color:#f0ede6}a{color:#9aa8d6}th,td{border-color:#4a463d}}</style>`;
+  const ssrBaseStyle = `<style>:root{color-scheme:light dark}body{margin:0 auto;max-width:760px;padding:24px 16px 48px;font-family:"Hiragino Kaku Gothic ProN","Hiragino Sans","Noto Sans JP",system-ui,-apple-system,"Segoe UI",sans-serif;line-height:1.8;color:#26221c;background:#fdfcf9}h1,h2,h3{line-height:1.4}a{color:#7a4b21}img{max-width:100%;height:auto}header img{max-width:80vw}pre,code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}table{border-collapse:collapse}th,td{border:1px solid #d8d2c4;padding:4px 8px}@media (prefers-color-scheme:dark){body{background:#171512;color:#f0ede6}a{color:#9aa8d6}th,td{border-color:#4a463d}}.ssr-header{border-bottom:2px solid #26221c;margin:-8px 0 20px;padding:10px 0 12px}.ssr-header-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.ssr-brand{display:flex;align-items:center;gap:10px;text-decoration:none;color:inherit;font-weight:700;font-size:19px;line-height:1.2}.ssr-brand img{display:block}.ssr-search{display:flex;flex:1 1 150px;max-width:320px}.ssr-search input{flex:1;min-width:0;border:1px solid #d8d2c4;border-radius:999px 0 0 999px;padding:6px 12px;font:inherit;font-size:14px;background:transparent;color:inherit}.ssr-search button{border:1px solid #d8d2c4;border-left:0;border-radius:0 999px 999px 0;background:transparent;color:inherit;padding:0 12px;cursor:pointer;display:flex;align-items:center}.ssr-tools{display:flex;align-items:center;gap:8px;margin-left:auto}.ssr-lang{display:flex;align-items:center;gap:5px;color:#6b6455}.ssr-lang select{max-width:7.5rem;border:1px solid #d8d2c4;border-radius:999px;background:transparent;color:inherit;padding:6px 8px;font:inherit;font-size:13px;font-weight:700}.ssr-iconbtn{border:1px solid #d8d2c4;border-radius:999px;background:transparent;color:inherit;width:34px;height:34px;cursor:pointer;font-size:15px;line-height:1}.ssr-session{display:flex;align-items:center;gap:8px}.ssr-btn{border-radius:999px;padding:7px 14px;font-size:13px;font-weight:700;text-decoration:none;white-space:nowrap}.ssr-btn-ghost{border:1px solid #d8d2c4;color:inherit}.ssr-btn-solid{background:#c93a1a;color:#fff}html[data-theme="dark"] .ssr-header{border-color:#f0ede6}html[data-theme="dark"] .ssr-search input,html[data-theme="dark"] .ssr-search button,html[data-theme="dark"] .ssr-lang select,html[data-theme="dark"] .ssr-iconbtn,html[data-theme="dark"] .ssr-btn-ghost{border-color:#4a463d}</style>`;
   const customCss = requestSsrStorage.getStore()?.customCss ?? "";
   const ssrFonts = ssrFontPresentation(requestSsrStorage.getStore()?.fonts, requestSsrStorage.getStore()?.ownerPaid ?? false);
+  const uiLangCode = opts.uiLang ?? PLATFORM_LANG;
+  const langOptions = LANGUAGE_REGISTRY.map((l) => `<option value="${escapeHtml(l.code)}"${l.code === uiLangCode ? " selected" : ""}>${escapeHtml(l.label)}</option>`).join("");
+  const ssrHeader = `<header class="ssr-header"><div class="ssr-header-row"><a class="ssr-brand" href="${PORTAL_BASE}/" aria-label="${escapeHtml(ssrT(uiLangCode, "portalTopAria"))}"><img src="/logo.svg" alt="" style="height:40px;width:auto;max-width:55vw" /><span>\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9</span></a><form class="ssr-search" id="ssr-search" role="search"><input type="search" id="ssr-search-q" placeholder="${escapeHtml(ssrT(uiLangCode, "searchPlaceholder"))}" aria-label="${escapeHtml(ssrT(uiLangCode, "searchAria"))}" /><button type="submit" aria-label="${escapeHtml(ssrT(uiLangCode, "navSearch"))}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.8-3.8" /></svg></button></form><div class="ssr-tools"><label class="ssr-lang"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c2.5 2.6 3.9 5.7 3.9 9s-1.4 6.4-3.9 9c-2.5-2.6-3.9-5.7-3.9-9S9.5 5.6 12 3Z" /></svg><select id="ssr-lang" aria-label="${escapeHtml(ssrT(uiLangCode, "languageLabel"))}">${langOptions}</select></label><button class="ssr-iconbtn" id="ssr-theme" type="button" aria-label="${escapeHtml(ssrT(uiLangCode, "themeToDark"))}">\u263E</button><span class="ssr-session" id="ssr-session"><a class="ssr-btn ssr-btn-ghost" href="/#/login">${escapeHtml(ssrT(uiLangCode, "loginLabel"))}</a><a class="ssr-btn ssr-btn-solid" href="/#/register">${escapeHtml(ssrT(uiLangCode, "registerLabel"))}</a></span></div></div></header><script nonce="${cspNonceSync()}">(function(){var L={myPage:${JSON.stringify(ssrT(uiLangCode, "myPageTitle"))},dash:${JSON.stringify(ssrT(uiLangCode, "dashboardLabel"))},toDark:${JSON.stringify(ssrT(uiLangCode, "themeToDark"))},toLight:${JSON.stringify(ssrT(uiLangCode, "themeToLight"))}};var sel=document.getElementById("ssr-lang");if(sel){sel.addEventListener("change",function(){var code=sel.value;var base="ml_lang="+encodeURIComponent(code)+"; path=/; max-age=31536000; samesite=lax";document.cookie=base;if(/(^|\\.)parumenn\\.com$/.test(location.hostname)){document.cookie=base+"; domain=.parumenn.com";}var prefixes=["en","zh","ko","zh-hant","es","fr","de","pt","ru","id","th","vi","ja"];var seg=location.pathname.split("/").filter(Boolean);if(seg.length&&prefixes.indexOf(seg[0].toLowerCase())>=0){seg.shift();}var p=code==="ja"?"":code.toLowerCase();var target="/"+(p?p+"/":"")+seg.join("/");location.href=target+location.search;});}var tb=document.getElementById("ssr-theme");function syncThemeBtn(){if(!tb)return;var dark=document.documentElement.getAttribute("data-theme")==="dark";tb.textContent=dark?"\u2600":"\u263E";tb.setAttribute("aria-label",dark?L.toLight:L.toDark);}if(tb){syncThemeBtn();tb.addEventListener("click",function(){var dark=document.documentElement.getAttribute("data-theme")==="dark";var next=dark?"light":"dark";document.documentElement.setAttribute("data-theme",next);try{localStorage.setItem("blog-theme",next);}catch(e){}syncThemeBtn();});}var sf=document.getElementById("ssr-search");if(sf){sf.addEventListener("submit",function(ev){ev.preventDefault();var q=document.getElementById("ssr-search-q").value;location.href="/#/search"+(q?"?q="+encodeURIComponent(q):"");});}fetch("/actions",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({action:"getSession",args:{token:""}})}).then(function(r){return r.json();}).then(function(j){var u=j&&j.data&&j.data.user;var box=document.getElementById("ssr-session");if(u&&box){box.innerHTML="";var a1=document.createElement("a");a1.className="ssr-btn ssr-btn-ghost";a1.href="/#/mypage";a1.textContent=L.myPage;var a2=document.createElement("a");a2.className="ssr-btn ssr-btn-solid";a2.href="/#/dashboard";a2.textContent=L.dash;box.appendChild(a1);box.appendChild(a2);}}).catch(function(){});})();</script>`;
   return `<!doctype html>
 <html lang="${escapeHtml(opts.uiLang ?? opts.lang ?? "ja")}">
   <head>
     <meta charset="utf-8" />
     ${redirect}${ssrBaseStyle}
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="format-detection" content="telephone=no, email=no, address=no, date=no" />
     <title>${escapeHtml(opts.title)}</title>
     <meta name="description" content="${escapeHtml(opts.description)}" />
     <meta name="robots" content="${opts.noindex ? "noindex, max-image-preview:large" : "max-image-preview:large"}" />
@@ -68113,7 +68156,7 @@ function pageHtml(opts) {
     ` : ""}${headExtras()}
   </head>
   <body${ssrFonts.bodyClass ? ` class="${ssrFonts.bodyClass}"` : ""}>
-    <header><p><a href="${PORTAL_BASE}/"><img src="/logo.svg" alt="\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9" style="height:44px;width:auto;max-width:80vw" /></a> <a href="${PORTAL_BASE}/">\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9</a></p></header>
+    ${ssrHeader}
     <main>
 ${opts.body}
     </main>
