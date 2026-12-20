@@ -24693,7 +24693,17 @@ function SearchPage() {
   const [saveName, setSaveName] = import_react5.useState("");
   const [loading, setLoading] = import_react5.useState(false);
   const [error, setError] = import_react5.useState(null);
-  const [refreshSec, setRefreshSec] = import_react5.useState(0);
+  const [refreshSec, setRefreshSec] = import_react5.useState(() => {
+    try {
+      const v = window.localStorage.getItem("lp.search.refreshSec");
+      if (v !== null) {
+        const n = Number(v);
+        if ([0, 30, 60, 300].includes(n))
+          return n;
+      }
+    } catch {}
+    return 30;
+  });
   const runSeq = import_react5.useRef(0);
   const fieldNames = import_react5.useMemo(() => [...new Set(indexes.flatMap((i) => i.fields.map((f) => f.name)))], [indexes]);
   const indexNames = import_react5.useMemo(() => indexes.map((i) => i.name), [indexes]);
@@ -24717,7 +24727,7 @@ function SearchPage() {
     setBaseEvents(r);
     setBaseOffset(offset);
   }, []);
-  const run = import_react5.useCallback(async (range, offset = 0, q = query) => {
+  const run = import_react5.useCallback(async (range, offset = 0, q = query, auto = false) => {
     const seq = ++runSeq.current;
     setLoading(true);
     setError(null);
@@ -24727,7 +24737,8 @@ function SearchPage() {
         from: range.from,
         to: range.to,
         limit: PAGE,
-        offset
+        offset,
+        recordHistory: auto ? false : undefined
       });
       if (seq !== runSeq.current)
         return;
@@ -24748,7 +24759,8 @@ function SearchPage() {
         setSelectedField(null);
         setFieldValues(null);
       }).catch(() => setFieldsInfo(null));
-      refreshLists();
+      if (!auto)
+        refreshLists();
     } catch (e) {
       if (seq !== runSeq.current)
         return;
@@ -24762,11 +24774,22 @@ function SearchPage() {
     api.indexes().then((r) => setIndexes(r.indexes)).catch(() => setIndexes([]));
     run(rangeForPreset("24h"), 0, "index=blog");
   }, []);
+  const periodIsFixed = period.preset === "custom" || period.preset === "yesterday";
   useAutoRefresh(refreshSec, () => {
-    const range = period.preset === "custom" ? period : rangeForPreset(period.preset);
+    if (loading || periodIsFixed)
+      return;
+    if (typeof document !== "undefined" && document.hidden)
+      return;
+    const range = rangeForPreset(period.preset);
     setPeriod(range);
-    run(range, 0);
+    run(range, 0, query, true);
   });
+  const onRefreshSecChange = (sec) => {
+    setRefreshSec(sec);
+    try {
+      window.localStorage.setItem("lp.search.refreshSec", String(sec));
+    } catch {}
+  };
   const eventsSource = result?.kind === "events" ? result : baseEvents;
   const eventsTotal = eventsSource?.total ?? 0;
   const currentOffset = result?.kind === "events" ? eventsOffset : baseOffset;
@@ -25130,7 +25153,11 @@ function SearchPage() {
                     children: [
                       /* @__PURE__ */ jsx_dev_runtime6.jsxDEV(AutoRefreshSelect, {
                         value: refreshSec,
-                        onChange: setRefreshSec
+                        onChange: onRefreshSecChange
+                      }, undefined, false, undefined, this),
+                      refreshSec > 0 && periodIsFixed && /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("span", {
+                        className: "dim",
+                        children: "固定期間のため自動更新は停止中"
                       }, undefined, false, undefined, this),
                       result && /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("span", {
                         className: "dim",
