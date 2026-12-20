@@ -67062,40 +67062,423 @@ var PORTAL_BASE = "https://blog.parumenn.com";
 function staticPages(pathname, site, logoSrc, uiLang = PLATFORM_LANG) {
   const SITE_TITLE = site.title;
   if (pathname === "/campaign/parukichi-stamp") {
+    const cpCss = `
+body{max-width:none;padding:0;background:#f7f6f1}
+body>header,body>footer{max-width:1080px;margin:0 auto;padding-left:20px;padding-right:20px}
+body>header{padding-top:14px}
+body>footer{padding-bottom:36px}
+main{padding:0}
+.cp{--verm:#c93a1a;--verm-d:#a82f14;--org:#e0603a;--cream:#f7f6f1;--paper:#fffdf8;--ink:#171512;--indigo:#2e3a5c;--border:#ddd8ca;--soft:#f6e3dc;--mut:#5c564c;background:var(--cream);color:var(--ink);font-family:"Noto Sans JP","Hiragino Kaku Gothic ProN","Yu Gothic","YuGothic",sans-serif;line-height:1.75}
+.cp *{box-sizing:border-box}
+.cp h1,.cp h2,.cp h3{font-family:"Kaisei Decol","Hiragino Mincho ProN","Yu Mincho","YuMincho","Noto Serif JP",serif;line-height:1.45;margin:0}
+.cp p{margin:0}
+.cp img{max-width:100%}
+.cp-inner{max-width:1080px;margin:0 auto;padding:0 20px}
+.cp-sec{padding:58px 0}
+.cp-sec-paper{background:var(--paper)}
+.cp-sec-title{text-align:center;font-size:clamp(23px,3.6vw,31px);font-weight:700}
+.cp-sec-title::after{content:"";display:block;width:56px;height:4px;border-radius:2px;background:var(--verm);margin:12px auto 0}
+.cp-sec-lead{text-align:center;color:var(--mut);margin:14px auto 0;max-width:720px}
+.cp-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;border-radius:999px;padding:14px 36px;font-family:"M PLUS Rounded 1c","Hiragino Maru Gothic ProN","Hiragino Sans","Noto Sans JP",sans-serif;font-weight:700;font-size:17px;line-height:1.3;cursor:pointer;border:2px solid transparent;text-decoration:none;transition:background .15s,transform .15s}
+.cp-btn-primary{background:var(--verm);color:#fff;box-shadow:0 8px 20px rgba(201,58,26,.32)}
+.cp-btn-primary:hover{background:var(--verm-d)}
+.cp-btn-ghost{background:var(--paper);color:var(--verm);border-color:var(--verm)}
+.cp-btn-ghost:hover{background:var(--soft)}
+.cp-btn-light{background:transparent;color:#fff;border-color:#fff}
+.cp-btn-light:hover{background:rgba(255,255,255,.14)}
+.cp-btn-block{display:flex;width:100%}
+/* hero */
+.cp-hero{background:var(--cream)}
+.cp-hero-img{display:block;width:100%;height:min(40vw,440px);object-fit:cover;object-position:74% 50%}
+.cp-hero-copy{max-width:900px;margin:0 auto;text-align:center;padding:38px 20px 46px}
+.cp-eyebrow{display:inline-block;border:2px solid var(--verm);color:var(--verm);background:var(--paper);border-radius:999px;padding:4px 18px;font-family:"M PLUS Rounded 1c","Hiragino Maru Gothic ProN",sans-serif;font-weight:700;font-size:14px;letter-spacing:.06em}
+.cp-hero-title{font-size:clamp(27px,5.2vw,45px);font-weight:700;margin-top:18px}
+.cp-hero-catch{font-family:"M PLUS Rounded 1c","Hiragino Maru Gothic ProN",sans-serif;font-weight:800;color:var(--verm);font-size:clamp(21px,4vw,31px);margin-top:14px}
+.cp-hero-lead{color:var(--mut);max-width:720px;margin:14px auto 0;text-align:left}
+.cp-badges{display:flex;flex-wrap:wrap;gap:10px;justify-content:center;margin-top:24px}
+.cp-badge{display:inline-flex;align-items:center;gap:9px;border-radius:999px;padding:10px 20px;font-family:"M PLUS Rounded 1c","Hiragino Maru Gothic ProN",sans-serif;font-weight:700;font-size:15.5px;line-height:1.35}
+.cp-badge svg{flex:none}
+.cp-badge-prize{background:var(--verm);color:#fff;box-shadow:0 6px 16px rgba(201,58,26,.28)}
+.cp-badge-period{background:var(--paper);color:var(--ink);border:2px solid var(--border)}
+.cp-hero-ctas{display:flex;flex-wrap:wrap;gap:12px;justify-content:center;margin-top:28px}
+/* steps */
+.cp-steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(248px,1fr));gap:18px;margin-top:36px}
+.cp-step{background:var(--paper);border:1px solid var(--border);border-radius:18px;padding:26px 24px;box-shadow:0 4px 14px rgba(23,21,18,.05)}
+.cp-sec-paper .cp-step{background:var(--cream)}
+.cp-step-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}
+.cp-step-num{width:42px;height:42px;border-radius:50%;background:var(--verm);color:#fff;display:flex;align-items:center;justify-content:center;font-family:"M PLUS Rounded 1c",sans-serif;font-weight:800;font-size:20px}
+.cp-step-icon{width:64px;height:64px;border-radius:50%;background:var(--soft);display:flex;align-items:center;justify-content:center;color:var(--verm)}
+.cp-step h3{font-size:19px;font-weight:700;margin-bottom:8px}
+.cp-step p{color:var(--mut);font-size:15px}
+/* mechanics */
+.cp-mech{display:grid;grid-template-columns:1fr;gap:28px;margin-top:36px;align-items:start}
+@media(min-width:880px){.cp-mech{grid-template-columns:400px 1fr}}
+.cp-mech-img{border-radius:20px;border:1px solid var(--border);display:block;width:100%}
+.cp-checks{list-style:none;margin:0;padding:0}
+.cp-checks li{display:flex;gap:11px;padding:9px 0;border-bottom:1px dashed var(--border)}
+.cp-checks li:last-child{border-bottom:none}
+.cp-checks .cp-check-ic{flex:none;width:24px;height:24px;border-radius:50%;background:var(--verm);display:flex;align-items:center;justify-content:center;margin-top:3px}
+.cp-flow{display:flex;flex-wrap:wrap;align-items:stretch;gap:8px;margin-top:22px}
+.cp-flow-chip{flex:1 1 150px;background:var(--paper);border:2px solid var(--border);border-radius:14px;padding:12px 14px;text-align:center;font-weight:700;font-size:14.5px;line-height:1.5}
+.cp-flow-chip b{display:block;color:var(--verm);font-family:"M PLUS Rounded 1c",sans-serif;font-size:12.5px;letter-spacing:.08em;margin-bottom:2px}
+.cp-flow-arrow{display:flex;align-items:center;color:var(--verm);flex:none}
+@media(max-width:640px){.cp-flow{flex-direction:column}.cp-flow-chip{flex:none}.cp-flow-arrow{transform:rotate(90deg);justify-content:center}}
+.cp-share{margin-top:26px;background:var(--indigo);border-radius:18px;padding:26px 26px 24px;color:#fff}
+.cp-share h3{color:#fff;font-size:20px;display:flex;align-items:center;gap:12px}
+.cp-share p{color:#e8eaf2;font-size:15px;margin-top:10px}
+.cp-share .cp-tag{display:inline-block;background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.65);border-radius:999px;padding:2px 14px;font-weight:700;color:#fff}
+.cp-x-ic{width:38px;height:38px;border-radius:10px;background:#fff;display:flex;align-items:center;justify-content:center;flex:none}
+/* prize */
+.cp-prize-grid{display:grid;grid-template-columns:1fr;gap:30px;margin-top:38px;align-items:center}
+@media(min-width:880px){.cp-prize-grid{grid-template-columns:1.15fr 1fr}}
+.cp-giftcard{position:relative;border-radius:18px;background:linear-gradient(130deg,#c93a1a 0%,#e0603a 88%);color:#fff;padding:28px 30px;aspect-ratio:1.58;max-width:540px;box-shadow:0 16px 34px rgba(201,58,26,.3);display:flex;flex-direction:column;justify-content:space-between;overflow:hidden}
+.cp-giftcard::before{content:"";position:absolute;right:-56px;top:-56px;width:190px;height:190px;border-radius:50%;background:rgba(255,255,255,.13)}
+.cp-gc-top{display:flex;align-items:center;gap:10px;font-weight:700;font-size:17px;letter-spacing:.04em;position:relative}
+.cp-gc-amount{font-family:"M PLUS Rounded 1c",sans-serif;font-weight:800;font-size:clamp(44px,7vw,62px);line-height:1;position:relative}
+.cp-gc-amount small{font-size:.42em;font-weight:700;margin-left:4px}
+.cp-gc-bottom{display:flex;align-items:flex-end;justify-content:space-between;position:relative}
+.cp-gc-brand{font-size:12px;letter-spacing:.22em;opacity:.92}
+.cp-gc-five{background:#fff;color:var(--verm);border-radius:999px;padding:5px 16px;font-family:"M PLUS Rounded 1c",sans-serif;font-weight:800;font-size:16px}
+.cp-gc-stamp{position:absolute;right:24px;top:64px;width:74px;height:74px;border:3px solid rgba(255,255,255,.9);border-radius:50%;display:flex;align-items:center;justify-content:center;transform:rotate(-12deg);opacity:.95}
+.cp-prize-points{list-style:none;margin:0;padding:0}
+.cp-prize-points li{display:flex;gap:11px;padding:10px 0;border-bottom:1px dashed var(--border)}
+.cp-prize-points li:last-child{border-bottom:none}
+.cp-prize-char{display:block;margin:22px auto 0;max-width:300px;width:70%}
+.cp-fineprint{font-size:12.5px;color:var(--mut);margin-top:22px}
+/* status band */
+.cp-status{background:var(--indigo);color:#fff}
+.cp-status-in{display:flex;flex-wrap:wrap;gap:24px;align-items:center}
+.cp-status-face{width:96px;height:96px;border-radius:50%;border:3px solid var(--paper);object-fit:cover;flex:none;background:var(--cream)}
+.cp-status-txt{flex:1 1 300px}
+.cp-status-txt h2{color:#fff}
+.cp-status-txt h2::after{margin:12px 0 0}
+.cp-status-txt p{color:#e8eaf2;margin-top:12px}
+.cp-status-ctas{display:flex;flex-wrap:wrap;gap:12px}
+/* faq */
+.cp-faq{max-width:820px;margin:34px auto 0}
+.cp-faq-item{background:var(--paper);border:1px solid var(--border);border-radius:14px;margin:0 0 12px;overflow:hidden}
+.cp-faq-item summary{list-style:none;cursor:pointer;padding:17px 52px 17px 20px;font-weight:700;position:relative}
+.cp-faq-item summary::-webkit-details-marker{display:none}
+.cp-faq-item summary .cp-chev{position:absolute;right:18px;top:50%;transform:translateY(-50%);color:var(--verm);display:flex;transition:transform .2s}
+.cp-faq-item[open ] summary .cp-chev{transform:translateY(-50%) rotate(180deg)}
+.cp-faq-item .cp-faq-a{padding:0 20px 18px;color:var(--mut);font-size:15px}
+/* notes + host */
+.cp-notes{font-size:13.5px;color:#4c463c;max-width:860px;margin:30px auto 0}
+.cp-notes li{margin:5px 0}
+.cp-host{max-width:860px;margin:34px auto 0;background:var(--paper);border:2px solid var(--border);border-radius:16px;padding:24px 26px}
+.cp-host h2{font-size:19px;margin-bottom:12px}
+.cp-host dl{margin:0;display:grid;grid-template-columns:1fr;gap:4px 18px}
+@media(min-width:640px){.cp-host dl{grid-template-columns:170px 1fr}}
+.cp-host dt{font-weight:700;color:var(--mut)}
+.cp-host dd{margin:0}
+.cp-host a{color:var(--verm)}
+/* modal */
+.cp-modal-backdrop{position:fixed;inset:0;background:rgba(23,21,18,.56);display:flex;align-items:center;justify-content:center;padding:16px;z-index:80}
+.cp-modal-backdrop[hidden]{display:none}
+.cp-modal{background:var(--paper);color:var(--ink);border-radius:20px;max-width:540px;width:100%;max-height:88vh;overflow:auto;padding:28px 26px 26px;position:relative;box-shadow:0 24px 60px rgba(0,0,0,.35);animation:cpPop .18s ease-out;font-family:"Noto Sans JP","Hiragino Kaku Gothic ProN",sans-serif;line-height:1.7}
+@keyframes cpPop{from{transform:translateY(12px);opacity:0}to{transform:none;opacity:1}}
+@media(prefers-reduced-motion:reduce){.cp-modal{animation:none}}
+.cp-modal-close{position:absolute;top:12px;right:12px;width:38px;height:38px;border-radius:50%;border:1px solid var(--border);background:var(--cream);color:var(--ink);cursor:pointer;display:flex;align-items:center;justify-content:center}
+.cp-modal-head{display:flex;gap:14px;align-items:center;margin-bottom:6px;padding-right:40px}
+@media(max-width:640px){.cp-modal{padding:24px 18px 20px}.cp-modal .cp-modal-head{gap:10px;padding-right:34px}.cp-modal .cp-modal-face{width:48px;height:48px}.cp-modal .cp-modal-head p{font-size:11px;letter-spacing:.02em}.cp-modal .cp-modal-head h2{font-size:18.5px}}
+.cp-modal-face{width:58px;height:58px;border-radius:50%;object-fit:cover;border:2px solid var(--soft);flex:none}
+.cp-modal-head h2{font-family:"Kaisei Decol","Hiragino Mincho ProN","Yu Mincho",serif;font-size:20px;line-height:1.4;margin:0}
+.cp-modal-head p{font-size:12.5px;color:var(--verm);font-weight:700;letter-spacing:.05em}
+.cp-modal-notice{background:var(--soft);border-radius:12px;padding:12px 16px;font-size:14px;margin:14px 0}
+.cp-modal-tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:16px 0 6px}
+.cp-modal-tile{background:var(--cream);border:1px solid var(--border);border-radius:14px;padding:12px 6px;text-align:center}
+.cp-modal-tile b{display:block;font-family:"M PLUS Rounded 1c",sans-serif;font-weight:800;font-size:25px;color:var(--verm);line-height:1.2}
+.cp-modal-tile span{font-size:12px;color:var(--mut)}
+.cp-modal h3{font-size:15.5px;margin:18px 0 8px;font-family:"Noto Sans JP",sans-serif;font-weight:700}
+.cp-modal-steps{list-style:none;margin:10px 0;padding:0}
+.cp-modal-steps li{display:flex;gap:11px;padding:7px 0;align-items:flex-start}
+.cp-modal-steps .n{flex:none;width:26px;height:26px;border-radius:50%;background:var(--verm);color:#fff;font-family:"M PLUS Rounded 1c",sans-serif;font-weight:800;font-size:14px;display:flex;align-items:center;justify-content:center;margin-top:2px}
+.cp-modal-targets{list-style:none;margin:0;padding:0}
+.cp-modal-targets li{display:flex;gap:10px;align-items:center;padding:9px 0;border-bottom:1px dashed var(--border)}
+.cp-modal-targets li:last-child{border-bottom:none}
+.cp-modal-targets a{color:var(--ink);text-decoration:none;font-weight:500;flex:1}
+.cp-modal-targets a:hover{color:var(--verm)}
+.cp-chip{flex:none;font-size:12px;font-weight:700;border-radius:999px;padding:3px 12px;background:#eee9dd;color:var(--mut)}
+.cp-chip-done{background:var(--verm);color:#fff}
+.cp-modal-btns{display:flex;flex-direction:column;gap:10px;margin-top:20px}
+.cp-modal-note{font-size:12.5px;color:var(--mut);margin-top:12px}
+`;
     return pageHtml({
       title: `\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9\u300C\u30D1\u30EB\u304D\u3061\u30B9\u30BF\u30F3\u30D7\u30E9\u30EA\u30FC\u300D\u30AD\u30E3\u30F3\u30DA\u30FC\u30F3 | ${SITE_TITLE}`,
       description: "\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9\u306E\u8AAD\u8005\u30AD\u30E3\u30F3\u30DA\u30FC\u30F3\u300C\u30D1\u30EB\u304D\u3061\u30B9\u30BF\u30F3\u30D7\u30E9\u30EA\u30FC\u300D\u306E\u3054\u6848\u5185\u3002\u8A18\u4E8B\u3092\u8AAD\u3093\u3067\u30B9\u30BF\u30F3\u30D7\u3092\u96C6\u3081\u308B\u3068\u3001Amazon\u30AE\u30D5\u30C8\u30AB\u30FC\u30C91,000\u5186\u5206\uFF085\u540D\u69D8\uFF09\u306E\u62BD\u9078\u306B\u3054\u5FDC\u52DF\u3044\u305F\u3060\u3051\u307E\u3059\u3002",
       canonical: `${PORTAL_BASE}/campaign/parukichi-stamp`,
+      ogImage: `${PORTAL_BASE}/campaign-assets/parukichi-stamp.webp`,
       siteName: SITE_TITLE,
       logoSrc,
       uiLang,
       noindex: true,
-      body: `      <h1>\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9\u300C\u30D1\u30EB\u304D\u3061\u30B9\u30BF\u30F3\u30D7\u30E9\u30EA\u30FC\u300D\u30AD\u30E3\u30F3\u30DA\u30FC\u30F3</h1>
-      <p>\u3044\u3064\u3082\u300C${SITE_TITLE}\u300D\uFF08\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9\uFF09\u3092\u3054\u89A7\u3044\u305F\u3060\u304D\u3001\u3042\u308A\u304C\u3068\u3046\u3054\u3056\u3044\u307E\u3059\u3002\u8AAD\u8005\u306E\u307F\u306A\u3055\u307E\u3078\u306E\u611F\u8B1D\u3092\u8FBC\u3081\u3066\u3001\u8A18\u4E8B\u3092\u8AAD\u3093\u3067\u30B9\u30BF\u30F3\u30D7\u3092\u96C6\u3081\u308B\u30AD\u30E3\u30F3\u30DA\u30FC\u30F3\u300C\u30D1\u30EB\u304D\u3061\u30B9\u30BF\u30F3\u30D7\u30E9\u30EA\u30FC\u300D\u3092\u958B\u50AC\u3044\u305F\u3057\u307E\u3059\u3002</p>
-      <h2>\u8CDE\u54C1</h2>
-      <p>Amazon\u30AE\u30D5\u30C8\u30AB\u30FC\u30C9 1,000\u5186\u5206\u3092\u3001\u62BD\u9078\u30675\u540D\u69D8\u306B\u30D7\u30EC\u30BC\u30F3\u30C8\u3044\u305F\u3057\u307E\u3059\u3002</p>
-      <h2>\u958B\u50AC\u671F\u9593</h2>
-      <p>\u958B\u50AC\u671F\u9593\u306F\u3001\u6E96\u5099\u304C\u6574\u3044\u6B21\u7B2C\u3001\u672C\u30DA\u30FC\u30B8\u304A\u3088\u3073\u516C\u5F0FX\u30A2\u30AB\u30A6\u30F3\u30C8\uFF08@blogparumenn\uFF09\u3067\u304A\u77E5\u3089\u305B\u3057\u307E\u3059\u3002</p>
-      <h2>\u53C2\u52A0\u65B9\u6CD5</h2>
-      <ol>
-        <li>\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9\u306B\u7121\u6599\u4F1A\u54E1\u767B\u9332\uFF08\u30ED\u30B0\u30A4\u30F3\uFF09\u3057\u3066\u304F\u3060\u3055\u3044\u3002</li>
-        <li>\u5BFE\u8C61\u306E\u8A18\u4E8B\u3092\u8AAD\u3080\u3068\u3001\u8A18\u4E8B\u306E\u9014\u4E2D\u3067\u30B9\u30BF\u30F3\u30D7\u30DC\u30BF\u30F3\u304C\u8868\u793A\u3055\u308C\u307E\u3059\u3002\u30DC\u30BF\u30F3\u3092\u62BC\u3059\u3068\u30B9\u30BF\u30F3\u30D7\u304C1\u3064\u305F\u307E\u308A\u307E\u3059\u3002\u30B9\u30BF\u30F3\u30D7\u306F1\u65E5\u6700\u59272\u3064\u307E\u3067\u3001\u8868\u793A\u3055\u308C\u308B\u8A18\u4E8B\u306F\u65E5\u306B\u3088\u3063\u3066\u5909\u308F\u308A\u307E\u3059\u3002</li>
-        <li>\u8A18\u4E8B\u3092X\u3067\u30B7\u30A7\u30A2\u3057\u3066\u3001\u30CF\u30C3\u30B7\u30E5\u30BF\u30B0\u300C#\u30D1\u30EB\u304D\u3061\u30B9\u30BF\u30F3\u30D7\u300D\u3092\u4ED8\u3051\u305F\u6295\u7A3F\u306EURL\u3092\u5FDC\u52DF\u72B6\u6CC1\u30DA\u30FC\u30B8\u304B\u3089\u7533\u544A\u3059\u308B\u3068\u30011\u65E51\u56DE\u307E\u30671\u30DD\u30A4\u30F3\u30C8\u304C\u52A0\u7B97\u3055\u308C\u307E\u3059\uFF08\u30DD\u30A4\u30F3\u30C8\u306F\u904B\u55B6\u4E8B\u52D9\u5C40\u306E\u78BA\u8A8D\u5F8C\u306B\u78BA\u5B9A\u3057\u307E\u3059\uFF09\u3002</li>
-      </ol>
-      <p>\u30B9\u30BF\u30F3\u30D71\u3064\u306B\u3064\u304D1\u53E3\u3001\u30B7\u30A7\u30A2\u30DD\u30A4\u30F3\u30C81\u70B9\u306B\u3064\u304D1\u53E3\u3068\u3057\u3066\u3001\u958B\u50AC\u671F\u9593\u4E2D\u306E\u5408\u8A08\u53E3\u6570\u3067\u3054\u5FDC\u52DF\u3044\u305F\u3060\u3051\u307E\u3059\u3002\u73FE\u5728\u306E\u30B9\u30BF\u30F3\u30D7\u6570\u3068\u5FDC\u52DF\u53E3\u6570\u306F\u3001\u30ED\u30B0\u30A4\u30F3\u5F8C\u306E\u5FDC\u52DF\u72B6\u6CC1\u30DA\u30FC\u30B8\u3067\u3054\u78BA\u8A8D\u3044\u305F\u3060\u3051\u307E\u3059\u3002\u306A\u304A\u3001\u5E83\u544A\u306E\u30AF\u30EA\u30C3\u30AF\u3084\u95B2\u89A7\u306F\u3001\u5FDC\u52DF\u306E\u6761\u4EF6\u306B\u306F\u542B\u307E\u308C\u307E\u305B\u3093\u3002</p>
-      <h2>\u62BD\u9078\u3068\u767A\u8868</h2>
-      <p>\u62BD\u9078\u306F\u958B\u50AC\u671F\u9593\u306E\u7D42\u4E86\u5F8C\u306B1\u56DE\u3001\u53B3\u6B63\u306B\u884C\u3044\u307E\u3059\u3002\u5F53\u9078\u3055\u308C\u305F\u65B9\u306B\u306F\u3001\u4F1A\u54E1\u767B\u9332\u306E\u30E1\u30FC\u30EB\u30A2\u30C9\u30EC\u30B9\u5B9B\u3066\u306B\u3001\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9 \u30AD\u30E3\u30F3\u30DA\u30FC\u30F3\u4E8B\u52D9\u5C40\u304B\u3089\u3054\u9023\u7D61\u3044\u305F\u3057\u307E\u3059\u3002\u843D\u9078\u3055\u308C\u305F\u65B9\u3078\u306E\u3054\u9023\u7D61\u306F\u3044\u305F\u3057\u307E\u305B\u3093\u306E\u3067\u3001\u3042\u3089\u304B\u3058\u3081\u3054\u4E86\u627F\u304F\u3060\u3055\u3044\u3002</p>
-      <h2>\u5FDC\u52DF\u6761\u4EF6\u3068\u3054\u6CE8\u610F</h2>
-      <ul>
-        <li>\u3054\u5FDC\u52DF\u306F\u3001\u65E5\u672C\u56FD\u5185\u306B\u304A\u4F4F\u307E\u3044\u3067\u3001\u8CDE\u54C1\u3092\u30E1\u30FC\u30EB\u3067\u304A\u53D7\u3051\u53D6\u308A\u3044\u305F\u3060\u3051\u308B\u65B9\u306B\u9650\u308A\u307E\u3059\u3002</li>
-        <li>\u540C\u4E00\u4EBA\u7269\u306B\u3088\u308B\u8907\u6570\u30A2\u30AB\u30A6\u30F3\u30C8\u3067\u306E\u3054\u5FDC\u52DF\u3001\u304A\u3088\u3073\u3054\u81EA\u8EAB\u306E\u7D39\u4ECB\u3092\u76EE\u7684\u3068\u3057\u305F\u3054\u5FDC\u52DF\u306F\u7981\u6B62\u3057\u307E\u3059\u3002\u8A72\u5F53\u304C\u78BA\u8A8D\u3055\u308C\u305F\u5834\u5408\u3001\u3054\u5FDC\u52DF\u3092\u7121\u52B9\u3068\u3055\u305B\u3066\u3044\u305F\u3060\u304F\u3053\u3068\u304C\u3042\u308A\u307E\u3059\u3002</li>
-        <li>\u4E0D\u6B63\u306A\u65B9\u6CD5\u306B\u3088\u308B\u30B9\u30BF\u30F3\u30D7\u306E\u53D6\u5F97\u304C\u78BA\u8A8D\u3055\u308C\u305F\u5834\u5408\u3082\u3001\u540C\u69D8\u306B\u3054\u5FDC\u52DF\u3092\u7121\u52B9\u3068\u3055\u305B\u3066\u3044\u305F\u3060\u304F\u3053\u3068\u304C\u3042\u308A\u307E\u3059\u3002</li>
-        <li>\u30AD\u30E3\u30F3\u30DA\u30FC\u30F3\u306E\u5185\u5BB9\u306F\u3001\u4E88\u544A\u306A\u304F\u5909\u66F4\u307E\u305F\u306F\u7D42\u4E86\u3059\u308B\u5834\u5408\u304C\u3042\u308A\u307E\u3059\u3002</li>
-      </ul>
-      <h2>\u53D6\u5F97\u3059\u308B\u60C5\u5831\u306B\u3064\u3044\u3066</h2>
-      <p>\u4E0D\u6B63\u306A\u3054\u5FDC\u52DF\u3092\u9632\u6B62\u3059\u308B\u305F\u3081\u3001\u4F1A\u54E1\u767B\u9332\u6642\u304A\u3088\u3073\u30B9\u30BF\u30F3\u30D7\u53D6\u5F97\u6642\u306B\u3001\u3054\u5229\u7528\u306E\u30D6\u30E9\u30A6\u30B6\u3084\u7AEF\u672B\u306B\u95A2\u3059\u308B\u60C5\u5831\uFF08\u30D6\u30E9\u30A6\u30B6\u306E\u7A2E\u985E\u3001\u753B\u9762\u30B5\u30A4\u30BA\u3001\u8A00\u8A9E\u8A2D\u5B9A\u306A\u3069\uFF09\u3092\u53D6\u5F97\u3059\u308B\u5834\u5408\u304C\u3042\u308A\u307E\u3059\u3002\u53D6\u5F97\u3057\u305F\u60C5\u5831\u306F\u3001\u4E0D\u6B63\u9632\u6B62\u3068\u62BD\u9078\u306E\u516C\u6B63\u306A\u5B9F\u65BD\u306E\u76EE\u7684\u306B\u306E\u307F\u5229\u7528\u3057\u307E\u3059\u3002</p>
-      <h2>\u4E3B\u50AC\u30FB\u904B\u55B6</h2>
-      <p>\u4E3B\u50AC: \u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9<br />\u904B\u55B6\u30FB\u304A\u554F\u3044\u5408\u308F\u305B: \u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9 \u30AD\u30E3\u30F3\u30DA\u30FC\u30F3\u4E8B\u52D9\u5C40\uFF08press@parumenn.com\uFF09</p>`
+      headExtra: `<style>${cpCss}</style>`,
+      body: `      <div class="cp">
+        <section class="cp-hero">
+          <img class="cp-hero-img" src="/campaign-assets/parukichi-hero.webp" alt="\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9\u516C\u5F0F\u30AD\u30E3\u30E9\u30AF\u30BF\u30FC\u300C\u30D1\u30EB\u304D\u3061\u300D\u3068\u30D7\u30EC\u30BC\u30F3\u30C8\u306E\u30AD\u30FC\u30D3\u30B8\u30E5\u30A2\u30EB" />
+          <div class="cp-hero-copy">
+            <p class="cp-eyebrow">\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9 \u8AAD\u8005\u30AD\u30E3\u30F3\u30DA\u30FC\u30F3</p>
+            <h1 class="cp-hero-title">\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9\u300C\u30D1\u30EB\u304D\u3061\u30B9\u30BF\u30F3\u30D7\u30E9\u30EA\u30FC\u300D\u30AD\u30E3\u30F3\u30DA\u30FC\u30F3</h1>
+            <p class="cp-hero-catch">\u8A18\u4E8B\u3092\u8AAD\u3093\u3067\u3001\u30B9\u30BF\u30F3\u30D7\u3092\u96C6\u3081\u3088\u3046\u3002</p>
+            <p class="cp-hero-lead">\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9\u306E\u8A18\u4E8B\u306E\u4E2D\u306B\u3001\u6BCE\u65E5\u30B9\u30BF\u30F3\u30D7\u304C\u96A0\u308C\u3066\u3044\u307E\u3059\u3002\u30B9\u30BF\u30F3\u30D7\u3092\u898B\u3064\u3051\u3066\u96C6\u3081\u308B\u3068\u3001Amazon\u30AE\u30D5\u30C8\u30AB\u30FC\u30C91,000\u5186\u5206\uFF085\u540D\u69D8\uFF09\u306E\u62BD\u9078\u306B\u3054\u5FDC\u52DF\u3044\u305F\u3060\u3051\u307E\u3059\u3002\u53C2\u52A0\u8CBB\u306F\u7121\u6599\u3002\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9\u306E\u30A2\u30AB\u30A6\u30F3\u30C8\u767B\u9332\uFF08\u7121\u6599\uFF09\u3060\u3051\u3067\u3001\u3069\u306A\u305F\u3067\u3082\u3054\u53C2\u52A0\u3044\u305F\u3060\u3051\u307E\u3059\u3002</p>
+            <div class="cp-badges">
+              <span class="cp-badge cp-badge-prize"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="8" width="18" height="4"/><path d="M5 12v9h14v-9"/><path d="M12 8v13"/><path d="M12 8c-4.2 0-4.8-4.2-2.6-4.7C11.2 2.9 12 5 12 8Zm0 0c4.2 0 4.8-4.2 2.6-4.7C12.8 2.9 12 5 12 8Z"/></svg>\u8CDE\u54C1 Amazon\u30AE\u30D5\u30C8\u30AB\u30FC\u30C9 1,000\u5186\u5206 \xD7 5\u540D\u69D8</span>
+              <span class="cp-badge cp-badge-period"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 10.5h18"/></svg>\u958B\u50AC\u671F\u9593 2\u30F6\u6708\u9593\uFF08\u958B\u59CB\u65E5\u306F\u8FD1\u65E5\u304A\u77E5\u3089\u305B\uFF09</span>
+            </div>
+            <div class="cp-hero-ctas">
+              <button type="button" class="cp-btn cp-btn-primary" data-cp-open>\u53C2\u52A0\u3059\u308B</button>
+              <a class="cp-btn cp-btn-ghost" href="#cp-howto">\u53C2\u52A0\u65B9\u6CD5\u3092\u898B\u308B</a>
+            </div>
+          </div>
+        </section>
+        <section class="cp-sec cp-sec-paper" id="cp-howto">
+          <div class="cp-inner">
+            <h2 class="cp-sec-title">\u53C2\u52A0\u65B9\u6CD5\u306F\u3001\u304B\u3093\u305F\u30933\u30B9\u30C6\u30C3\u30D7</h2>
+            <div class="cp-steps">
+              <div class="cp-step">
+                <div class="cp-step-head"><span class="cp-step-num">1</span><span class="cp-step-icon"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="8" r="3.6"/><path d="M3.5 20.5c.6-3.8 3.2-5.7 6.5-5.7 1.5 0 2.9.4 4 1.2"/><path d="M18.5 8v6M15.5 11h6"/></svg></span></div>
+                <h3>\u30A2\u30AB\u30A6\u30F3\u30C8\u767B\u9332\uFF08\u7121\u6599\uFF09</h3>
+                <p>\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9\u306E\u30A2\u30AB\u30A6\u30F3\u30C8\u3092\u767B\u9332\u3057\u3066\u304F\u3060\u3055\u3044\u3002\u767B\u9332\u306F\u7121\u6599\u3067\u3059\u3002\u3059\u3067\u306B\u30A2\u30AB\u30A6\u30F3\u30C8\u3092\u304A\u6301\u3061\u306E\u65B9\u306F\u3001\u305D\u306E\u307E\u307E\u3054\u53C2\u52A0\u3044\u305F\u3060\u3051\u307E\u3059\u3002</p>
+              </div>
+              <div class="cp-step">
+                <div class="cp-step-head"><span class="cp-step-num">2</span><span class="cp-step-icon"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a3 3 0 0 1 3 3c0 2.2-1.2 3.4-1.2 5.2h-3.6C10.2 9.4 9 8.2 9 6a3 3 0 0 1 3-3Z"/><rect x="5" y="14" width="14" height="3.4" rx="1.2"/><path d="M3.5 20.5h17"/></svg></span></div>
+                <h3>\u8A18\u4E8B\u3092\u8AAD\u3093\u3067\u30B9\u30BF\u30F3\u30D7\u3092\u96C6\u3081\u308B</h3>
+                <p>\u8A18\u4E8B\u3092\u534A\u5206\u4EE5\u4E0A\u8AAD\u3080\u3068\u3001\u305D\u306E\u8A18\u4E8B\u306E\u4E2D\u306B\u30B9\u30BF\u30F3\u30D7\u30DC\u30BF\u30F3\u304C\u8868\u793A\u3055\u308C\u308B\u3053\u3068\u304C\u3042\u308A\u307E\u3059\u3002\u30B9\u30BF\u30F3\u30D7\u3092\u62BC\u3059\u3068\u3001\u5FDC\u52DF\u304C1\u53E3\u52A0\u7B97\u3055\u308C\u307E\u3059\u3002\u30B9\u30BF\u30F3\u30D7\u306F1\u65E5\u306B1\u301C2\u500B\u307E\u3067\u3001\u305D\u306E\u65E5\u9650\u308A\u6709\u52B9\u3067\u3059\u3002</p>
+              </div>
+              <div class="cp-step">
+                <div class="cp-step-head"><span class="cp-step-num">3</span><span class="cp-step-icon"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="m3.5 7.5 8.5 6 8.5-6"/></svg></span></div>
+                <h3>\u3042\u3068\u306F\u62BD\u9078\u3092\u5F85\u3064\u3060\u3051</h3>
+                <p>\u30AD\u30E3\u30F3\u30DA\u30FC\u30F3\u7D42\u4E86\u5F8C\u306B\u62BD\u9078\u3092\u884C\u3044\u3001\u5F53\u9078\u3055\u308C\u305F\u65B9\u306B\u306E\u307F\u3001\u767B\u9332\u30E1\u30FC\u30EB\u30A2\u30C9\u30EC\u30B9\u3078\u3054\u9023\u7D61\u3044\u305F\u3057\u307E\u3059\u3002\u96C6\u3081\u305F\u30B9\u30BF\u30F3\u30D7\u306E\u6570\u3060\u3051\u3001\u5F53\u9078\u306E\u30C1\u30E3\u30F3\u30B9\u304C\u5E83\u304C\u308A\u307E\u3059\u3002</p>
+              </div>
+            </div>
+          </div>
+        </section>
+        <section class="cp-sec" id="cp-mechanics">
+          <div class="cp-inner">
+            <h2 class="cp-sec-title">\u30B9\u30BF\u30F3\u30D7\u306B\u3064\u3044\u3066</h2>
+            <div class="cp-mech">
+              <img class="cp-mech-img" src="/campaign-assets/parukichi-stamp.webp" alt="\u5927\u304D\u306A\u30B9\u30BF\u30F3\u30D7\u3092\u63B2\u3052\u308B\u30D1\u30EB\u304D\u3061" loading="lazy" />
+              <div>
+                <ul class="cp-checks">
+                  <li><span class="cp-check-ic"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg></span><span>\u30B9\u30BF\u30F3\u30D7\u306F\u3001\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9\u306E\u4EBA\u6C17\u8A18\u4E8B\u306E\u4E2D\u306B\u8868\u793A\u3055\u308C\u307E\u3059\u3002\u3069\u306E\u8A18\u4E8B\u306B\u8868\u793A\u3055\u308C\u308B\u304B\u306F\u3001\u305D\u306E\u65E5\u306E\u304A\u697D\u3057\u307F\u3067\u3059\u3002</span></li>
+                  <li><span class="cp-check-ic"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg></span><span>\u8868\u793A\u3055\u308C\u308B\u8A18\u4E8B\u306F\u30A2\u30AB\u30A6\u30F3\u30C8\u3054\u3068\u306B\u7570\u306A\u308A\u30011\u65E51\u301C2\u500B\u307E\u3067\u8868\u793A\u3055\u308C\u307E\u3059\u3002</span></li>
+                  <li><span class="cp-check-ic"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg></span><span>\u30B9\u30BF\u30F3\u30D7\u306F\u3001\u8A18\u4E8B\u306E\u672C\u6587\u3092\u534A\u5206\u4EE5\u4E0A\u304A\u8AAD\u307F\u3044\u305F\u3060\u3044\u305F\u6642\u70B9\u3067\u8868\u793A\u3055\u308C\u307E\u3059\u3002</span></li>
+                  <li><span class="cp-check-ic"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg></span><span>\u30B9\u30BF\u30F3\u30D7\u306F\u8868\u793A\u3055\u308C\u305F\u5F53\u65E5\u306B\u9650\u308A\u53D6\u5F97\u3067\u304D\u307E\u3059\u3002\u53D6\u5F97\u3059\u308B\u3068\u300C\u660E\u65E5\u307E\u305F\u3069\u3053\u304B\u306B\u8868\u793A\u3055\u308C\u308B\u3088\u300D\u3068\u3054\u6848\u5185\u3057\u307E\u3059\u3002</span></li>
+                  <li><span class="cp-check-ic"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg></span><span>\u30B9\u30BF\u30F3\u30D71\u500B\u306B\u3064\u304D\u3001\u5FDC\u52DF1\u53E3\u3068\u3057\u3066\u81EA\u52D5\u7684\u306B\u52A0\u7B97\u3055\u308C\u307E\u3059\u3002\u5225\u9014\u306E\u5FDC\u52DF\u624B\u7D9A\u304D\u306F\u4E0D\u8981\u3067\u3059\u3002</span></li>
+                </ul>
+                <div class="cp-flow">
+                  <div class="cp-flow-chip"><b>STEP A</b>\u8A18\u4E8B\u3092\u8AAD\u3080</div>
+                  <span class="cp-flow-arrow"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h15M13 6l6 6-6 6"/></svg></span>
+                  <div class="cp-flow-chip"><b>STEP B</b>\u534A\u5206\u4EE5\u4E0A\u8AAD\u3080\u3068\u30B9\u30BF\u30F3\u30D7\u304C\u8868\u793A</div>
+                  <span class="cp-flow-arrow"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h15M13 6l6 6-6 6"/></svg></span>
+                  <div class="cp-flow-chip"><b>STEP C</b>\u62BC\u3057\u3066\u5FDC\u52DF1\u53E3\u30B2\u30C3\u30C8</div>
+                </div>
+                <div class="cp-share">
+                  <h3><span class="cp-x-ic"><svg width="17" height="17" viewBox="0 0 24 24" fill="#2e3a5c"><path d="M4 3l7.1 9.5L4.4 21h2.5l5.4-6.9 4.6 6.9H20l-7.4-9.9L19.4 3h-2.5l-4.8 6.2L8.1 3H4z"/></svg></span>\u30B7\u30A7\u30A2\u3067\u3082\u5FDC\u52DF\u53E3\u6570\u304C\u5897\u3048\u307E\u3059</h3>
+                  <p>\u516C\u958B\u30A2\u30AB\u30A6\u30F3\u30C8\u3067\u3001\u516C\u5F0F\u30CF\u30C3\u30B7\u30E5\u30BF\u30B0 <span class="cp-tag">#\u30D1\u30EB\u304D\u3061\u30B9\u30BF\u30F3\u30D7</span> \u3068\u8A18\u4E8B\u306EURL\u3092\u542B\u3081\u3066X\u306B\u6295\u7A3F\u3057\u3066\u304F\u3060\u3055\u3044\u3002\u30B7\u30A7\u30A2\u30DD\u30A4\u30F3\u30C8\u306F1\u65E51\u56DE\u307E\u3067\u30011\u30DD\u30A4\u30F3\u30C8\uFF1D\u5FDC\u52DF1\u53E3\u3068\u3057\u3066\u52A0\u7B97\u3055\u308C\u307E\u3059\u3002\u6295\u7A3F\u5F8C\u3001\u5FDC\u52DF\u72B6\u6CC1\u30DA\u30FC\u30B8\u304B\u3089\u6295\u7A3FURL\u3092\u7533\u544A\u3057\u3066\u304F\u3060\u3055\u3044\u3002\u4E8B\u52D9\u5C40\u3067\u78BA\u8A8D\u306E\u3046\u3048\u4ED8\u4E0E\u3044\u305F\u3057\u307E\u3059\u3002</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+        <section class="cp-sec cp-sec-paper" id="cp-prize">
+          <div class="cp-inner">
+            <h2 class="cp-sec-title">\u8CDE\u54C1</h2>
+            <div class="cp-prize-grid">
+              <div>
+                <div class="cp-giftcard">
+                  <div class="cp-gc-top"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="8" width="18" height="4"/><path d="M5 12v9h14v-9"/><path d="M12 8v13"/><path d="M12 8c-4.2 0-4.8-4.2-2.6-4.7C11.2 2.9 12 5 12 8Zm0 0c4.2 0 4.8-4.2 2.6-4.7C12.8 2.9 12 5 12 8Z"/></svg>Amazon\u30AE\u30D5\u30C8\u30AB\u30FC\u30C9</div>
+                  <div class="cp-gc-amount">1,000<small>\u5186\u5206</small></div>
+                  <div class="cp-gc-stamp"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 12.5l5 5L19.5 7"/></svg></div>
+                  <div class="cp-gc-bottom"><span class="cp-gc-brand">PARUMENN PRESS CAMPAIGN</span><span class="cp-gc-five">5\u540D\u69D8</span></div>
+                </div>
+                <img class="cp-prize-char" src="/campaign-assets/parukichi-main.webp" alt="\u4E07\u5E74\u7B46\u3092\u6301\u3063\u3066\u30B5\u30E0\u30BA\u30A2\u30C3\u30D7\u3059\u308B\u30D1\u30EB\u304D\u3061" loading="lazy" />
+              </div>
+              <ul class="cp-prize-points">
+                <li><span class="cp-check-ic"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg></span><span>\u8CDE\u54C1\u306F\u3001Amazon\u30AE\u30D5\u30C8\u30AB\u30FC\u30C9 1,000\u5186\u5206\u30925\u540D\u69D8\u5206\u3054\u7528\u610F\u3057\u3066\u3044\u307E\u3059\u3002</span></li>
+                <li><span class="cp-check-ic"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg></span><span>\u62BD\u9078\u306F\u30AD\u30E3\u30F3\u30DA\u30FC\u30F3\u7D42\u4E86\u5F8C\u306B1\u56DE\u3001\u53B3\u6B63\u306B\u5B9F\u65BD\u3044\u305F\u3057\u307E\u3059\u3002</span></li>
+                <li><span class="cp-check-ic"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg></span><span>\u5F53\u9078\u306E\u3054\u9023\u7D61\u306F\u3001\u5F53\u9078\u3055\u308C\u305F\u65B9\u306B\u306E\u307F\u3001\u767B\u9332\u30E1\u30FC\u30EB\u30A2\u30C9\u30EC\u30B9\u5B9B\u3066\u306B\u304A\u9001\u308A\u3057\u307E\u3059\u3002\u843D\u9078\u3055\u308C\u305F\u65B9\u3078\u306E\u3054\u9023\u7D61\u306F\u884C\u3044\u307E\u305B\u3093\u306E\u3067\u3001\u3042\u3089\u304B\u3058\u3081\u3054\u4E86\u627F\u304F\u3060\u3055\u3044\u3002</span></li>
+                <li><span class="cp-check-ic"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg></span><span>\u8CDE\u54C1\u306F\u3001\u5F53\u9078\u9023\u7D61\u306E\u30E1\u30FC\u30EB\u306B\u3066\u30AE\u30D5\u30C8\u5238\u756A\u53F7\u3092\u304A\u9001\u308A\u3059\u308B\u65B9\u6CD5\u3067\u63D0\u4F9B\u3044\u305F\u3057\u307E\u3059\u3002</span></li>
+              </ul>
+            </div>
+            <p class="cp-fineprint">\u203BAmazon\u3001Amazon.co.jp\u304A\u3088\u3073\u305D\u308C\u3089\u306E\u30ED\u30B4\u306F\u3001Amazon.com, Inc.\u307E\u305F\u306F\u305D\u306E\u95A2\u9023\u4F1A\u793E\u306E\u5546\u6A19\u3067\u3059\u3002\u672C\u30AD\u30E3\u30F3\u30DA\u30FC\u30F3\u306F\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9\u304C\u4E3B\u50AC\u3059\u308B\u3082\u306E\u3067\u3042\u308A\u3001Amazon\u306F\u672C\u30AD\u30E3\u30F3\u30DA\u30FC\u30F3\u306E\u30B9\u30DD\u30F3\u30B5\u30FC\u3067\u306F\u3042\u308A\u307E\u305B\u3093\u3002</p>
+          </div>
+        </section>
+        <section class="cp-sec cp-status" id="cp-status">
+          <div class="cp-inner cp-status-in">
+            <img class="cp-status-face" src="/campaign-assets/parukichi-face.webp" alt="\u30D1\u30EB\u304D\u3061\u306E\u9854" loading="lazy" />
+            <div class="cp-status-txt">
+              <h2 class="cp-sec-title" style="text-align:left">\u3042\u306A\u305F\u306E\u5FDC\u52DF\u72B6\u6CC1</h2>
+              <p>\u96C6\u3081\u305F\u30B9\u30BF\u30F3\u30D7\u306E\u6570\u3001\u5FDC\u52DF\u53E3\u6570\u3001\u30B7\u30A7\u30A2\u30DD\u30A4\u30F3\u30C8\u6570\u306F\u3001\u5FDC\u52DF\u72B6\u6CC1\u30DA\u30FC\u30B8\u3067\u3044\u3064\u3067\u3082\u78BA\u8A8D\u3067\u304D\u307E\u3059\u3002\u300C\u53C2\u52A0\u3059\u308B\u300D\u30DC\u30BF\u30F3\u304B\u3089\u3082\u3001\u73FE\u5728\u306E\u30B9\u30BF\u30F3\u30D7\u6570\u3068\u5FDC\u52DF\u53E3\u6570\u3092\u305D\u306E\u5834\u3067\u78BA\u8A8D\u3067\u304D\u307E\u3059\u3002</p>
+            </div>
+            <div class="cp-status-ctas">
+              <button type="button" class="cp-btn cp-btn-primary" data-cp-open>\u53C2\u52A0\u3059\u308B</button>
+              <a class="cp-btn cp-btn-light" href="/#/campaign">\u5FDC\u52DF\u72B6\u6CC1\u30DA\u30FC\u30B8\u3092\u898B\u308B</a>
+            </div>
+          </div>
+        </section>
+        <section class="cp-sec" id="cp-faq">
+          <div class="cp-inner">
+            <h2 class="cp-sec-title">\u3088\u304F\u3042\u308B\u8CEA\u554F</h2>
+            <div class="cp-faq">
+              <details class="cp-faq-item">
+                <summary>\u53C2\u52A0\u8CBB\u306F\u304B\u304B\u308A\u307E\u3059\u304B\uFF1F<span class="cp-chev"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 9l7 7 7-7"/></svg></span></summary>
+                <div class="cp-faq-a">\u304B\u304B\u308A\u307E\u305B\u3093\u3002\u30A2\u30AB\u30A6\u30F3\u30C8\u767B\u9332\u30FB\u53C2\u52A0\u3068\u3082\u306B\u7121\u6599\u3067\u3059\u3002</div>
+              </details>
+              <details class="cp-faq-item">
+                <summary>\u30B9\u30BF\u30F3\u30D7\u304C\u51FA\u306A\u3044\u65E5\u306F\u3042\u308A\u307E\u3059\u304B\uFF1F<span class="cp-chev"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 9l7 7 7-7"/></svg></span></summary>
+                <div class="cp-faq-a">\u30B9\u30BF\u30F3\u30D7\u306F1\u65E51\u301C2\u500B\u307E\u3067\u3001\u30A2\u30AB\u30A6\u30F3\u30C8\u3054\u3068\u306B\u8868\u793A\u3055\u308C\u308B\u8A18\u4E8B\u304C\u6C7A\u307E\u3063\u3066\u3044\u307E\u3059\u3002\u8A18\u4E8B\u3092\u534A\u5206\u4EE5\u4E0A\u8AAD\u3080\u3068\u8868\u793A\u3055\u308C\u307E\u3059\u306E\u3067\u3001\u307E\u305A\u306F\u4EBA\u6C17\u8A18\u4E8B\u304B\u3089\u304A\u8AAD\u307F\u304F\u3060\u3055\u3044\u3002</div>
+              </details>
+              <details class="cp-faq-item">
+                <summary>\u30B9\u30BF\u30F3\u30D7\u306F\u3069\u3046\u3084\u3063\u3066\u5FDC\u52DF\u306B\u306A\u308A\u307E\u3059\u304B\uFF1F<span class="cp-chev"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 9l7 7 7-7"/></svg></span></summary>
+                <div class="cp-faq-a">\u30B9\u30BF\u30F3\u30D71\u500B\u306B\u3064\u304D\u5FDC\u52DF1\u53E3\u3068\u3057\u3066\u81EA\u52D5\u7684\u306B\u52A0\u7B97\u3055\u308C\u307E\u3059\u3002\u5225\u9014\u306E\u5FDC\u52DF\u624B\u7D9A\u304D\u306F\u4E0D\u8981\u3067\u3059\u3002\u30B7\u30A7\u30A2\u30DD\u30A4\u30F3\u30C8\u3082\u30011\u30DD\u30A4\u30F3\u30C8\uFF1D\u5FDC\u52DF1\u53E3\u3068\u3057\u3066\u52A0\u7B97\u3055\u308C\u307E\u3059\u3002</div>
+              </details>
+              <details class="cp-faq-item">
+                <summary>\u30B7\u30A7\u30A2\u30DD\u30A4\u30F3\u30C8\u306F\u3069\u3046\u3059\u308C\u3070\u4ED8\u304D\u307E\u3059\u304B\uFF1F<span class="cp-chev"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 9l7 7 7-7"/></svg></span></summary>
+                <div class="cp-faq-a">\u516C\u958B\u30A2\u30AB\u30A6\u30F3\u30C8\u3067\u3001\u516C\u5F0F\u30CF\u30C3\u30B7\u30E5\u30BF\u30B0\u300C#\u30D1\u30EB\u304D\u3061\u30B9\u30BF\u30F3\u30D7\u300D\u3068\u8A18\u4E8B\u306EURL\u3092\u542B\u3081\u3066X\u306B\u6295\u7A3F\u3057\u3001\u5FDC\u52DF\u72B6\u6CC1\u30DA\u30FC\u30B8\u304B\u3089\u6295\u7A3FURL\u3092\u7533\u544A\u3057\u3066\u304F\u3060\u3055\u3044\u3002\u4E8B\u52D9\u5C40\u3067\u78BA\u8A8D\u306E\u3046\u3048\u30011\u65E51\u56DE\u307E\u3067\u4ED8\u4E0E\u3044\u305F\u3057\u307E\u3059\u3002</div>
+              </details>
+              <details class="cp-faq-item">
+                <summary>\u8907\u6570\u306E\u30A2\u30AB\u30A6\u30F3\u30C8\u3067\u53C2\u52A0\u3067\u304D\u307E\u3059\u304B\uFF1F<span class="cp-chev"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 9l7 7 7-7"/></svg></span></summary>
+                <div class="cp-faq-a">\u3067\u304D\u307E\u305B\u3093\u3002\u53C2\u52A0\u306F1\u4EBA\u306B\u3064\u304D1\u30A2\u30AB\u30A6\u30F3\u30C8\u307E\u3067\u3067\u3059\u3002\u540C\u4E00\u4EBA\u7269\u306B\u3088\u308B\u8907\u6570\u30A2\u30AB\u30A6\u30F3\u30C8\u3067\u306E\u53C2\u52A0\u30FB\u5FDC\u52DF\u306F\u7121\u52B9\u3068\u306A\u308A\u307E\u3059\u3002</div>
+              </details>
+              <details class="cp-faq-item">
+                <summary>\u5F53\u9078\u9023\u7D61\u306F\u3069\u306E\u3088\u3046\u306B\u5C4A\u304D\u307E\u3059\u304B\uFF1F<span class="cp-chev"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 9l7 7 7-7"/></svg></span></summary>
+                <div class="cp-faq-a">\u30AD\u30E3\u30F3\u30DA\u30FC\u30F3\u7D42\u4E86\u5F8C\u306E\u62BD\u9078\u306E\u7D50\u679C\u3001\u5F53\u9078\u3055\u308C\u305F\u65B9\u306B\u306E\u307F\u3001\u767B\u9332\u30E1\u30FC\u30EB\u30A2\u30C9\u30EC\u30B9\u3078\u3054\u9023\u7D61\u3044\u305F\u3057\u307E\u3059\u3002\u843D\u9078\u3055\u308C\u305F\u65B9\u3078\u306E\u3054\u9023\u7D61\u306F\u884C\u3044\u307E\u305B\u3093\u306E\u3067\u3001\u3042\u3089\u304B\u3058\u3081\u3054\u4E86\u627F\u304F\u3060\u3055\u3044\u3002</div>
+              </details>
+            </div>
+          </div>
+        </section>
+        <section class="cp-sec cp-sec-paper" id="cp-notes" style="padding-top:6px">
+          <div class="cp-inner">
+            <h2 class="cp-sec-title">\u6CE8\u610F\u4E8B\u9805</h2>
+            <ul class="cp-notes">
+              <li>\u672C\u30AD\u30E3\u30F3\u30DA\u30FC\u30F3\u3078\u306E\u53C2\u52A0\u306F\u30011\u4EBA\u306B\u3064\u304D1\u30A2\u30AB\u30A6\u30F3\u30C8\u307E\u3067\u3067\u3059\u3002\u540C\u4E00\u4EBA\u7269\u306B\u3088\u308B\u8907\u6570\u30A2\u30AB\u30A6\u30F3\u30C8\u3067\u306E\u53C2\u52A0\u30FB\u5FDC\u52DF\u3001\u304A\u3088\u3073\u3054\u81EA\u8EAB\u306E\u7D39\u4ECB\u3092\u76EE\u7684\u3068\u3057\u305F\u53C2\u52A0\u30FB\u5FDC\u52DF\u306F\u7121\u52B9\u3068\u306A\u308A\u307E\u3059\u3002</li>
+              <li>\u3054\u5FDC\u52DF\u306F\u3001\u65E5\u672C\u56FD\u5185\u306B\u304A\u4F4F\u307E\u3044\u3067\u3001\u8CDE\u54C1\u3092\u30E1\u30FC\u30EB\u3067\u304A\u53D7\u3051\u53D6\u308A\u3044\u305F\u3060\u3051\u308B\u65B9\u306B\u9650\u308A\u307E\u3059\u3002</li>
+              <li>\u4E0D\u6B63\u306A\u65B9\u6CD5\u306B\u3088\u308B\u30B9\u30BF\u30F3\u30D7\u306E\u53D6\u5F97\u306A\u3069\u3001\u4E0D\u6B63\u884C\u70BA\u304C\u78BA\u8A8D\u3055\u308C\u305F\u5834\u5408\u3001\u30B9\u30BF\u30F3\u30D7\u30FB\u30B7\u30A7\u30A2\u30DD\u30A4\u30F3\u30C8\u30FB\u5FDC\u52DF\u53E3\u6570\u306F\u7121\u52B9\u3068\u306A\u308A\u307E\u3059\u3002</li>
+              <li>\u672C\u30AD\u30E3\u30F3\u30DA\u30FC\u30F3\u306F\u3001\u3084\u3080\u3092\u5F97\u306A\u3044\u4E8B\u60C5\u306B\u3088\u308A\u3001\u5185\u5BB9\u306E\u5909\u66F4\u307E\u305F\u306F\u4E2D\u6B62\u3068\u306A\u308B\u5834\u5408\u304C\u3042\u308A\u307E\u3059\u3002\u305D\u306E\u5834\u5408\u306F\u672C\u30DA\u30FC\u30B8\u304A\u3088\u3073\u516C\u5F0FX\u3067\u304A\u77E5\u3089\u305B\u3057\u307E\u3059\u3002</li>
+              <li>\u672C\u30B5\u30A4\u30C8\u5185\u306B\u8868\u793A\u3055\u308C\u308B\u5E83\u544A\u306E\u95B2\u89A7\u30FB\u30AF\u30EA\u30C3\u30AF\u306F\u3001\u672C\u30AD\u30E3\u30F3\u30DA\u30FC\u30F3\u306E\u53C2\u52A0\u6761\u4EF6\u306B\u306F\u542B\u307E\u308C\u307E\u305B\u3093\u3002</li>
+              <li>\u4E0D\u6B63\u306A\u3054\u5FDC\u52DF\u3092\u9632\u6B62\u3059\u308B\u305F\u3081\u3001\u4F1A\u54E1\u767B\u9332\u6642\u304A\u3088\u3073\u30B9\u30BF\u30F3\u30D7\u53D6\u5F97\u6642\u306B\u3001\u3054\u5229\u7528\u306E\u30D6\u30E9\u30A6\u30B6\u3084\u7AEF\u672B\u306B\u95A2\u3059\u308B\u60C5\u5831\uFF08\u30D6\u30E9\u30A6\u30B6\u306E\u7A2E\u985E\u3001\u753B\u9762\u30B5\u30A4\u30BA\u3001\u8A00\u8A9E\u8A2D\u5B9A\u306A\u3069\uFF09\u3092\u53D6\u5F97\u3059\u308B\u5834\u5408\u304C\u3042\u308A\u307E\u3059\u3002\u53D6\u5F97\u3057\u305F\u60C5\u5831\u306F\u3001\u4E0D\u6B63\u9632\u6B62\u3068\u62BD\u9078\u306E\u516C\u6B63\u306A\u5B9F\u65BD\u306E\u76EE\u7684\u306B\u306E\u307F\u5229\u7528\u3057\u307E\u3059\u3002</li>
+            </ul>
+            <div class="cp-host">
+              <h2>\u4E3B\u50AC\u30FB\u904B\u55B6</h2>
+              <dl>
+                <dt>\u4E3B\u50AC</dt><dd>\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9</dd>
+                <dt>\u904B\u55B6\u30FB\u304A\u554F\u3044\u5408\u308F\u305B</dt><dd>\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9 \u30AD\u30E3\u30F3\u30DA\u30FC\u30F3\u4E8B\u52D9\u5C40\uFF08press@parumenn.com\uFF09</dd>
+                <dt>\u516C\u5F0FX</dt><dd>\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9\uFF08<a href="https://x.com/blogparumenn" target="_blank" rel="noopener">@blogparumenn</a>\uFF09</dd>
+                <dt>\u516C\u5F0F\u30CF\u30C3\u30B7\u30E5\u30BF\u30B0</dt><dd>#\u30D1\u30EB\u304D\u3061\u30B9\u30BF\u30F3\u30D7</dd>
+                <dt>\u516C\u5F0F\u30AD\u30E3\u30E9\u30AF\u30BF\u30FC</dt><dd>\u30D1\u30EB\u304D\u3061</dd>
+              </dl>
+            </div>
+          </div>
+        </section>
+        <div class="cp-modal-backdrop" id="cpModal" hidden>
+          <div class="cp-modal" role="dialog" aria-modal="true" aria-labelledby="cpModalTitle">
+            <button type="button" class="cp-modal-close" data-cp-close aria-label="\u9589\u3058\u308B"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M5 5l14 14M19 5L5 19"/></svg></button>
+            <div class="cp-modal-head">
+              <img class="cp-modal-face" src="/campaign-assets/parukichi-face.webp" alt="" />
+              <div>
+                <p>\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9 \u8AAD\u8005\u30AD\u30E3\u30F3\u30DA\u30FC\u30F3</p>
+                <h2 id="cpModalTitle">\u300C\u30D1\u30EB\u304D\u3061\u30B9\u30BF\u30F3\u30D7\u30E9\u30EA\u30FC\u300D\u306B\u53C2\u52A0\u3059\u308B</h2>
+              </div>
+            </div>
+            <div id="cpModalBody"><p class="cp-modal-note">\u8AAD\u307F\u8FBC\u307F\u4E2D\u2026</p></div>
+          </div>
+        </div>
+      </div>
+      <script nonce="${cspNonceSync()}">
+      (function () {
+        var backdrop = document.getElementById("cpModal");
+        if (!backdrop) return;
+        var bodyEl = document.getElementById("cpModalBody");
+        var lastFocus = null;
+        function esc(s) {
+          return String(s == null ? "" : s).replace(/[&<>"']/g, function (m) {
+            return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m];
+          });
+        }
+        function tile(v, label) {
+          return '<div class="cp-modal-tile"><b>' + esc(v) + "</b><span>" + esc(label) + "</span></div>";
+        }
+        function renderAnon() {
+          bodyEl.innerHTML =
+            "<p>\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9\u306E\u8A18\u4E8B\u3092\u8AAD\u3093\u3067\u30B9\u30BF\u30F3\u30D7\u3092\u96C6\u3081\u308B\u3068\u3001Amazon\u30AE\u30D5\u30C8\u30AB\u30FC\u30C91,000\u5186\u5206\uFF085\u540D\u69D8\uFF09\u306E\u62BD\u9078\u306B\u3054\u5FDC\u52DF\u3044\u305F\u3060\u3051\u307E\u3059\u3002\u53C2\u52A0\u306B\u306F\u30A2\u30AB\u30A6\u30F3\u30C8\u767B\u9332\uFF08\u7121\u6599\uFF09\u304C\u5FC5\u8981\u3067\u3059\u3002</p>" +
+            '<ol class="cp-modal-steps">' +
+            '<li><span class="n">1</span><span>\u30A2\u30AB\u30A6\u30F3\u30C8\u3092\u767B\u9332\u3059\u308B\uFF08\u7121\u6599\uFF09</span></li>' +
+            '<li><span class="n">2</span><span>\u8A18\u4E8B\u3092\u534A\u5206\u4EE5\u4E0A\u8AAD\u3080\u3068\u8868\u793A\u3055\u308C\u308B\u30B9\u30BF\u30F3\u30D7\u3092\u62BC\u3059\uFF081\u65E51\u301C2\u500B\u307E\u3067\u3001\u305D\u306E\u65E5\u9650\u308A\u6709\u52B9\uFF09</span></li>' +
+            '<li><span class="n">3</span><span>\u30B9\u30BF\u30F3\u30D71\u500B\uFF1D\u5FDC\u52DF1\u53E3\u3068\u3057\u3066\u81EA\u52D5\u3067\u52A0\u7B97\u3055\u308C\u307E\u3059\u3002\u3042\u3068\u306F\u62BD\u9078\u3092\u5F85\u3064\u3060\u3051\u3067\u3059</span></li>' +
+            "</ol>" +
+            '<div class="cp-modal-btns">' +
+            '<a class="cp-btn cp-btn-primary cp-btn-block" href="/#/register">\u7121\u6599\u3067\u4F1A\u54E1\u767B\u9332\u3059\u308B</a>' +
+            '<a class="cp-btn cp-btn-ghost cp-btn-block" href="/#/login">\u30ED\u30B0\u30A4\u30F3\u306F\u3053\u3061\u3089</a>' +
+            "</div>" +
+            '<p class="cp-modal-note">\u3059\u3067\u306B\u30A2\u30AB\u30A6\u30F3\u30C8\u3092\u304A\u6301\u3061\u306E\u65B9\u306F\u3001\u30ED\u30B0\u30A4\u30F3\u3059\u308B\u3068\u73FE\u5728\u306E\u30B9\u30BF\u30F3\u30D7\u6570\u3068\u5FDC\u52DF\u53E3\u6570\u304C\u3053\u3053\u306B\u8868\u793A\u3055\u308C\u307E\u3059\u3002</p>';
+        }
+        function renderStatus(d) {
+          var h = "";
+          if (!d.enabled) {
+            h += '<div class="cp-modal-notice">\u30AD\u30E3\u30F3\u30DA\u30FC\u30F3\u306F\u73FE\u5728\u3001\u958B\u50AC\u6E96\u5099\u4E2D\u3067\u3059\u3002\u958B\u59CB\u65E5\u306F\u672C\u30DA\u30FC\u30B8\u3068\u516C\u5F0FX\uFF08@blogparumenn\uFF09\u3067\u304A\u77E5\u3089\u305B\u3057\u307E\u3059\u3002</div>';
+          }
+          h += '<div class="cp-modal-tiles">' + tile(d.monthStamps, "\u4ECA\u6708\u306E\u30B9\u30BF\u30F3\u30D7") + tile(d.entries, "\u5FDC\u52DF\u53E3\u6570") + tile(d.sharePoints, "\u30B7\u30A7\u30A2\u30DD\u30A4\u30F3\u30C8") + "</div>";
+          h += '<p class="cp-modal-note">\u5408\u8A08\u30B9\u30BF\u30F3\u30D7 ' + esc(d.totalStamps) + " \u500B\u3002\u5FDC\u52DF\u53E3\u6570\u306F\u300C\u30B9\u30BF\u30F3\u30D7\uFF0B\u627F\u8A8D\u6E08\u307F\u30B7\u30A7\u30A2\u30DD\u30A4\u30F3\u30C8\u300D\u306E\u5408\u8A08\u3067\u3059\u3002</p>";
+          if (d.pendingShares > 0) {
+            h += '<p class="cp-modal-note">\u5BE9\u67FB\u4E2D\u306E\u30B7\u30A7\u30A2\u7533\u544A\u304C ' + esc(d.pendingShares) + " \u4EF6\u3042\u308A\u307E\u3059\u3002\u4E8B\u52D9\u5C40\u306E\u78BA\u8A8D\u5F8C\u306B\u30DD\u30A4\u30F3\u30C8\u304C\u4ED8\u4E0E\u3055\u308C\u307E\u3059\u3002</p>";
+          }
+          if (d.todayTargets && d.todayTargets.length) {
+            h += "<h3>\u672C\u65E5\u306E\u5BFE\u8C61\u8A18\u4E8B</h3>" + '<ul class="cp-modal-targets">';
+            for (var i = 0; i < d.todayTargets.length; i++) {
+              var t = d.todayTargets[i];
+              h += '<li><a href="' + esc(t.url) + '">' + esc(t.title) + "</a>" + (t.claimed ? '<span class="cp-chip cp-chip-done">\u53D6\u5F97\u6E08\u307F</span>' : '<span class="cp-chip">\u672A\u53D6\u5F97</span>') + "</li>";
+            }
+            h += "</ul>";
+          }
+          if (d.periodStart || d.periodEnd) {
+            h += '<p class="cp-modal-note">\u958B\u50AC\u671F\u9593: ' + esc(d.periodStart || "") + " \u301C " + esc(d.periodEnd || "") + "</p>";
+          }
+          h += '<div class="cp-modal-btns"><a class="cp-btn cp-btn-primary cp-btn-block" href="/#/campaign">\u5FDC\u52DF\u72B6\u6CC1\u30DA\u30FC\u30B8\u3067\u8A73\u3057\u304F\u898B\u308B</a></div>';
+          bodyEl.innerHTML = h;
+        }
+        function fetchStatus() {
+          bodyEl.innerHTML = '<p class="cp-modal-note">\u8AAD\u307F\u8FBC\u307F\u4E2D\u2026</p>';
+          fetch("/actions", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            credentials: "same-origin",
+            body: JSON.stringify({ action: "getCampaignStatus", args: {} }),
+          })
+            .then(function (r) { return r.json(); })
+            .then(function (j) {
+              if (j && j.data) renderStatus(j.data);
+              else renderAnon();
+            })
+            .catch(function () { renderAnon(); });
+        }
+        function openModal() {
+          lastFocus = document.activeElement;
+          backdrop.hidden = false;
+          document.documentElement.style.overflow = "hidden";
+          fetchStatus();
+          var c = backdrop.querySelector(".cp-modal-close");
+          if (c) c.focus();
+        }
+        function closeModal() {
+          backdrop.hidden = true;
+          document.documentElement.style.overflow = "";
+          if (lastFocus && lastFocus.focus) lastFocus.focus();
+        }
+        var openers = document.querySelectorAll("[data-cp-open]");
+        for (var i = 0; i < openers.length; i++) {
+          openers[i].addEventListener("click", function (e) { e.preventDefault(); openModal(); });
+        }
+        var closers = backdrop.querySelectorAll("[data-cp-close]");
+        for (var j = 0; j < closers.length; j++) {
+          closers[j].addEventListener("click", closeModal);
+        }
+        backdrop.addEventListener("click", function (e) { if (e.target === backdrop) closeModal(); });
+        document.addEventListener("keydown", function (e) {
+          if (e.key === "Escape" && !backdrop.hidden) closeModal();
+        });
+      })();
+      </script>`
     });
   }
   if (pathname === "/about") {
