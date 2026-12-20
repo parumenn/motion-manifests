@@ -35907,13 +35907,14 @@ var Actions = {
     }
   }),
   getSeoFiles: defineAction({
-    description: "Generates sitemap.xml, RSS, and robots.txt from the published articles of one blog (defaults to the host-resolved / legacy blog). A non-indexable blog gets an empty sitemap, an empty feed, and a Disallow-all robots.txt. J-162: an indexable blog with no published article yet is served exactly the same way until its first article is published.",
+    description: "Generates sitemap.xml, a Google News sitemap (news-sitemap.xml), RSS, and robots.txt from the published articles of one blog (defaults to the host-resolved / legacy blog). A non-indexable blog gets an empty sitemap, an empty feed, and a Disallow-all robots.txt. J-162: an indexable blog with no published article yet is served exactly the same way until its first article is published. J-175: the news sitemap carries ORIGINAL (default) editions published within the last 48 hours only, under the platform's Publisher Center publication name.",
     request: object({
       blogId: number2().int().positive().optional(),
       lang: string2().max(8).optional()
     }),
     response: object({
       sitemap: string2(),
+      newsSitemap: string2(),
       rss: string2(),
       robots: string2()
     }),
@@ -35933,6 +35934,9 @@ var Actions = {
         return {
           sitemap: `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+</urlset>`,
+          newsSitemap: `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:news="http://www.google.com/schemas/sitemap-news/0.9">
 </urlset>`,
           rss: `<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0">
@@ -36023,10 +36027,38 @@ ${hubUrls.join(`
 ${items}
   </channel>
 </rss>`;
+      const newsName = (await getRawSetting(ctx, "portal_name")).trim() || "\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9";
+      const newsNow = Date.now();
+      const newsEntries = rows.filter((d) => {
+        if (d.noindex)
+          return false;
+        const pub = d.publishedAt ?? d.createdAt;
+        const t = pub.getTime();
+        return t <= newsNow && newsNow - t < 48 * 60 * 60 * 1000;
+      }).map((d) => {
+        const pub = (d.publishedAt ?? d.createdAt).toISOString();
+        return `  <url>
+    <loc>${escapeXml(base + articlePathOf(d))}</loc>
+    <news:news>
+      <news:publication>
+        <news:name>${escapeXml(newsName)}</news:name>
+        <news:language>ja</news:language>
+      </news:publication>
+      <news:publication_date>${pub}</news:publication_date>
+      <news:title>${escapeXml(d.title)}</news:title>
+    </news:news>
+  </url>`;
+      }).join(`
+`);
+      const newsSitemap = `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:news="http://www.google.com/schemas/sitemap-news/0.9">${newsEntries ? `
+${newsEntries}` : ""}
+</urlset>`;
       const robots = `User-agent: *
 Allow: /
-Sitemap: ${base}/sitemap.xml`;
-      return { sitemap, rss, robots };
+Sitemap: ${base}/sitemap.xml
+Sitemap: ${base}/news-sitemap.xml`;
+      return { sitemap, newsSitemap, rss, robots };
     }
   }),
   getStats: defineAction({
@@ -66026,6 +66058,7 @@ async function portalSeoFiles() {
   const description = info?.description ?? "";
   const staticPaths = ["/", "/blogs", "/topics", "/topics/kpop", "/topics/vtuber", "/about", "/editorial", "/privacy", "/terms", "/policy", "/takedown", "/contact", "/tokushoho", "/api-guide"];
   let editionUrls = "";
+  let newsUrls = "";
   try {
     const blogRows = await db.select().from(blogs);
     const eligibleBlogs = blogRows.filter((b) => b.status === "active" && !b.deletedAt && (b.indexable || b.slug === LEGACY_BLOG_SLUG));
@@ -66038,6 +66071,8 @@ async function portalSeoFiles() {
       byGroup.set(gkey, [...byGroup.get(gkey) ?? [], a]);
     }
     const entries = [];
+    const newsEntries = [];
+    const newsNow = Date.now();
     for (const members of byGroup.values()) {
       const def = members.find((m) => isDefaultEdition(m)) ?? members.find((m) => m.id === (m.groupId ?? m.id)) ?? members[0];
       if (!isDefaultEdition(def) || def.noindex)
@@ -66047,10 +66082,35 @@ async function portalSeoFiles() {
     <loc>${xmlEscape(`${baseByBlog.get(def.blogId ?? 1) ?? PORTAL_BASE}${articlePathOf(def)}`)}</loc>
 ${alternates}
   </url>`);
+      const pubDate = def.publishedAt ?? def.createdAt;
+      const pubAt = new Date(pubDate).getTime();
+      if (pubAt <= newsNow && newsNow - pubAt < 48 * 60 * 60 * 1000) {
+        const loc = `${baseByBlog.get(def.blogId ?? 1) ?? PORTAL_BASE}${articlePathOf(def)}`;
+        newsEntries.push({
+          at: pubAt,
+          xml: `  <url>
+    <loc>${xmlEscape(loc)}</loc>
+    <news:news>
+      <news:publication>
+        <news:name>${xmlEscape(name)}</news:name>
+        <news:language>ja</news:language>
+      </news:publication>
+      <news:publication_date>${new Date(pubDate).toISOString()}</news:publication_date>
+      <news:title>${xmlEscape(def.title)}</news:title>
+    </news:news>
+  </url>`
+        });
+      }
     }
     editionUrls = entries.join(`
 `);
+    newsUrls = newsEntries.sort((x, y) => y.at - x.at).slice(0, 1000).map((e) => e.xml).join(`
+`);
   } catch {}
+  const newsSitemap = `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:news="http://www.google.com/schemas/sitemap-news/0.9">${newsUrls ? `
+${newsUrls}` : ""}
+</urlset>`;
   const urls = [
     ...staticPaths.map((p) => `  <url>
     <loc>${PORTAL_BASE}${p === "/" ? "/" : p}</loc>
@@ -66088,8 +66148,9 @@ ${items}
 </rss>`;
   const robots = `User-agent: *
 Allow: /
-Sitemap: ${PORTAL_BASE}/sitemap.xml`;
-  return { sitemap, rss, robots };
+Sitemap: ${PORTAL_BASE}/sitemap.xml
+Sitemap: ${PORTAL_BASE}/news-sitemap.xml`;
+  return { sitemap, newsSitemap, rss, robots };
 }
 var smartFeedCache = new Map;
 var SMART_FEED_MAX_ITEMS = 50;
@@ -67288,16 +67349,22 @@ async function handleResolvedInner(req, resolution, path, pathLang) {
   if (path === "/ahrefs_1490975dc75bf3962dbc81f16e80ba205c904a04d75bd44a5e17ff55639a5cc1" && resolution.kind === "portal") {
     return new Response("ahrefs-site-verification_1490975dc75bf3962dbc81f16e80ba205c904a04d75bd44a5e17ff55639a5cc1", { headers: { "content-type": "text/plain; charset=utf-8" } });
   }
-  if (path === "/sitemap.xml" || path === "/feed.xml" || path === "/rss.xml" || path === "/robots.txt") {
+  if (path === "/sitemap.xml" || path === "/news-sitemap.xml" || path === "/feed.xml" || path === "/rss.xml" || path === "/robots.txt") {
     try {
       const rawFiles = resolution.kind === "portal" ? await portalSeoFiles() : await seoFiles(resolution.kind === "blog" ? resolution.blog.id : null);
       const files = resolution.kind === "blog" ? {
         sitemap: rewriteBlogBase(rawFiles.sitemap, resolution.blog),
+        newsSitemap: rewriteBlogBase(rawFiles.newsSitemap, resolution.blog),
         rss: rewriteBlogBase(rawFiles.rss, resolution.blog),
         robots: rewriteBlogBase(rawFiles.robots, resolution.blog)
       } : rawFiles;
       if (path === "/sitemap.xml") {
         return new Response(files.sitemap, {
+          headers: { "content-type": "application/xml; charset=utf-8" }
+        });
+      }
+      if (path === "/news-sitemap.xml") {
+        return new Response(files.newsSitemap, {
           headers: { "content-type": "application/xml; charset=utf-8" }
         });
       }
