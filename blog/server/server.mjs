@@ -2137,6 +2137,10 @@ __export(exports_schema, {
   blogMembers: () => blogMembers,
   blogPathRedirects: () => blogPathRedirects,
   blogs: () => blogs,
+  campaignFingerprints: () => campaignFingerprints,
+  campaignShareClaims: () => campaignShareClaims,
+  campaignStampTargets: () => campaignStampTargets,
+  campaignStamps: () => campaignStamps,
   comments: () => comments,
   contactMessages: () => contactMessages,
   emailTokens: () => emailTokens,
@@ -30589,6 +30593,61 @@ var portalSpots = sqliteTable("portal_spots", {
   index("portal_spots_window").on(t.status, t.endsAt),
   uniqueIndex("portal_spots_session").on(t.stripeSessionId)
 ]);
+var campaignStampTargets = sqliteTable("campaign_stamp_targets", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  userId: integer("user_id").notNull(),
+  day: text("day").notNull(),
+  articleId: integer("article_id").notNull(),
+  blogId: integer("blog_id").notNull(),
+  slot: integer("slot").notNull(),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date)
+}, (t) => [
+  uniqueIndex("campaign_stamp_targets_uniq").on(t.userId, t.day, t.articleId),
+  index("campaign_stamp_targets_day").on(t.day)
+]);
+var campaignStamps = sqliteTable("campaign_stamps", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  userId: integer("user_id").notNull(),
+  articleId: integer("article_id").notNull(),
+  blogId: integer("blog_id").notNull(),
+  day: text("day").notNull(),
+  targetId: integer("target_id"),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date)
+}, (t) => [
+  uniqueIndex("campaign_stamps_uniq").on(t.userId, t.day, t.articleId),
+  index("campaign_stamps_user").on(t.userId, t.createdAt)
+]);
+var campaignShareClaims = sqliteTable("campaign_share_claims", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  userId: integer("user_id").notNull(),
+  postUrl: text("post_url").notNull(),
+  day: text("day").notNull(),
+  status: text("status", { enum: ["pending", "approved", "rejected"] }).notNull().default("pending"),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date)
+}, (t) => [
+  uniqueIndex("campaign_share_claims_day").on(t.userId, t.day),
+  index("campaign_share_claims_user").on(t.userId, t.createdAt)
+]);
+var campaignFingerprints = sqliteTable("campaign_fingerprints", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  userId: integer("user_id"),
+  kind: text("kind", {
+    enum: ["register", "login", "stamp", "share", "touch"]
+  }).notNull(),
+  ip: text("ip").notNull().default(""),
+  userAgent: text("user_agent").notNull().default(""),
+  screen: text("screen").notNull().default(""),
+  timezone: text("timezone").notNull().default(""),
+  language: text("language").notNull().default(""),
+  canvasHash: text("canvas_hash").notNull().default(""),
+  fpHash: text("fp_hash").notNull().default(""),
+  flag: text("flag").notNull().default(""),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date)
+}, (t) => [
+  index("campaign_fingerprints_fp").on(t.fpHash, t.createdAt),
+  index("campaign_fingerprints_user").on(t.userId, t.createdAt),
+  index("campaign_fingerprints_ip").on(t.ip, t.createdAt)
+]);
 var auditLog = sqliteTable("audit_log", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   actorUserId: integer("actor_user_id"),
@@ -34999,6 +35058,146 @@ async function newBlogIndexableDefault(ctx) {
   const v = (await getRawSetting(ctx, "new_blog_indexable_default")).trim().toLowerCase();
   return v !== "0" && v !== "false" && v !== "off";
 }
+var CAMPAIGN_STAMP_MAX_PER_DAY = 2;
+var CAMPAIGN_TOP_PER_BLOG = 5;
+async function campaignEnabled(ctx) {
+  return await getRawSetting(ctx, "campaign_stamp_enabled") === "1";
+}
+async function campaignPeriod(ctx) {
+  return {
+    start: (await getRawSetting(ctx, "campaign_stamp_start")).trim(),
+    end: (await getRawSetting(ctx, "campaign_stamp_end")).trim()
+  };
+}
+var campaignFpSchema = object({
+  screen: string2().max(100).optional(),
+  timezone: string2().max(100).optional(),
+  language: string2().max(200).optional(),
+  canvasHash: string2().max(200).optional()
+});
+async function recordCampaignFingerprintRow(ctx, userId, kind, fp) {
+  const db = ctx.db();
+  const screen = (fp?.screen ?? "").slice(0, 100);
+  const timezone = (fp?.timezone ?? "").slice(0, 100);
+  const language = (fp?.language ?? "").slice(0, 200);
+  const canvasHash = (fp?.canvasHash ?? "").slice(0, 200);
+  const ua = requestUserAgent().slice(0, 500);
+  const fpHash = await sha256Hex([canvasHash, screen, timezone, language, ua].join("|"));
+  await db.insert(campaignFingerprints).values({
+    userId,
+    kind,
+    ip: sourceIp(),
+    userAgent: ua,
+    screen,
+    timezone,
+    language,
+    canvasHash,
+    fpHash
+  });
+}
+async function campaignEligibleBlogs(ctx) {
+  const db = ctx.db();
+  const rows = await db.select().from(blogs);
+  return rows.filter((b) => !b.deletedAt && (b.indexable || b.slug === LEGACY_BLOG_SLUG));
+}
+async function campaignCandidatePool(ctx) {
+  const db = ctx.db();
+  const blogs2 = await campaignEligibleBlogs(ctx);
+  const blogIds = new Set(blogs2.map((b) => b.id));
+  if (blogIds.size === 0)
+    return [];
+  const since = new Date(Date.now() - 7 * ANALYTICS_DAY_MS);
+  const counted = await db.select({
+    articleId: viewEvents.articleId,
+    c: sql`count(*)`
+  }).from(viewEvents).where(gte(viewEvents.createdAt, since)).groupBy(viewEvents.articleId).orderBy(desc(sql`count(*)`));
+  const wanted = new Set(counted.map((r) => r.articleId));
+  const pool = [];
+  if (wanted.size > 0) {
+    const arts = await db.select().from(articles).where(inArray(articles.id, [...wanted]));
+    const byId = new Map(arts.map((a) => [a.id, a]));
+    const perBlog = new Map;
+    for (const r of counted) {
+      const a = byId.get(r.articleId);
+      if (!a)
+        continue;
+      const blogId = a.blogId ?? 1;
+      if (!blogIds.has(blogId))
+        continue;
+      if (a.status !== "published" || a.deletedAt)
+        continue;
+      if (visibilityOf(a) !== "public" || a.noindex)
+        continue;
+      if (articleGroupIdOf(a) !== a.id)
+        continue;
+      const n = perBlog.get(blogId) ?? 0;
+      if (n >= CAMPAIGN_TOP_PER_BLOG)
+        continue;
+      perBlog.set(blogId, n + 1);
+      pool.push({ articleId: a.id, blogId });
+    }
+  }
+  if (pool.length < CAMPAIGN_STAMP_MAX_PER_DAY) {
+    const fresh = await db.select().from(articles).where(eq(articles.status, "published")).orderBy(desc(articles.id)).limit(200);
+    const have = new Set(pool.map((p) => p.articleId));
+    for (const a of fresh) {
+      if (pool.length >= 40)
+        break;
+      const blogId = a.blogId ?? 1;
+      if (!blogIds.has(blogId) || have.has(a.id))
+        continue;
+      if (a.deletedAt || visibilityOf(a) !== "public" || a.noindex)
+        continue;
+      if (articleGroupIdOf(a) !== a.id)
+        continue;
+      have.add(a.id);
+      pool.push({ articleId: a.id, blogId });
+    }
+  }
+  return pool;
+}
+async function ensureCampaignTargets(ctx, userId, day) {
+  const db = ctx.db();
+  const existing = await db.select().from(campaignStampTargets).where(and(eq(campaignStampTargets.userId, userId), eq(campaignStampTargets.day, day))).orderBy(asc(campaignStampTargets.slot));
+  if (existing.length > 0)
+    return existing;
+  const pool = await campaignCandidatePool(ctx);
+  if (pool.length === 0)
+    return [];
+  const scored = [];
+  for (const p of pool) {
+    scored.push({
+      ...p,
+      score: await sha256Hex(`${userId}:${day}:${p.articleId}`)
+    });
+  }
+  scored.sort((x, y) => x.score < y.score ? -1 : x.score > y.score ? 1 : 0);
+  const picked = [];
+  const usedBlogs = new Set;
+  for (const s of scored) {
+    if (picked.length >= CAMPAIGN_STAMP_MAX_PER_DAY)
+      break;
+    if (usedBlogs.has(s.blogId))
+      continue;
+    usedBlogs.add(s.blogId);
+    picked.push(s);
+  }
+  for (const s of scored) {
+    if (picked.length >= CAMPAIGN_STAMP_MAX_PER_DAY)
+      break;
+    if (picked.some((p) => p.articleId === s.articleId))
+      continue;
+    picked.push(s);
+  }
+  const rows = [];
+  for (let i = 0;i < picked.length; i++) {
+    const p = picked[i];
+    await db.insert(campaignStampTargets).values({ userId, day, articleId: p.articleId, blogId: p.blogId, slot: i + 1 }).onConflictDoNothing();
+  }
+  const after = await db.select().from(campaignStampTargets).where(and(eq(campaignStampTargets.userId, userId), eq(campaignStampTargets.day, day))).orderBy(asc(campaignStampTargets.slot));
+  rows.push(...after);
+  return rows;
+}
 var Actions = {
   listArticles: defineAction({
     description: "Lists articles, newest first, optionally filtered by status, category, tag, or search text, or restricted to the session user's own blogs (mine).",
@@ -35552,6 +35751,221 @@ var Actions = {
         }
       }
       return { ok: true };
+    }
+  }),
+  getStampForArticle: defineAction({
+    description: "\xA734 (J-176): stamp-campaign state for one article for the signed-in reader: whether the campaign is live, whether this article is one of today's server-assigned targets for the account, and whether it was already claimed. Anonymous callers get state 'anonymous' (no error) so the SPA can simply not render the button.",
+    request: object({ id: number2().int().positive() }),
+    response: object({
+      enabled: boolean2(),
+      state: _enum(["anonymous", "not_target", "available", "claimed"]),
+      claimedToday: number2()
+    }),
+    async handler(ctx, args) {
+      checkRateLimit(`stamp-status:${sourceIp()}`, 120, 10 * 60000);
+      const enabled = await campaignEnabled(ctx);
+      const resolved = await resolveUserSession(ctx, undefined);
+      if (!resolved)
+        return { enabled, state: "anonymous", claimedToday: 0 };
+      const db = ctx.db();
+      const day = jstDayKey(Date.now());
+      const stamps = await db.select().from(campaignStamps).where(and(eq(campaignStamps.userId, resolved.user.id), eq(campaignStamps.day, day)));
+      const claimedToday = stamps.length;
+      if (!enabled)
+        return { enabled, state: "not_target", claimedToday };
+      if (stamps.some((s) => s.articleId === args.id)) {
+        return { enabled, state: "claimed", claimedToday };
+      }
+      const targets = await ensureCampaignTargets(ctx, resolved.user.id, day);
+      const isTarget = targets.some((t) => t.articleId === args.id);
+      return {
+        enabled,
+        state: isTarget ? "available" : "not_target",
+        claimedToday
+      };
+    }
+  }),
+  claimStamp: defineAction({
+    description: "\xA734 (J-176): claims today's stamp on a target article for the signed-in reader. The article must be one of today's server-assigned targets and not yet claimed; the claim is recorded together with the fingerprint material for the pre-drawing review. One stamp = one entry.",
+    request: object({
+      id: number2().int().positive(),
+      fp: campaignFpSchema.optional()
+    }),
+    response: object({
+      ok: literal(true),
+      claimedToday: number2(),
+      totalStamps: number2()
+    }),
+    async handler(ctx, args) {
+      checkRateLimit(`stamp-claim:${sourceIp()}`, 30, 10 * 60000);
+      const { user } = await requireUser(ctx);
+      if (!await campaignEnabled(ctx)) {
+        throw httpError(403, "\u30AD\u30E3\u30F3\u30DA\u30FC\u30F3\u306F\u6E96\u5099\u4E2D\u3067\u3059\u3002");
+      }
+      if (isBotUserAgent())
+        throw httpError(403, "\u3053\u306E\u64CD\u4F5C\u306F\u3067\u304D\u307E\u305B\u3093\u3002");
+      const db = ctx.db();
+      const day = jstDayKey(Date.now());
+      const targets = await ensureCampaignTargets(ctx, user.id, day);
+      const target = targets.find((t) => t.articleId === args.id);
+      if (!target) {
+        throw httpError(400, "\u3053\u306E\u8A18\u4E8B\u306F\u672C\u65E5\u306E\u30B9\u30BF\u30F3\u30D7\u5BFE\u8C61\u3067\u306F\u3042\u308A\u307E\u305B\u3093\u3002");
+      }
+      const existing = await db.select().from(campaignStamps).where(and(eq(campaignStamps.userId, user.id), eq(campaignStamps.day, day)));
+      if (existing.some((s) => s.articleId === args.id)) {
+        throw httpError(409, "\u3053\u306E\u8A18\u4E8B\u306E\u30B9\u30BF\u30F3\u30D7\u306F\u53D6\u5F97\u6E08\u307F\u3067\u3059\u3002");
+      }
+      if (existing.length >= CAMPAIGN_STAMP_MAX_PER_DAY) {
+        throw httpError(409, "\u672C\u65E5\u306E\u30B9\u30BF\u30F3\u30D7\u306F\u4E0A\u9650\u307E\u3067\u53D6\u5F97\u6E08\u307F\u3067\u3059\u3002");
+      }
+      await db.insert(campaignStamps).values({
+        userId: user.id,
+        articleId: args.id,
+        blogId: target.blogId,
+        day,
+        targetId: target.id
+      }).onConflictDoNothing();
+      await recordCampaignFingerprintRow(ctx, user.id, "stamp", args.fp);
+      const all = await db.select().from(campaignStamps).where(eq(campaignStamps.userId, user.id));
+      return {
+        ok: true,
+        claimedToday: existing.length + 1,
+        totalStamps: all.length
+      };
+    }
+  }),
+  submitShareClaim: defineAction({
+    description: "\xA734 (J-176): declares one SNS share post URL for the stamp campaign (public account, hashtag #\u30D1\u30EB\u304D\u3061\u30B9\u30BF\u30F3\u30D7). One claim per account per JST day; the claim counts as one point only after the operator approves it in the pre-drawing review. Recorded with fingerprint material.",
+    request: object({
+      postUrl: string2().trim().min(10).max(2000),
+      fp: campaignFpSchema.optional()
+    }),
+    response: object({ ok: literal(true), status: literal("pending") }),
+    async handler(ctx, args) {
+      checkRateLimit(`share-claim:${sourceIp()}`, 10, 10 * 60000);
+      const { user } = await requireUser(ctx);
+      if (!await campaignEnabled(ctx)) {
+        throw httpError(403, "\u30AD\u30E3\u30F3\u30DA\u30FC\u30F3\u306F\u6E96\u5099\u4E2D\u3067\u3059\u3002");
+      }
+      let host = "";
+      try {
+        const u = new URL(args.postUrl);
+        if (u.protocol !== "https:" && u.protocol !== "http:")
+          throw new Error("bad");
+        host = u.hostname.toLowerCase();
+      } catch {
+        throw httpError(400, "\u6295\u7A3FURL\u306E\u5F62\u5F0F\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093\u3002");
+      }
+      if (host !== "x.com" && host !== "twitter.com" && host !== "www.x.com" && host !== "mobile.twitter.com") {
+        throw httpError(400, "X\uFF08\u65E7Twitter\uFF09\u306E\u6295\u7A3FURL\u3092\u5165\u529B\u3057\u3066\u304F\u3060\u3055\u3044\u3002");
+      }
+      const db = ctx.db();
+      const day = jstDayKey(Date.now());
+      const existing = await db.select().from(campaignShareClaims).where(and(eq(campaignShareClaims.userId, user.id), eq(campaignShareClaims.day, day)));
+      if (existing.length > 0) {
+        throw httpError(409, "\u672C\u65E5\u306E\u30B7\u30A7\u30A2\u7533\u544A\u306F\u53D7\u4ED8\u6E08\u307F\u3067\u3059\u3002");
+      }
+      await db.insert(campaignShareClaims).values({ userId: user.id, postUrl: args.postUrl, day, status: "pending" }).onConflictDoNothing();
+      await recordCampaignFingerprintRow(ctx, user.id, "share", args.fp);
+      return { ok: true, status: "pending" };
+    }
+  }),
+  recordCampaignFingerprint: defineAction({
+    description: "\xA734 (J-176): records browser/device fingerprint material for the stamp campaign's pre-drawing anti-abuse review. Sent by the SPA right after registration / login (kind register / login) and accepted from any caller; attached to the session user when one exists. Recording only \u2014 nothing is enforced from this data automatically.",
+    request: object({
+      kind: _enum(["register", "login", "touch"]),
+      fp: campaignFpSchema.optional()
+    }),
+    response: object({ ok: literal(true) }),
+    async handler(ctx, args) {
+      checkRateLimit(`campaign-fp:${sourceIp()}`, 30, 10 * 60000);
+      if (!isBotUserAgent()) {
+        const resolved = await resolveUserSession(ctx, undefined);
+        await recordCampaignFingerprintRow(ctx, resolved?.user.id ?? null, args.kind, args.fp);
+      }
+      return { ok: true };
+    }
+  }),
+  getCampaignStatus: defineAction({
+    description: "\xA734 (J-176): the signed-in reader's stamp-campaign status: this month's stamps, total entries (stamps + approved share points), share points and claim history, today's targets with claim state, and the campaign period settings for the drawing note.",
+    request: object({}),
+    response: object({
+      enabled: boolean2(),
+      periodStart: string2(),
+      periodEnd: string2(),
+      monthStamps: number2(),
+      totalStamps: number2(),
+      sharePoints: number2(),
+      pendingShares: number2(),
+      entries: number2(),
+      todayClaimed: number2(),
+      todayTargets: array(object({
+        articleId: number2(),
+        title: string2(),
+        blogName: string2(),
+        url: string2(),
+        claimed: boolean2()
+      })),
+      shares: array(object({
+        postUrl: string2(),
+        day: string2(),
+        status: _enum(["pending", "approved", "rejected"])
+      }))
+    }),
+    async handler(ctx) {
+      const { user } = await requireUser(ctx);
+      const db = ctx.db();
+      const enabled = await campaignEnabled(ctx);
+      const period = await campaignPeriod(ctx);
+      const now = new Date;
+      const monthPrefix = jstDayKey(now.getTime()).slice(0, 7);
+      const stamps = await db.select().from(campaignStamps).where(eq(campaignStamps.userId, user.id));
+      const monthStamps = stamps.filter((s) => s.day.startsWith(monthPrefix)).length;
+      const day = jstDayKey(now.getTime());
+      const todayClaimed = stamps.filter((s) => s.day === day).length;
+      const claims = await db.select().from(campaignShareClaims).where(eq(campaignShareClaims.userId, user.id)).orderBy(desc(campaignShareClaims.id));
+      const sharePoints = claims.filter((c) => c.status === "approved").length;
+      const pendingShares = claims.filter((c) => c.status === "pending").length;
+      let todayTargets = [];
+      if (enabled) {
+        const targets = await ensureCampaignTargets(ctx, user.id, day);
+        if (targets.length > 0) {
+          const arts = await db.select().from(articles).where(inArray(articles.id, targets.map((t) => t.articleId)));
+          const blogRows = await db.select().from(blogs).where(inArray(blogs.id, targets.map((t) => t.blogId)));
+          const artById = new Map(arts.map((a) => [a.id, a]));
+          const blogById = new Map(blogRows.map((b) => [b.id, b]));
+          const claimedIds = new Set(stamps.filter((s) => s.day === day).map((s) => s.articleId));
+          todayTargets = targets.map((t) => {
+            const a = artById.get(t.articleId);
+            const b = blogById.get(t.blogId);
+            const base = !b ? "https://blog.parumenn.com" : b.slug === LEGACY_BLOG_SLUG ? "https://blog.parumenn.com" : `https://${b.slug}.parumenn.com`;
+            return {
+              articleId: t.articleId,
+              title: a?.title ?? "",
+              blogName: b?.name ?? "",
+              url: a ? `${base}${articlePathOf(a)}` : base,
+              claimed: claimedIds.has(t.articleId)
+            };
+          });
+        }
+      }
+      return {
+        enabled,
+        periodStart: period.start,
+        periodEnd: period.end,
+        monthStamps,
+        totalStamps: stamps.length,
+        sharePoints,
+        pendingShares,
+        entries: stamps.length + sharePoints,
+        todayClaimed,
+        todayTargets,
+        shares: claims.slice(0, 30).map((c) => ({
+          postUrl: c.postUrl,
+          day: c.day,
+          status: c.status
+        }))
+      };
     }
   }),
   toggleLike: defineAction({
@@ -66647,6 +67061,43 @@ ${perBlog}
 var PORTAL_BASE = "https://blog.parumenn.com";
 function staticPages(pathname, site, logoSrc, uiLang = PLATFORM_LANG) {
   const SITE_TITLE = site.title;
+  if (pathname === "/campaign/parukichi-stamp") {
+    return pageHtml({
+      title: `\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9\u300C\u30D1\u30EB\u304D\u3061\u30B9\u30BF\u30F3\u30D7\u30E9\u30EA\u30FC\u300D\u30AD\u30E3\u30F3\u30DA\u30FC\u30F3 | ${SITE_TITLE}`,
+      description: "\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9\u306E\u8AAD\u8005\u30AD\u30E3\u30F3\u30DA\u30FC\u30F3\u300C\u30D1\u30EB\u304D\u3061\u30B9\u30BF\u30F3\u30D7\u30E9\u30EA\u30FC\u300D\u306E\u3054\u6848\u5185\u3002\u8A18\u4E8B\u3092\u8AAD\u3093\u3067\u30B9\u30BF\u30F3\u30D7\u3092\u96C6\u3081\u308B\u3068\u3001Amazon\u30AE\u30D5\u30C8\u30AB\u30FC\u30C91,000\u5186\u5206\uFF085\u540D\u69D8\uFF09\u306E\u62BD\u9078\u306B\u3054\u5FDC\u52DF\u3044\u305F\u3060\u3051\u307E\u3059\u3002",
+      canonical: `${PORTAL_BASE}/campaign/parukichi-stamp`,
+      siteName: SITE_TITLE,
+      logoSrc,
+      uiLang,
+      noindex: true,
+      body: `      <h1>\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9\u300C\u30D1\u30EB\u304D\u3061\u30B9\u30BF\u30F3\u30D7\u30E9\u30EA\u30FC\u300D\u30AD\u30E3\u30F3\u30DA\u30FC\u30F3</h1>
+      <p>\u3044\u3064\u3082\u300C${SITE_TITLE}\u300D\uFF08\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9\uFF09\u3092\u3054\u89A7\u3044\u305F\u3060\u304D\u3001\u3042\u308A\u304C\u3068\u3046\u3054\u3056\u3044\u307E\u3059\u3002\u8AAD\u8005\u306E\u307F\u306A\u3055\u307E\u3078\u306E\u611F\u8B1D\u3092\u8FBC\u3081\u3066\u3001\u8A18\u4E8B\u3092\u8AAD\u3093\u3067\u30B9\u30BF\u30F3\u30D7\u3092\u96C6\u3081\u308B\u30AD\u30E3\u30F3\u30DA\u30FC\u30F3\u300C\u30D1\u30EB\u304D\u3061\u30B9\u30BF\u30F3\u30D7\u30E9\u30EA\u30FC\u300D\u3092\u958B\u50AC\u3044\u305F\u3057\u307E\u3059\u3002</p>
+      <h2>\u8CDE\u54C1</h2>
+      <p>Amazon\u30AE\u30D5\u30C8\u30AB\u30FC\u30C9 1,000\u5186\u5206\u3092\u3001\u62BD\u9078\u30675\u540D\u69D8\u306B\u30D7\u30EC\u30BC\u30F3\u30C8\u3044\u305F\u3057\u307E\u3059\u3002</p>
+      <h2>\u958B\u50AC\u671F\u9593</h2>
+      <p>\u958B\u50AC\u671F\u9593\u306F\u3001\u6E96\u5099\u304C\u6574\u3044\u6B21\u7B2C\u3001\u672C\u30DA\u30FC\u30B8\u304A\u3088\u3073\u516C\u5F0FX\u30A2\u30AB\u30A6\u30F3\u30C8\uFF08@blogparumenn\uFF09\u3067\u304A\u77E5\u3089\u305B\u3057\u307E\u3059\u3002</p>
+      <h2>\u53C2\u52A0\u65B9\u6CD5</h2>
+      <ol>
+        <li>\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9\u306B\u7121\u6599\u4F1A\u54E1\u767B\u9332\uFF08\u30ED\u30B0\u30A4\u30F3\uFF09\u3057\u3066\u304F\u3060\u3055\u3044\u3002</li>
+        <li>\u5BFE\u8C61\u306E\u8A18\u4E8B\u3092\u8AAD\u3080\u3068\u3001\u8A18\u4E8B\u306E\u9014\u4E2D\u3067\u30B9\u30BF\u30F3\u30D7\u30DC\u30BF\u30F3\u304C\u8868\u793A\u3055\u308C\u307E\u3059\u3002\u30DC\u30BF\u30F3\u3092\u62BC\u3059\u3068\u30B9\u30BF\u30F3\u30D7\u304C1\u3064\u305F\u307E\u308A\u307E\u3059\u3002\u30B9\u30BF\u30F3\u30D7\u306F1\u65E5\u6700\u59272\u3064\u307E\u3067\u3001\u8868\u793A\u3055\u308C\u308B\u8A18\u4E8B\u306F\u65E5\u306B\u3088\u3063\u3066\u5909\u308F\u308A\u307E\u3059\u3002</li>
+        <li>\u8A18\u4E8B\u3092X\u3067\u30B7\u30A7\u30A2\u3057\u3066\u3001\u30CF\u30C3\u30B7\u30E5\u30BF\u30B0\u300C#\u30D1\u30EB\u304D\u3061\u30B9\u30BF\u30F3\u30D7\u300D\u3092\u4ED8\u3051\u305F\u6295\u7A3F\u306EURL\u3092\u5FDC\u52DF\u72B6\u6CC1\u30DA\u30FC\u30B8\u304B\u3089\u7533\u544A\u3059\u308B\u3068\u30011\u65E51\u56DE\u307E\u30671\u30DD\u30A4\u30F3\u30C8\u304C\u52A0\u7B97\u3055\u308C\u307E\u3059\uFF08\u30DD\u30A4\u30F3\u30C8\u306F\u904B\u55B6\u4E8B\u52D9\u5C40\u306E\u78BA\u8A8D\u5F8C\u306B\u78BA\u5B9A\u3057\u307E\u3059\uFF09\u3002</li>
+      </ol>
+      <p>\u30B9\u30BF\u30F3\u30D71\u3064\u306B\u3064\u304D1\u53E3\u3001\u30B7\u30A7\u30A2\u30DD\u30A4\u30F3\u30C81\u70B9\u306B\u3064\u304D1\u53E3\u3068\u3057\u3066\u3001\u958B\u50AC\u671F\u9593\u4E2D\u306E\u5408\u8A08\u53E3\u6570\u3067\u3054\u5FDC\u52DF\u3044\u305F\u3060\u3051\u307E\u3059\u3002\u73FE\u5728\u306E\u30B9\u30BF\u30F3\u30D7\u6570\u3068\u5FDC\u52DF\u53E3\u6570\u306F\u3001\u30ED\u30B0\u30A4\u30F3\u5F8C\u306E\u5FDC\u52DF\u72B6\u6CC1\u30DA\u30FC\u30B8\u3067\u3054\u78BA\u8A8D\u3044\u305F\u3060\u3051\u307E\u3059\u3002\u306A\u304A\u3001\u5E83\u544A\u306E\u30AF\u30EA\u30C3\u30AF\u3084\u95B2\u89A7\u306F\u3001\u5FDC\u52DF\u306E\u6761\u4EF6\u306B\u306F\u542B\u307E\u308C\u307E\u305B\u3093\u3002</p>
+      <h2>\u62BD\u9078\u3068\u767A\u8868</h2>
+      <p>\u62BD\u9078\u306F\u958B\u50AC\u671F\u9593\u306E\u7D42\u4E86\u5F8C\u306B1\u56DE\u3001\u53B3\u6B63\u306B\u884C\u3044\u307E\u3059\u3002\u5F53\u9078\u3055\u308C\u305F\u65B9\u306B\u306F\u3001\u4F1A\u54E1\u767B\u9332\u306E\u30E1\u30FC\u30EB\u30A2\u30C9\u30EC\u30B9\u5B9B\u3066\u306B\u3001\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9 \u30AD\u30E3\u30F3\u30DA\u30FC\u30F3\u4E8B\u52D9\u5C40\u304B\u3089\u3054\u9023\u7D61\u3044\u305F\u3057\u307E\u3059\u3002\u843D\u9078\u3055\u308C\u305F\u65B9\u3078\u306E\u3054\u9023\u7D61\u306F\u3044\u305F\u3057\u307E\u305B\u3093\u306E\u3067\u3001\u3042\u3089\u304B\u3058\u3081\u3054\u4E86\u627F\u304F\u3060\u3055\u3044\u3002</p>
+      <h2>\u5FDC\u52DF\u6761\u4EF6\u3068\u3054\u6CE8\u610F</h2>
+      <ul>
+        <li>\u3054\u5FDC\u52DF\u306F\u3001\u65E5\u672C\u56FD\u5185\u306B\u304A\u4F4F\u307E\u3044\u3067\u3001\u8CDE\u54C1\u3092\u30E1\u30FC\u30EB\u3067\u304A\u53D7\u3051\u53D6\u308A\u3044\u305F\u3060\u3051\u308B\u65B9\u306B\u9650\u308A\u307E\u3059\u3002</li>
+        <li>\u540C\u4E00\u4EBA\u7269\u306B\u3088\u308B\u8907\u6570\u30A2\u30AB\u30A6\u30F3\u30C8\u3067\u306E\u3054\u5FDC\u52DF\u3001\u304A\u3088\u3073\u3054\u81EA\u8EAB\u306E\u7D39\u4ECB\u3092\u76EE\u7684\u3068\u3057\u305F\u3054\u5FDC\u52DF\u306F\u7981\u6B62\u3057\u307E\u3059\u3002\u8A72\u5F53\u304C\u78BA\u8A8D\u3055\u308C\u305F\u5834\u5408\u3001\u3054\u5FDC\u52DF\u3092\u7121\u52B9\u3068\u3055\u305B\u3066\u3044\u305F\u3060\u304F\u3053\u3068\u304C\u3042\u308A\u307E\u3059\u3002</li>
+        <li>\u4E0D\u6B63\u306A\u65B9\u6CD5\u306B\u3088\u308B\u30B9\u30BF\u30F3\u30D7\u306E\u53D6\u5F97\u304C\u78BA\u8A8D\u3055\u308C\u305F\u5834\u5408\u3082\u3001\u540C\u69D8\u306B\u3054\u5FDC\u52DF\u3092\u7121\u52B9\u3068\u3055\u305B\u3066\u3044\u305F\u3060\u304F\u3053\u3068\u304C\u3042\u308A\u307E\u3059\u3002</li>
+        <li>\u30AD\u30E3\u30F3\u30DA\u30FC\u30F3\u306E\u5185\u5BB9\u306F\u3001\u4E88\u544A\u306A\u304F\u5909\u66F4\u307E\u305F\u306F\u7D42\u4E86\u3059\u308B\u5834\u5408\u304C\u3042\u308A\u307E\u3059\u3002</li>
+      </ul>
+      <h2>\u53D6\u5F97\u3059\u308B\u60C5\u5831\u306B\u3064\u3044\u3066</h2>
+      <p>\u4E0D\u6B63\u306A\u3054\u5FDC\u52DF\u3092\u9632\u6B62\u3059\u308B\u305F\u3081\u3001\u4F1A\u54E1\u767B\u9332\u6642\u304A\u3088\u3073\u30B9\u30BF\u30F3\u30D7\u53D6\u5F97\u6642\u306B\u3001\u3054\u5229\u7528\u306E\u30D6\u30E9\u30A6\u30B6\u3084\u7AEF\u672B\u306B\u95A2\u3059\u308B\u60C5\u5831\uFF08\u30D6\u30E9\u30A6\u30B6\u306E\u7A2E\u985E\u3001\u753B\u9762\u30B5\u30A4\u30BA\u3001\u8A00\u8A9E\u8A2D\u5B9A\u306A\u3069\uFF09\u3092\u53D6\u5F97\u3059\u308B\u5834\u5408\u304C\u3042\u308A\u307E\u3059\u3002\u53D6\u5F97\u3057\u305F\u60C5\u5831\u306F\u3001\u4E0D\u6B63\u9632\u6B62\u3068\u62BD\u9078\u306E\u516C\u6B63\u306A\u5B9F\u65BD\u306E\u76EE\u7684\u306B\u306E\u307F\u5229\u7528\u3057\u307E\u3059\u3002</p>
+      <h2>\u4E3B\u50AC\u30FB\u904B\u55B6</h2>
+      <p>\u4E3B\u50AC: \u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9<br />\u904B\u55B6\u30FB\u304A\u554F\u3044\u5408\u308F\u305B: \u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9 \u30AD\u30E3\u30F3\u30DA\u30FC\u30F3\u4E8B\u52D9\u5C40\uFF08press@parumenn.com\uFF09</p>`
+    });
+  }
   if (pathname === "/about") {
     return pageHtml({
       title: `${ssrT(uiLang, "aboutOperator")} | ${SITE_TITLE}`,
@@ -68171,7 +68622,7 @@ ${list}
     }), { headers: { "content-type": "text/html; charset=utf-8" } });
   }
   let staticPage = null;
-  if (path === "/about" || path === "/editorial" || path === "/privacy" || path === "/terms" || path === "/policy" || path === "/takedown" || path === "/contact" || path === "/tokushoho" || path === "/api-guide") {
+  if (path === "/about" || path === "/editorial" || path === "/privacy" || path === "/terms" || path === "/policy" || path === "/takedown" || path === "/contact" || path === "/tokushoho" || path === "/api-guide" || path === "/campaign/parukichi-stamp") {
     const mediaRowsForStatic = await db.select().from(media);
     const staticUiLang = resolveSsrUiLang(req);
     staticPage = staticPages(path, { ...site, title: ssrSiteTitle(site, staticUiLang) }, logoSrcFor(site.blog, new Map(mediaRowsForStatic.map((m) => [m.id, m.blobKey])), staticUiLang), staticUiLang);
