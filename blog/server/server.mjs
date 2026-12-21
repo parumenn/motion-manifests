@@ -68132,6 +68132,7 @@ function pageHtml(opts) {
     ${redirect}${ssrBaseStyle}
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="format-detection" content="telephone=no, email=no, address=no, date=no" />
+    <meta name="seznam-wmt" content="POGaSALRLw7GrahAKd23EAA8OA8kgctO" />
     <title>${escapeHtml(opts.title)}</title>
     <meta name="description" content="${escapeHtml(opts.description)}" />
     <meta name="robots" content="${opts.noindex ? "noindex, max-image-preview:large" : "max-image-preview:large"}" />
