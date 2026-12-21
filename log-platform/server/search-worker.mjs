@@ -347,7 +347,7 @@ var blogIndex = {
   description: "\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9 view_events\uFF08\u8A18\u4E8B\u306E\u95B2\u89A7\u8A18\u9332\uFF09",
   service: BLOG_SERVICE,
   openDb: () => openReadonly("blog", process.env.BLOG_DB_PATH),
-  from: "view_events ve JOIN articles a ON a.id = ve.article_id JOIN blogs b ON b.id = coalesce(a.blog_id, 1)",
+  from: "view_events ve JOIN articles a ON a.id = ve.article_id JOIN blogs b ON b.id = coalesce(a.blog_id, 1) LEFT JOIN view_event_geo g ON g.view_event_id = ve.id",
   timeExpr: "ve.created_at",
   idExpr: "ve.id",
   fields: {
@@ -360,13 +360,16 @@ var blogIndex = {
     referrer: { expr: "ve.referrer_host", label: "\u6D41\u5165\u5143" },
     device: { expr: "ve.device", label: "\u30C7\u30D0\u30A4\u30B9" },
     visitor: { expr: "ve.visitor_id", label: "\u8A2A\u554F\u8005ID" },
-    class: { expr: "ve.source_class", label: "\u767A\u751F\u6E90\u5206\u985E" }
+    class: { expr: "ve.source_class", label: "\u767A\u751F\u6E90\u5206\u985E" },
+    country: { expr: "g.country_code", label: "\u56FD\uFF08IP\u63A8\u5B9A\uFF09" },
+    asn: { expr: "g.asn", label: "ASN\uFF08IP\u63A8\u5B9A\uFF09" },
+    asn_org: { expr: "g.asn_org", label: "ASN\u7D44\u7E54\uFF08IP\u63A8\u5B9A\uFF09" }
   },
-  eventFields: ["service", "ip", "class", "blog", "slug", "title", "referrer", "device", "visitor"],
+  eventFields: ["service", "ip", "class", "country", "asn_org", "blog", "slug", "title", "referrer", "device", "visitor"],
   notes: [
     {
       beforeMs: Date.parse("2026-12-18T00:00:00+09:00"),
-      text: "ip / class \u306F 2026-12-18\uFF08J-165\uFF09\u4EE5\u964D\u306E\u8A18\u9332\u306B\u306E\u307F\u5024\u304C\u5165\u308A\u307E\u3059\u3002\u305D\u308C\u4EE5\u524D\u306E\u884C\u3067\u306F\u7A7A\u3067\u3059\u3002"
+      text: "ip / class \u306F 2026-12-18\uFF08J-165\uFF09\u4EE5\u964D\u306E\u8A18\u9332\u306B\u306E\u307F\u5024\u304C\u5165\u308A\u307E\u3059\u3002\u305D\u308C\u4EE5\u524D\u306E\u884C\u3067\u306F\u7A7A\u3067\u3059\u3002country / asn / asn_org \u306F IP \u304B\u3089\u96C6\u8A08\u6642\u306B\u4ED8\u52A0\u3055\u308C\u308B\u305F\u3081\u3001IP \u306E\u7121\u3044\u884C\u3067\u306F\u7A7A\u3067\u3059\u3002"
     }
   ]
 };
