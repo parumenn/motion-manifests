@@ -70214,7 +70214,9 @@ var SSR_READER_HEADS = new Set([
   "tokushoho",
   "api-guide",
   "blogs",
-  "topics"
+  "topics",
+  "campaign",
+  "unsubscribe"
 ]);
 function isReaderPathRest(rest) {
   if (rest === "/")
