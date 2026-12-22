@@ -2145,6 +2145,7 @@ __export(exports_schema, {
   comments: () => comments,
   contactMessages: () => contactMessages,
   emailTokens: () => emailTokens,
+  hubNoindexMarks: () => hubNoindexMarks,
   legacyRedirects: () => legacyRedirects,
   mailOutbox: () => mailOutbox,
   media: () => media,
@@ -30668,6 +30669,17 @@ var auditLog = sqliteTable("audit_log", {
   detail: text("detail").notNull().default(""),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date)
 }, (t) => [index("audit_log_created").on(t.createdAt)]);
+var hubNoindexMarks = sqliteTable("hub_noindex_marks", {
+  blogId: integer("blog_id").notNull(),
+  kind: text("kind").notNull(),
+  key: text("key").notNull(),
+  reason: text("reason").notNull().default(""),
+  appliedAt: integer("applied_at", { mode: "timestamp_ms" }).notNull(),
+  note: text("note").notNull().default("")
+}, (t) => [
+  primaryKey({ columns: [t.blogId, t.kind, t.key] }),
+  index("hub_noindex_marks_reason").on(t.reason)
+]);
 
 // src/actions.ts
 var requestIpStorage = new AsyncLocalStorage;
@@ -36492,6 +36504,13 @@ ${alternates}
         ];
       }).join(`
 `);
+      let hubMarks = new Set;
+      try {
+        const markRows = await db.select().from(hubNoindexMarks).where(eq(hubNoindexMarks.blogId, blogId));
+        hubMarks = new Set(markRows.map((m) => `${m.kind}:${m.key}`));
+      } catch {
+        hubMarks = new Set;
+      }
       const hubUrls = [];
       const hubSeen = new Set;
       const pushHub = (path) => {
@@ -36503,11 +36522,12 @@ ${alternates}
   </url>`);
       };
       for (const a of rows) {
-        if (a.category)
+        if (a.category && !hubMarks.has(`category:${a.category}`))
           pushHub(`/category/${encodeURIComponent(a.category)}`);
         for (const t of parseTags(a.tags))
-          pushHub(`/tag/${encodeURIComponent(t)}`);
-        if (a.accountId)
+          if (!hubMarks.has(`tag:${t}`))
+            pushHub(`/tag/${encodeURIComponent(t)}`);
+        if (a.accountId && !hubMarks.has(`author:${a.accountId}`))
           pushHub(`/author/${a.accountId}`);
       }
       for (const p of ["/about", "/privacy", "/terms", "/policy", "/takedown", "/contact"]) {
@@ -67901,6 +67921,15 @@ async function ssrBlogNoindex(blog) {
     return true;
   return !(await blogIdsWithPublicLiveArticles()).has(blog.id);
 }
+async function ssrHubNoindexMarked(blogId, kind, key) {
+  try {
+    const rows = await db.select().from(hubNoindexMarks).where(and(eq(hubNoindexMarks.blogId, blogId), eq(hubNoindexMarks.kind, kind), eq(hubNoindexMarks.key, key)));
+    return rows.length > 0;
+  } catch {
+    return false;
+  }
+}
+var HUB_NOINDEX_ROBOTS = "noindex, follow, max-image-preview:large";
 var SSR_UI = {
   ja: ja_default,
   en: en_default2,
@@ -68135,7 +68164,7 @@ function pageHtml(opts) {
     <meta name="seznam-wmt" content="POGaSALRLw7GrahAKd23EAABOA8kgctO" />
     <title>${escapeHtml(opts.title)}</title>
     <meta name="description" content="${escapeHtml(opts.description)}" />
-    <meta name="robots" content="${opts.noindex ? "noindex, max-image-preview:large" : "max-image-preview:large"}" />
+    <meta name="robots" content="${opts.robots ?? (opts.noindex ? "noindex, max-image-preview:large" : "max-image-preview:large")}" />
     <link rel="canonical" href="${escapeHtml(opts.canonical)}" />
     <link rel="icon" href="${escapeHtml(faviconHrefSync())}" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
@@ -71015,6 +71044,7 @@ ${list}
       siteName: ssrSiteTitle(site, uiLang),
       logoSrc: logoSrcFor(site.blog, mediaKeys, uiLang),
       noindex: await ssrBlogNoindex(site.blog),
+      robots: site.blog && await ssrHubNoindexMarked(site.blog.id, "author", String(account.id)) ? HUB_NOINDEX_ROBOTS : undefined,
       uiLang,
       body: `      <h1>${escapeHtml(displayName)}</h1>${profileHtml}
       <p><a href="${PORTAL_BASE}/author/${account.id}">${ssrT(uiLang, "allBlogsAuthorPage")}</a></p>
@@ -71060,6 +71090,7 @@ ${list}
     const uiLang = resolveSsrUiLang(req);
     const mediaRows = await db.select().from(media);
     const mediaKeys = new Map(mediaRows.map((m) => [m.id, m.blobKey]));
+    const hubMarked = site.blog ? await ssrHubNoindexMarked(site.blog.id, isCat ? "category" : "tag", name) : false;
     return new Response(pageHtml({
       title: `${ssrT(uiLang, isCat ? "categoryHeading" : "tagHeading", { name })} | ${ssrSiteTitle(site, uiLang)}`,
       description: ssrT(uiLang, "hubDesc", { name }),
@@ -71067,6 +71098,7 @@ ${list}
       siteName: ssrSiteTitle(site, uiLang),
       logoSrc: logoSrcFor(site.blog, mediaKeys, uiLang),
       noindex: await ssrBlogNoindex(site.blog),
+      robots: hubMarked ? HUB_NOINDEX_ROBOTS : undefined,
       uiLang,
       body: `${site.blog && site.blog.slug !== LEGACY_BLOG_SLUG ? ssrBlogIdentity(site.blog, mediaKeys, true, uiLang) : ""}
       <h1>${escapeHtml(ssrT(uiLang, isCat ? "categoryHeading" : "tagHeading", { name }))}</h1>
