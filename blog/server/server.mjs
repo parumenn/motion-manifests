@@ -70447,6 +70447,38 @@ async function handleResolvedInner(req, resolution, path, pathLang) {
       return new Response("not found", { status: 404 });
     const rows = await db.select().from(media).where(eq(media.blobKey, key));
     const mime = rows[0]?.mime ?? f.type ?? "application/octet-stream";
+    const wParam = Number(url.searchParams.get("w") ?? "");
+    if (Number.isInteger(wParam) && wParam >= 32 && wParam <= 1600 && (mime === "image/png" || mime === "image/jpeg" || mime === "image/webp")) {
+      const dims = blobImageDims(key);
+      if (dims && dims.w > wParam) {
+        const variantPath = blobPath(`variants/w${wParam}/${key}`);
+        if (!await Bun.file(variantPath).exists()) {
+          try {
+            const src = await f.arrayBuffer();
+            const h = Math.max(1, Math.round(dims.h * wParam / dims.w));
+            let pipeline = new Bun.Image(src).resize(wParam, h);
+            if (mime === "image/png")
+              pipeline = pipeline.png();
+            else if (mime === "image/jpeg")
+              pipeline = pipeline.jpeg();
+            else
+              pipeline = pipeline.webp();
+            const bytes = await pipeline.bytes();
+            mkdirSync(join(variantPath, ".."), { recursive: true });
+            await Bun.write(variantPath, bytes);
+            return new Response(bytes, {
+              headers: { "content-type": mime, "cache-control": "public, max-age=604800" }
+            });
+          } catch {}
+        }
+        const vf = Bun.file(variantPath);
+        if (await vf.exists()) {
+          return new Response(vf, {
+            headers: { "content-type": mime, "cache-control": "public, max-age=604800" }
+          });
+        }
+      }
+    }
     return new Response(f, {
       headers: { "content-type": mime, "cache-control": "public, max-age=604800" }
     });
