@@ -1,0 +1,96 @@
+# ETL for the log platform's index=go: every 5 minutes, copy new
+# item-users view_events rows from PostgreSQL into go.db (SQLite) on
+# the log-platform-data PVC, then enrich them with GeoIP country /
+# ASN values from the blog platform's GeoLite2 assets (same design
+# as the blog platform's aggregation-time enrichment).
+# Scripts live in the log-platform-go-etl ConfigMap below.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: log-platform-go-etl
+  labels:
+    app: log-platform-go-etl
+data:
+  go-etl.mjs: "// ETL: item-users PostgreSQL view_events -> go.db (SQLite), the data\n// source for the log platform's index=go. Incremental by PG id\n// (etl_state.last_id). Runs as the initContainer of the\n// log-platform-go-etl CronJob; geo enrichment (go-geo.py) runs after\n// it in the main container. Retention follows the blog platform\n// policy (raw IP 90 days, then rounded; rows kept one year) — the\n// rounding/purge side is handled outside this copy step.\nimport { SQL } from \"bun\";\nimport { Database } from \"bun:sqlite\";\n\nconst pgUrl = process.env.DATABASE_URL;\nif (!pgUrl) throw new Error(\"DATABASE_URL is not set\");\nconst outPath = process.env.GO_DB_PATH || \"/data/go.db\";\n\nconst db = new Database(outPath, { create: true });\ndb.exec(\"PRAGMA journal_mode = WAL\");\ndb.exec(`\nCREATE TABLE IF NOT EXISTS view_events (\n  id INTEGER PRIMARY KEY,\n  kind TEXT NOT NULL,\n  slug TEXT NOT NULL,\n  path TEXT NOT NULL DEFAULT '',\n  product_code TEXT,\n  product_name TEXT,\n  via TEXT,\n  target_host TEXT,\n  referrer TEXT,\n  referrer_host TEXT NOT NULL DEFAULT '',\n  user_agent TEXT,\n  ip TEXT,\n  device TEXT NOT NULL DEFAULT '',\n  visitor_id TEXT,\n  source_class TEXT,\n  created_at INTEGER NOT NULL\n);\nCREATE INDEX IF NOT EXISTS idx_view_events_created_at ON view_events(created_at);\nCREATE TABLE IF NOT EXISTS view_event_geo (\n  view_event_id INTEGER PRIMARY KEY,\n  country_code TEXT,\n  country_name TEXT,\n  asn INTEGER,\n  asn_org TEXT,\n  aggregated_at INTEGER NOT NULL DEFAULT 0\n);\nCREATE TABLE IF NOT EXISTS ip_geo_cache (\n  ip TEXT PRIMARY KEY,\n  country_code TEXT,\n  country_name TEXT,\n  asn INTEGER,\n  asn_org TEXT,\n  resolved_at INTEGER NOT NULL\n);\nCREATE TABLE IF NOT EXISTS etl_state (\n  key TEXT PRIMARY KEY,\n  value TEXT NOT NULL\n);\n`);\n\nconst stateRow = db.query(\"SELECT value FROM etl_state WHERE key = 'last_id'\").get();\nlet lastId = stateRow ? Number(stateRow.value) : 0;\n\nconst sql = new SQL(pgUrl);\nconst BATCH = 5000;\nlet copied = 0;\nfor (;;) {\n  const rows = await sql`\n    SELECT id, kind, slug, path, product_code, product_name, via,\n           target_host, referrer, referrer_host, user_agent, ip,\n           device, visitor_id, source_class,\n           (EXTRACT(EPOCH FROM created_at) * 1000)::bigint AS created_ms\n      FROM view_events\n     WHERE id > ${lastId}\n     ORDER BY id ASC\n     LIMIT ${BATCH}`;\n  if (rows.length === 0) break;\n  const insert = db.prepare(`\n    INSERT OR IGNORE INTO view_events\n      (id, kind, slug, path, product_code, product_name, via, target_host,\n       referrer, referrer_host, user_agent, ip, device, visitor_id,\n       source_class, created_at)\n    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);\n  const tx = db.transaction((batch) => {\n    for (const r of batch) {\n      insert.run(\n        Number(r.id), r.kind, r.slug, r.path ?? \"\", r.product_code,\n        r.product_name, r.via, r.target_host, r.referrer,\n        r.referrer_host ?? \"\", r.user_agent, r.ip, r.device ?? \"\",\n        r.visitor_id, r.source_class, Number(r.created_ms)\n      );\n    }\n  });\n  tx(rows);\n  lastId = Number(rows[rows.length - 1].id);\n  copied += rows.length;\n  db.query(\n    \"INSERT INTO etl_state (key, value) VALUES ('last_id', ?) \" +\n    \"ON CONFLICT(key) DO UPDATE SET value = excluded.value\"\n  ).run(String(lastId));\n  if (rows.length < BATCH) break;\n}\nawait sql.end();\ndb.close();\nconsole.log(`go-etl: copied ${copied} rows (last_id=${lastId})`);\n"
+  go-geo.py: "#!/usr/bin/env python3\n\"\"\"GeoIP aggregation for itemhiroba view_events (go.db).\n\nSame design as the blog platform's aggregate_geoip.py (decided\n2026-12-22): enrichment happens at AGGREGATION time against the\nlocal GeoLite2 databases in the blog-data volume, and results are\nstored as records (ip_geo_cache = one row per unique IP,\nview_event_geo = one row per view_events row). The log platform\nreads only the stored values. Runs as the main container of the\nlog-platform-go-etl CronJob, after the PG -> SQLite copy step.\n\"\"\"\nimport sqlite3\nimport sys\nimport time\n\nsys.path.insert(0, \"/blogdata/geoip\")\n\nimport maxminddb\n\nDB_PATH = \"/data/go.db\"\nGEO_DIR = \"/blogdata/geoip\"\nCACHE_TTL_DAYS = 90\n\n\ndef resolve(readers, ip):\n    rc, ra = readers\n    country_code = None\n    country_name = None\n    asn = None\n    asn_org = None\n    try:\n        c = rc.get(ip)\n        if c:\n            country = c.get(\"country\") or c.get(\"registered_country\") or {}\n            country_code = country.get(\"iso_code\")\n            names = country.get(\"names\") or {}\n            country_name = names.get(\"ja\") or names.get(\"en\")\n        a = ra.get(ip)\n        if a:\n            asn = a.get(\"autonomous_system_number\")\n            asn_org = a.get(\"autonomous_system_organization\")\n    except ValueError:\n        pass  # malformed IP string: store NULLs, still cached\n    return country_code, country_name, asn, asn_org\n\n\ndef main():\n    readers = (\n        maxminddb.open_database(f\"{GEO_DIR}/GeoLite2-Country.mmdb\"),\n        maxminddb.open_database(f\"{GEO_DIR}/GeoLite2-ASN.mmdb\"),\n    )\n    db = sqlite3.connect(DB_PATH, timeout=30)\n    db.execute(\"PRAGMA busy_timeout = 30000\")\n    db.execute(\"PRAGMA journal_mode = WAL\")\n    db.executescript(\n        \"\"\"\n        CREATE TABLE IF NOT EXISTS ip_geo_cache (\n          ip TEXT PRIMARY KEY,\n          country_code TEXT,\n          country_name TEXT,\n          asn INTEGER,\n          asn_org TEXT,\n          resolved_at INTEGER NOT NULL\n        );\n        CREATE TABLE IF NOT EXISTS view_event_geo (\n          view_event_id INTEGER PRIMARY KEY,\n          country_code TEXT,\n          country_name TEXT,\n          asn INTEGER,\n          asn_org TEXT,\n          aggregated_at INTEGER NOT NULL\n        );\n        \"\"\"\n    )\n    now_ms = int(time.time() * 1000)\n    ttl_ms = CACHE_TTL_DAYS * 24 * 3600 * 1000\n\n    pending = db.execute(\n        \"\"\"\n        SELECT ve.id, ve.ip FROM view_events ve\n        LEFT JOIN view_event_geo g ON g.view_event_id = ve.id\n        WHERE ve.ip IS NOT NULL AND ve.ip <> '' AND g.view_event_id IS NULL\n        ORDER BY ve.id\n        \"\"\"\n    ).fetchall()\n\n    lookups = 0\n    cache_hits = 0\n    for ip in {ip for _id, ip in pending}:\n        row = db.execute(\n            \"SELECT country_code, country_name, asn, asn_org, resolved_at \"\n            \"FROM ip_geo_cache WHERE ip = ?\",\n            (ip,),\n        ).fetchone()\n        if row is not None and now_ms - row[4] < ttl_ms:\n            cache_hits += 1\n            continue\n        values = resolve(readers, ip)\n        lookups += 1\n        db.execute(\n            \"INSERT INTO ip_geo_cache (ip, country_code, country_name, asn, asn_org, resolved_at) \"\n            \"VALUES (?, ?, ?, ?, ?, ?) \"\n            \"ON CONFLICT(ip) DO UPDATE SET country_code = excluded.country_code, \"\n            \"country_name = excluded.country_name, asn = excluded.asn, \"\n            \"asn_org = excluded.asn_org, resolved_at = excluded.resolved_at\",\n            (ip, *values, now_ms),\n        )\n    db.commit()\n\n    inserted = 0\n    for event_id, ip in pending:\n        row = db.execute(\n            \"SELECT country_code, country_name, asn, asn_org FROM ip_geo_cache WHERE ip = ?\",\n            (ip,),\n        ).fetchone()\n        if row is None:\n            continue\n        db.execute(\n            \"INSERT OR IGNORE INTO view_event_geo \"\n            \"(view_event_id, country_code, country_name, asn, asn_org, aggregated_at) \"\n            \"VALUES (?, ?, ?, ?, ?, ?)\",\n            (event_id, row[0], row[1], row[2], row[3], now_ms),\n        )\n        inserted += 1\n    db.commit()\n    total = db.execute(\"SELECT COUNT(*) FROM view_event_geo\").fetchone()[0]\n    print(\n        f\"aggregated {inserted} rows (new lookups: {lookups}, cache hits: {cache_hits}); \"\n        f\"view_event_geo total: {total}\"\n    )\n\n\nif __name__ == \"__main__\":\n    main()\n"
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: log-platform-go-etl
+  labels:
+    app: log-platform-go-etl
+spec:
+  schedule: '*/5 * * * *'
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 600
+      template:
+        metadata:
+          labels:
+            app: log-platform-go-etl
+        spec:
+          restartPolicy: Never
+          initContainers:
+          - name: etl
+            image: oven/bun:1-alpine@sha256:da816670775f4c2b4e990b6b1847cf5540dcdc721a42033dd331ce7a88ba6a3b
+            imagePullPolicy: IfNotPresent
+            command:
+            - bun
+            - /scripts/go-etl.mjs
+            env:
+            - name: GO_DB_PATH
+              value: /data/go.db
+            envFrom:
+            - secretRef:
+                name: item-users-secret
+            volumeMounts:
+            - name: scripts
+              mountPath: /scripts
+              readOnly: true
+            - name: data
+              mountPath: /data
+            resources:
+              requests:
+                cpu: 50m
+                memory: 128Mi
+              limits:
+                cpu: 500m
+                memory: 512Mi
+          containers:
+          - name: geo
+            image: python:3.12-alpine
+            imagePullPolicy: IfNotPresent
+            command:
+            - python3
+            - /scripts/go-geo.py
+            volumeMounts:
+            - name: scripts
+              mountPath: /scripts
+              readOnly: true
+            - name: data
+              mountPath: /data
+            - name: blogdata
+              mountPath: /blogdata
+              readOnly: true
+            resources:
+              requests:
+                cpu: 50m
+                memory: 128Mi
+              limits:
+                cpu: 500m
+                memory: 512Mi
+          volumes:
+          - name: scripts
+            configMap:
+              name: log-platform-go-etl
+          - name: data
+            persistentVolumeClaim:
+              claimName: log-platform-data
+          - name: blogdata
+            persistentVolumeClaim:
+              claimName: blog-data-ro
