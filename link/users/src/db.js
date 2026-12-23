@@ -123,6 +123,34 @@ CREATE TABLE IF NOT EXISTS webauthn_challenges(
   expires_at timestamptz NOT NULL,
   used_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now());
+-- Visitor traffic for the public poster pages (itemhiroba), written by
+-- src/traffic.js and exposed on the log platform as index=go. Field set
+-- mirrors the blog platform's view_events (J-165). kind is 'view'
+-- (poster page render) or 'click' (purchase link; product_* / via /
+-- target_host are click-only). This is NOT the login-user
+-- view_history table above — that one stays as-is.
+-- Retention (blog platform policy): raw IPs are kept for 90 days,
+-- then rounded (IPv4 /24, IPv6 /64); rows are kept for one year in
+-- total. The rounding/purge job is separate from this schema.
+CREATE TABLE IF NOT EXISTS view_events(
+  id bigserial PRIMARY KEY,
+  kind text NOT NULL,
+  slug text NOT NULL,
+  path text NOT NULL DEFAULT '',
+  product_code text,
+  product_name text,
+  via text,
+  target_host text,
+  referrer text,
+  referrer_host text NOT NULL DEFAULT '',
+  user_agent text,
+  ip text,
+  device text NOT NULL DEFAULT '',
+  visitor_id text,
+  source_class text,
+  created_at timestamptz NOT NULL DEFAULT now());
+CREATE INDEX IF NOT EXISTS idx_view_events_created_at ON view_events(created_at);
+CREATE INDEX IF NOT EXISTS idx_view_events_slug_created ON view_events(slug, created_at DESC);
 `;
 
 async function migrate(pool) {

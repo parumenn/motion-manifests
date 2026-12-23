@@ -361,6 +361,31 @@ ${bodyHtml}
 </html>`;
 }
 
+// Click beacon for direct-mode purchase buttons (data-tc / data-tv).
+// Direct links bypass /<slug>/out entirely, so the press is reported
+// to the platform beacon endpoint instead; the server records it as a
+// click event (see traffic.js). Interstitial buttons carry no data-tc
+// — the /out route records those itself, so nothing double-counts.
+function clickBeaconScript(slug) {
+  const url = `/api/v1/platform/pub/${slugPath(slug)}/beacon`;
+  return `<script>
+(function () {
+  document.addEventListener('click', function (e) {
+    var a = e.target && e.target.closest ? e.target.closest('a[data-tc]') : null;
+    if (!a) return;
+    try {
+      var payload = JSON.stringify({ product_code: a.getAttribute('data-tc'), via: a.getAttribute('data-tv') || 'affiliate' });
+      if (navigator.sendBeacon) {
+        navigator.sendBeacon('${url}', new Blob([payload], { type: 'application/json' }));
+      } else if (window.fetch) {
+        fetch('${url}', { method: 'POST', body: payload, headers: { 'Content-Type': 'application/json' }, keepalive: true }).catch(function () {});
+      }
+    } catch (err) {}
+  });
+})();
+</script>`;
+}
+
 function createPublicPages({ pool }) {
   async function loadActivePoster(slug) {
     const { rows } = await pool.query(
@@ -433,7 +458,7 @@ function createPublicPages({ pool }) {
         ? safeUrl(pr.affiliate_url || pr.item_url)
         : `/${slugPath(poster.slug)}/out/${esc(pr.product_code)}`;
       const buyAttrs = pr.redirect_mode === 'direct'
-        ? ` target="_blank" rel="${REL}"`
+        ? ` target="_blank" rel="${REL}" data-tc="${esc(pr.product_code)}" data-tv="affiliate"`
         : '';
       const meta = [pr.shop, formatPrice(pr.price)].filter(Boolean).map(esc).join('　');
       // Second purchase link (amazon_url): same rules as the primary
@@ -453,7 +478,7 @@ function createPublicPages({ pool }) {
           ? safeUrl(pr.amazon_url)
           : `/${slugPath(poster.slug)}/out/${esc(pr.product_code)}/amazon`;
         const aAttrs = pr.amazon_redirect_mode === 'direct'
-          ? ` target="_blank" rel="${REL}"`
+          ? ` target="_blank" rel="${REL}" data-tc="${esc(pr.product_code)}" data-tv="amazon"`
           : '';
         if (aHref) buttons.push(`<a class="buy amazon" href="${esc(aHref)}"${aAttrs}>Amazonで見る</a>`);
       }
@@ -1680,7 +1705,7 @@ ${deckHtml}
       status: 200,
       html: pageShell({
         title: meta ? meta.ogTitle : `${poster.display_name} | テーマ on アイテム`,
-        bodyHtml,
+        bodyHtml: bodyHtml + clickBeaconScript(poster.slug),
         headExtra,
         theme: meta ? meta.theme : null,
         noindex: !meta,

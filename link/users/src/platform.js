@@ -22,6 +22,7 @@ const path = require('path');
 const { createRedirectSafety } = require('./redirect-safety');
 const { processImage } = require('./image-pipeline');
 const { createPublicPages } = require('./public-page');
+const { createTrafficRecorder } = require('./traffic');
 
 const PLATFORM_SCHEMA = `
 CREATE TABLE IF NOT EXISTS posters(
@@ -356,7 +357,11 @@ function createPlatformHandler({ pool, sha256, sendJson, readJsonBody }) {
   // Phase 2: server-side rendered public poster pages (see public-page.js).
   const publicPages = createPublicPages({ pool });
 
-  function sendHtml(res, status, html) {
+  // Visitor traffic recording for the public pages (view_events table;
+  // see traffic.js). Fire-and-forget — never blocks or breaks a page.
+  const traffic = createTrafficRecorder({ pool, clientIp });
+
+  function sendHtml(res, status, html, extraHeaders = {}) {
     const buf = Buffer.from(html, 'utf8');
     res.writeHead(status, {
       'Content-Type': 'text/html; charset=utf-8',
@@ -365,6 +370,7 @@ function createPlatformHandler({ pool, sha256, sendJson, readJsonBody }) {
       'Referrer-Policy': 'no-referrer',
       'Cache-Control': 'no-store',
       'Content-Security-Policy': "default-src 'self'; img-src 'self' https: data:; style-src 'unsafe-inline'; script-src 'unsafe-inline' https://www.googletagmanager.com; connect-src 'self' https://www.google-analytics.com https://*.google-analytics.com https://www.googletagmanager.com; base-uri 'none'; frame-ancestors 'none'",
+      ...extraHeaders,
     });
     res.end(buf);
   }
@@ -927,21 +933,66 @@ function createPlatformHandler({ pool, sha256, sendJson, readJsonBody }) {
     const pubSlug = pubMatch ? decodeSlugSegment(pubMatch[1]) : null;
     if (method === 'GET' && pubMatch && pubSlug && slugValidation(pubSlug).ok
       && (enabled() || publicSlugs().has(pubSlug) || await posterIsPublic(pubSlug))) {
+      const info = traffic.requestInfo(req, urlObj);
       const page = pubMatch[2]
         ? await publicPages.renderOut(pubSlug, pubMatch[2], pubMatch[3] ? 'amazon' : 'affiliate')
         : await publicPages.renderPoster(pubSlug, { q: urlObj ? urlObj.searchParams.get('q') : null });
       if (!page) { sendJson(res, 404, { error: 'Not found' }); return true; }
+      const cookieHeaders = info.setCookies.length ? { 'Set-Cookie': info.setCookies } : {};
+      if (pubMatch[2]) {
+        traffic.recordClick(info, {
+          slug: pubSlug,
+          productCode: pubMatch[2],
+          via: pubMatch[3] ? 'amazon' : 'affiliate',
+          path: `/${pubMatch[1]}/out/${pubMatch[2]}${pubMatch[3] ? '/amazon' : ''}`,
+        });
+      } else {
+        const q = urlObj ? urlObj.searchParams.get('q') : null;
+        traffic.recordView(info, {
+          slug: pubSlug,
+          path: `/${pubMatch[1]}/${q ? `?q=${encodeURIComponent(q)}` : ''}`,
+        });
+      }
       if (page.location) {
         res.writeHead(302, {
           Location: page.location,
           'Cache-Control': 'no-store',
           'X-Content-Type-Options': 'nosniff',
           'Referrer-Policy': 'no-referrer',
+          ...cookieHeaders,
         });
         res.end();
         return true;
       }
-      sendHtml(res, page.status, page.html);
+      sendHtml(res, page.status, page.html, cookieHeaders);
+      return true;
+    }
+
+    // Click beacon for direct-mode buy buttons on the poster page.
+    // Direct links never pass through /out, so the page reports the
+    // click here instead (see public-page.js). The recorder only
+    // accepts products whose per-link verdict is 'direct', so this
+    // can never double-count an /out click. Always 204 — a beacon
+    // must never surface an error to the visitor.
+    const beaconMatch = pathname.match(new RegExp(`^${P}/pub/([^/]+?)/beacon$`));
+    const beaconSlug = beaconMatch ? decodeSlugSegment(beaconMatch[1]) : null;
+    if (method === 'POST' && beaconMatch && beaconSlug && slugValidation(beaconSlug).ok
+      && (enabled() || publicSlugs().has(beaconSlug) || await posterIsPublic(beaconSlug))) {
+      let body = {};
+      try { body = await readJsonBody(req); } catch { body = {}; }
+      const code = typeof body.product_code === 'string'
+        ? body.product_code.toUpperCase().slice(0, 8) : '';
+      if (code) {
+        traffic.recordClick(traffic.requestInfo(req, urlObj), {
+          slug: beaconSlug,
+          productCode: code,
+          via: body.via === 'amazon' ? 'amazon' : 'affiliate',
+          path: `/${beaconMatch[1]}/`,
+          requireDirect: true,
+        });
+      }
+      res.writeHead(204, { 'Cache-Control': 'no-store' });
+      res.end();
       return true;
     }
 

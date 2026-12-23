@@ -138,8 +138,8 @@ spec:
       labels:
         app: item-users
       annotations:
-        # src を差し替えたらこの値を更新して Pod をロールさせる（値は link/users/src の app.js+platform.js+public-page.js+redirect-safety.js+safe-fetch.js を連結した sha256 の先頭16桁）
-        item-users/src-sha256: "52687645db61bcb3"
+        # src を差し替えたらこの値を更新して Pod をロールさせる（値は link/users/src の app.js+platform.js+public-page.js+redirect-safety.js+safe-fetch.js+traffic.js を連結した sha256 の先頭16桁）
+        item-users/src-sha256: "f4ac141859091441"
     spec:
       containers:
       - name: git-sync
@@ -182,6 +182,11 @@ spec:
         # for these slugs were opened individually before launch.
         - name: PLATFORM_PUBLIC_SLUGS
           value: "kokonyasu,mugi,soruto,tsuku,otel,crache,romu,siromiya,nemu,nico,yoi,yusakura,biyori"
+        # Traffic recording (src/traffic.js): operator IP ranges classified
+        # as source_class=internal, same value as the blog platform's
+        # internal_ip_prefixes setting.
+        - name: TRAFFIC_INTERNAL_IP_PREFIXES
+          value: "240b:10:9e22:3600::/56"
         # Platform uploads + safety feed cache live on the uploads volume.
         - name: PLATFORM_UPLOAD_DIR
           value: "/data/uploads"
