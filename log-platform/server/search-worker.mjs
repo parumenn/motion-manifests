@@ -373,8 +373,39 @@ var blogIndex = {
     }
   ]
 };
+var GO_SERVICE = "go";
+var goIndex = {
+name: "go",
+description: "itemhiroba view_events\uff08\u516c\u958b\u30da\u30fc\u30b8\u306e\u95b2\u89a7\u30fb\u8cfc\u5165\u30ea\u30f3\u30af\u306e\u30af\u30ea\u30c3\u30af\uff09",
+service: GO_SERVICE,
+openDb: () => openReadonly("go", process.env.GO_DB_PATH),
+from: "view_events ve LEFT JOIN view_event_geo g ON g.view_event_id = ve.id",
+timeExpr: "ve.created_at",
+idExpr: "ve.id",
+fields: {
+  service: { expr: `'${GO_SERVICE}'`, label: "\u30b5\u30fc\u30d3\u30b9" },
+  kind: { expr: "ve.kind", label: "\u7a2e\u5225" },
+  ip: { expr: "ve.ip", label: "IP\u30a2\u30c9\u30ec\u30b9" },
+  shop: { expr: "ve.slug", label: "\u30b7\u30e7\u30c3\u30d7" },
+  path: { expr: "ve.path", label: "\u30d1\u30b9" },
+  product: { expr: "ve.product_code", label: "\u5546\u54c1\u30b3\u30fc\u30c9" },
+  product_name: { expr: "ve.product_name", label: "\u5546\u54c1\u540d" },
+  via: { expr: "ve.via", label: "\u30ea\u30f3\u30af\u7a2e\u5225" },
+  target: { expr: "ve.target_host", label: "\u79fb\u52d5\u5148\u30db\u30b9\u30c8" },
+  referrer: { expr: "ve.referrer_host", label: "\u6d41\u5165\u5143" },
+  device: { expr: "ve.device", label: "\u30c7\u30d0\u30a4\u30b9" },
+  visitor: { expr: "ve.visitor_id", label: "\u8a2a\u554f\u8005ID" },
+  class: { expr: "ve.source_class", label: "\u767a\u751f\u6e90\u5206\u985e" },
+  country: { expr: "g.country_code", label: "\u56fd\uff08IP\u63a8\u5b9a\uff09" },
+  asn: { expr: "g.asn", label: "ASN\uff08IP\u63a8\u5b9a\uff09" },
+  asn_org: { expr: "g.asn_org", label: "ASN\u7d44\u7e54\uff08IP\u63a8\u5b9a\uff09" },
+},
+eventFields: ["service", "kind", "ip", "class", "country", "asn_org", "shop", "path", "product", "via", "referrer", "device", "visitor"],
+notes: []
+};
 var INDEXES = {
-  blog: blogIndex
+  blog: blogIndex,
+  go: goIndex
 };
 var DEFAULT_INDEX = "blog";
 function fieldNamesOf(def) {

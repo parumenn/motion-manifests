@@ -120,7 +120,7 @@ spec:
         app: log-platform-app
       annotations:
         # server.mjs を差し替えたらこの値を更新して Pod をロールさせる（値は log-platform/server/server.mjs の sha256 先頭16桁）
-        log-platform/src-sha256: "2adb2d0e0cc83fbe"
+        log-platform/src-sha256: "4d8685741355e21f"
     spec:
       automountServiceAccountToken: false
       imagePullSecrets:
@@ -168,6 +168,8 @@ spec:
           value: "8080"
         - name: BLOG_DB_PATH
           value: /blogdata/app.db
+        - name: GO_DB_PATH
+          value: /data/go.db
         - name: LP_DB_PATH
           value: /data/log-platform.db
         - name: LP_CLIENT_DIST
