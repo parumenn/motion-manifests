@@ -375,10 +375,10 @@ function clickBeaconScript(slug) {
     if (!a) return;
     try {
       var payload = JSON.stringify({ product_code: a.getAttribute('data-tc'), via: a.getAttribute('data-tv') || 'affiliate' });
-      if (navigator.sendBeacon) {
-        navigator.sendBeacon('${url}', new Blob([payload], { type: 'application/json' }));
-      } else if (window.fetch) {
-        fetch('${url}', { method: 'POST', body: payload, headers: { 'Content-Type': 'application/json' }, keepalive: true }).catch(function () {});
+      // fetch (not sendBeacon): the API requires the x-item-client
+      // header on mutating requests, which sendBeacon cannot set.
+      if (window.fetch) {
+        fetch('${url}', { method: 'POST', body: payload, headers: { 'Content-Type': 'application/json', 'x-item-client': '1' }, keepalive: true }).catch(function () {});
       }
     } catch (err) {}
   });
