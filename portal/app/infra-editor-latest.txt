@@ -501,7 +501,7 @@
      <script>
          // ★修正: 明示的に window の直下に定義し、他のJSファイルから確実に参照できるようにする
          window.AppVersion = {
-             html: "1.58.0",
+             html: "1.58.1",
              css: "1.54.2",
              store: "1.54.2",
              canvas: "1.54.2",
@@ -1433,7 +1433,7 @@ header button:active { transform: scale(.93); }
 .edge-mon-txt { font-size: 11px; text-anchor: middle; pointer-events: none; }
 .edge-mon-hit { fill: rgba(16,185,129,.18); stroke: rgba(16,185,129,.55); pointer-events: all; cursor: pointer; }
 =====FILE: js/imgstore.js=====
-// version: 1.58.0
+// version: 1.58.1
 // ★v1.37.0: 画像ストレージ (IndexedDB)
 // 画像はバイナリのまま IndexedDB に保存し、図の中には 'idb:<id>' の参照だけを持たせる。
 // これで自動保存と Undo が画像の重さから解放される。
@@ -1618,7 +1618,7 @@ window.AutosaveStore.initial = window.AutosaveStore.load()
     .then(value => ({ available: true, value }))
     .catch(error => ({ available: false, value: null, error }));
 =====FILE: js/store.js=====
- // version: 1.58.0
+ // version: 1.58.1
  window.Store = {
      nodes: [],
      edges: [],
@@ -2038,7 +2038,7 @@ document.addEventListener('keydown', (e) => {
     }
 });
 =====FILE: js/canvas.js=====
- // version: 1.58.0
+ // version: 1.58.1
  window.CanvasManager = {
      viewport: null,
      container: null,
@@ -2444,7 +2444,7 @@ document.addEventListener('keydown', (e) => {
     }
 };
 =====FILE: js/node.js=====
-// version: 1.58.0
+// version: 1.58.1
 window.NodeManager = {
     draggedType: null,
     nodeCounter: 0,
@@ -4077,6 +4077,10 @@ window.NodeManager = {
             const el = document.getElementById(id);
             if (el) el.classList.remove('selected');
         });
+        // ★v1.58.1: データと DOM の選択がずれた要素 (貼り付けの旧選択など) が
+        // あると、データ側だけの解除では見た目の選択が残り続ける。全解除では
+        // DOM 側の .selected も残さず落とす
+        document.querySelectorAll('.canvas-node.selected').forEach(el => el.classList.remove('selected'));
         Store.selectedNodes = [];
         if (!this._batch) { this.updateToolbar(); if (window.StylePanel) StylePanel.refresh(); } // ★v1.36.0: バッチ中は省略
     },
@@ -4497,6 +4501,10 @@ window.NodeManager = {
             Store.edges.push(copy);
         });
         Store.clipboard.nodes.forEach(n => { n.x += 24; n.y += 24; });
+        // ★v1.58.1: renderAll は描画前の選択を復元するため、先に選択を解除して
+        // おかないと、貼り付け前の選択が見た目だけ残り、新しい選択と二重に
+        // 表示される (まさき報告: 置くたびに前の選択が解除されない)
+        this.deselectAll();
         this.renderAll();
         window.LineManager.renderAll();
         Store.selectedNodes = newIds;
@@ -4507,7 +4515,7 @@ window.NodeManager = {
     cutSelection() { this.copySelection(); this.deleteSelected(); }
 };
 =====FILE: js/line.js=====
- // version: 1.58.0
+ // version: 1.58.1
  window.LineManager = {
      layer: null,
      tempPath: null,
@@ -6614,7 +6622,7 @@ window.NodeManager = {
     }
 };
 =====FILE: js/file.js=====
-// version: 1.58.0
+// version: 1.58.1
 window.FileManager = {
     init() {
         document.getElementById('btn-save').addEventListener('click', async () => {
@@ -7087,7 +7095,7 @@ window.FileManager._fallbackCopy = function(text, done) {
     ta.remove(); if (done) done();
 };
 =====FILE: js/context.js=====
-// version: 1.58.0
+// version: 1.58.1
 window.ContextMenu = {
     el: null,
     init() {
@@ -7168,7 +7176,7 @@ window.ContextMenu = {
     }
 };
 =====FILE: js/panel.js=====
-// version: 1.58.0
+// version: 1.58.1
 // ★v1.41.0: 監視アイコン (波形パルス)。絵文字は使わず SVG で描く (まさき指示)。
 window.MON_PULSE_D = 'M2 12h5l3-7 4 14 3-7h5';
 window.monIconSvg = function(px) { return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="width:' + px + 'px;height:' + px + 'px;vertical-align:-1px"><path d="' + window.MON_PULSE_D + '"/></svg>'; };
@@ -9208,7 +9216,7 @@ window.PanelUI = {
     }
 };
 =====FILE: js/layer.js=====
-// version: 1.58.0
+// version: 1.58.1
 // 内部レイヤ編集 (ドリルイン)・境界ポート・展開ビュー (表示変換のみ) を担う。
 window.LayerNav = {
     stack: [],   // [{ id, label }] ルートから現在のコンテナまでの経路
@@ -9550,6 +9558,27 @@ window.LayerNav = {
         }
         return null;
     },
+    // ★v1.58.1: 手動ポートのリンク先が属する階層 (入れ物そのもの / オブジェクトの
+    // いる階層 / ポートのいる階層) を返す。相手側コンテナの特定に使う
+    _counterpartLevel(port, idx) {
+        if (!port || !port.linkTo) return null;
+        const tgt = this._findNodeDeep(port.linkTo, idx); if (!tgt) return null;
+        if (tgt.inner) return { container: tgt, list: tgt.inner.nodes || [] };
+        const lv = this.levelOfNode(tgt.id, idx); if (!lv) return null;
+        return { container: lv.container, list: lv.list };
+    },
+    // ★v1.58.1: 相手側階層の中で、こちら側 (自階層・自コンテナ・自ポート) を
+    // 向いている手動ポートを全て返す。同じ相手へ向けたポートが複数ある場合に
+    // 最初の1個へ潰さないための列挙用 (まさき報告: ポート複数で対応付けが混線)
+    _backPorts(list, myList, myCont, myPort) {
+        const myContId = myCont ? myCont.id : null;
+        return (list || []).filter(q => q.type === 'port' && q.manual && q.linkTo &&
+            (q.linkTo === myPort.id || (myContId && q.linkTo === myContId) || (myList || []).some(n => n.id === q.linkTo)));
+    },
+    // ★v1.58.1: そのポートに線の対応付けを持つ手動レコードを探す
+    _manualRecordForPort(portId) {
+        return this.docLinks().find(l => l.kind === 'manual' && l.edgeLinks && l.edgeLinks[portId]) || null;
+    },
     // ★v1.47.0: 対応付けの文脈。自動ポートは親の線、手動ポートは相互登録の相手ポートが文脈になる
     pairCtxOf(edge, container, idx) {
         if (!container || !container.inner) return null;
@@ -9557,7 +9586,24 @@ window.LayerNav = {
             const p = (container.inner.nodes || []).find(n => n.id === pid);
             if (!p || p.type !== 'port') continue;
             if (!p.manual && p.portKey) { const parts = p.portKey.split(':'); return { type: 'auto', port: p, parentEdgeId: parts[0], end: parts[1] }; }
-            if (p.manual) { const other = this.manualPairPort(p, idx); if (other) return { type: 'manual', port: p, otherPort: other }; }
+            if (p.manual) {
+                // ★v1.58.1: 相手側ポートは「こちらを向いた手動ポート全部」を文脈に
+                // 持ち、既存レコードで結ばれた相手ポートを先頭にする。1個への
+                // 先勝ちにすると、複数ポート構成で候補・対応付けが混線する
+                const cp = this._counterpartLevel(p, idx);
+                const myLevel = this.levelOfNode(p.id, idx);
+                let others = (cp && myLevel) ? this._backPorts(cp.list, myLevel.list, myLevel.container, p) : [];
+                const rec = this._manualRecordForPort(p.id);
+                if (rec) {
+                    const rid = rec.ports.find(x => x !== p.id);
+                    const rp = rid ? this._findNodeDeep(rid, idx) : null;
+                    if (rp && !others.includes(rp)) others = [rp, ...others];
+                }
+                const single = this.manualPairPort(p, idx);
+                if (!others.length && single) others = [single];
+                if (!others.length && !rec) continue;
+                return { type: 'manual', port: p, otherPort: others[0] || null, otherPorts: others, otherContainer: cp ? cp.container : null, otherList: cp ? cp.list : null };
+            }
         }
         return null;
     },
@@ -9565,9 +9611,13 @@ window.LayerNav = {
         const loc = this.edgeDeep(edge.id, idx); if (!loc) return null;
         const ctx = this.pairCtxOf(edge, loc.container, idx); if (!ctx) return null;
         if (ctx.type === 'manual') {
-            const link = this.manualLinkOf(ctx.port, false, idx);
-            if (!link || !link.edgeLinks || link.edgeLinks[ctx.port.id] !== edge.id) return null;
-            const otherEdgeId = link.edgeLinks[ctx.otherPort.id];
+            // ★v1.58.1: レコードは「この線が edgeLinks に登録されているか」で探す。
+            // ポート対の推測 (manualLinkOf) で探すと、複数ポート構成で別ペアの
+            // レコードを掴み、相手側で未対応付けに見える
+            const link = this.docLinks().find(l => l.kind === 'manual' && l.edgeLinks && l.edgeLinks[ctx.port.id] === edge.id);
+            if (!link) return null;
+            const otherKey = Object.keys(link.edgeLinks).find(k => k !== ctx.port.id);
+            const otherEdgeId = otherKey ? link.edgeLinks[otherKey] : null;
             if (!otherEdgeId) return null;
             return { link, otherEdgeId, loc, pr: ctx, manual: true };
         }
@@ -9624,13 +9674,22 @@ window.LayerNav = {
         const candidates = [];
         if (ctx.type === 'manual') {
             // ★v1.47.0: 手動ポートの場合、候補は相互登録の相手ポートにつながる線
-            const oLevel = this.levelOfNode(ctx.otherPort.id);
-            if (!oLevel || !oLevel.container || !oLevel.container.inner) return null;
-            (oLevel.container.inner.edges || []).forEach(e2 => {
-                if (e2.sourceId !== ctx.otherPort.id && e2.targetId !== ctx.otherPort.id) return;
-                const farId = e2.sourceId === ctx.otherPort.id ? e2.targetId : e2.sourceId;
-                const far = (oLevel.list || []).find(n => n.id === farId);
-                candidates.push({ edgeId: e2.id, label: label(far, oLevel.container) });
+            // ★v1.58.1: 相手ポートが複数ある場合は全ポートにつながる線を候補にする
+            // (最初のポートの線だけにすると2本目以降の相手が候補に出ない)
+            const oList = ctx.otherList || (ctx.otherPort ? (this.levelOfNode(ctx.otherPort.id) || {}).list : null);
+            const oCont = ctx.otherContainer || (ctx.otherPort ? (this.levelOfNode(ctx.otherPort.id) || {}).container : null);
+            if (!oList || !oCont || !oCont.inner) return null;
+            const oPorts = (ctx.otherPorts && ctx.otherPorts.length) ? ctx.otherPorts : (ctx.otherPort ? [ctx.otherPort] : []);
+            const seenE = new Set();
+            oPorts.forEach(op => {
+                (oCont.inner.edges || []).forEach(e2 => {
+                    if (seenE.has(e2.id)) return;
+                    if (e2.sourceId !== op.id && e2.targetId !== op.id) return;
+                    seenE.add(e2.id);
+                    const farId = e2.sourceId === op.id ? e2.targetId : e2.sourceId;
+                    const far = (oList || []).find(n => n.id === farId);
+                    candidates.push({ edgeId: e2.id, label: label(far, oCont) });
+                });
             });
         } else {
             const pr = ctx;
@@ -9662,19 +9721,28 @@ window.LayerNav = {
         const ctx0 = this.pairCtxOf(edge, loc.container); if (!ctx0) return null;
         if (ctx0.type === 'manual') {
             // ★v1.47.0: 手動ポート同士の線の対応付けは、ポート対のレコードに edgeLinks として持つ
+            // ★v1.58.1: レコードのポート対は「相手側の線が実際につながっている
+            // ポート」で作る。manualPairPort の先勝ち推測で作ると、複数ポート
+            // 構成で無関係なポート (例: 1個目) をキーにしたレコードになり、
+            // 相手側から引けなくなる
+            const oloc = this.edgeDeep(otherEdgeId); if (!oloc || !oloc.container || !oloc.container.inner) return null;
+            let otherPort = null;
+            for (const pid of [oloc.edge.sourceId, oloc.edge.targetId]) {
+                const q = (oloc.container.inner.nodes || []).find(n => n.id === pid);
+                if (q && q.type === 'port' && q.manual) { otherPort = q; break; }
+            }
+            if (!otherPort) return null;
             const links = this.docLinks();
             links.forEach(l => { if (l.kind === 'manual' && l.edgeLinks) { for (const k of Object.keys(l.edgeLinks)) if (l.edgeLinks[k] === edge.id || l.edgeLinks[k] === otherEdgeId) delete l.edgeLinks[k]; } });
-            const link = this.manualLinkOf(ctx0.port, true); if (!link) return null;
+            let link = links.find(l => l.kind === 'manual' && l.ports && l.ports.includes(ctx0.port.id) && l.ports.includes(otherPort.id));
+            if (!link) { link = { id: 'link-' + Date.now().toString(36) + Math.floor(Math.random() * 1e4), kind: 'manual', ports: [ctx0.port.id, otherPort.id], name: '', monLinks: [] }; links.push(link); }
             if (!link.edgeLinks) link.edgeLinks = {};
             link.edgeLinks[ctx0.port.id] = edge.id;
-            link.edgeLinks[ctx0.otherPort.id] = otherEdgeId;
-            const oloc = this.edgeDeep(otherEdgeId);
-            if (oloc) {
-                // ★v1.54.0 (まさき要望): 候補の選択記録だけ残し、境界外表示は自動でONにしない
-                const addSel = (portNode, farId) => { if (!portNode || !farId) return; if (!Array.isArray(portNode.refSel)) portNode.refSel = []; if (!portNode.refSel.includes(farId)) portNode.refSel.push(farId); };
-                addSel(ctx0.port, this.farNodeOf(oloc.edge, oloc.container)?.id);
-                addSel(ctx0.otherPort, this.farNodeOf(edge, loc.container)?.id);
-            }
+            link.edgeLinks[otherPort.id] = otherEdgeId;
+            // ★v1.54.0 (まさき要望): 候補の選択記録だけ残し、境界外表示は自動でONにしない
+            const addSel = (portNode, farId) => { if (!portNode || !farId) return; if (!Array.isArray(portNode.refSel)) portNode.refSel = []; if (!portNode.refSel.includes(farId)) portNode.refSel.push(farId); };
+            addSel(ctx0.port, this.farNodeOf(oloc.edge, oloc.container)?.id);
+            addSel(otherPort, this.farNodeOf(edge, loc.container)?.id);
             return link;
         }
         const pr = ctx0;
@@ -9704,14 +9772,17 @@ window.LayerNav = {
             // ★v1.47.0: 手動ポート対の edgeLinks から外す (レコード自体は名前・監視リンク用に残す)
             const pm = this.pairOf(edge);
             const otherIdM = pm ? pm.otherEdgeId : null;
-            if (pm) { delete pm.link.edgeLinks[ctxC.port.id]; delete pm.link.edgeLinks[ctxC.otherPort.id]; }
+            // ★v1.58.1: 相手ポートはレコードに実際に記録されたキーから取る
+            // (ctxC.otherPort は先勝ち推測で別ポートになり得る)
+            const recOtherPort = pm ? this._findNodeDeep(Object.keys(pm.link.edgeLinks).find(k => k !== ctxC.port.id)) : null;
+            if (pm) { delete pm.link.edgeLinks[ctxC.port.id]; if (recOtherPort) delete pm.link.edgeLinks[recOtherPort.id]; }
             if (otherIdM) {
                 const olocM = this.edgeDeep(otherIdM);
                 if (olocM) {
                     const farsFor = (portNode, container) => { const set = new Set(); (container.inner.edges || []).forEach(e2 => { if (e2.sourceId !== portNode.id && e2.targetId !== portNode.id) return; const q = this.pairOf(e2); if (q) { const ol = this.edgeDeep(q.otherEdgeId); if (ol) { const f = this.farNodeOf(ol.edge, ol.container); if (f) set.add(f.id); } } }); return set; };
-                    const drop = (portNode, container, farId) => { if (!farId || !Array.isArray(portNode.refSel)) return; if (farsFor(portNode, container).has(farId)) return; const i = portNode.refSel.indexOf(farId); if (i >= 0) portNode.refSel.splice(i, 1); };
+                    const drop = (portNode, container, farId) => { if (!portNode || !farId || !Array.isArray(portNode.refSel)) return; if (farsFor(portNode, container).has(farId)) return; const i = portNode.refSel.indexOf(farId); if (i >= 0) portNode.refSel.splice(i, 1); };
                     drop(ctxC.port, loc.container, this.farNodeOf(olocM.edge, olocM.container)?.id);
-                    drop(ctxC.otherPort, olocM.container, this.farNodeOf(edge, loc.container)?.id);
+                    drop(recOtherPort, olocM.container, this.farNodeOf(edge, loc.container)?.id);
                 }
             }
             return;
@@ -9777,12 +9848,23 @@ window.LayerNav = {
         const otherList = tgt.inner ? (tgt.inner.nodes || []) : (this.levelOfNode(tgt.id, idx) || {}).list;
         if (!otherList || otherList === myLevel.list) return null;
         const myContId = myLevel.container ? myLevel.container.id : null;
-        return otherList.find(q => q.type === 'port' && q.manual && q.linkTo && (q.linkTo === port.id || q.linkTo === myContId || myLevel.list.some(n => n.id === q.linkTo))) || null;
+        // ★v1.58.1: ポート同士を直接指す相互リンク (ゴースト変換で作られる形) を
+        // 最優先し、コンテナ／階層宛ての弱い一致はその次にする
+        const exact = otherList.find(q => q.type === 'port' && q.manual && q.linkTo === port.id);
+        if (exact) return exact;
+        return otherList.find(q => q.type === 'port' && q.manual && q.linkTo && (q.linkTo === myContId || myLevel.list.some(n => n.id === q.linkTo))) || null;
     },
     manualLinkOf(port, create, idx) {
-        const q = this.manualPairPort(port, idx); if (!q) return null;
+        const q = this.manualPairPort(port, idx); if (!q && !create) {
+            // ★v1.58.1: 推測ペアが無い場合でも、このポートを含むレコードが
+            // 1件だけならそれを返す (複数ポート構成で作られた正確なレコード用)
+            const mine = this.docLinks().filter(v => v.kind === 'manual' && v.ports && v.ports.includes(port.id));
+            return mine.length === 1 ? mine[0] : null;
+        }
+        if (!q) return null;
         const links = this.docLinks();
         let l = links.find(v => v.kind === 'manual' && v.ports && v.ports.includes(port.id) && v.ports.includes(q.id));
+        if (!l) { const mine = links.filter(v => v.kind === 'manual' && v.ports && v.ports.includes(port.id)); if (mine.length === 1) l = mine[0]; }
         if (!l && create) { l = { id: 'link-' + Date.now().toString(36) + Math.floor(Math.random() * 1e4), kind: 'manual', ports: [port.id, q.id], name: '', monLinks: [] }; links.push(l); }
         return l || null;
     },
@@ -9790,14 +9872,30 @@ window.LayerNav = {
         if (!l.ports || l.ports.length !== 2) return false;
         const a = this._findNodeDeep(l.ports[0]), b = this._findNodeDeep(l.ports[1]);
         if (!a || !b || !a.manual || !b.manual) return false;
-        return this.manualPairPort(a) === b || this.manualPairPort(b) === a;
+        // ★v1.58.1: 「manualPairPort の先勝ちと一致するか」ではなく「互いの
+        // 階層／コンテナ／ポート自身を向き合っているか」で判定する。先勝ち
+        // 判定だと、複数ポート構成で作られた正しいレコード (2個目同士の対)
+        // が読込時の掃除で消えてしまう
+        const toward = (from, to) => {
+            if (!from.linkTo) return false;
+            if (from.linkTo === to.id) return true;
+            const fl = this.levelOfNode(from.id), tl = this.levelOfNode(to.id);
+            if (!fl || !tl) return false;
+            if (tl.container && from.linkTo === tl.container.id) return true;
+            return (tl.list || []).some(n => n.id === from.linkTo);
+        };
+        return toward(a, b) && toward(b, a);
     },
     effMonLinks(edge, idx, nodesById) {
         const p = this.pairOf(edge, idx);
         if (p && p.link.monLinks && p.link.monLinks.length) return p.link.monLinks;
         // ★v1.46.0: 手動ポートの対応付けの監視リンクも、そのポートにつながる線のチップで優先表示
+        // ★v1.58.1: ただし線の対応付け (edgeLinks) を持つレコードの監視リンクは、
+        // 対応付け済みの線だけが対象。未対応付けの線が同じポートにつながって
+        // いるだけで別ペアの監視リンクが漏れる不具合があった (まさき報告)。
+        // ポート対だけのレコード (edgeLinks 無し) は従来どおり線へ表示する
         const port = [edge.sourceId, edge.targetId].map(id => nodesById ? nodesById.get(id) : Store.nodes.find(n => n.id === id)).find(n => n && n.type === 'port' && n.manual);
-        if (port) { const l = this.manualLinkOf(port, false, idx); if (l && l.monLinks && l.monLinks.length) return l.monLinks; }
+        if (port) { const l = this.manualLinkOf(port, false, idx); if (l && l.monLinks && l.monLinks.length && !(l.edgeLinks && Object.keys(l.edgeLinks).length)) return l.monLinks; }
         return edge.monLinks || [];
     },
     envOfNode(id, idx) {
@@ -9912,8 +10010,6 @@ window.LayerNav = {
                 if (!n.inner) return;
                 if (n !== cur) (n.inner.nodes || []).forEach(p => {
                     if (p.type !== 'port' || !p.manual || !p.linkTo || !curIds.has(p.linkTo)) return;
-                    const recip = (cur.inner.nodes || []).some(q => q.type === 'port' && q.manual && q.linkTo && (n.inner.nodes || []).some(x => x.id === q.linkTo));
-                    if (recip) return;
                     let served = null;
                     (n.inner.edges || []).forEach(e => {
                         if (served || (e.sourceId !== p.id && e.targetId !== p.id)) return;
@@ -9921,6 +10017,12 @@ window.LayerNav = {
                         const fn = (n.inner.nodes || []).find(x => x.id === fid);
                         if (fn && fn.type !== 'port') served = fn;
                     });
+                    // ★v1.58.1: 相互登録の判定はポートごとに行う。従来は「相手側の
+                    // 階層へリンクするポートが1個でもあれば、その階層からの
+                    // ゴーストを全部消す」ため、1個目を実ポート化すると2個目の
+                    // ゴーストまで消えて変換できなくなっていた
+                    const recip = (cur.inner.nodes || []).some(q => q.type === 'port' && q.manual && q.linkTo && (q.linkTo === p.id || (served && q.linkTo === served.id)));
+                    if (recip) return;
                     out.push({ id: 'ghost:' + p.id, srcPort: p, srcContainer: n, target: (cur.inner.nodes || []).find(x => x.id === p.linkTo), served });
                 });
                 walk(n.inner.nodes);
@@ -10621,7 +10723,7 @@ window.LayerNav = {
 if (document.readyState !== 'loading') LayerNav.init();
 else document.addEventListener('DOMContentLoaded', () => LayerNav.init());
 =====FILE: js/app.js=====
- // version: 1.58.0
+ // version: 1.58.1
 // ===== v1.7.0: タブ (複数ファイルの並行編集) =====
 // 各タブは自分の文書 (nodes/edges)・ビュー・分類・Undo履歴を持つ。
 // ライブ状態 (Store._doc 等) は常にアクティブタブのもので、切替時に退避・復元する。
