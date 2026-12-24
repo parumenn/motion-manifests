@@ -32028,6 +32028,119 @@ function groupViewTotalsOf(rows) {
   }
   return map;
 }
+var TOPIC_DEFS = [
+  {
+    key: "kpop",
+    nameKey: "topicKpopName",
+    taglineKey: "topicKpopTagline",
+    intro: "K-POP\u901F\u5831\u306F\u3001\u30B0\u30EB\u30FC\u30D7\u3054\u3068\u306E\u901F\u5831\u30D6\u30ED\u30B0\u3092\u675F\u306D\u305F\u30C8\u30D4\u30C3\u30AF\u3067\u3059\u3002\u5404\u30D6\u30ED\u30B0\u304C\u3001\u516C\u5F0F\u767A\u8868\u3092\u3082\u3068\u306B\u3001\u30CB\u30E5\u30FC\u30B9\u30FB\u8A18\u5FF5\u65E5\u30FB\u516C\u6F14\u3084\u30B0\u30C3\u30BA\u306E\u7DE0\u5207\u60C5\u5831\u3092\u6BCE\u65E5\u304A\u5C4A\u3051\u3057\u3066\u3044\u307E\u3059\u3002\u3044\u305A\u308C\u3082\u516C\u5F0F\u3068\u306F\u95A2\u4FC2\u306E\u306A\u3044\u975E\u516C\u5F0F\u30D5\u30A1\u30F3\u30D6\u30ED\u30B0\u3067\u3059\u3002",
+    slugs: [
+      "skz-today",
+      "svt-today",
+      "ive-today",
+      "enhypen-today",
+      "bts-today",
+      "twice-today",
+      "aespa-today",
+      "babymonster-today",
+      "le-sserafim-today",
+      "illit-today",
+      "riize-today",
+      "treasure-today",
+      "andteam-today",
+      "alpha-drive-one-today",
+      "smtr25-today",
+      "oftheblue-today",
+      "tnagr-today",
+      "next-monster-today"
+    ]
+  },
+  {
+    key: "vtuber",
+    nameKey: "topicVtuberName",
+    taglineKey: "topicVtuberTagline",
+    intro: "VTuber\u901F\u5831\u306F\u3001\u4E8B\u52D9\u6240\u30FB\u30B0\u30EB\u30FC\u30D7\u3054\u3068\u306E\u901F\u5831\u30D6\u30ED\u30B0\u3092\u675F\u306D\u305F\u30C8\u30D4\u30C3\u30AF\u3067\u3059\u3002\u30DB\u30ED\u30E9\u30A4\u30D6\u3001\u3076\u3044\u3059\u307D\u3063\uFF01\u3001\u30DF\u30EA\u30D7\u30ED\u3001Neo-Porte\u3001\u306A\u306A\u3057\u3044\u3093\u304F\u3001\u3042\u304A\u304E\u308A\u9AD8\u6821\u3001\u3059\u307A\u3057\u3083\u308A\u3066\u306B\u3064\u3044\u3066\u3001\u516C\u5F0F\u767A\u8868\u3092\u3082\u3068\u306B\u3001\u914D\u4FE1\u30FB\u30A4\u30D9\u30F3\u30C8\u30FB\u30B0\u30C3\u30BA\u306E\u7DE0\u5207\u60C5\u5831\u3092\u307E\u3068\u3081\u3066\u3044\u307E\u3059\u3002\u3044\u305A\u308C\u3082\u516C\u5F0F\u3068\u306F\u95A2\u4FC2\u306E\u306A\u3044\u975E\u516C\u5F0F\u30D5\u30A1\u30F3\u30D6\u30ED\u30B0\u3067\u3059\u3002",
+    slugs: [
+      "holo-sokuho",
+      "buisoku",
+      "mirisoku",
+      "neosoku",
+      "nanashi-news",
+      "aoyu-news",
+      "spe-news"
+    ]
+  }
+];
+function topicSlugsForBlog(slug) {
+  const out = new Set;
+  for (const def of TOPIC_DEFS) {
+    if (def.slugs.includes(slug)) {
+      for (const s of def.slugs)
+        out.add(s);
+    }
+  }
+  return [...out];
+}
+var RELATED_GENERIC_TAGS = new Set([
+  "\u30C1\u30B1\u30C3\u30C8",
+  "\u30B0\u30C3\u30BA",
+  "\u7DE0\u5207",
+  "\u6295\u7968",
+  "\u8A95\u751F\u65E5",
+  "\u30C7\u30FC\u30BF\u30D9\u30FC\u30B9",
+  "\u30CB\u30E5\u30FC\u30B9",
+  "\u901F\u5831",
+  "\u30A4\u30D9\u30F3\u30C8",
+  "\u30E9\u30A4\u30D6",
+  "\u30B3\u30F3\u30B5\u30FC\u30C8",
+  "\u97F3\u697D",
+  "\u82B8\u80FD",
+  "\u30A8\u30F3\u30BF\u30E1",
+  "\u60C5\u5831",
+  "\u307E\u3068\u3081",
+  "\u6700\u65B0",
+  "k-pop",
+  "\u30A2\u30A4\u30C9\u30EB"
+]);
+function sharedSpecificTags(a, b) {
+  const generic = (t) => RELATED_GENERIC_TAGS.has(t.trim().toLowerCase());
+  const bSet = new Set(b.map((t) => t.trim()));
+  return a.filter((t) => bSet.has(t.trim()) && !generic(t));
+}
+function pickRelatedRail(args) {
+  const byViews = (x, y) => args.viewsOf(y) - args.viewsOf(x) || x.id - y.id;
+  const others = args.sameBlog.filter((a) => a.id !== args.self.id);
+  const sameCategory = others.filter((a) => args.self.category !== "" && a.category === args.self.category).sort(byViews);
+  const pickedIds = new Set(sameCategory.map((a) => a.id));
+  const fill = others.filter((a) => !pickedIds.has(a.id)).sort(byViews);
+  const sameOrdered = [...sameCategory, ...fill];
+  let cross = null;
+  const topicSlugs = args.selfBlogSlug ? topicSlugsForBlog(args.selfBlogSlug) : [];
+  if (topicSlugs.length > 0) {
+    const selfTags = parseTags(args.self.tags);
+    if (selfTags.length > 0) {
+      const scored = [];
+      for (const cand of args.crossPool) {
+        if ((cand.blogId ?? 1) === (args.self.blogId ?? 1))
+          continue;
+        if (cand.id === args.self.id)
+          continue;
+        const slug = args.blogSlugById.get(cand.blogId ?? 1);
+        if (!slug || !topicSlugs.includes(slug))
+          continue;
+        const shared = sharedSpecificTags(selfTags, parseTags(cand.tags)).length;
+        if (shared > 0)
+          scored.push({ row: cand, shared });
+      }
+      scored.sort((x, y) => y.shared - x.shared || args.viewsOf(y.row) - args.viewsOf(x.row) || (y.row.publishedAt?.getTime() ?? y.row.createdAt.getTime()) - (x.row.publishedAt?.getTime() ?? x.row.createdAt.getTime()) || y.row.id - x.row.id);
+      cross = scored[0]?.row ?? null;
+    }
+  }
+  const picks = sameOrdered.slice(0, cross ? 2 : 3).map((row) => ({ row, cross: false }));
+  if (cross)
+    picks.push({ row: cross, cross: true });
+  return picks;
+}
 var PLAN_FREE_BYTES = 500 * 1024 * 1024;
 var PLAN_PAID_BYTES = 3 * 1024 * 1024 * 1024;
 var PLAN_PRICE_JPY = 200;
@@ -32472,6 +32585,13 @@ var articleFullSchema = articleSummarySchema.extend({
   ogTitle: string2(),
   ogDescription: string2(),
   ogImageKey: string2()
+});
+var relatedSummarySchema = articleSummarySchema.extend({
+  crossBlog: boolean2().optional(),
+  blogSlug: string2().optional(),
+  blogName: string2().optional(),
+  blogNameI18n: record(string2(), string2()).optional(),
+  blogBaseUrl: string2().optional()
 });
 function readingMin(body) {
   const chars = body.replace(/\s/g, "").length;
@@ -35444,7 +35564,7 @@ var Actions = {
     }),
     response: object({
       article: articleFullSchema.nullable(),
-      related: array(articleSummarySchema),
+      related: array(relatedSummarySchema),
       seriesArticles: array(articleSummarySchema),
       prevArticle: articleSummarySchema.nullable(),
       nextArticle: articleSummarySchema.nullable(),
@@ -35544,6 +35664,41 @@ var Actions = {
       const myIdx = chronological.findIndex((a) => a.id === row.id);
       const prevArticle = myIdx > 0 ? chronological[myIdx - 1] : undefined;
       const nextArticle = myIdx >= 0 && myIdx < chronological.length - 1 ? chronological[myIdx + 1] : undefined;
+      const railBlogRows = await db.select().from(blogs);
+      const railBlogById = new Map(railBlogRows.map((b) => [b.id, b]));
+      const railSelfBlog = railBlogById.get(row.blogId ?? 1);
+      const railTopicSlugs = railSelfBlog ? topicSlugsForBlog(railSelfBlog.slug) : [];
+      let railCrossPool = [];
+      let railCrossTotals = new Map;
+      if (railTopicSlugs.length > 0) {
+        const eligibleBlogIds = new Set(railBlogRows.filter((b) => railTopicSlugs.includes(b.slug) && b.status === "active" && !b.deletedAt && (b.indexable || b.slug === LEGACY_BLOG_SLUG)).map((b) => b.id));
+        railCrossPool = (await db.select().from(articles).where(eq(articles.status, "published"))).filter((a) => eligibleBlogIds.has(a.blogId ?? 1) && (a.blogId ?? 1) !== (row.blogId ?? 1) && articleLangOf(a) === servedLang && isPubliclyIndexed(a));
+        railCrossTotals = groupViewTotalsOf(railCrossPool);
+      }
+      const railPicks = pickRelatedRail({
+        self: row,
+        selfBlogSlug: railSelfBlog?.slug ?? null,
+        blogSlugById: new Map(railBlogRows.map((b) => [b.id, b.slug])),
+        sameBlog: published,
+        crossPool: railCrossPool,
+        viewsOf: (r) => ((r.blogId ?? 1) === (row.blogId ?? 1) ? viewTotals : railCrossTotals).get(groupKeyOf(r)) ?? r.views
+      });
+      const railSettings = railPicks.some((p) => p.cross) ? await loadSettings(ctx) : null;
+      const related = railPicks.map((p) => {
+        if (!p.cross)
+          return withTotal(p.row);
+        const b = railBlogById.get(p.row.blogId ?? 1);
+        const isLegacyBlog = !b || b.slug === LEGACY_BLOG_SLUG;
+        return {
+          ...toSummary(p.row),
+          views: railCrossTotals.get(groupKeyOf(p.row)) ?? p.row.views,
+          crossBlog: true,
+          blogSlug: b?.slug ?? LEGACY_BLOG_SLUG,
+          blogName: isLegacyBlog ? railSettings?.siteTitle ?? "" : b?.name ?? "",
+          blogNameI18n: b ? parseBlogI18n(b.nameI18n) : {},
+          blogBaseUrl: b ? blogBaseUrl(b, railSettings) : (railSettings?.siteUrl ?? "").replace(/\/$/, "")
+        };
+      });
       return {
         article: {
           ...withTotal(row),
@@ -35561,14 +35716,7 @@ var Actions = {
           ogDescription: row.ogDescription,
           ogImageKey: row.ogImageKey
         },
-        related: (() => {
-          const byViews = (x, y) => (viewTotals.get(groupKeyOf(y)) ?? y.views) - (viewTotals.get(groupKeyOf(x)) ?? x.views);
-          const others = published.filter((a) => a.id !== row.id);
-          const sameCategory = others.filter((a) => a.category === row.category).sort(byViews);
-          const picked = new Set(sameCategory.map((a) => a.id));
-          const fill = others.filter((a) => !picked.has(a.id)).sort(byViews);
-          return [...sameCategory, ...fill].slice(0, 3).map(withTotal);
-        })(),
+        related,
         seriesArticles,
         prevArticle: prevArticle ? withTotal(prevArticle) : null,
         nextArticle: nextArticle ? withTotal(nextArticle) : null,
@@ -69328,43 +69476,6 @@ ${authorIds.map((id) => `          <li><a href="/author/${id}">${escapeHtml(acco
     return "";
   }
 }
-var TOPIC_DEFS = [
-  {
-    key: "kpop",
-    nameKey: "topicKpopName",
-    taglineKey: "topicKpopTagline",
-    intro: "K-POP\u901F\u5831\u306F\u3001\u30B0\u30EB\u30FC\u30D7\u3054\u3068\u306E\u901F\u5831\u30D6\u30ED\u30B0\u3092\u675F\u306D\u305F\u30C8\u30D4\u30C3\u30AF\u3067\u3059\u3002\u5404\u30D6\u30ED\u30B0\u304C\u3001\u516C\u5F0F\u767A\u8868\u3092\u3082\u3068\u306B\u3001\u30CB\u30E5\u30FC\u30B9\u30FB\u8A18\u5FF5\u65E5\u30FB\u516C\u6F14\u3084\u30B0\u30C3\u30BA\u306E\u7DE0\u5207\u60C5\u5831\u3092\u6BCE\u65E5\u304A\u5C4A\u3051\u3057\u3066\u3044\u307E\u3059\u3002\u3044\u305A\u308C\u3082\u516C\u5F0F\u3068\u306F\u95A2\u4FC2\u306E\u306A\u3044\u975E\u516C\u5F0F\u30D5\u30A1\u30F3\u30D6\u30ED\u30B0\u3067\u3059\u3002",
-    slugs: [
-      "skz-today",
-      "svt-today",
-      "ive-today",
-      "enhypen-today",
-      "bts-today",
-      "twice-today",
-      "aespa-today",
-      "babymonster-today",
-      "le-sserafim-today",
-      "illit-today",
-      "riize-today",
-      "treasure-today"
-    ]
-  },
-  {
-    key: "vtuber",
-    nameKey: "topicVtuberName",
-    taglineKey: "topicVtuberTagline",
-    intro: "VTuber\u901F\u5831\u306F\u3001\u4E8B\u52D9\u6240\u30FB\u30B0\u30EB\u30FC\u30D7\u3054\u3068\u306E\u901F\u5831\u30D6\u30ED\u30B0\u3092\u675F\u306D\u305F\u30C8\u30D4\u30C3\u30AF\u3067\u3059\u3002\u30DB\u30ED\u30E9\u30A4\u30D6\u3001\u3076\u3044\u3059\u307D\u3063\uFF01\u3001\u30DF\u30EA\u30D7\u30ED\u3001Neo-Porte\u3001\u306A\u306A\u3057\u3044\u3093\u304F\u3001\u3042\u304A\u304E\u308A\u9AD8\u6821\u3001\u3059\u307A\u3057\u3083\u308A\u3066\u306B\u3064\u3044\u3066\u3001\u516C\u5F0F\u767A\u8868\u3092\u3082\u3068\u306B\u3001\u914D\u4FE1\u30FB\u30A4\u30D9\u30F3\u30C8\u30FB\u30B0\u30C3\u30BA\u306E\u7DE0\u5207\u60C5\u5831\u3092\u307E\u3068\u3081\u3066\u3044\u307E\u3059\u3002\u3044\u305A\u308C\u3082\u516C\u5F0F\u3068\u306F\u95A2\u4FC2\u306E\u306A\u3044\u975E\u516C\u5F0F\u30D5\u30A1\u30F3\u30D6\u30ED\u30B0\u3067\u3059\u3002",
-    slugs: [
-      "holo-sokuho",
-      "buisoku",
-      "mirisoku",
-      "neosoku",
-      "nanashi-news",
-      "aoyu-news",
-      "spe-news"
-    ]
-  }
-];
 async function ssrTopicPage(pathname, site, logoSrc, uiLang = PLATFORM_LANG) {
   const SITE_TITLE = site.title;
   const blogRows = await db.select().from(blogs);
@@ -70932,7 +71043,8 @@ ${attRows.map((r) => `            <li><a href="/attachments/${r.id}">${escapeHtm
       const breadcrumbHtml = `      <nav aria-label="${escapeHtml(ssrT(uiLang, "breadcrumbLabel"))}">
         <p><a href="/">${ssrT(uiLang, "navHome")}</a>${a.category ? ` &gt; <a href="/category/${encodeURIComponent(a.category)}">${escapeHtml(a.category)}</a>` : ""} &gt; ${escapeHtml(a.title)}</p>
       </nav>`;
-      const blogMates = (await db.select().from(articles).where(eq(articles.status, "published"))).filter((r) => (r.blogId ?? 1) === (a.blogId ?? 1) && isLiveRow(r) && visibilityOf(r) !== "unlisted" && articleLangOf(r) === articleLangOf(a)).sort((x, y) => {
+      const allPublishedRows = await db.select().from(articles).where(eq(articles.status, "published"));
+      const blogMates = allPublishedRows.filter((r) => (r.blogId ?? 1) === (a.blogId ?? 1) && isLiveRow(r) && visibilityOf(r) !== "unlisted" && articleLangOf(r) === articleLangOf(a)).sort((x, y) => {
         const dx = x.publishedAt?.getTime() ?? x.createdAt.getTime();
         const dy = y.publishedAt?.getTime() ?? y.createdAt.getTime();
         return dx - dy || x.id - y.id;
@@ -70944,18 +71056,33 @@ ${attRows.map((r) => `            <li><a href="/attachments/${r.id}">${escapeHtm
 ${prevA ? `          <p>${ssrT(uiLang, "prevArticle")}\uFF1A<a href="${escapeHtml(articlePathOf(prevA))}">${escapeHtml(prevA.title)}</a></p>` : ""}
 ${nextA ? `          <p>${ssrT(uiLang, "nextArticle")}\uFF1A<a href="${escapeHtml(articlePathOf(nextA))}">${escapeHtml(nextA.title)}</a></p>` : ""}
         </nav>` : "";
-      const relatedRows = (() => {
-        const mates = blogMates.filter((r) => r.id !== a.id && visibilityOf(r) === "public");
-        const byViews = [...mates].sort((x, y) => (y.views ?? 0) - (x.views ?? 0) || x.id - y.id);
-        const sameCategory = byViews.filter((r) => a.category !== "" && r.category === a.category);
-        const pickedIds = new Set(sameCategory.map((r) => r.id));
-        const fill = byViews.filter((r) => !pickedIds.has(r.id));
-        return [...sameCategory, ...fill].slice(0, 3);
-      })();
-      const relatedHtml = relatedRows.length ? `        <section aria-label="${escapeHtml(ssrT(uiLang, "relatedArticles"))}">
+      const railBlogRows = await db.select().from(blogs);
+      const railBlogById = new Map(railBlogRows.map((b) => [b.id, b]));
+      const railSelfBlog = railBlogById.get(a.blogId ?? 1);
+      const railTopicSlugs = railSelfBlog ? topicSlugsForBlog(railSelfBlog.slug) : [];
+      const railEligibleBlogIds = new Set(railBlogRows.filter((b) => railTopicSlugs.includes(b.slug) && b.status === "active" && !b.deletedAt && (b.indexable || b.slug === LEGACY_BLOG_SLUG)).map((b) => b.id));
+      const railCrossPool = allPublishedRows.filter((r) => railEligibleBlogIds.has(r.blogId ?? 1) && (r.blogId ?? 1) !== (a.blogId ?? 1) && isLiveRow(r) && visibilityOf(r) === "public" && articleLangOf(r) === articleLangOf(a));
+      const railTotals = groupViewTotalsOf(allPublishedRows.filter((r) => (r.blogId ?? 1) === (a.blogId ?? 1) || railEligibleBlogIds.has(r.blogId ?? 1)));
+      const railPicks = pickRelatedRail({
+        self: a,
+        selfBlogSlug: railSelfBlog?.slug ?? null,
+        blogSlugById: new Map(railBlogRows.map((b) => [b.id, b.slug])),
+        sameBlog: blogMates.filter((r) => visibilityOf(r) === "public"),
+        crossPool: railCrossPool,
+        viewsOf: (r) => railTotals.get(groupKeyOf(r)) ?? r.views
+      });
+      const relatedHtml = railPicks.length ? `        <section aria-label="${escapeHtml(ssrT(uiLang, "relatedArticles"))}">
           <h2>${ssrT(uiLang, "relatedArticles")}</h2>
           <ul>
-${relatedRows.map((r) => `            <li><a href="${escapeHtml(articlePathOf(r))}">${escapeHtml(r.title)}</a></li>`).join(`
+${railPicks.map((p) => {
+        if (!p.cross) {
+          return `            <li><a href="${escapeHtml(articlePathOf(p.row))}">${escapeHtml(p.row.title)}</a></li>`;
+        }
+        const b = railBlogById.get(p.row.blogId ?? 1);
+        const href = b ? `${baseForBlog(b)}${articlePathOf(p.row)}` : articlePathOf(p.row);
+        const bname = b ? blogNameFor(b, uiLang) : "";
+        return `            <li><a href="${escapeHtml(href)}">${escapeHtml(p.row.title)}</a>${bname ? `\uFF08${escapeHtml(bname)}\uFF09` : ""}</li>`;
+      }).join(`
 `)}
           </ul>
         </section>` : "";
