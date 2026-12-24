@@ -23727,6 +23727,24 @@ var api = {
   }),
   deleteDashboard: (id) => call(`/api/dashboards/${id}`, { method: "DELETE" })
 };
+var regionNames = (() => {
+  try {
+    return new Intl.DisplayNames(["ja"], { type: "region" });
+  } catch {
+    return null;
+  }
+})();
+function displayFieldValue(field, value) {
+  const s = value === null || value === undefined ? "" : String(value);
+  if (field === "country" && /^[A-Za-z]{2}$/.test(s) && regionNames) {
+    try {
+      return regionNames.of(s.toUpperCase()) ?? s;
+    } catch {
+      return s;
+    }
+  }
+  return s;
+}
 
 // client/src/SearchPage.tsx
 var import_react5 = __toESM(require_react(), 1);
@@ -24846,7 +24864,7 @@ function SearchPage() {
     if (result?.kind !== "stats" || !result.stats)
       return [];
     return result.stats.rows.map((r) => ({
-      label: result.stats.by.map((f) => r.group[f] || "(空)").join(" / "),
+      label: result.stats.by.map((f) => r.group[f] ? displayFieldValue(f, r.group[f]) : "(空)").join(" / "),
       value: r.count ?? r.dc ?? 0
     }));
   }, [result]);
@@ -24952,7 +24970,7 @@ function SearchPage() {
                         children: [
                           /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("span", {
                             className: "value-name",
-                            children: v.value || "(空)"
+                            children: v.value ? displayFieldValue(selectedField ?? "", v.value) : "(空)"
                           }, undefined, false, undefined, this),
                           /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("span", {
                             className: "value-bar",
@@ -25252,7 +25270,7 @@ function SearchPage() {
                                     children: r[f] === null || r[f] === "" ? /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("span", {
                                       className: "dim",
                                       children: "—"
-                                    }, undefined, false, undefined, this) : String(r[f])
+                                    }, undefined, false, undefined, this) : displayFieldValue(f, r[f])
                                   }, f, false, undefined, this))
                                 ]
                               }, r.id, true, undefined, this)),
@@ -25319,7 +25337,7 @@ function SearchPage() {
                               children: [
                                 result.stats.by.map((f) => /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("td", {
                                   "data-label": f,
-                                  children: r.group[f] || "(空)"
+                                  children: r.group[f] ? displayFieldValue(f, r.group[f]) : "(空)"
                                 }, f, false, undefined, this)),
                                 /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("td", {
                                   "data-label": "count",
@@ -25519,7 +25537,7 @@ function PanelResult({
                     }, undefined, false, undefined, this),
                     cols.map((f) => /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("td", {
                       "data-label": f,
-                      children: r[f] === null || r[f] === "" ? "—" : String(r[f])
+                      children: r[f] === null || r[f] === "" ? "—" : displayFieldValue(f, r[f])
                     }, f, false, undefined, this))
                   ]
                 }, r.id, true, undefined, this)),
@@ -25547,7 +25565,7 @@ function PanelResult({
   }
   if (result.kind === "stats" && result.stats) {
     const items = result.stats.rows.map((r) => ({
-      label: result.stats.by.map((f) => r.group[f] || "(空)").join(" / "),
+      label: result.stats.by.map((f) => r.group[f] ? displayFieldValue(f, r.group[f]) : "(空)").join(" / "),
       value: r.count ?? r.dc ?? 0
     }));
     if (panel.chart === "pie")
