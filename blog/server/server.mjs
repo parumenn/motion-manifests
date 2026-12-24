@@ -68296,7 +68296,12 @@ function ssrImgHtml(alt, src, title, mediaUrls, imgState) {
   if (imgState)
     imgState.seen += 1;
   const loading = isFirst ? ` loading="eager" fetchpriority="high"` : ` loading="lazy"`;
-  return `<img src="${escapeHtml(resolved)}" alt="${escapeHtml(effAlt)}"${loading}${dimsAttr}${style} />`;
+  let displaySrc = resolved;
+  if (resolved.startsWith("/blobs/")) {
+    const variantW = width && width <= 60 ? 768 : 1200;
+    displaySrc = `${resolved}${resolved.includes("?") ? "&" : "?"}w=${variantW}`;
+  }
+  return `<img src="${escapeHtml(displaySrc)}" alt="${escapeHtml(effAlt)}"${loading}${dimsAttr}${style} />`;
 }
 function plainText(mdText) {
   return mdText.replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*`>]/g, "").trim();
