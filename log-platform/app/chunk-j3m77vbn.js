@@ -23729,7 +23729,7 @@ var api = {
 };
 var regionNames = (() => {
   try {
-    return new Intl.DisplayNames(["ja"], { type: "region" });
+    return new Intl.DisplayNames(["ja"], { type: "region", style: "short" });
   } catch {
     return null;
   }
