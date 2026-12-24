@@ -45639,6 +45639,10 @@ var ja_default = {
   articlesCount: "{n}\u4EF6",
   articlesCountSuffix: "\u8A18\u4E8B",
   attachments: "\u6DFB\u4ED8\u30D5\u30A1\u30A4\u30EB",
+  verifySourcesTitle: "\u51FA\u5178\u3068\u691C\u8A3C",
+  verifyMethodText: "\u3053\u306E\u8A18\u4E8B\u306F\u3001\u4E00\u6B21\u60C5\u5831\uFF08\u516C\u5F0F\u767A\u8868\u30FB\u516C\u5F0F\u30B5\u30A4\u30C8\u30FB\u516C\u5F0FSNS\u306A\u3069\uFF09\u3092\u539F\u6587\u3067\u78BA\u8A8D\u3057\u3001\u6570\u5024\u30FB\u65E5\u7A0B\u30FB\u6587\u8A00\u3092\u7167\u5408\u3057\u305F\u3046\u3048\u3067\u516C\u958B\u3057\u3066\u3044\u307E\u3059\u3002",
+  verifySourcesLabel: "\u51FA\u5178",
+  verifyRetrievedLabel: "\u53D6\u5F97\u6642\u523B",
   author: "\u8457\u8005",
   authorArticles: "\u3053\u306E\u8457\u8005\u306E\u8A18\u4E8B",
   authorArticlesHeading: "\u3053\u306E\u8457\u8005\u306E\u8A18\u4E8B\uFF08{n}\u4EF6\uFF09",
@@ -47335,6 +47339,10 @@ var en_default2 = {
   articlesCount: "{n} articles",
   articlesCountSuffix: " articles",
   attachments: "Attachments",
+  verifySourcesTitle: "Sources and verification",
+  verifyMethodText: "This article was published after checking primary sources (official announcements, official websites, official social media accounts and similar) in the original, and cross-checking the figures, dates and wording against them.",
+  verifySourcesLabel: "Sources",
+  verifyRetrievedLabel: "Retrieved",
   author: "Author",
   authorArticles: "Articles by this author",
   authorArticlesHeading: "Articles by this author ({n})",
@@ -49031,6 +49039,10 @@ var zh_default = {
   articlesCount: "{n} \u7BC7",
   articlesCountSuffix: "\u7BC7\u6587\u7AE0",
   attachments: "\u9644\u4EF6",
+  verifySourcesTitle: "\u6765\u6E90\u4E0E\u6838\u67E5",
+  verifyMethodText: "\u672C\u6587\u5728\u53D1\u5E03\u524D\u5DF2\u6838\u5BF9\u4E00\u624B\u4FE1\u606F\uFF08\u5B98\u65B9\u516C\u544A\u3001\u5B98\u65B9\u7F51\u7AD9\u3001\u5B98\u65B9\u793E\u4EA4\u8D26\u53F7\u7B49\uFF09\u7684\u539F\u6587\uFF0C\u5E76\u5BF9\u6570\u503C\u3001\u65E5\u671F\u4E0E\u8868\u8FF0\u9010\u9879\u5BF9\u7167\u786E\u8BA4\u3002",
+  verifySourcesLabel: "\u6765\u6E90",
+  verifyRetrievedLabel: "\u83B7\u53D6\u65F6\u95F4",
   author: "\u4F5C\u8005",
   authorArticles: "\u8FD9\u4F4D\u4F5C\u8005\u7684\u6587\u7AE0",
   authorArticlesHeading: "\u8FD9\u4F4D\u4F5C\u8005\u7684\u6587\u7AE0\uFF08{n}\u7BC7\uFF09",
@@ -50727,6 +50739,10 @@ var ko_default = {
   articlesCount: "\uAE00 {n}\uAC1C",
   articlesCountSuffix: "\uAC1C\uC758 \uAE00",
   attachments: "\uCCA8\uBD80 \uD30C\uC77C",
+  verifySourcesTitle: "\uCD9C\uCC98\uC640 \uAC80\uC99D",
+  verifyMethodText: "\uC774 \uAE30\uC0AC\uB294 1\uCC28 \uC815\uBCF4(\uACF5\uC2DD \uBC1C\uD45C, \uACF5\uC2DD \uC0AC\uC774\uD2B8, \uACF5\uC2DD SNS \uB4F1)\uB97C \uC6D0\uBB38\uC73C\uB85C \uD655\uC778\uD558\uACE0 \uC218\uCE58\xB7\uC77C\uC815\xB7\uBB38\uAD6C\uB97C \uB300\uC870\uD55C \uB4A4 \uACF5\uAC1C\uD588\uC2B5\uB2C8\uB2E4.",
+  verifySourcesLabel: "\uCD9C\uCC98",
+  verifyRetrievedLabel: "\uCDE8\uB4DD \uC2DC\uAC01",
   author: "\uC791\uC131\uC790",
   authorArticles: "\uC774 \uC791\uC131\uC790\uC758 \uAE00",
   authorArticlesHeading: "\uC774 \uC791\uC131\uC790\uC758 \uAE00 ({n}\uAC1C)",
@@ -52423,6 +52439,10 @@ var zh_Hant_default = {
   articlesCount: "{n} \u7BC7\u6587\u7AE0",
   articlesCountSuffix: " \u7BC7\u6587\u7AE0",
   attachments: "\u9644\u4EF6",
+  verifySourcesTitle: "\u4F86\u6E90\u8207\u6838\u67E5",
+  verifyMethodText: "\u672C\u6587\u5728\u767C\u5E03\u524D\u5DF2\u6838\u5C0D\u4E00\u624B\u8CC7\u8A0A\uFF08\u5B98\u65B9\u516C\u544A\u3001\u5B98\u65B9\u7DB2\u7AD9\u3001\u5B98\u65B9\u793E\u7FA4\u5E33\u865F\u7B49\uFF09\u7684\u539F\u6587\uFF0C\u4E26\u5C0D\u6578\u503C\u3001\u65E5\u671F\u8207\u8868\u8FF0\u9010\u9805\u5C0D\u7167\u78BA\u8A8D\u3002",
+  verifySourcesLabel: "\u4F86\u6E90",
+  verifyRetrievedLabel: "\u53D6\u5F97\u6642\u9593",
   author: "\u4F5C\u8005",
   authorArticles: "\u9019\u4F4D\u4F5C\u8005\u7684\u6587\u7AE0",
   authorArticlesHeading: "\u9019\u4F4D\u4F5C\u8005\u7684\u6587\u7AE0\uFF08{n} \u7BC7\uFF09",
@@ -54119,6 +54139,10 @@ var es_default = {
   articlesCount: "Art\xEDculos: {n}",
   articlesCountSuffix: " art.",
   attachments: "Archivos adjuntos",
+  verifySourcesTitle: "Fuentes y verificaci\xF3n",
+  verifyMethodText: "Este art\xEDculo se public\xF3 despu\xE9s de comprobar las fuentes primarias (anuncios oficiales, sitios web oficiales, cuentas oficiales en redes sociales y similares) en el original y de contrastar las cifras, fechas y formulaciones.",
+  verifySourcesLabel: "Fuentes",
+  verifyRetrievedLabel: "Consultado",
   author: "Autor",
   authorArticles: "Art\xEDculos de este autor",
   authorArticlesHeading: "Art\xEDculos de este autor ({n})",
@@ -55815,6 +55839,10 @@ var fr_default = {
   articlesCount: "{n} articles",
   articlesCountSuffix: " articles",
   attachments: "Pi\xE8ces jointes",
+  verifySourcesTitle: "Sources et v\xE9rification",
+  verifyMethodText: "Cet article a \xE9t\xE9 publi\xE9 apr\xE8s v\xE9rification des sources primaires (annonces officielles, sites officiels, comptes officiels sur les r\xE9seaux sociaux, etc.) dans leur texte original et recoupement des chiffres, des dates et des formulations.",
+  verifySourcesLabel: "Sources",
+  verifyRetrievedLabel: "Consult\xE9 le",
   author: "Auteur",
   authorArticles: "Articles de cet auteur",
   authorArticlesHeading: "Articles de cet auteur ({n})",
@@ -57511,6 +57539,10 @@ var de_default = {
   articlesCount: "{n} Artikel",
   articlesCountSuffix: " Artikel",
   attachments: "Anh\xE4nge",
+  verifySourcesTitle: "Quellen und \xDCberpr\xFCfung",
+  verifyMethodText: "Dieser Artikel wurde ver\xF6ffentlicht, nachdem die Prim\xE4rquellen (offizielle Ank\xFCndigungen, offizielle Websites, offizielle Social-Media-Konten u. \xC4.) im Original gepr\xFCft und Zahlen, Termine und Formulierungen abgeglichen wurden.",
+  verifySourcesLabel: "Quellen",
+  verifyRetrievedLabel: "Abgerufen",
   author: "Autor",
   authorArticles: "Artikel dieses Autors",
   authorArticlesHeading: "Artikel dieses Autors ({n})",
@@ -59207,6 +59239,10 @@ var pt_default = {
   articlesCount: "Artigos: {n}",
   articlesCountSuffix: " artigos",
   attachments: "Anexos",
+  verifySourcesTitle: "Fontes e verifica\xE7\xE3o",
+  verifyMethodText: "Este artigo foi publicado depois de conferir as fontes prim\xE1rias (an\xFAncios oficiais, sites oficiais, contas oficiais em redes sociais e similares) no original e de confrontar os valores, as datas e as formula\xE7\xF5es.",
+  verifySourcesLabel: "Fontes",
+  verifyRetrievedLabel: "Consultado",
   author: "Autor",
   authorArticles: "Artigos deste autor",
   authorArticlesHeading: "Artigos deste autor ({n})",
@@ -60903,6 +60939,10 @@ var ru_default = {
   articlesCount: "\u0421\u0442\u0430\u0442\u0435\u0439: {n}",
   articlesCountSuffix: " \u0441\u0442.",
   attachments: "\u0412\u043B\u043E\u0436\u0435\u043D\u0438\u044F",
+  verifySourcesTitle: "\u0418\u0441\u0442\u043E\u0447\u043D\u0438\u043A\u0438 \u0438 \u043F\u0440\u043E\u0432\u0435\u0440\u043A\u0430",
+  verifyMethodText: "\u042D\u0442\u0430 \u0441\u0442\u0430\u0442\u044C\u044F \u043E\u043F\u0443\u0431\u043B\u0438\u043A\u043E\u0432\u0430\u043D\u0430 \u043F\u043E\u0441\u043B\u0435 \u043F\u0440\u043E\u0432\u0435\u0440\u043A\u0438 \u043F\u0435\u0440\u0432\u043E\u0438\u0441\u0442\u043E\u0447\u043D\u0438\u043A\u043E\u0432 (\u043E\u0444\u0438\u0446\u0438\u0430\u043B\u044C\u043D\u044B\u0445 \u043E\u0431\u044A\u044F\u0432\u043B\u0435\u043D\u0438\u0439, \u043E\u0444\u0438\u0446\u0438\u0430\u043B\u044C\u043D\u044B\u0445 \u0441\u0430\u0439\u0442\u043E\u0432, \u043E\u0444\u0438\u0446\u0438\u0430\u043B\u044C\u043D\u044B\u0445 \u0430\u043A\u043A\u0430\u0443\u043D\u0442\u043E\u0432 \u0432 \u0441\u043E\u0446\u0441\u0435\u0442\u044F\u0445 \u0438 \u0442. \u043F.) \u0432 \u043E\u0440\u0438\u0433\u0438\u043D\u0430\u043B\u0435 \u0438 \u0441\u0432\u0435\u0440\u043A\u0438 \u0446\u0438\u0444\u0440, \u0434\u0430\u0442 \u0438 \u0444\u043E\u0440\u043C\u0443\u043B\u0438\u0440\u043E\u0432\u043E\u043A.",
+  verifySourcesLabel: "\u0418\u0441\u0442\u043E\u0447\u043D\u0438\u043A\u0438",
+  verifyRetrievedLabel: "\u041F\u043E\u043B\u0443\u0447\u0435\u043D\u043E",
   author: "\u0410\u0432\u0442\u043E\u0440",
   authorArticles: "\u0421\u0442\u0430\u0442\u044C\u0438 \u044D\u0442\u043E\u0433\u043E \u0430\u0432\u0442\u043E\u0440\u0430",
   authorArticlesHeading: "\u0421\u0442\u0430\u0442\u044C\u0438 \u044D\u0442\u043E\u0433\u043E \u0430\u0432\u0442\u043E\u0440\u0430 ({n})",
@@ -62599,6 +62639,10 @@ var id_default = {
   articlesCount: "{n} artikel",
   articlesCountSuffix: " artikel",
   attachments: "Lampiran",
+  verifySourcesTitle: "Sumber dan verifikasi",
+  verifyMethodText: "Artikel ini diterbitkan setelah memeriksa sumber primer (pengumuman resmi, situs web resmi, akun media sosial resmi, dan sejenisnya) pada teks aslinya serta mencocokkan angka, tanggal, dan redaksinya.",
+  verifySourcesLabel: "Sumber",
+  verifyRetrievedLabel: "Diambil",
   author: "Penulis",
   authorArticles: "Artikel penulis ini",
   authorArticlesHeading: "Artikel penulis ini ({n})",
@@ -64295,6 +64339,10 @@ var th_default = {
   articlesCount: "{n} \u0E1A\u0E17\u0E04\u0E27\u0E32\u0E21",
   articlesCountSuffix: " \u0E1A\u0E17\u0E04\u0E27\u0E32\u0E21",
   attachments: "\u0E44\u0E1F\u0E25\u0E4C\u0E41\u0E19\u0E1A",
+  verifySourcesTitle: "\u0E41\u0E2B\u0E25\u0E48\u0E07\u0E17\u0E35\u0E48\u0E21\u0E32\u0E41\u0E25\u0E30\u0E01\u0E32\u0E23\u0E15\u0E23\u0E27\u0E08\u0E2A\u0E2D\u0E1A",
+  verifyMethodText: "\u0E1A\u0E17\u0E04\u0E27\u0E32\u0E21\u0E19\u0E35\u0E49\u0E40\u0E1C\u0E22\u0E41\u0E1E\u0E23\u0E48\u0E2B\u0E25\u0E31\u0E07\u0E08\u0E32\u0E01\u0E15\u0E23\u0E27\u0E08\u0E2A\u0E2D\u0E1A\u0E41\u0E2B\u0E25\u0E48\u0E07\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E1B\u0E10\u0E21\u0E20\u0E39\u0E21\u0E34 (\u0E1B\u0E23\u0E30\u0E01\u0E32\u0E28\u0E2D\u0E22\u0E48\u0E32\u0E07\u0E40\u0E1B\u0E47\u0E19\u0E17\u0E32\u0E07\u0E01\u0E32\u0E23 \u0E40\u0E27\u0E47\u0E1A\u0E44\u0E0B\u0E15\u0E4C\u0E17\u0E32\u0E07\u0E01\u0E32\u0E23 \u0E1A\u0E31\u0E0D\u0E0A\u0E35\u0E42\u0E0B\u0E40\u0E0A\u0E35\u0E22\u0E25\u0E21\u0E35\u0E40\u0E14\u0E35\u0E22\u0E17\u0E32\u0E07\u0E01\u0E32\u0E23 \u0E41\u0E25\u0E30\u0E2D\u0E37\u0E48\u0E19 \u0E46) \u0E08\u0E32\u0E01\u0E15\u0E49\u0E19\u0E09\u0E1A\u0E31\u0E1A \u0E41\u0E25\u0E30\u0E40\u0E17\u0E35\u0E22\u0E1A\u0E40\u0E04\u0E35\u0E22\u0E07\u0E15\u0E31\u0E27\u0E40\u0E25\u0E02 \u0E27\u0E31\u0E19\u0E17\u0E35\u0E48 \u0E41\u0E25\u0E30\u0E16\u0E49\u0E2D\u0E22\u0E04\u0E33\u0E41\u0E25\u0E49\u0E27",
+  verifySourcesLabel: "\u0E41\u0E2B\u0E25\u0E48\u0E07\u0E17\u0E35\u0E48\u0E21\u0E32",
+  verifyRetrievedLabel: "\u0E40\u0E27\u0E25\u0E32\u0E17\u0E35\u0E48\u0E40\u0E02\u0E49\u0E32\u0E16\u0E36\u0E07",
   author: "\u0E1C\u0E39\u0E49\u0E40\u0E02\u0E35\u0E22\u0E19",
   authorArticles: "\u0E1A\u0E17\u0E04\u0E27\u0E32\u0E21\u0E42\u0E14\u0E22\u0E1C\u0E39\u0E49\u0E40\u0E02\u0E35\u0E22\u0E19\u0E23\u0E32\u0E22\u0E19\u0E35\u0E49",
   authorArticlesHeading: "\u0E1A\u0E17\u0E04\u0E27\u0E32\u0E21\u0E42\u0E14\u0E22\u0E1C\u0E39\u0E49\u0E40\u0E02\u0E35\u0E22\u0E19\u0E23\u0E32\u0E22\u0E19\u0E35\u0E49 ({n})",
@@ -65991,6 +66039,10 @@ var vi_default = {
   articlesCount: "{n} b\xE0i vi\u1EBFt",
   articlesCountSuffix: " b\xE0i vi\u1EBFt",
   attachments: "T\u1EC7p \u0111\xEDnh k\xE8m",
+  verifySourcesTitle: "Ngu\u1ED3n v\xE0 ki\u1EC3m ch\u1EE9ng",
+  verifyMethodText: "B\xE0i vi\u1EBFt n\xE0y \u0111\u01B0\u1EE3c \u0111\u0103ng sau khi ki\u1EC3m tra ngu\u1ED3n th\xF4ng tin s\u01A1 c\u1EA5p (th\xF4ng b\xE1o ch\xEDnh th\u1EE9c, trang web ch\xEDnh th\u1EE9c, t\xE0i kho\u1EA3n m\u1EA1ng x\xE3 h\u1ED9i ch\xEDnh th\u1EE9c v\xE0 t\u01B0\u01A1ng t\u1EF1) \u1EDF b\u1EA3n g\u1ED1c, \u0111\u1ED3ng th\u1EDDi \u0111\u1ED1i chi\u1EBFu c\xE1c s\u1ED1 li\u1EC7u, ng\xE0y th\xE1ng v\xE0 c\xE1ch di\u1EC5n \u0111\u1EA1t.",
+  verifySourcesLabel: "Ngu\u1ED3n",
+  verifyRetrievedLabel: "Th\u1EDDi gian truy xu\u1EA5t",
   author: "T\xE1c gi\u1EA3",
   authorArticles: "B\xE0i vi\u1EBFt c\u1EE7a t\xE1c gi\u1EA3 n\xE0y",
   authorArticlesHeading: "B\xE0i vi\u1EBFt c\u1EE7a t\xE1c gi\u1EA3 n\xE0y ({n})",
@@ -68289,6 +68341,113 @@ function blobImageDims(blobKey) {
     dims = null;
   blobDimsCache.set(blobKey, dims);
   return dims;
+}
+var VERIFY_URL_CAP = 10;
+function extractVerification(body) {
+  const lines = body.split(`
+`);
+  let start = -1;
+  let startLevel = 4;
+  for (let i = 0;i < lines.length; i++) {
+    const m = /^(#{2,4})\s+.*\u51FA\u5178/.exec(lines[i] ?? "");
+    if (m) {
+      start = i;
+      startLevel = m[1].length;
+    }
+  }
+  let region;
+  let fallback = false;
+  if (start >= 0) {
+    let end = lines.length;
+    for (let i = start + 1;i < lines.length; i++) {
+      const h = /^(#{1,6})\s+/.exec(lines[i] ?? "");
+      if (h && h[1].length <= startLevel && !(lines[i] ?? "").includes("\u51FA\u5178")) {
+        end = i;
+        break;
+      }
+    }
+    region = lines.slice(start, end).join(`
+`);
+  } else {
+    fallback = true;
+    region = body;
+  }
+  const urls = [];
+  const seen = new Set;
+  const pushUrl = (raw) => {
+    const u = raw.trim().replace(/[.,\u3001\u3002\uFF09)\u300D\u300F]+$/u, "");
+    if (!/^https?:\/\//i.test(u))
+      return;
+    let host = "";
+    try {
+      host = new URL(u).hostname;
+    } catch {
+      return;
+    }
+    if (host === "parumenn.com" || host.endsWith(".parumenn.com"))
+      return;
+    if (/\.(?:jpe?g|png|gif|webp|svg|mp4|pdf)(?:[?#]|$)/i.test(u))
+      return;
+    if (seen.has(u))
+      return;
+    seen.add(u);
+    if (urls.length < VERIFY_URL_CAP)
+      urls.push(u);
+  };
+  const urlRe = /https?:\/\/[^\s)\]\uFF09\u300D\u3002\uFF08\u3001]+/g;
+  if (fallback) {
+    for (const line of region.split(`
+`)) {
+      const card = /:::card\s+(https?:\/\/\S+)/.exec(line);
+      if (card)
+        pushUrl(card[1]);
+      else if (line.includes("\u53D6\u5F97\u6642\u523B") || line.includes("\u51FA\u5178")) {
+        for (const m of line.matchAll(urlRe))
+          pushUrl(m[0]);
+      }
+    }
+  } else {
+    for (const m of region.matchAll(urlRe))
+      pushUrl(m[0]);
+  }
+  const retrieved = [];
+  const timeRe = /\u53D6\u5F97\u6642\u523B[^0-9\n]{0,14}?([0-9]{4}[-/\u5E74][0-9]{1,2}[-/\u6708][0-9]{1,2}\u65E5?(?:\s*[0-9]{1,2}[:\u6642][0-9]{0,2}\u5206?(?:\s*[\u301C~\uFF5E]\s*[0-9]{1,2}[:\u6642][0-9]{0,2}\u5206?)?)?(?:\s*JST)?(?:\s*(?:\u3054\u308D|\u9803))?)/g;
+  for (const m of region.matchAll(timeRe)) {
+    const t = m[1].trim();
+    if (t && !retrieved.includes(t) && retrieved.length < 3)
+      retrieved.push(t);
+  }
+  if (urls.length === 0 && retrieved.length === 0)
+    return null;
+  return { urls, retrieved };
+}
+function ssrVerificationBoxHtml(a, visibleBody, uiLang) {
+  const v = extractVerification(visibleBody);
+  if (!v)
+    return "";
+  const publishedDate = a.publishedAt ?? a.createdAt;
+  const modifiedDate = a.updatedAt.getTime() >= publishedDate.getTime() ? a.updatedAt : publishedDate;
+  const cjk = uiLang === "ja" || uiLang === "zh" || uiLang === "zh-Hant";
+  const colon = cjk ? "\uFF1A" : ": ";
+  const joiner = cjk ? "\u3001" : ", ";
+  const parts = [
+    `        <section style="border:1px solid #bbb;padding:14px 16px;margin:28px 0">`,
+    `          <h2 style="font-size:16px;margin:0 0 8px">${escapeHtml(ssrT(uiLang, "verifySourcesTitle"))}</h2>`,
+    `          <p style="font-size:13px;line-height:1.8;margin:0">${escapeHtml(ssrT(uiLang, "verifyMethodText"))}</p>`
+  ];
+  if (v.urls.length > 0) {
+    parts.push(`          <p style="font-size:13px;margin:10px 0 4px"><strong>${escapeHtml(ssrT(uiLang, "verifySourcesLabel"))}</strong></p>`, `          <ul style="font-size:13px;line-height:1.9;margin:0;padding-left:20px">`, ...v.urls.map((u) => `            <li><a href="${escapeHtml(u)}" rel="noreferrer" style="word-break:break-all">${escapeHtml(u)}</a></li>`), `          </ul>`);
+  }
+  if (v.retrieved.length > 0) {
+    parts.push(`          <p style="font-size:13px;margin:10px 0 0"><strong>${escapeHtml(ssrT(uiLang, "verifyRetrievedLabel"))}</strong>${colon}${escapeHtml(v.retrieved.join(joiner))}</p>`);
+  }
+  parts.push(`          <p style="font-size:13px;margin:6px 0 0"><strong>${escapeHtml(ssrT(uiLang, "lastUpdated"))}</strong>${colon}${escapeHtml(ssrFmtDate(modifiedDate, uiLang))}</p>`, `        </section>`);
+  return parts.join(`
+`) + `
+`;
+}
+function isDbTypeArticle(a) {
+  return a.category === "\u30C7\u30FC\u30BF\u30D9\u30FC\u30B9" || /DB|\u30C7\u30FC\u30BF\u30D9\u30FC\u30B9/.test(a.title);
 }
 function ssrImgHtml(alt, src, title, mediaUrls, imgState) {
   let resolved = src;
@@ -70829,6 +70988,13 @@ ${approvedComments.map((c) => `          <div>
       if (articleXHandle) {
         authorLd.sameAs = [`https://x.com/${articleXHandle}`];
       }
+      const publisherLd = {
+        "@type": "Organization",
+        name: portal.name,
+        url: `${PORTAL_BASE}/`,
+        logo: { "@type": "ImageObject", url: PLATFORM_ORG_LOGO_URL },
+        sameAs: PLATFORM_ORG_SAME_AS
+      };
       const jsonLd = [
         {
           "@context": "https://schema.org",
@@ -70839,13 +71005,7 @@ ${approvedComments.map((c) => `          <div>
           dateModified: modifiedDate.toISOString(),
           ...coverImage ? { image: coverImage } : {},
           author: authorLd,
-          publisher: {
-            "@type": "Organization",
-            name: portal.name,
-            url: `${PORTAL_BASE}/`,
-            logo: { "@type": "ImageObject", url: PLATFORM_ORG_LOGO_URL },
-            sameAs: PLATFORM_ORG_SAME_AS
-          },
+          publisher: publisherLd,
           mainEntityOfPage: `${site.base}${articlePathOf(a)}`,
           inLanguage: articleLangOf(a)
         },
@@ -70872,6 +71032,37 @@ ${approvedComments.map((c) => `          <div>
           ]
         }
       ];
+      if (isDbTypeArticle(a)) {
+        jsonLd.push({
+          "@context": "https://schema.org",
+          "@type": "Dataset",
+          name: a.title,
+          description: safeExcerpt(a),
+          url: `${site.base}${articlePathOf(a)}`,
+          datePublished: publishedDate.toISOString(),
+          dateModified: modifiedDate.toISOString(),
+          inLanguage: articleLangOf(a),
+          creator: publisherLd
+        });
+        const sectionNames = [];
+        for (const m of visibleBody.matchAll(/^##\s+(.+)$/gm)) {
+          const name = (m[1] ?? "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*_`#]/g, "").trim();
+          if (name && sectionNames.length < 30)
+            sectionNames.push(name);
+        }
+        if (sectionNames.length >= 3) {
+          jsonLd.push({
+            "@context": "https://schema.org",
+            "@type": "ItemList",
+            name: a.title,
+            itemListElement: sectionNames.map((name, i) => ({
+              "@type": "ListItem",
+              position: i + 1,
+              name
+            }))
+          });
+        }
+      }
       const jsonLdText = jsonLdTextOf(jsonLd);
       let hreflangExtra = "";
       try {
@@ -70906,6 +71097,7 @@ ${approvedComments.map((c) => `          <div>
         if (key)
           ogImageOverride = `${site.base}/blobs/${key}`;
       }
+      const verifyBoxHtml = ssrVerificationBoxHtml(a, visibleBody, uiLang);
       return new Response(pageHtml({
         title: ogTitle,
         description: ogDescription,
@@ -70928,7 +71120,7 @@ ${bylineHtml}
 ${fallbackNoticeHtml}${adSlotHtml(adSlots.top, "top")}${renderArticleBody(visibleBody, mediaUrls, !site.blog || site.blog.slug === LEGACY_BLOG_SLUG || site.blog.linkTrusted, true, pollDefs.length ? { articleId: a.id, states: pollStates } : null, { seen: 0 }, adSlots.inline, uiLang)}
 ${paywallHtml}
 ${adSlotHtml(adSlots.bottom, "bottom")}${adSlotHtml(adSlots.sidebar, "sidebar")}${tagsHtml}${attachmentsHtml}
-${likeHtml}
+${verifyBoxHtml}${likeHtml}
 ${pollDefs.length ? pollScriptHtml(a.id, uiLang) : ""}
 ${commentsHtml}
 ${prevNextHtml}
