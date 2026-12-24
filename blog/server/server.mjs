@@ -37277,7 +37277,7 @@ Sitemap: ${base}/news-sitemap.xml`;
       }).slice(0, 20).map(portalEntryOf);
       const featuredWanted = [
         ...new Set((await getRawSetting(ctx, "portal_featured_articles")).split(",").map((s) => Number.parseInt(s.trim(), 10)).filter((n) => Number.isInteger(n) && n > 0))
-      ].slice(0, 10);
+      ].slice(0, 20);
       const featuredByGroup = new Map;
       for (const rep of pickGroupRepresentatives(publishedRows.filter((a) => featuredWanted.includes(articleGroupIdOf(a)) && eligibleIds.has(a.blogId ?? 1)), args.displayLang)) {
         featuredByGroup.set(articleGroupIdOf(rep), rep);
@@ -70503,41 +70503,51 @@ async function handleResolvedInner(req, resolution, path, pathLang) {
       return new Response("not found", { status: 404 });
     const rows = await db.select().from(media).where(eq(media.blobKey, key));
     const mime = rows[0]?.mime ?? f.type ?? "application/octet-stream";
+    const negotiable = mime === "image/jpeg" || mime === "image/png";
+    const wantsWebp = negotiable && (req.headers.get("accept") ?? "").includes("image/webp");
+    const blobHeaders = (ct) => {
+      const h = {
+        "content-type": ct,
+        "cache-control": "public, max-age=604800"
+      };
+      if (negotiable)
+        h.vary = "Accept";
+      return h;
+    };
     const wParam = Number(url.searchParams.get("w") ?? "");
-    if (Number.isInteger(wParam) && wParam >= 32 && wParam <= 1600 && (mime === "image/png" || mime === "image/jpeg" || mime === "image/webp")) {
+    if ((mime === "image/png" || mime === "image/jpeg" || mime === "image/webp") && (Number.isInteger(wParam) && wParam >= 32 && wParam <= 1600 || wantsWebp)) {
       const dims = blobImageDims(key);
-      if (dims && dims.w > wParam) {
-        const variantPath = blobPath(`variants/w${wParam}/${key}`);
+      const targetW = Number.isInteger(wParam) && wParam >= 32 && wParam <= 1600 && dims && dims.w > wParam ? wParam : null;
+      if (targetW !== null || wantsWebp) {
+        const outMime = wantsWebp ? "image/webp" : mime;
+        const variantPath = wantsWebp ? blobPath(`variants/w${targetW ?? 0}webp/${key}`) : blobPath(`variants/w${targetW}/${key}`);
         if (!await Bun.file(variantPath).exists()) {
           try {
             const src = await f.arrayBuffer();
-            const h = Math.max(1, Math.round(dims.h * wParam / dims.w));
-            let pipeline = new Bun.Image(src).resize(wParam, h);
-            if (mime === "image/png")
+            let pipeline = new Bun.Image(src);
+            if (targetW !== null && dims) {
+              const h = Math.max(1, Math.round(dims.h * targetW / dims.w));
+              pipeline = pipeline.resize(targetW, h);
+            }
+            if (outMime === "image/png")
               pipeline = pipeline.png();
-            else if (mime === "image/jpeg")
+            else if (outMime === "image/jpeg")
               pipeline = pipeline.jpeg();
             else
               pipeline = pipeline.webp();
             const bytes = await pipeline.bytes();
             mkdirSync(join(variantPath, ".."), { recursive: true });
             await Bun.write(variantPath, bytes);
-            return new Response(bytes, {
-              headers: { "content-type": mime, "cache-control": "public, max-age=604800" }
-            });
+            return new Response(bytes, { headers: blobHeaders(outMime) });
           } catch {}
         }
         const vf = Bun.file(variantPath);
         if (await vf.exists()) {
-          return new Response(vf, {
-            headers: { "content-type": mime, "cache-control": "public, max-age=604800" }
-          });
+          return new Response(vf, { headers: blobHeaders(outMime) });
         }
       }
     }
-    return new Response(f, {
-      headers: { "content-type": mime, "cache-control": "public, max-age=604800" }
-    });
+    return new Response(f, { headers: blobHeaders(mime) });
   }
   if (path.startsWith("/attachments/")) {
     const id = Number.parseInt(path.slice("/attachments/".length), 10);
