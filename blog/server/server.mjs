@@ -67507,6 +67507,14 @@ function clearUserCookie() {
 function clearLegacyUserCookie() {
   return `${LEGACY_USER_COOKIE}=; ${COOKIE_ATTRS}; Max-Age=0`;
 }
+var SESSION_HINT_COOKIE = "blog_session_hint";
+var SESSION_HINT_ATTRS = "Secure; SameSite=Lax; Path=/; Domain=.parumenn.com";
+function setSessionHintCookie() {
+  return `${SESSION_HINT_COOKIE}=1; ${SESSION_HINT_ATTRS}; Max-Age=${7 * 24 * 60 * 60}`;
+}
+function clearSessionHintCookie() {
+  return `${SESSION_HINT_COOKIE}=; ${SESSION_HINT_ATTRS}; Max-Age=0`;
+}
 var SESSION_ISSUING_ACTIONS = new Set([
   "login",
   "verifyRegistration",
@@ -68153,7 +68161,7 @@ function pageHtml(opts) {
   const ssrFonts = ssrFontPresentation(requestSsrStorage.getStore()?.fonts, requestSsrStorage.getStore()?.ownerPaid ?? false);
   const uiLangCode = opts.uiLang ?? PLATFORM_LANG;
   const langOptions = LANGUAGE_REGISTRY.map((l) => `<option value="${escapeHtml(l.code)}"${l.code === uiLangCode ? " selected" : ""}>${escapeHtml(l.label)}</option>`).join("");
-  const ssrHeader = `<header class="ssr-header"><div class="ssr-header-row"><a class="ssr-brand" href="${PORTAL_BASE}/" aria-label="${escapeHtml(ssrT(uiLangCode, "portalTopAria"))}"><img class="ssr-logo-light" src="/logo.svg" alt="" style="height:40px;width:auto;max-width:55vw" /><img class="ssr-logo-dark" src="/logo-dark.svg" alt="" style="height:40px;width:auto;max-width:55vw" /></a><form class="ssr-search" id="ssr-search" role="search"><input type="search" id="ssr-search-q" placeholder="${escapeHtml(ssrT(uiLangCode, "searchPlaceholder"))}" aria-label="${escapeHtml(ssrT(uiLangCode, "searchAria"))}" /><button type="submit" aria-label="${escapeHtml(ssrT(uiLangCode, "navSearch"))}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.8-3.8" /></svg></button></form><div class="ssr-tools"><label class="ssr-lang"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c2.5 2.6 3.9 5.7 3.9 9s-1.4 6.4-3.9 9c-2.5-2.6-3.9-5.7-3.9-9S9.5 5.6 12 3Z" /></svg><select id="ssr-lang" aria-label="${escapeHtml(ssrT(uiLangCode, "languageLabel"))}">${langOptions}</select></label><button class="ssr-iconbtn" id="ssr-theme" type="button" aria-label="${escapeHtml(ssrT(uiLangCode, "themeToDark"))}">\u263E</button><span class="ssr-session" id="ssr-session"><a class="ssr-btn ssr-btn-ghost" href="/#/login">${escapeHtml(ssrT(uiLangCode, "loginLabel"))}</a><a class="ssr-btn ssr-btn-solid" href="/#/register">${escapeHtml(ssrT(uiLangCode, "registerLabel"))}</a></span></div></div></header><script nonce="${cspNonceSync()}">(function(){var L={myPage:${JSON.stringify(ssrT(uiLangCode, "myPageTitle"))},dash:${JSON.stringify(ssrT(uiLangCode, "dashboardLabel"))},toDark:${JSON.stringify(ssrT(uiLangCode, "themeToDark"))},toLight:${JSON.stringify(ssrT(uiLangCode, "themeToLight"))}};var sel=document.getElementById("ssr-lang");if(sel){sel.addEventListener("change",function(){var code=sel.value;var base="ml_lang="+encodeURIComponent(code)+"; path=/; max-age=31536000; samesite=lax";document.cookie=base;if(/(^|\\.)parumenn\\.com$/.test(location.hostname)){document.cookie=base+"; domain=.parumenn.com";}var prefixes=["en","zh","ko","zh-hant","es","fr","de","pt","ru","id","th","vi","ja"];var seg=location.pathname.split("/").filter(Boolean);if(seg.length&&prefixes.indexOf(seg[0].toLowerCase())>=0){seg.shift();}var p=code==="ja"?"":code.toLowerCase();var target="/"+(p?p+"/":"")+seg.join("/");location.href=target+location.search;});}var tb=document.getElementById("ssr-theme");function syncThemeBtn(){if(!tb)return;var dark=document.documentElement.getAttribute("data-theme")==="dark";tb.textContent=dark?"\u2600":"\u263E";tb.setAttribute("aria-label",dark?L.toLight:L.toDark);}if(tb){syncThemeBtn();tb.addEventListener("click",function(){var dark=document.documentElement.getAttribute("data-theme")==="dark";var next=dark?"light":"dark";document.documentElement.setAttribute("data-theme",next);try{localStorage.setItem("blog-theme",next);}catch(e){}syncThemeBtn();});}var sf=document.getElementById("ssr-search");if(sf){sf.addEventListener("submit",function(ev){ev.preventDefault();var q=document.getElementById("ssr-search-q").value;location.href="/#/search"+(q?"?q="+encodeURIComponent(q):"");});}fetch("/actions",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({action:"getSession",args:{token:""}})}).then(function(r){return r.json();}).then(function(j){var u=j&&j.data&&j.data.user;var box=document.getElementById("ssr-session");if(u&&box){box.innerHTML="";var a1=document.createElement("a");a1.className="ssr-btn ssr-btn-ghost";a1.href="/#/mypage";a1.textContent=L.myPage;var a2=document.createElement("a");a2.className="ssr-btn ssr-btn-solid";a2.href="/#/dashboard";a2.textContent=L.dash;box.appendChild(a1);box.appendChild(a2);}}).catch(function(){});})();</script>`;
+  const ssrHeader = `<header class="ssr-header"><div class="ssr-header-row"><a class="ssr-brand" href="${PORTAL_BASE}/" aria-label="${escapeHtml(ssrT(uiLangCode, "portalTopAria"))}"><img class="ssr-logo-light" src="/logo.svg" alt="" style="height:40px;width:auto;max-width:55vw" /><img class="ssr-logo-dark" src="/logo-dark.svg" alt="" style="height:40px;width:auto;max-width:55vw" /></a><form class="ssr-search" id="ssr-search" role="search"><input type="search" id="ssr-search-q" placeholder="${escapeHtml(ssrT(uiLangCode, "searchPlaceholder"))}" aria-label="${escapeHtml(ssrT(uiLangCode, "searchAria"))}" /><button type="submit" aria-label="${escapeHtml(ssrT(uiLangCode, "navSearch"))}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.8-3.8" /></svg></button></form><div class="ssr-tools"><label class="ssr-lang"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c2.5 2.6 3.9 5.7 3.9 9s-1.4 6.4-3.9 9c-2.5-2.6-3.9-5.7-3.9-9S9.5 5.6 12 3Z" /></svg><select id="ssr-lang" aria-label="${escapeHtml(ssrT(uiLangCode, "languageLabel"))}">${langOptions}</select></label><button class="ssr-iconbtn" id="ssr-theme" type="button" aria-label="${escapeHtml(ssrT(uiLangCode, "themeToDark"))}">\u263E</button><span class="ssr-session" id="ssr-session"><a class="ssr-btn ssr-btn-ghost" href="/#/login">${escapeHtml(ssrT(uiLangCode, "loginLabel"))}</a><a class="ssr-btn ssr-btn-solid" href="/#/register">${escapeHtml(ssrT(uiLangCode, "registerLabel"))}</a></span></div></div></header><script nonce="${cspNonceSync()}">(function(){var L={myPage:${JSON.stringify(ssrT(uiLangCode, "myPageTitle"))},dash:${JSON.stringify(ssrT(uiLangCode, "dashboardLabel"))},toDark:${JSON.stringify(ssrT(uiLangCode, "themeToDark"))},toLight:${JSON.stringify(ssrT(uiLangCode, "themeToLight"))}};var sel=document.getElementById("ssr-lang");if(sel){sel.addEventListener("change",function(){var code=sel.value;var base="ml_lang="+encodeURIComponent(code)+"; path=/; max-age=31536000; samesite=lax";document.cookie=base;if(/(^|\\.)parumenn\\.com$/.test(location.hostname)){document.cookie=base+"; domain=.parumenn.com";}var prefixes=["en","zh","ko","zh-hant","es","fr","de","pt","ru","id","th","vi","ja"];var seg=location.pathname.split("/").filter(Boolean);if(seg.length&&prefixes.indexOf(seg[0].toLowerCase())>=0){seg.shift();}var p=code==="ja"?"":code.toLowerCase();var target="/"+(p?p+"/":"")+seg.join("/");location.href=target+location.search;});}var tb=document.getElementById("ssr-theme");function syncThemeBtn(){if(!tb)return;var dark=document.documentElement.getAttribute("data-theme")==="dark";tb.textContent=dark?"\u2600":"\u263E";tb.setAttribute("aria-label",dark?L.toLight:L.toDark);}if(tb){syncThemeBtn();tb.addEventListener("click",function(){var dark=document.documentElement.getAttribute("data-theme")==="dark";var next=dark?"light":"dark";document.documentElement.setAttribute("data-theme",next);try{localStorage.setItem("blog-theme",next);}catch(e){}syncThemeBtn();});}var sf=document.getElementById("ssr-search");if(sf){sf.addEventListener("submit",function(ev){ev.preventDefault();var q=document.getElementById("ssr-search-q").value;location.href="/#/search"+(q?"?q="+encodeURIComponent(q):"");});}if(/(^|; )blog_session_hint=1/.test(document.cookie)){fetch("/actions",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({action:"getSession",args:{token:""}})}).then(function(r){return r.json();}).then(function(j){var u=j&&j.data&&j.data.user;var box=document.getElementById("ssr-session");if(u&&box){box.innerHTML="";var a1=document.createElement("a");a1.className="ssr-btn ssr-btn-ghost";a1.href="/#/mypage";a1.textContent=L.myPage;var a2=document.createElement("a");a2.className="ssr-btn ssr-btn-solid";a2.href="/#/dashboard";a2.textContent=L.dash;box.appendChild(a1);box.appendChild(a2);}}).catch(function(){});}})();</script>`;
   return `<!doctype html>
 <html lang="${escapeHtml(opts.uiLang ?? opts.lang ?? "ja")}">
   <head>
@@ -70343,25 +70351,34 @@ async function handleResolvedInner(req, resolution, path, pathLang) {
       };
       const data = await requestIpStorage.run(sourceIpOf(req), () => requestAdminTokenStorage.run(adminCookieToken(req), () => requestUserTokenStorage.run(userCookieToken(req), () => requestMetaStorage.run(meta, () => requestVisitorStorage.run(visitor, () => requestApiKeyCandidatesStorage.run(apiKeyCandidates, () => requestPvExcludeStorage.run(pvExclude, () => callAction(body.action, actionArgs))))))));
       const headers = { "content-type": "application/json" };
+      const setCookies = [];
       let outData = data;
-      let clearLegacySessionCookie = false;
       if (SESSION_ISSUING_ACTIONS.has(body.action) && data !== null && typeof data === "object" && typeof data.sessionToken === "string" && data.sessionToken) {
-        headers["set-cookie"] = setUserCookie(data.sessionToken);
+        setCookies.push(setUserCookie(data.sessionToken));
+        setCookies.push(setSessionHintCookie());
         outData = { ...data, sessionToken: "" };
       } else if (body.action === "logout" || body.action === "deleteAccount") {
-        headers["set-cookie"] = clearUserCookie();
-        clearLegacySessionCookie = true;
+        setCookies.push(clearUserCookie());
+        setCookies.push(clearLegacyUserCookie());
+        setCookies.push(clearSessionHintCookie());
       } else if ((body.action === "adminLogin" || body.action === "setAdminPasscode") && data !== null && typeof data === "object" && typeof data.token === "string" && data.token) {
-        headers["set-cookie"] = setAdminCookie(data.token);
+        setCookies.push(setAdminCookie(data.token));
+        setCookies.push(setSessionHintCookie());
         outData = { ...data, token: "" };
       } else if (body.action === "adminLogout") {
-        headers["set-cookie"] = clearAdminCookie();
+        setCookies.push(clearAdminCookie());
+        setCookies.push(clearSessionHintCookie());
       } else if (visitor && !presentedVisitor) {
-        headers["set-cookie"] = setVisitorCookie(visitor);
+        setCookies.push(setVisitorCookie(visitor));
       }
-      if (clearLegacySessionCookie) {
+      if (body.action === "getSession") {
+        const sessionUser = data !== null && typeof data === "object" ? data.user : null;
+        setCookies.push(sessionUser ? setSessionHintCookie() : clearSessionHintCookie());
+      }
+      if (setCookies.length > 0) {
         const hdrs = new Headers(headers);
-        hdrs.append("set-cookie", clearLegacyUserCookie());
+        for (const cookie of setCookies)
+          hdrs.append("set-cookie", cookie);
         return new Response(JSON.stringify({ data: outData }), { headers: hdrs });
       }
       return new Response(JSON.stringify({ data: outData }), { headers });
