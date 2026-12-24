@@ -68095,13 +68095,20 @@ function ssrMonthLabel(lang, year, month) {
 function ssrBlogIdentity(blog, mediaKeys, compact = false, lang = PLATFORM_LANG) {
   const logo = logoSrcFor(blog, mediaKeys, lang);
   const hasOwnLogo = logo !== "/logo.svg";
+  let logoSrc = logo;
+  let logoResponsiveAttrs = "";
+  if (hasOwnLogo && logo.startsWith("/blobs/")) {
+    const sep = logo.includes("?") ? "&" : "?";
+    logoSrc = `${logo}${sep}w=128`;
+    logoResponsiveAttrs = ` srcset="${escapeHtml(`${logo}${sep}w=128 128w, ${logo}${sep}w=256 256w`)}" sizes="56px"`;
+  }
   const name = blogNameFor(blog, lang);
   const description = blogDescriptionFor(blog, lang);
   if (compact) {
-    return `<p>${hasOwnLogo ? `<img src="${escapeHtml(logo)}" alt="" width="24" height="24" /> ` : ""}<a href="/">${escapeHtml(name)}</a></p>`;
+    return `<p>${hasOwnLogo ? `<img src="${escapeHtml(logoSrc)}" alt="" width="24" height="24"${logoResponsiveAttrs} /> ` : ""}<a href="/">${escapeHtml(name)}</a></p>`;
   }
   return `<section aria-label="${escapeHtml(ssrT(lang, "blogInfoLabel"))}">
-    ${hasOwnLogo ? `<p><img src="${escapeHtml(logo)}" alt="" width="56" height="56" /></p>` : ""}
+    ${hasOwnLogo ? `<p><img src="${escapeHtml(logoSrc)}" alt="" width="56" height="56"${logoResponsiveAttrs} /></p>` : ""}
     <h1><a href="/">${escapeHtml(name)}</a></h1>
     ${description ? `<p>${escapeHtml(description)}</p>` : ""}
     <nav><a href="/">${ssrT(lang, "navHome")}</a> / <a href="/archive">${ssrT(lang, "navArchive")}</a> / <a href="/search">${ssrT(lang, "navSearch")}</a></nav>
@@ -68305,11 +68312,16 @@ function ssrImgHtml(alt, src, title, mediaUrls, imgState) {
     imgState.seen += 1;
   const loading = isFirst ? ` loading="eager" fetchpriority="high"` : ` loading="lazy"`;
   let displaySrc = resolved;
+  let responsiveAttrs = "";
   if (resolved.startsWith("/blobs/")) {
     const variantW = width && width <= 60 ? 768 : 1200;
-    displaySrc = `${resolved}${resolved.includes("?") ? "&" : "?"}w=${variantW}`;
+    const sep = resolved.includes("?") ? "&" : "?";
+    displaySrc = `${resolved}${sep}w=${variantW}`;
+    const srcset = [480, 768, 1200].map((w) => `${resolved}${sep}w=${w} ${w}w`).join(", ");
+    const sizes = width ? `(max-width: 760px) calc(${width}vw - ${Math.round(width * 0.32)}px), ${Math.round(728 * width / 100)}px` : "(max-width: 760px) calc(100vw - 32px), 728px";
+    responsiveAttrs = ` srcset="${escapeHtml(srcset)}" sizes="${sizes}"`;
   }
-  return `<img src="${escapeHtml(displaySrc)}" alt="${escapeHtml(effAlt)}"${loading}${dimsAttr}${style} />`;
+  return `<img src="${escapeHtml(displaySrc)}" alt="${escapeHtml(effAlt)}"${loading}${dimsAttr}${style}${responsiveAttrs} />`;
 }
 function plainText(mdText) {
   return mdText.replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*`>]/g, "").trim();
