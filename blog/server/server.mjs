@@ -32100,7 +32100,44 @@ var RELATED_GENERIC_TAGS = new Set([
   "\u307E\u3068\u3081",
   "\u6700\u65B0",
   "k-pop",
-  "\u30A2\u30A4\u30C9\u30EB"
+  "\u30A2\u30A4\u30C9\u30EB",
+  "ticket",
+  "tickets",
+  "tiket",
+  "ingresso",
+  "ingressos",
+  "goods",
+  "merch",
+  "\uAD7F\uC988",
+  "\u5468\u8FB9",
+  "\u0E2A\u0E34\u0E19\u0E04\u0E49\u0E32",
+  "\u043C\u0435\u0440\u0447",
+  "deadline",
+  "prazo",
+  "prazos",
+  "\u622A\u6B62\u65E5\u671F",
+  "h\u1EA1n ch\xF3t",
+  "tenggat",
+  "date limite",
+  "\u0E01\u0E33\u0E2B\u0E19\u0E14\u0E2A\u0E48\u0E07",
+  "frist",
+  "\u0434\u0435\u0434\u043B\u0430\u0439\u043D\u044B",
+  "vote",
+  "voting",
+  "vota\xE7\xE3o",
+  "\uD22C\uD45C",
+  "birthday",
+  "\u751F\u65E5",
+  "\u0E27\u0E31\u0E19\u0E40\u0E01\u0E34\u0E14",
+  "geburtstag",
+  "aniversario",
+  "anivers\xE1rio",
+  "\uC0DD\uC77C",
+  "news",
+  "event",
+  "live",
+  "concert",
+  "music"
 ]);
 function sharedSpecificTags(a, b) {
   const generic = (t) => RELATED_GENERIC_TAGS.has(t.trim().toLowerCase());
@@ -35672,8 +35709,9 @@ var Actions = {
       let railCrossTotals = new Map;
       if (railTopicSlugs.length > 0) {
         const eligibleBlogIds = new Set(railBlogRows.filter((b) => railTopicSlugs.includes(b.slug) && b.status === "active" && !b.deletedAt && (b.indexable || b.slug === LEGACY_BLOG_SLUG)).map((b) => b.id));
-        railCrossPool = (await db.select().from(articles).where(eq(articles.status, "published"))).filter((a) => eligibleBlogIds.has(a.blogId ?? 1) && (a.blogId ?? 1) !== (row.blogId ?? 1) && articleLangOf(a) === servedLang && isPubliclyIndexed(a));
-        railCrossTotals = groupViewTotalsOf(railCrossPool);
+        const crossPublished = (await db.select().from(articles).where(eq(articles.status, "published"))).filter((a) => eligibleBlogIds.has(a.blogId ?? 1));
+        railCrossPool = crossPublished.filter((a) => (a.blogId ?? 1) !== (row.blogId ?? 1) && articleLangOf(a) === servedLang && isPubliclyIndexed(a));
+        railCrossTotals = groupViewTotalsOf(crossPublished);
       }
       const railPicks = pickRelatedRail({
         self: row,
