@@ -69173,7 +69173,8 @@ function getSpaHtml(head) {
     `<meta name="csp-nonce" content="__CSP_NONCE__" />`,
     `<script nonce="__CSP_NONCE__">try{var t=localStorage.getItem("blog-theme");var d=t==="dark"||(t!=="light"&&window.matchMedia&&matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.setAttribute("data-theme",d?"dark":"light")}catch(e){}</script>`,
     `<link rel="canonical" href="${escapeHtml(head.canonical)}" />`,
-    ...head.jsonLd ? [`<script type="application/ld+json">${head.jsonLd}</script>`] : []
+    ...head.jsonLd ? [`<script type="application/ld+json">${head.jsonLd}</script>`] : [],
+    `<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-${ADSENSE_CLIENT}" crossorigin="anonymous"></script>`
   ].join(`
     `);
   html = html.replace("</head>", `    ${extra}
@@ -69453,10 +69454,14 @@ var PORTAL_BASE = "https://blog.parumenn.com";
 var PLATFORM_ORG_NAME = "\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9";
 var PLATFORM_ORG_LOGO_URL = `${PORTAL_BASE}/logo.svg`;
 var PLATFORM_ORG_SAME_AS = ["https://x.com/blogparumenn"];
-function staticPages(pathname, site, logoSrc, uiLang = PLATFORM_LANG) {
+function staticPages(pathname, site, logoSrc, uiLang = PLATFORM_LANG, campaignPeriod = null) {
   const SITE_TITLE = site.title;
   if (pathname === "/campaign/parukichi-stamp") {
     const cpt = (key, vars) => ssrT(uiLang, key, vars);
+    const cpBadgePeriodText = campaignPeriod && campaignPeriod.start && campaignPeriod.end ? cpt("cpPeriod", {
+      start: campaignPeriod.start,
+      end: campaignPeriod.end
+    }) : cpt("cpBadgePeriod");
     const cpTitleSep = ["ja", "zh", "zh-Hant", "ko"].includes(uiLang) ? "" : " ";
     const cpCheckIc = `<span class="cp-check-ic"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg></span>`;
     const cpSteps = [
@@ -69672,7 +69677,6 @@ main{padding:0}
       siteName: SITE_TITLE,
       logoSrc,
       uiLang,
-      noindex: true,
       headExtra: `<style>${cpCss}</style>`,
       body: `      <div class="cp">
         <section class="cp-hero">
@@ -69684,7 +69688,7 @@ main{padding:0}
             <p class="cp-hero-lead">${cpt("cpLead")}</p>
             <div class="cp-badges">
               <span class="cp-badge cp-badge-prize"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="8" width="18" height="4"/><path d="M5 12v9h14v-9"/><path d="M12 8v13"/><path d="M12 8c-4.2 0-4.8-4.2-2.6-4.7C11.2 2.9 12 5 12 8Zm0 0c4.2 0 4.8-4.2 2.6-4.7C12.8 2.9 12 5 12 8Z"/></svg>${cpt("cpBadgePrize")}</span>
-              <span class="cp-badge cp-badge-period"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 10.5h18"/></svg>${cpt("cpBadgePeriod")}</span>
+              <span class="cp-badge cp-badge-period"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 10.5h18"/></svg>${cpBadgePeriodText}</span>
             </div>
             <div class="cp-hero-ctas">
               <button type="button" class="cp-btn cp-btn-primary" data-cp-open>${cpt("cpJoinBtn")}</button>
@@ -69978,6 +69982,7 @@ ${cpNotesHtml}
         <li>\u304A\u554F\u3044\u5408\u308F\u305B\u30FB\u7533\u7ACB\u3066\u306B\u95A2\u3059\u308B\u60C5\u5831: \u9001\u4FE1\u3055\u308C\u305F\u304A\u540D\u524D\u30FB\u30E1\u30FC\u30EB\u30A2\u30C9\u30EC\u30B9\u30FB\u30E1\u30C3\u30BB\u30FC\u30B8\u3001\u524A\u9664\u7533\u7ACB\u3066\u7B49\u306E\u5185\u5BB9\u3068\u5BFE\u5FDC\u8A18\u9332</li>
         <li>\u30E2\u30C7\u30EC\u30FC\u30B7\u30E7\u30F3\u8A18\u9332: \u898F\u7D04\u9055\u53CD\u7B49\u3078\u306E\u5BFE\u5FDC\u3092\u884C\u3063\u305F\u5834\u5408\u306E\u3001\u305D\u306E\u5185\u5BB9\u3068\u7D4C\u7DEF\u306E\u8A18\u9332</li>
         <li>\u5229\u7528\u72B6\u6CC1: \u30A2\u30AF\u30BB\u30B9\u30ED\u30B0\u3001Cookie\u3001\u95B2\u89A7\u5C65\u6B74\u7B49\u306E\u6280\u8853\u60C5\u5831</li>
+        <li>\u7AEF\u672B\u60C5\u5831: \u753B\u9762\u306E\u5927\u304D\u3055\u3001\u30BF\u30A4\u30E0\u30BE\u30FC\u30F3\u3001\u8A00\u8A9E\u8A2D\u5B9A\u3001\u30D6\u30E9\u30A6\u30B6\u306E\u63CF\u753B\u7279\u6027\uFF08Canvas\u7B49\uFF09\u304B\u3089\u751F\u6210\u3055\u308C\u308B\u8B58\u5225\u60C5\u5831\u3001IP\u30A2\u30C9\u30EC\u30B9\u3001\u30E6\u30FC\u30B6\u30FC\u30A8\u30FC\u30B8\u30A7\u30F3\u30C8\u6587\u5B57\u5217\uFF08\u4E3B\u306B\u30AD\u30E3\u30F3\u30DA\u30FC\u30F3\u7B49\u306E\u4E0D\u6B63\u9632\u6B62\u306E\u305F\u3081\u306B\u53D6\u5F97\u3057\u307E\u3059\uFF09</li>
       </ul>
       <h2>2. \u5229\u7528\u76EE\u7684</h2>
       <p>\u53D6\u5F97\u3057\u305F\u60C5\u5831\u306F\u3001\u6B21\u306E\u76EE\u7684\u3067\u5229\u7528\u3057\u307E\u3059\u3002</p>
@@ -69988,6 +69993,7 @@ ${cpNotesHtml}
         <li>\u5229\u7528\u898F\u7D04\u9055\u53CD\u30FB\u6A29\u5229\u4FB5\u5BB3\u7B49\u3078\u306E\u5BFE\u5FDC\uFF08\u8A18\u4E8B\u306E\u975E\u516C\u958B\u5316\u3001\u30A2\u30AB\u30A6\u30F3\u30C8\u505C\u6B62\u7B49\u306E\u63AA\u7F6E\u3092\u542B\u307F\u307E\u3059\uFF09</li>
         <li>\u6A29\u5229\u8005\u304B\u3089\u306E\u524A\u9664\u7533\u7ACB\u3066\u30FB\u958B\u793A\u8ACB\u6C42\u7B49\u3078\u306E\u5BFE\u5FDC</li>
         <li>\u304A\u554F\u3044\u5408\u308F\u305B\u3078\u306E\u56DE\u7B54\u3001\u4E0D\u6B63\u30A2\u30AF\u30BB\u30B9\u30FB\u30B9\u30D1\u30E0\u3078\u306E\u5BFE\u7B56\u3001\u30B5\u30FC\u30D3\u30B9\u306E\u6539\u5584</li>
+        <li>\u30AD\u30E3\u30F3\u30DA\u30FC\u30F3\u7B49\u306E\u7279\u5178\u65BD\u7B56\u306B\u304A\u3051\u308B\u3001\u91CD\u8907\u5FDC\u52DF\u30FB\u4E0D\u6B63\u53C2\u52A0\u305D\u306E\u4ED6\u306E\u4E0D\u6B63\u884C\u70BA\u306E\u691C\u51FA\u3068\u9632\u6B62\uFF08\u7AEF\u672B\u60C5\u5831\u3092\u7528\u3044\u307E\u3059\uFF09</li>
       </ul>
       <h2>3. \u7B2C\u4E09\u8005\u3078\u306E\u63D0\u4F9B</h2>
       <p>\u904B\u55B6\u8005\u306F\u3001\u53D6\u5F97\u3057\u305F\u60C5\u5831\u3092\u7B2C\u4E09\u8005\u3078\u8CA9\u58F2\u3057\u307E\u305B\u3093\u3002\u6B21\u306E\u5834\u5408\u3092\u9664\u304D\u3001\u672C\u4EBA\u306E\u540C\u610F\u306A\u304F\u7B2C\u4E09\u8005\u306B\u63D0\u4F9B\u3057\u307E\u305B\u3093\u3002</p>
@@ -71528,7 +71534,20 @@ ${list}
   if (path === "/about" || path === "/editorial" || path === "/privacy" || path === "/terms" || path === "/policy" || path === "/takedown" || path === "/contact" || path === "/tokushoho" || path === "/api-guide" || path === "/campaign/parukichi-stamp") {
     const mediaRowsForStatic = await db.select().from(media);
     const staticUiLang = resolveSsrUiLang(req);
-    staticPage = staticPages(path, { ...site, title: ssrSiteTitle(site, staticUiLang) }, logoSrcFor(site.blog, new Map(mediaRowsForStatic.map((m) => [m.id, m.blobKey])), staticUiLang), staticUiLang);
+    let campaignPeriod = null;
+    if (path === "/campaign/parukichi-stamp") {
+      try {
+        const rows = await db.select().from(settings);
+        const get = (k) => (rows.find((r) => r.key === k)?.value ?? "").trim();
+        campaignPeriod = {
+          start: get("campaign_stamp_start"),
+          end: get("campaign_stamp_end")
+        };
+      } catch {
+        campaignPeriod = null;
+      }
+    }
+    staticPage = staticPages(path, { ...site, title: ssrSiteTitle(site, staticUiLang) }, logoSrcFor(site.blog, new Map(mediaRowsForStatic.map((m) => [m.id, m.blobKey])), staticUiLang), staticUiLang, campaignPeriod);
   }
   if (staticPage) {
     return new Response(staticPage, {
