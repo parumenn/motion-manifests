@@ -70804,7 +70804,8 @@ ${approvedComments.map((c) => `          <div>
             "@type": "Organization",
             name: portal.name,
             url: `${PORTAL_BASE}/`,
-            logo: { "@type": "ImageObject", url: `${PORTAL_BASE}/logo.svg` }
+            logo: { "@type": "ImageObject", url: PLATFORM_ORG_LOGO_URL },
+            sameAs: PLATFORM_ORG_SAME_AS
           },
           mainEntityOfPage: `${site.base}${articlePathOf(a)}`,
           inLanguage: articleLangOf(a)
