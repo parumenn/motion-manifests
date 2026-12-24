@@ -69021,11 +69021,24 @@ function spaHeadFor(resolution, site, noindex, lang = PLATFORM_LANG, mediaKeys) 
       noindex,
       jsonLd: jsonLdTextOf({
         "@context": "https://schema.org",
-        "@type": "WebSite",
-        name: resolution.name,
-        url: `${site.base}/`,
-        description: portalDesc,
-        inLanguage: lang
+        "@graph": [
+          {
+            "@type": "Organization",
+            "@id": `${PORTAL_BASE}/#organization`,
+            name: PLATFORM_ORG_NAME,
+            url: `${PORTAL_BASE}/`,
+            logo: { "@type": "ImageObject", url: PLATFORM_ORG_LOGO_URL },
+            sameAs: PLATFORM_ORG_SAME_AS
+          },
+          {
+            "@type": "WebSite",
+            name: resolution.name,
+            url: `${site.base}/`,
+            description: portalDesc,
+            inLanguage: lang,
+            publisher: { "@id": `${PORTAL_BASE}/#organization` }
+          }
+        ]
       })
     };
   }
@@ -69045,7 +69058,13 @@ function spaHeadFor(resolution, site, noindex, lang = PLATFORM_LANG, mediaKeys) 
       url: `${site.base}/`,
       description,
       inLanguage: lang,
-      publisher: { "@type": "Organization", name: "\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9", url: `${PORTAL_BASE}/` }
+      publisher: {
+        "@type": "Organization",
+        name: PLATFORM_ORG_NAME,
+        url: `${PORTAL_BASE}/`,
+        logo: { "@type": "ImageObject", url: PLATFORM_ORG_LOGO_URL },
+        sameAs: PLATFORM_ORG_SAME_AS
+      }
     }),
     ogImage: mediaKeys ? blogTopOgImageFor(site.blog, mediaKeys, lang, site.base) || undefined : undefined
   };
@@ -69252,6 +69271,9 @@ ${perBlog}
   });
 }
 var PORTAL_BASE = "https://blog.parumenn.com";
+var PLATFORM_ORG_NAME = "\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9";
+var PLATFORM_ORG_LOGO_URL = `${PORTAL_BASE}/logo.svg`;
+var PLATFORM_ORG_SAME_AS = ["https://x.com/blogparumenn"];
 function staticPages(pathname, site, logoSrc, uiLang = PLATFORM_LANG) {
   const SITE_TITLE = site.title;
   if (pathname === "/campaign/parukichi-stamp") {
