@@ -37,7 +37,18 @@ data:
       location = /favicon.ico { try_files /favicon.ico =404; }
       location = /favicon.png { try_files /favicon.png =404; }
       location = /apple-touch-icon.png { try_files /apple-touch-icon.png =404; }
-      location = /sitemap.xml { return 301 https://blog.parumenn.com/sitemap.xml$is_args$args; }
+      # S12 (2026-12-25): /sitemap.xml must not 301 to another host.
+      # Search Console's sitemap fetcher reached the origin, got the
+      # cross-host 301 and reported 'could not fetch' (access log
+      # verified). Serve the blog sitemap body via blog-svc instead.
+      location = /sitemap.xml {
+        resolver 10.96.0.10 valid=300s;
+        set $blog_svc blog-svc.default.svc.cluster.local:8080;
+        proxy_pass http://$blog_svc;
+        proxy_set_header Host blog.parumenn.com;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+      }
       location = /feed.xml { return 301 https://blog.parumenn.com/feed.xml$is_args$args; }
       location = /about.html { return 301 https://blog.parumenn.com/about$is_args$args; }
       location = /privacy.html { return 301 https://blog.parumenn.com/privacy$is_args$args; }
@@ -88,7 +99,7 @@ spec:
         app: portal-app
       annotations:
         # ConfigMap(default.conf) の sha256。conf 変更時は必ず更新し Pod をロールさせる。
-        checksum/portal-nginx-conf: "48511350c9cc881b0fbfb1a37eaae1e9ffb15cd71c05530cbb7f2a225a1a5b66"
+        checksum/portal-nginx-conf: "d249c0d1fb52ec94599ba82b65bed10dd20e8e2e3f534b4621a2b4d82ca0d535"
     spec:
       containers:
       - name: git-sync
