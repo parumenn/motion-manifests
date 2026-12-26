@@ -1,0 +1,19 @@
+# parumenn.com
+
+> 個人で開発・運用しているWebサービスのポータルサイト。メモアプリ「Motion」、ステータスボード「MyBoard」、テーマ別アイテム紹介「テーマ on アイテム」、ブログプラットフォーム「ぱるめんプレス」などを自宅Kubernetesクラスタ上で運用している。運営者は「ここにゃす」。
+
+## サービス
+- [Motion](https://motion.parumenn.com/): メモ・記録サービス
+- [MyBoard](https://board.parumenn.com/): ステータスボード
+- [ぱるめんプレス](https://blog.parumenn.com/): 一次情報検証型の速報・データベースブログプラットフォーム（K-POP公演史・セトリ等の専門ブログ群）
+- [テーマ on アイテム](https://itemhiroba.com/): テーマ別アイテム紹介
+
+## ページ
+- [トップ](https://parumenn.com/)
+- [運営者について](https://parumenn.com/about.html)
+- [お問い合わせ](https://parumenn.com/contact.html)
+- [自宅Kubernetesで個人サービスを運用する話](https://parumenn.com/articles/home-kubernetes.html)
+
+## 同一性情報
+- Instagram: https://www.instagram.com/coco.nyas/
+- ブログプラットフォーム公式X: https://x.com/blogparumenn
