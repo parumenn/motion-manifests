@@ -68734,6 +68734,14 @@ function ssrFontPresentation(fonts, ownerPaid) {
     bodyClass: `fonts-heading-${heading} fonts-body-${body}`
   };
 }
+function feedAlternateTag(canonical, title) {
+  try {
+    const origin = new URL(canonical).origin;
+    return `<link rel="alternate" type="application/rss+xml" title="${escapeHtml(title)}" href="${origin}/feed.xml" />`;
+  } catch {
+    return "";
+  }
+}
 function pageHtml(opts) {
   const siteName = opts.siteName ?? SITE_TITLE;
   const ogImage = opts.ogImage ?? (opts.canonical.startsWith(PORTAL_BASE) ? PORTAL_OG_IMAGE_URL : undefined);
@@ -68756,6 +68764,7 @@ function pageHtml(opts) {
     <meta name="description" content="${escapeHtml(opts.description)}" />
     <meta name="robots" content="${opts.robots ?? (opts.noindex ? "noindex, max-image-preview:large" : "max-image-preview:large")}" />
     <link rel="canonical" href="${escapeHtml(opts.canonical)}" />
+    ${feedAlternateTag(opts.canonical, siteName)}
     <link rel="icon" href="${escapeHtml(faviconHrefSync())}" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <meta property="og:title" content="${escapeHtml(opts.title)}" />
@@ -69710,6 +69719,7 @@ function getSpaHtml(head) {
     `<meta name="csp-nonce" content="__CSP_NONCE__" />`,
     `<script nonce="__CSP_NONCE__">try{var t=localStorage.getItem("blog-theme");var d=t==="dark"||(t!=="light"&&window.matchMedia&&matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.setAttribute("data-theme",d?"dark":"light")}catch(e){}</script>`,
     `<link rel="canonical" href="${escapeHtml(head.canonical)}" />`,
+    ...feedAlternateTag(head.canonical, head.siteName) ? [feedAlternateTag(head.canonical, head.siteName)] : [],
     ...head.jsonLd ? [`<script type="application/ld+json">${head.jsonLd}</script>`] : [],
     `<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-${ADSENSE_CLIENT}" crossorigin="anonymous"></script>`
   ].join(`
@@ -70683,7 +70693,7 @@ ${cpNotesHtml}
       <h2>5. \u5E83\u544A\u306B\u3064\u3044\u3066</h2>
       <p>\u672C\u30B5\u30FC\u30D3\u30B9\u3067\u306F\u3001Google AdSense\u306B\u3088\u308B\u5E83\u544A\u3092\u63B2\u8F09\u3057\u3066\u3044\u307E\u3059\u3002Google\u306A\u3069\u306E\u7B2C\u4E09\u8005\u914D\u4FE1\u4E8B\u696D\u8005\u306F\u3001Cookie\u3092\u4F7F\u7528\u3057\u3066\u3001\u8AAD\u8005\u304C\u672C\u30B5\u30FC\u30D3\u30B9\u3084\u4ED6\u306E\u30B5\u30A4\u30C8\u306B\u904E\u53BB\u306B\u30A2\u30AF\u30BB\u30B9\u3057\u305F\u969B\u306E\u60C5\u5831\u306B\u3082\u3068\u3065\u3044\u3066\u5E83\u544A\u3092\u914D\u4FE1\u3057\u307E\u3059\u3002</p>
       <p>\u30E6\u30FC\u30B6\u30FC\u304C\u4F5C\u6210\u3057\u305F\u30D6\u30ED\u30B0\u30FB\u8A18\u4E8B\u306B\u3082\u3001\u904B\u55B6\u8005\u306E\u8A2D\u5B9A\u306B\u3088\u308A\u5E83\u544A\u304C\u8868\u793A\u3055\u308C\u308B\u5834\u5408\u304C\u3042\u308A\u307E\u3059\u3002</p>
-      <p>\u8AAD\u8005\u306F\u3001\u5E83\u544A\u8A2D\u5B9A\uFF08https://adssettings.google.com\uFF09\u3067\u30D1\u30FC\u30BD\u30CA\u30E9\u30A4\u30BA\u5E83\u544A\u3092\u7121\u52B9\u306B\u3067\u304D\u307E\u3059\u3002\u307E\u305F\u3001www.aboutads.info/choices \u306B\u30A2\u30AF\u30BB\u30B9\u3059\u308B\u3053\u3068\u3067\u3001\u30D1\u30FC\u30BD\u30CA\u30E9\u30A4\u30BA\u5E83\u544A\u306B\u4F7F\u308F\u308C\u308B\u7B2C\u4E09\u8005\u914D\u4FE1\u4E8B\u696D\u8005\u306ECookie\u3092\u7121\u52B9\u306B\u3067\u304D\u307E\u3059\u3002</p>
+      <p>\u30D1\u30FC\u30BD\u30CA\u30E9\u30A4\u30BA\u5E83\u544A\u306E\u30AA\u30D7\u30C8\u30A2\u30A6\u30C8\u306B\u3064\u3044\u3066: \u8AAD\u8005\u306F\u3001Google\u306E<a href="https://adssettings.google.com">\u5E83\u544A\u8A2D\u5B9A</a>\u3067\u3001\u30D1\u30FC\u30BD\u30CA\u30E9\u30A4\u30BA\u5E83\u544A\u3092\u30AA\u30D7\u30C8\u30A2\u30A6\u30C8\uFF08\u7121\u52B9\u5316\uFF09\u3067\u304D\u307E\u3059\u3002\u307E\u305F\u3001<a href="https://www.aboutads.info/choices">www.aboutads.info/choices</a>\u306B\u30A2\u30AF\u30BB\u30B9\u3059\u308B\u3053\u3068\u3067\u3001\u30D1\u30FC\u30BD\u30CA\u30E9\u30A4\u30BA\u5E83\u544A\u306B\u4F7F\u308F\u308C\u308B\u7B2C\u4E09\u8005\u914D\u4FE1\u4E8B\u696D\u8005\u306ECookie\u3092\u30AA\u30D7\u30C8\u30A2\u30A6\u30C8\u3067\u304D\u307E\u3059\u3002</p>
       <h2>6. \u30A2\u30AF\u30BB\u30B9\u89E3\u6790\u306B\u3064\u3044\u3066</h2>
       <p>\u672C\u30B5\u30FC\u30D3\u30B9\u3067\u306F\u3001\u30A2\u30AF\u30BB\u30B9\u72B6\u6CC1\u306E\u628A\u63E1\u306E\u305F\u3081\u306BGoogle Analytics\u3092\u5229\u7528\u3059\u308B\u5834\u5408\u304C\u3042\u308A\u307E\u3059\u3002Google Analytics\u306FCookie\u3092\u4F7F\u7528\u3057\u3066\u30C7\u30FC\u30BF\u3092\u53CE\u96C6\u3057\u307E\u3059\u304C\u3001\u500B\u4EBA\u3092\u7279\u5B9A\u3059\u308B\u60C5\u5831\u306F\u542B\u307E\u308C\u307E\u305B\u3093\u3002\u53CE\u96C6\u3055\u308C\u308B\u30C7\u30FC\u30BF\u306FGoogle\u306E\u30D7\u30E9\u30A4\u30D0\u30B7\u30FC\u30DD\u30EA\u30B7\u30FC\u306B\u3082\u3068\u3065\u3044\u3066\u7BA1\u7406\u3055\u308C\u307E\u3059\u3002</p>
       <h2>7. \u4FDD\u7BA1\u3068\u524A\u9664</h2>
@@ -72454,7 +72464,8 @@ ${list}
     }
   }
   if (path === "/") {
-    const noindex = await ssrBlogNoindex(site.blog);
+    const langTopNoindex = resolution.kind === "blog" && !!pathLang && pathLang !== PLATFORM_LANG;
+    const noindex = await ssrBlogNoindex(site.blog) || langTopNoindex;
     const ssrLang = resolveSsrUiLang(req);
     let homeMediaKeys;
     if (resolution.kind === "blog") {
