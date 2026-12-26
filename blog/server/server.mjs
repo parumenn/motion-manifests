@@ -69438,7 +69438,9 @@ function portalDescriptionFor(raw, lang) {
 }
 function spaHeadFor(resolution, site, noindex, lang = PLATFORM_LANG, mediaKeys) {
   if (resolution.kind === "portal") {
-    const portalDesc = portalDescriptionFor(resolution.description, lang) || ssrT(lang, "portalHeadDesc");
+    const storedDesc = portalDescriptionFor(resolution.description, lang);
+    const headDesc = ssrT(lang, "portalHeadDesc");
+    const portalDesc = storedDesc.length >= headDesc.length ? storedDesc : headDesc;
     return {
       title: resolution.name,
       description: portalDesc,
@@ -69446,6 +69448,7 @@ function spaHeadFor(resolution, site, noindex, lang = PLATFORM_LANG, mediaKeys) 
       siteName: resolution.name,
       lang,
       noindex,
+      ogImage: PORTAL_OG_IMAGE_URL,
       jsonLd: jsonLdTextOf({
         "@context": "https://schema.org",
         "@graph": [
@@ -70294,6 +70297,9 @@ ${cpNotesHtml}
     } catch {
       return null;
     }
+    const h1Match = /^#\s+(.+)$/m.exec(guideMd);
+    const guideH1 = h1Match?.[1]?.trim() || ssrT(uiLang, "apiGuideLabel");
+    const guideBody = h1Match ? guideMd.replace(/^#\s+.+$/m, "") : guideMd;
     return pageHtml({
       title: `${ssrT(uiLang, "apiGuideLabel")} | ${SITE_TITLE}`,
       description: ssrT(uiLang, "apiGuideMetaDesc", { site: SITE_TITLE }),
@@ -70301,7 +70307,8 @@ ${cpNotesHtml}
       siteName: SITE_TITLE,
       logoSrc,
       uiLang,
-      body: renderArticleBody(guideMd, {})
+      body: `      <h1>${escapeHtml(guideH1)}</h1>
+${renderArticleBody(guideBody, {})}`
     });
   }
   if (pathname === "/tokushoho") {
