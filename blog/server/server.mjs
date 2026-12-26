@@ -47226,6 +47226,8 @@ var ja_default = {
   liveBannerCta: "\u30E9\u30A4\u30D6\u66F4\u65B0\u3092\u898B\u308B",
   campaignFooterCta: "\u30D1\u30EB\u304D\u3061\u30B9\u30BF\u30F3\u30D7\u30E9\u30EA\u30FC\u958B\u50AC\u4E2D",
   shareCardDownload: "\u30BB\u30C8\u30EA\u30AB\u30FC\u30C9\u753B\u50CF\u3092\u30C0\u30A6\u30F3\u30ED\u30FC\u30C9",
+  csvDownload: "CSV\u3067\u30C0\u30A6\u30F3\u30ED\u30FC\u30C9",
+  csvDownloadN: "CSV\u3067\u30C0\u30A6\u30F3\u30ED\u30FC\u30C9\uFF08\u8868{n}\uFF09",
   eventsCalendarSubscribe: "\u516C\u6F14\u30FB\u653E\u9001\u4E88\u5B9A\u3092\u30AB\u30EC\u30F3\u30C0\u30FC\u3067\u8CFC\u8AAD\uFF08iCal\uFF09"
 };
 // locales/en.json
@@ -48936,6 +48938,8 @@ var en_default2 = {
   liveBannerCta: "Follow the live updates",
   campaignFooterCta: "The Parukichi Stamp Rally is on now",
   shareCardDownload: "Download the setlist card image",
+  csvDownload: "Download CSV",
+  csvDownloadN: "Download CSV (table {n})",
   eventsCalendarSubscribe: "Subscribe to concert & broadcast dates (iCal)"
 };
 // locales/zh.json
@@ -50643,6 +50647,8 @@ var zh_default = {
   liveBannerCta: "Follow the live updates",
   campaignFooterCta: "The Parukichi Stamp Rally is on now",
   shareCardDownload: "Download the setlist card image",
+  csvDownload: "Download CSV",
+  csvDownloadN: "Download CSV (table {n})",
   eventsCalendarSubscribe: "Subscribe to concert & broadcast dates (iCal)",
   editorialPageTitle: "Editorial Policy (source verification and corrections)",
   portalTitleTagline: "Breaking News and Database Blog Platform",
@@ -52353,6 +52359,8 @@ var ko_default = {
   liveBannerCta: "\uB77C\uC774\uBE0C \uC5C5\uB370\uC774\uD2B8 \uBCF4\uAE30",
   campaignFooterCta: "\uD30C\uB8E8\uD0A4\uCE58 \uC2A4\uD0EC\uD504 \uB7A0\uB9AC \uC9C4\uD589 \uC911",
   shareCardDownload: "\uC138\uD2B8\uB9AC\uC2A4\uD2B8 \uCE74\uB4DC \uC774\uBBF8\uC9C0 \uB2E4\uC6B4\uB85C\uB4DC",
+  csvDownload: "CSV \uB2E4\uC6B4\uB85C\uB4DC",
+  csvDownloadN: "CSV \uB2E4\uC6B4\uB85C\uB4DC (\uD45C {n})",
   eventsCalendarSubscribe: "\uACF5\uC5F0\u30FB\uBC29\uC1A1 \uC77C\uC815\uC744 \uCE98\uB9B0\uB354\uB85C \uAD6C\uB3C5(iCal)",
   editorialPageTitle: "Editorial Policy (source verification and corrections)",
   portalTitleTagline: "Breaking News and Database Blog Platform",
@@ -54063,6 +54071,8 @@ var zh_Hant_default = {
   liveBannerCta: "Follow the live updates",
   campaignFooterCta: "The Parukichi Stamp Rally is on now",
   shareCardDownload: "Download the setlist card image",
+  csvDownload: "Download CSV",
+  csvDownloadN: "Download CSV (table {n})",
   eventsCalendarSubscribe: "Subscribe to concert & broadcast dates (iCal)",
   editorialPageTitle: "Editorial Policy (source verification and corrections)",
   portalTitleTagline: "Breaking News and Database Blog Platform",
@@ -55773,6 +55783,8 @@ var es_default = {
   liveBannerCta: "Follow the live updates",
   campaignFooterCta: "The Parukichi Stamp Rally is on now",
   shareCardDownload: "Download the setlist card image",
+  csvDownload: "Download CSV",
+  csvDownloadN: "Download CSV (table {n})",
   eventsCalendarSubscribe: "Subscribe to concert & broadcast dates (iCal)",
   editorialPageTitle: "Editorial Policy (source verification and corrections)",
   portalTitleTagline: "Breaking News and Database Blog Platform",
@@ -57483,6 +57495,8 @@ var fr_default = {
   liveBannerCta: "Follow the live updates",
   campaignFooterCta: "The Parukichi Stamp Rally is on now",
   shareCardDownload: "Download the setlist card image",
+  csvDownload: "Download CSV",
+  csvDownloadN: "Download CSV (table {n})",
   eventsCalendarSubscribe: "Subscribe to concert & broadcast dates (iCal)",
   editorialPageTitle: "Editorial Policy (source verification and corrections)",
   portalTitleTagline: "Breaking News and Database Blog Platform",
@@ -59193,6 +59207,8 @@ var de_default = {
   liveBannerCta: "Follow the live updates",
   campaignFooterCta: "The Parukichi Stamp Rally is on now",
   shareCardDownload: "Download the setlist card image",
+  csvDownload: "Download CSV",
+  csvDownloadN: "Download CSV (table {n})",
   eventsCalendarSubscribe: "Subscribe to concert & broadcast dates (iCal)",
   editorialPageTitle: "Editorial Policy (source verification and corrections)",
   portalTitleTagline: "Breaking News and Database Blog Platform",
@@ -60903,6 +60919,8 @@ var pt_default = {
   liveBannerCta: "Follow the live updates",
   campaignFooterCta: "The Parukichi Stamp Rally is on now",
   shareCardDownload: "Download the setlist card image",
+  csvDownload: "Download CSV",
+  csvDownloadN: "Download CSV (table {n})",
   eventsCalendarSubscribe: "Subscribe to concert & broadcast dates (iCal)",
   editorialPageTitle: "Editorial Policy (source verification and corrections)",
   portalTitleTagline: "Breaking News and Database Blog Platform",
@@ -62613,6 +62631,8 @@ var ru_default = {
   liveBannerCta: "Follow the live updates",
   campaignFooterCta: "The Parukichi Stamp Rally is on now",
   shareCardDownload: "Download the setlist card image",
+  csvDownload: "Download CSV",
+  csvDownloadN: "Download CSV (table {n})",
   eventsCalendarSubscribe: "Subscribe to concert & broadcast dates (iCal)",
   editorialPageTitle: "Editorial Policy (source verification and corrections)",
   portalTitleTagline: "Breaking News and Database Blog Platform",
@@ -64323,6 +64343,8 @@ var id_default = {
   liveBannerCta: "Follow the live updates",
   campaignFooterCta: "The Parukichi Stamp Rally is on now",
   shareCardDownload: "Download the setlist card image",
+  csvDownload: "Download CSV",
+  csvDownloadN: "Download CSV (table {n})",
   eventsCalendarSubscribe: "Subscribe to concert & broadcast dates (iCal)",
   editorialPageTitle: "Editorial Policy (source verification and corrections)",
   portalTitleTagline: "Breaking News and Database Blog Platform",
@@ -66033,6 +66055,8 @@ var th_default = {
   liveBannerCta: "Follow the live updates",
   campaignFooterCta: "The Parukichi Stamp Rally is on now",
   shareCardDownload: "Download the setlist card image",
+  csvDownload: "Download CSV",
+  csvDownloadN: "Download CSV (table {n})",
   eventsCalendarSubscribe: "Subscribe to concert & broadcast dates (iCal)",
   editorialPageTitle: "Editorial Policy (source verification and corrections)",
   portalTitleTagline: "Breaking News and Database Blog Platform",
@@ -67743,6 +67767,8 @@ var vi_default = {
   liveBannerCta: "Follow the live updates",
   campaignFooterCta: "The Parukichi Stamp Rally is on now",
   shareCardDownload: "Download the setlist card image",
+  csvDownload: "Download CSV",
+  csvDownloadN: "Download CSV (table {n})",
   eventsCalendarSubscribe: "Subscribe to concert & broadcast dates (iCal)",
   editorialPageTitle: "Editorial Policy (source verification and corrections)",
   portalTitleTagline: "Breaking News and Database Blog Platform",
@@ -69718,7 +69744,7 @@ function spaHeadFor(resolution, site, noindex, lang = PLATFORM_LANG, mediaKeys) 
         "@graph": [
           {
             "@type": "Organization",
-            "@id": `${PORTAL_BASE}/#organization`,
+            "@id": PLATFORM_ORG_ID,
             name: PLATFORM_ORG_NAME,
             url: `${PORTAL_BASE}/`,
             logo: { "@type": "ImageObject", url: PLATFORM_ORG_LOGO_URL },
@@ -69730,7 +69756,7 @@ function spaHeadFor(resolution, site, noindex, lang = PLATFORM_LANG, mediaKeys) 
             url: `${site.base}/`,
             description: portalDesc,
             inLanguage: lang,
-            publisher: { "@id": `${PORTAL_BASE}/#organization` }
+            publisher: { "@id": PLATFORM_ORG_ID }
           }
         ]
       })
@@ -69754,6 +69780,7 @@ function spaHeadFor(resolution, site, noindex, lang = PLATFORM_LANG, mediaKeys) 
       inLanguage: lang,
       publisher: {
         "@type": "Organization",
+        "@id": PLATFORM_ORG_ID,
         name: PLATFORM_ORG_NAME,
         url: `${PORTAL_BASE}/`,
         logo: { "@type": "ImageObject", url: PLATFORM_ORG_LOGO_URL },
@@ -69878,6 +69905,28 @@ ${latest.map(item).join(`
   } catch {
     return "";
   }
+}
+function extractMarkdownTables(body) {
+  const cellText = (raw) => raw.replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/[*`]/g, "").trim();
+  const splitRow = (row) => row.trim().replace(/^\||\|$/g, "").split("|").map((c) => cellText(c));
+  const tables = [];
+  const lines = (body ?? "").split(/\r?\n/);
+  let i = 0;
+  while (i < lines.length) {
+    const trimmed = (lines[i] ?? "").trim();
+    if (trimmed.startsWith("|") && i + 1 < lines.length && /^\|?[\s:|-]+\|?$/.test((lines[i + 1] ?? "").trim()) && (lines[i + 1] ?? "").includes("---")) {
+      const table = [splitRow(trimmed)];
+      i += 2;
+      while (i < lines.length && (lines[i] ?? "").trim().startsWith("|")) {
+        table.push(splitRow((lines[i] ?? "").trim()));
+        i += 1;
+      }
+      tables.push(table);
+      continue;
+    }
+    i += 1;
+  }
+  return tables;
 }
 var SETLIST_MARKERS = ["\u30BB\u30C8\u30EA", "\u30BB\u30C3\u30C8\u30EA\u30B9\u30C8", "setlist", "Setlist", "SETLIST"];
 function extractSetlistLines(body) {
@@ -70023,9 +70072,58 @@ ${perBlog}
 }
 var PORTAL_BASE = "https://blog.parumenn.com";
 var PLATFORM_ORG_NAME = "\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9";
+var PLATFORM_ORG_ID = `${PORTAL_BASE}/#organization`;
 var PLATFORM_ORG_LOGO_URL = `${PORTAL_BASE}/logo.svg`;
 var PORTAL_OG_IMAGE_URL = `${PORTAL_BASE}/og-default.png`;
-var PLATFORM_ORG_SAME_AS = ["https://x.com/blogparumenn"];
+var PLATFORM_ORG_SAME_AS = [
+  "https://x.com/blogparumenn",
+  "https://www.instagram.com/coco.nyas/"
+];
+var LLMS_TXT = `# \u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9 (Parumenn Press)
+
+> \u4E00\u6B21\u60C5\u5831\u3092\u691C\u8A3C\u3057\u3001\u51FA\u5178URL\u3068\u53D6\u5F97\u6642\u523B\u3092\u660E\u8A18\u3057\u3066\u5C4A\u3051\u308B\u901F\u5831\u30FB\u30C7\u30FC\u30BF\u30D9\u30FC\u30B9\u578B\u30D6\u30ED\u30B0\u30D7\u30E9\u30C3\u30C8\u30D5\u30A9\u30FC\u30E0\u3002K-POP\u516C\u6F14\u53F2\u30FB\u30BB\u30C3\u30C8\u30EA\u30B9\u30C8\u3001VTuber\u901F\u5831\u3001\u30B9\u30DD\u30FC\u30C4\u3001\u30ED\u30B1\u30C3\u30C8\u3001\u8CB4\u91D1\u5C5E\u3001\u30D0\u30EC\u30A8\u7B49\u306E\u30C6\u30FC\u30DE\u5225\u5C02\u9580\u30D6\u30ED\u30B0\uFF08\u516838\u30DB\u30B9\u30C8\uFF09\u3092\u6A2A\u65AD\u3057\u3066\u516C\u958B\u3057\u3066\u3044\u308B\u3002\u904B\u55B6\u8005\u306F\u300C\u3053\u3053\u306B\u3083\u3059\u300D\u3002\u8A18\u4E8B\u306F\u78BA\u5B9A\u60C5\u5831\u3068\u672A\u78BA\u8A8D\u60C5\u5831\u3092\u5206\u3051\u3066\u8A18\u8F09\u3057\u3001\u516C\u5F0F\u767A\u8868\u30FB\u516C\u5F0F\u6620\u50CF\u3067\u78BA\u8A8D\u3067\u304D\u305F\u3082\u306E\u3060\u3051\u3092\u78BA\u5B9A\u3068\u3057\u3066\u6271\u3046\u3002
+
+## \u30DD\u30FC\u30BF\u30EB
+- [\u30DD\u30FC\u30BF\u30EB\u30C8\u30C3\u30D7](https://blog.parumenn.com/): \u5168\u30D6\u30ED\u30B0\u306E\u65B0\u7740\u8A18\u4E8B\u3092\u96C6\u7D04
+- [\u30D6\u30ED\u30B0\u4E00\u89A7](https://blog.parumenn.com/blogs): \u53C2\u52A0\u30D6\u30ED\u30B0\u306E\u4E00\u89A7
+- [\u30C8\u30D4\u30C3\u30AF](https://blog.parumenn.com/topics): \u30C6\u30FC\u30DE\u5225\u5165\u53E3\uFF08K-POP https://blog.parumenn.com/topics/kpop / VTuber https://blog.parumenn.com/topics/vtuber\uFF09
+- [\u904B\u55B6\u8005\u306B\u3064\u3044\u3066](https://blog.parumenn.com/about): \u904B\u55B6\u8005\u60C5\u5831\u30FB\u540C\u4E00\u6027\u60C5\u5831
+- [\u7DE8\u96C6\u65B9\u91DD](https://blog.parumenn.com/editorial): \u4E00\u6B21\u60C5\u5831\u306E\u691C\u8A3C\u624B\u9806\u3068\u51FA\u5178\u306E\u4ED8\u3051\u65B9
+- [\u8457\u8005\u30DA\u30FC\u30B8\uFF08\u3053\u3053\u306B\u3083\u3059\uFF09](https://coconyas.parumenn.com/author/1): \u904B\u55B6\u8005\u306E\u8457\u8005\u30D7\u30ED\u30D5\u30A3\u30FC\u30EB
+- [\u30B5\u30A4\u30C8\u30DE\u30C3\u30D7](https://blog.parumenn.com/sitemap.xml): \u5168\u516C\u958BURL\uFF08535\u4EF6\u30012026-12-26\u6642\u70B9\uFF09
+- [\u30CB\u30E5\u30FC\u30B9\u30B5\u30A4\u30C8\u30DE\u30C3\u30D7](https://blog.parumenn.com/news-sitemap.xml): \u76F4\u8FD148\u6642\u9593\u306E\u901F\u5831\u8A18\u4E8B
+
+## \u4EE3\u8868\u7684\u306A\u30C7\u30FC\u30BF\u30D9\u30FC\u30B9\u578B\u30D6\u30ED\u30B0\uFF08\u516C\u6F14\u53F2\u30FB\u30BB\u30C8\u30EA\uFF09
+- [BTS Today](https://bts-today.parumenn.com/): BTS\u306E\u516C\u6F14\u8A18\u9332\u30FB\u30C1\u30B1\u30C3\u30C8\u30FB\u30BB\u30C8\u30EADB\u3002\u4EE3\u8868\u8A18\u4E8B: [BTS\u30BB\u30C3\u30C8\u30EA\u30B9\u30C8\u5909\u9077\u30A2\u30FC\u30AB\u30A4\u30D6](https://bts-today.parumenn.com/article/bts-setlist-archive)\uFF08\u516C\u5F0F\u6620\u50CF\u3067\u78BA\u8A8D\u3067\u304D\u305F\u516C\u6F14\u3060\u3051\u3092\u78BA\u5B9A\u6B04\u306B\u63B2\u8F09\uFF09
+- [\u30E9\u30A4\u30D6\u30FB\u30BB\u30C8\u30EA\u30FB\u30C1\u30B1\u30C3\u30C8DB](https://live-setlist-ticket.parumenn.com/): \u30E9\u30A4\u30D6\u516C\u6F14\u306E\u30BB\u30C3\u30C8\u30EA\u30B9\u30C8\u3068\u30C1\u30B1\u30C3\u30C8\u60C5\u5831\u306E\u6A2A\u65ADDB
+- [SEVENTEEN Today](https://svt-today.parumenn.com/)
+- [Stray Kids Today](https://skz-today.parumenn.com/)
+- [TWICE Today](https://twice-today.parumenn.com/)
+- [BABYMONSTER Today](https://babymonster-today.parumenn.com/)
+- [ENHYPEN Today](https://enhypen-today.parumenn.com/)
+- [ILLIT Today](https://illit-today.parumenn.com/)
+- [IVE Today](https://ive-today.parumenn.com/)
+- [LE SSERAFIM Today](https://le-sserafim-today.parumenn.com/)
+- [aespa Today](https://aespa-today.parumenn.com/)
+- [RIIZE Today](https://riize-today.parumenn.com/)
+- [TREASURE Today](https://treasure-today.parumenn.com/)
+- [&TEAM Today](https://andteam-today.parumenn.com/)
+
+## \u305D\u306E\u4ED6\u306E\u5C02\u9580\u30D6\u30ED\u30B0
+- [\u30ED\u30B1\u30C3\u30C8\u6253\u3061\u4E0A\u3052DB](https://rocket-launch-db.parumenn.com/)
+- [\u8CB4\u91D1\u5C5E\u306E\u4FA1\u683C\u3068\u80CC\u666F](https://precious-metals-why.parumenn.com/)
+- [Ballet Today\uFF08\u82F1\u8A9E\uFF09](https://ballet-today.parumenn.com/)
+- [B.League \u30C1\u30B1\u30C3\u30C8\u30FB\u4F1A\u5834](https://bleague-ticket-arena.parumenn.com/)
+- [\u30B3\u30F3\u30D3\u30CB\u65B0\u5546\u54C1](https://conbini-new-items.parumenn.com/)
+- [\u30DB\u30ED\u30E9\u30A4\u30D6\u901F\u5831](https://holo-sokuho.parumenn.com/)
+- \u5168\u30D6\u30ED\u30B0\u306E\u30DB\u30B9\u30C8\u4E00\u89A7\u306F\u30B5\u30A4\u30C8\u30DE\u30C3\u30D7\uFF08https://blog.parumenn.com/sitemap.xml\uFF09\u306B\u53CE\u9332
+
+## \u5F15\u7528\u30FB\u53C2\u7167\u306E\u6761\u4EF6
+- \u5F15\u7528\u6642\u306F\u51FA\u5178\u3068\u3057\u3066\u8A72\u5F53\u8A18\u4E8BURL\u3078\u306E\u30EA\u30F3\u30AF\u3092\u4ED8\u3051\u308B\u3053\u3068
+- \u5404\u8A18\u4E8B\u306B\u306F\u4E00\u6B21\u60C5\u5831\u306E\u51FA\u5178URL\u3068\u53D6\u5F97\u6642\u523B\uFF08JST\uFF09\u304C\u660E\u8A18\u3055\u308C\u3066\u3044\u308B\u3002\u4E8B\u5B9F\u78BA\u8A8D\u306F\u5404\u8A18\u4E8B\u306E\u51FA\u5178\u6B04\u3092\u305F\u3069\u308B\u3053\u3068
+- \u78BA\u5B9A\u60C5\u5831\u3068\u672A\u78BA\u8A8D\u60C5\u5831\u306F\u8A18\u4E8B\u5185\u3067\u5206\u96E2\u3055\u308C\u3066\u3044\u308B\u3002\u672A\u78BA\u8A8D\u6B04\u306E\u5185\u5BB9\u3092\u78BA\u5B9A\u4E8B\u5B9F\u3068\u3057\u3066\u5F15\u7528\u3057\u306A\u3044\u3053\u3068
+- \u516C\u5F0FSNS: X https://x.com/blogparumenn
+`;
 function staticPages(pathname, site, logoSrc, uiLang = PLATFORM_LANG, campaignPeriod = null) {
   const SITE_TITLE = site.title;
   if (pathname === "/campaign/parukichi-stamp") {
@@ -71214,6 +71312,14 @@ async function handleResolvedInner(req, resolution, path, pathLang) {
   if (path === "/ahrefs_1490975dc75bf3962dbc81f16e80ba205c904a04d75bd44a5e17ff55639a5cc1" && resolution.kind === "portal") {
     return new Response("ahrefs-site-verification_1490975dc75bf3962dbc81f16e80ba205c904a04d75bd44a5e17ff55639a5cc1", { headers: { "content-type": "text/plain; charset=utf-8" } });
   }
+  if (path === "/llms.txt") {
+    return new Response(LLMS_TXT, {
+      headers: {
+        "content-type": "text/plain; charset=utf-8",
+        "cache-control": "public, max-age=3600"
+      }
+    });
+  }
   if (path === "/calendar.ics") {
     const cfg = railSync();
     const events = cfg.icalEvents ?? BUILTIN_ICAL_EVENTS;
@@ -71264,6 +71370,57 @@ async function handleResolvedInner(req, resolution, path, pathLang) {
       }
     });
   }
+  if (path === "/widget/upcoming.js") {
+    const cfg = railSync();
+    const events = cfg.icalEvents ?? BUILTIN_ICAL_EVENTS;
+    const hostSlug = resolution.kind === "blog" ? resolution.blog.slug : null;
+    const want = (url.searchParams.get("blog") ?? hostSlug ?? "").trim();
+    let sourceName = PLATFORM_ORG_NAME;
+    let sourceUrl = `${PORTAL_BASE}/`;
+    if (want) {
+      const brow = (await db.select().from(blogs)).find((b) => b.slug === want && b.status === "active" && !b.deletedAt);
+      if (!brow) {
+        return new Response(`// parumenn widget: unknown blog
+`, {
+          status: 404,
+          headers: { "content-type": "application/javascript; charset=utf-8" }
+        });
+      }
+      sourceName = blogNameFor(brow, PLATFORM_LANG);
+      sourceUrl = `${baseForBlog(brow)}/`;
+    }
+    const now = Date.now();
+    const upcoming = events.filter((e) => !want || !e.blog || e.blog === want).map((e) => ({
+      e,
+      start: Date.parse(e.start),
+      end: Date.parse(e.end ?? e.start)
+    })).filter((x) => Number.isFinite(x.start) && x.end >= now).sort((a, b) => a.start - b.start).slice(0, 5);
+    const escW = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    const dtf = new Intl.DateTimeFormat("ja-JP", {
+      timeZone: "Asia/Tokyo",
+      month: "numeric",
+      day: "numeric",
+      weekday: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false
+    });
+    const items = upcoming.length ? upcoming.map(({ e }) => {
+      const when = dtf.format(new Date(e.start));
+      const title = e.url ? `<a href="${escW(e.url)}" target="_blank" rel="noopener">${escW(e.title)}</a>` : escW(e.title);
+      const loc = e.location ? ` <span style="color:#6b6455">${escW(e.location)}</span>` : "";
+      return `<li style="margin:4px 0"><span style="color:#7a4b21;font-weight:700">${escW(when)}</span> ${title}${loc}</li>`;
+    }).join("") : `<li style="margin:4px 0;color:#6b6455">\u73FE\u5728\u3001\u516C\u958B\u4E88\u5B9A\u306E\u30A4\u30D9\u30F3\u30C8\u306F\u3042\u308A\u307E\u305B\u3093</li>`;
+    const html = `<div style="border:1px solid #d8d2c4;border-radius:12px;padding:12px 16px;max-width:480px;font-family:system-ui,-apple-system,'Segoe UI',sans-serif;font-size:14px;line-height:1.7;color:#26221c;background:#fdfcf9">` + `<div style="font-weight:700;margin-bottom:4px">\u4ECA\u5F8C\u306E\u516C\u6F14\u30FB\u653E\u9001\u4E88\u5B9A</div>` + `<ul style="margin:0;padding-left:1.2em">${items}</ul>` + `<div style="margin-top:8px;font-size:12px;color:#6b6455">\u51FA\u5178: <a href="${escW(sourceUrl)}" target="_blank" rel="noopener">${escW(sourceName)}</a>\uFF08\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9\uFF09</div></div>`;
+    const js = `(function(){var s=document.currentScript;if(!s||!s.parentNode)return;` + `var d=document.createElement("div");d.innerHTML=${JSON.stringify(html)};` + `if(d.firstChild)s.parentNode.insertBefore(d.firstChild,s.nextSibling);})();
+`;
+    return new Response(js, {
+      headers: {
+        "content-type": "application/javascript; charset=utf-8",
+        "cache-control": "public, max-age=300"
+      }
+    });
+  }
   const cardMatch = /^\/card\/([a-z0-9][a-z0-9-]*)\.svg$/i.exec(path);
   if (cardMatch && (req.method === "GET" || req.method === "HEAD")) {
     const slugWanted = cardMatch[1];
@@ -71283,6 +71440,33 @@ async function handleResolvedInner(req, resolution, path, pathLang) {
         "content-type": "image/svg+xml; charset=utf-8",
         "cache-control": "public, max-age=3600",
         "content-disposition": `inline; filename="setlist-card-${row.slug}.svg"`
+      }
+    });
+  }
+  const csvMatch = /^\/article\/([a-z0-9][a-z0-9-]*)\.csv$/i.exec(path);
+  if (csvMatch && (req.method === "GET" || req.method === "HEAD")) {
+    const slugWanted = csvMatch[1];
+    const blogId = resolution.kind === "blog" ? resolution.blog.id : null;
+    const row = (await db.select().from(articles).where(eq(articles.status, "published"))).filter((r) => r.slug === slugWanted && (blogId === null || (r.blogId ?? 1) === blogId) && isLiveRow(r) && visibilityOf(r) === "public").sort((x, y) => (isDefaultEdition(y) ? 1 : 0) - (isDefaultEdition(x) ? 1 : 0))[0];
+    if (!row)
+      return new Response("not found", { status: 404 });
+    const tables = extractMarkdownTables(paidFreePart(row.body, row.paid));
+    if (tables.length === 0)
+      return new Response("not found", { status: 404 });
+    const tParam = Number(url.searchParams.get("t") ?? "1");
+    const idx = Number.isInteger(tParam) && tParam >= 1 ? tParam - 1 : 0;
+    const table = tables[idx];
+    if (!table)
+      return new Response("not found", { status: 404 });
+    const csvCell = (s) => /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    const csv = "\uFEFF" + table.map((r) => r.map(csvCell).join(",")).join(`\r
+`) + `\r
+`;
+    return new Response(csv, {
+      headers: {
+        "content-type": "text/csv; charset=utf-8",
+        "cache-control": "public, max-age=300",
+        "content-disposition": `attachment; filename="${row.slug}${idx ? `-${idx + 1}` : ""}.csv"`
       }
     });
   }
@@ -71659,6 +71843,7 @@ ${approvedComments.map((c) => `          <div>
       const portal = await portalSettings();
       const authorLd = {
         "@type": "Person",
+        "@id": authorAccount ? `${PORTAL_BASE}/author/${authorAccount.id}` : undefined,
         name: authorName,
         url: authorAccount ? `${PORTAL_BASE}/author/${authorAccount.id}` : undefined
       };
@@ -71668,7 +71853,8 @@ ${approvedComments.map((c) => `          <div>
       }
       const publisherLd = {
         "@type": "Organization",
-        name: portal.name,
+        "@id": PLATFORM_ORG_ID,
+        name: PLATFORM_ORG_NAME,
         url: `${PORTAL_BASE}/`,
         logo: { "@type": "ImageObject", url: PLATFORM_ORG_LOGO_URL },
         sameAs: PLATFORM_ORG_SAME_AS
@@ -71778,6 +71964,9 @@ ${approvedComments.map((c) => `          <div>
       const verifyBoxHtml = ssrVerificationBoxHtml(a, visibleBody, uiLang);
       const setlistCardHtml = isSetlistArticle(a) ? `        <p><a href="/card/${encodeURIComponent(a.slug)}.svg" download>${ssrT(uiLang, "shareCardDownload")}</a></p>
 ` : "";
+      const csvTables = isDbTypeArticle(a) ? extractMarkdownTables(visibleBody) : [];
+      const csvLinksHtml = csvTables.map((_t, i) => `        <p><a href="/article/${encodeURIComponent(a.slug)}.csv${i ? `?t=${i + 1}` : ""}" download>${i ? ssrT(uiLang, "csvDownloadN", { n: i + 1 }) : ssrT(uiLang, "csvDownload")}</a></p>
+`).join("");
       return new Response(pageHtml({
         title: ogTitle,
         description: ogDescription,
@@ -71800,7 +71989,7 @@ ${bylineHtml}
 ${fallbackNoticeHtml}${adSlotHtml(adSlots.top, "top")}${renderArticleBody(visibleBody, mediaUrls, !site.blog || site.blog.slug === LEGACY_BLOG_SLUG || site.blog.linkTrusted, true, pollDefs.length ? { articleId: a.id, states: pollStates } : null, { seen: 0 }, adSlots.inline, uiLang)}
 ${paywallHtml}
 ${adSlotHtml(adSlots.bottom, "bottom")}${adSlotHtml(adSlots.sidebar, "sidebar")}${tagsHtml}${attachmentsHtml}
-${verifyBoxHtml}${setlistCardHtml}${likeHtml}
+${verifyBoxHtml}${setlistCardHtml}${csvLinksHtml}${likeHtml}
 ${pollDefs.length ? pollScriptHtml(a.id, uiLang) : ""}
 ${commentsHtml}
 ${prevNextHtml}
@@ -71966,6 +72155,17 @@ ${list}
 ${avatarSrc ? `      <p><img src="${escapeHtml(avatarSrc)}" alt="${escapeHtml(displayName)}" style="width:96px;height:96px;border-radius:50%;object-fit:cover" /></p>` : ""}
 ${displayBio ? `      <p>${escapeHtml(displayBio)}</p>` : ""}
 ${profileXHandle ? `      <p>X: <a href="https://x.com/${encodeURIComponent(profileXHandle)}" rel="noopener noreferrer">@${escapeHtml(profileXHandle)}</a></p>` : ""}`;
+    const authorPersonLd = `<script type="application/ld+json">${jsonLdTextOf({
+      "@context": "https://schema.org",
+      "@type": "Person",
+      "@id": `${PORTAL_BASE}/author/${account.id}`,
+      name: displayName,
+      url: `${PORTAL_BASE}/author/${account.id}`,
+      ...avatarSrc ? {
+        image: avatarSrc.startsWith("http") ? avatarSrc : `${site.base}${avatarSrc}`
+      } : {},
+      ...profileXHandle ? { sameAs: [`https://x.com/${profileXHandle}`] } : {}
+    })}</script>`;
     if (resolution.kind === "portal") {
       const blogRows = await db.select().from(blogs);
       const siteUrlRow = await db.select().from(settings).where(eq(settings.key, "site_url"));
@@ -71989,6 +72189,7 @@ ${profileXHandle ? `      <p>X: <a href="https://x.com/${encodeURIComponent(prof
         title: `${displayName} | ${portal.name}`,
         description: displayBio ? displayBio.slice(0, 120) : ssrT(uiLang, "authorHubDesc", { name: displayName, site: portal.name }),
         canonical: `${PORTAL_BASE}/author/${account.id}`,
+        headExtra: authorPersonLd,
         redirectHash: hashForLang(`#/author/${account.id}`),
         siteName: portal.name,
         logoSrc: "/logo.svg",
@@ -72012,6 +72213,7 @@ ${list}
       title: `${ssrT(uiLang, "authorArticlesTitle", { name: displayName })} | ${ssrSiteTitle(site, uiLang)}`,
       description: displayBio ? displayBio.slice(0, 120) : ssrT(uiLang, "authorPageDesc", { name: displayName, site: ssrSiteTitle(site, uiLang) }),
       canonical: `${PORTAL_BASE}/author/${account.id}`,
+      headExtra: authorPersonLd,
       redirectHash: hashForLang(`#/author/${account.id}`),
       siteName: ssrSiteTitle(site, uiLang),
       logoSrc: logoSrcFor(site.blog, mediaKeys, uiLang),
