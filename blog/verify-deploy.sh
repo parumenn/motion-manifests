@@ -28,7 +28,7 @@ check() { # name url marker(optional)
   fi
   echo "OK   $name"
 }
-check top     https://blog.parumenn.com/                              "ぱるめん部ログ"
+check top     https://blog.parumenn.com/                              "ぱるめんプレス"
 check article https://coconyas.parumenn.com/article/muse-orchestration "MuseでMuseを操作した話"
 redir=$(curl -s -o /dev/null --max-time 15 -w "%{http_code} %{redirect_url}" https://blog.parumenn.com/article/muse-orchestration)
 if [ "$redir" = "301 https://coconyas.parumenn.com/article/muse-orchestration" ]; then echo "OK   apex-redirect"; else echo "FAIL apex-redirect: $redir"; fail=1; fi
