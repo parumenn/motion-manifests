@@ -32736,6 +32736,7 @@ async function publishDue(ctx) {
     await queueXPostForArticle(ctx, live);
     await queueSubscriberNotifications(ctx, live);
     await queueIndexNow(ctx, live);
+    await queueWebSubPing(ctx, live);
   }
 }
 function isLiveArticle(a) {
@@ -32801,6 +32802,42 @@ async function queueIndexNow(ctx, article) {
     }
   } catch (e) {
     console.error("indexnow ping failed", e);
+  }
+}
+var WEBSUB_HUB_URL = "https://pubsubhubbub.appspot.com/";
+async function queueWebSubPing(ctx, article) {
+  try {
+    if (process.env.BLOG_WEBSUB_DISABLED === "1")
+      return;
+    if (article.status !== "published")
+      return;
+    if (visibilityOf(article) !== "public")
+      return;
+    const settings2 = await loadSettings(ctx);
+    const blog = article.blogId ? await getBlogById(ctx, article.blogId) : null;
+    if (!blog)
+      return;
+    const base = blogBaseUrl(blog, settings2);
+    const portal = await portalBaseUrl(ctx);
+    const hub = process.env.BLOG_WEBSUB_HUB || WEBSUB_HUB_URL;
+    for (const feed of [`${base}/feed.xml`, `${portal}/feed.xml`]) {
+      if (!feed.startsWith("https://") || !new URL(feed).hostname.endsWith("parumenn.com")) {
+        continue;
+      }
+      const res = await fetch(hub, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ "hub.mode": "publish", "hub.url": feed }),
+        signal: AbortSignal.timeout(5000)
+      });
+      if (res.status === 200 || res.status === 204) {
+        console.info(`websub ping ok ${res.status} ${feed}`);
+      } else {
+        console.error(`websub ping rejected ${res.status} ${feed}`);
+      }
+    }
+  } catch (e) {
+    console.error("websub ping failed", e);
   }
 }
 var DEFAULT_SETTINGS = {
@@ -33998,12 +34035,15 @@ async function saveArticleImpl(ctx, args, access, authBlogId) {
           await queueXPostForArticle(ctx, freshAnchor);
           await queueSubscriberNotifications(ctx, freshAnchor);
           await queueIndexNow(ctx, freshAnchor);
+          await queueWebSubPing(ctx, freshAnchor);
         }
       }
     } else if (args.status === "published" && prevGroupStatus === "published") {
       const [fresh] = await db.select().from(articles).where(eq(articles.id, args.id));
-      if (fresh)
+      if (fresh) {
         await queueIndexNow(ctx, fresh);
+        await queueWebSubPing(ctx, fresh);
+      }
     }
     ctx.invalidateQueries();
     return { id: args.id, slug, updatedAt: now.toISOString() };
@@ -34049,11 +34089,13 @@ async function saveArticleImpl(ctx, args, access, authBlogId) {
   if (createGroupId !== null) {
     if (values.status === "published") {
       await queueIndexNow(ctx, inserted);
+      await queueWebSubPing(ctx, inserted);
     }
   } else if (args.status === "published") {
     await queueXPostForArticle(ctx, inserted);
     await queueSubscriberNotifications(ctx, inserted);
     await queueIndexNow(ctx, inserted);
+    await queueWebSubPing(ctx, inserted);
   }
   ctx.invalidateQueries();
   return { id: inserted.id, slug, updatedAt: inserted.updatedAt.toISOString() };
@@ -36471,6 +36513,7 @@ var Actions = {
           await queueXPostForArticle(ctx, fresh);
           await queueSubscriberNotifications(ctx, fresh);
           await queueIndexNow(ctx, fresh);
+          await queueWebSubPing(ctx, fresh);
         }
       }
       ctx.invalidateQueries();
@@ -36664,11 +36707,13 @@ var Actions = {
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:news="http://www.google.com/schemas/sitemap-news/0.9">
 </urlset>`,
           rss: `<?xml version="1.0" encoding="UTF-8"?>
-<rss version="2.0">
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
   <channel>
     <title>${escapeXml(siteTitle)}</title>
     <link>${escapeXml(base)}/</link>
     <description>${escapeXml(siteDescription)}</description>
+    <atom:link rel="hub" href="${WEBSUB_HUB_URL}"/>
+    <atom:link rel="self" href="${escapeXml(base)}/feed.xml"/>
   </channel>
 </rss>`,
           robots: `User-agent: *
@@ -36751,12 +36796,15 @@ ${hubUrls.join(`
       }).join(`
 `);
       const channelLink = args.lang && args.lang !== PLATFORM_LANG ? `${base}/${args.lang}/` : `${base}/`;
+      const feedSelfUrl = feedLang ? `${base}/${langUrlPrefix(feedLang)}/feed.xml` : `${base}/feed.xml`;
       const rss = `<?xml version="1.0" encoding="UTF-8"?>
-<rss version="2.0">
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
   <channel>
     <title>${escapeXml(siteTitle)}</title>
     <link>${escapeXml(channelLink)}</link>
     <description>${escapeXml(siteDescription)}</description>
+    <atom:link rel="hub" href="${WEBSUB_HUB_URL}"/>
+    <atom:link rel="self" href="${escapeXml(feedSelfUrl)}"/>
 ${items}
   </channel>
 </rss>`;
@@ -38796,15 +38844,18 @@ Sitemap: ${base}/news-sitemap.xml`;
               await queueXPostForArticle(ctx, freshAnchor);
               await queueSubscriberNotifications(ctx, freshAnchor);
               await queueIndexNow(ctx, freshAnchor);
+              await queueWebSubPing(ctx, freshAnchor);
             }
           }
         } else if (insStatus === "published") {
           await queueIndexNow(ctx, inserted);
+          await queueWebSubPing(ctx, inserted);
         }
       } else if (args.publish && !scheduledAt) {
         await queueXPostForArticle(ctx, inserted);
         await queueSubscriberNotifications(ctx, inserted);
         await queueIndexNow(ctx, inserted);
+        await queueWebSubPing(ctx, inserted);
       }
       ctx.invalidateQueries();
       const settings2 = await loadSettings(ctx);
@@ -45471,7 +45522,7 @@ var STOCK_BODY = `AI\u30A8\u30FC\u30B8\u30A7\u30F3\u30C8\u306B\u3001\u682A\u306E
 var ja_default = {
   aboutBlog: "\u3053\u306E\u30D6\u30ED\u30B0\u306B\u3064\u3044\u3066",
   aboutContactLink: "\u304A\u554F\u3044\u5408\u308F\u305B\u3078",
-  aboutMetaDesc: "{site}\u306E\u904B\u55B6\u8005\uFF08\u3053\u3053\u306B\u3083\u3059\uFF09\u306B\u3064\u3044\u3066\u3002",
+  aboutMetaDesc: "{site}\u306E\u904B\u55B6\u8005\u300C\u3053\u3053\u306B\u3083\u3059\u300D\u306B\u3064\u3044\u3066\u7D39\u4ECB\u3059\u308B\u30DA\u30FC\u30B8\u3067\u3059\u3002\u904B\u55B6\u4F53\u5236\u3068\u62C5\u5F53\u30D6\u30ED\u30B0\u306E\u4E00\u89A7\u3001\u4E00\u6B21\u60C5\u5831\u3092\u691C\u8A3C\u3057\u3066\u51FA\u5178\u3068\u53D6\u5F97\u6642\u523B\u3092\u660E\u8A18\u3059\u308B\u7DE8\u96C6\u65B9\u91DD\u3001\u53D6\u6750\u30FB\u63D0\u643A\u306E\u3054\u76F8\u8AC7\u7A93\u53E3\u306A\u3069\u3001\u904B\u55B6\u8005\u306B\u95A2\u3059\u308B\u60C5\u5831\u3092\u307E\u3068\u3081\u3066\u3044\u307E\u3059\u904B\u55B6\u8005\u306E\u30D7\u30ED\u30D5\u30A3\u30FC\u30EB\u3068\u9023\u7D61\u5148\u3082\u63B2\u8F09\u3057\u3066\u3044\u307E\u3059\u3002",
   aboutOperator: "\u904B\u55B6\u8005\u306B\u3064\u3044\u3066",
   aboutOperatorRead: "\u904B\u55B6\u8005\u306B\u3064\u3044\u3066\u8AAD\u3080",
   accountSettingsLabel: "\u30A2\u30AB\u30A6\u30F3\u30C8\u8A2D\u5B9A",
@@ -45811,7 +45862,7 @@ var ja_default = {
   announcementDismiss: "\u3053\u306E\u304A\u77E5\u3089\u305B\u3092\u9589\u3058\u308B",
   announcementLabel: "\u304A\u77E5\u3089\u305B",
   apiGuideLabel: "API\u30AC\u30A4\u30C9",
-  apiGuideMetaDesc: "{site}\u306E\u8A18\u4E8BAPI\u30AC\u30A4\u30C9\u3002API\u30AD\u30FC\u3067\u30D6\u30ED\u30B0\u30FB\u8A18\u4E8B\u306E\u4F5C\u6210\u3001\u7DE8\u96C6\u3001\u516C\u958B\u3001\u8A00\u8A9E\u7248\u306E\u8FFD\u52A0\u307E\u3067\u3092\u884C\u3046\u305F\u3081\u306E\u4ED5\u69D8\u3002",
+  apiGuideMetaDesc: "{site}\u306E\u6295\u7A3FAPI\u30AC\u30A4\u30C9\u3067\u3059\u3002API\u30AD\u30FC\u306B\u3088\u308B\u8A8D\u8A3C\u306E\u4ED5\u7D44\u307F\u304B\u3089\u3001\u30D6\u30ED\u30B0\u3068\u8A18\u4E8B\u306E\u4F5C\u6210\u30FB\u7DE8\u96C6\u30FB\u516C\u958B\u3001\u753B\u50CF\u306E\u30A2\u30C3\u30D7\u30ED\u30FC\u30C9\u3001\u591A\u8A00\u8A9E\u7248\u306E\u8FFD\u52A0\u3001\u4E88\u7D04\u6295\u7A3F\u307E\u3067\u3001\u5B9F\u88C5\u6E08\u307FAPI\u306E\u6B63\u78BA\u306A\u4ED5\u69D8\u3092\u307E\u3068\u3081\u3066\u3044\u307E\u3059\u5404\u30A2\u30AF\u30B7\u30E7\u30F3\u306E\u5F15\u6570\u3068\u623B\u308A\u5024\u3001\u30A8\u30E9\u30FC\u304C\u767A\u751F\u3057\u305F\u5834\u5408\u306E\u6271\u3044\u307E\u3067\u542B\u3093\u3067\u3044\u307E\u3059\u3002",
   archive: "\u30A2\u30FC\u30AB\u30A4\u30D6",
   archiveAllDesc: "\u6708\u3054\u3068\u306E\u8A18\u4E8B\u4E00\u89A7\u3067\u3059\u3002",
   archiveCount: "\uFF08{n}\u4EF6\uFF09",
@@ -45958,16 +46009,16 @@ var ja_default = {
   popularBlogs: "\u4EBA\u6C17\u30D6\u30ED\u30B0",
   editorsPicks: "\u7DE8\u96C6\u90E8\u304A\u3059\u3059\u3081",
   editorialPolicy: "\u7DE8\u96C6\u65B9\u91DD",
-  editorialMetaDesc: "{site}\u306E\u7DE8\u96C6\u65B9\u91DD\u3002\u60C5\u5831\u6E90\u306E\u6271\u3044\u3001\u901F\u5831\u3068\u6B63\u78BA\u6027\u3001\u8A02\u6B63\u306E\u65B9\u6CD5\u3001\u5E83\u544A\u3068\u8A18\u4E8B\u306E\u533A\u5225\u306B\u3064\u3044\u3066\u5B9A\u3081\u3066\u3044\u307E\u3059\u3002",
+  editorialMetaDesc: "{site}\u306E\u7DE8\u96C6\u65B9\u91DD\u3092\u5B9A\u3081\u305F\u30DA\u30FC\u30B8\u3067\u3059\u3002\u4E00\u6B21\u60C5\u5831\u306E\u78BA\u8A8D\u3068\u51FA\u5178\u30FB\u53D6\u5F97\u6642\u523B\u306E\u660E\u8A18\u3001\u901F\u5831\u3068\u6B63\u78BA\u6027\u306E\u30D0\u30E9\u30F3\u30B9\u3001\u8AA4\u308A\u304C\u5224\u660E\u3057\u305F\u969B\u306E\u8A02\u6B63\u306E\u65B9\u6CD5\u3001\u5E83\u544A\u3068\u8A18\u4E8B\u306E\u533A\u5225\u306E\u65B9\u6CD5\u306B\u3064\u3044\u3066\u3001\u5177\u4F53\u7684\u306A\u57FA\u6E96\u3092\u516C\u958B\u3057\u3066\u3044\u307E\u3059\u3053\u306E\u65B9\u91DD\u306F\u3001\u30D7\u30E9\u30C3\u30C8\u30D5\u30A9\u30FC\u30E0\u306B\u53C2\u52A0\u3059\u308B\u3059\u3079\u3066\u306E\u30D6\u30ED\u30B0\u306B\u5171\u901A\u3057\u3066\u9069\u7528\u3055\u308C\u307E\u3059\u3002",
   topicsHeading: "\u30C8\u30D4\u30C3\u30AF\u304B\u3089\u63A2\u3059",
-  topicsMetaDesc: "{site}\u306E\u30C8\u30D4\u30C3\u30AF\u5225\u30CF\u30D6\u3002K-POP\u901F\u5831\u3068VTuber\u901F\u5831\u306E\u53C2\u52A0\u30D6\u30ED\u30B0\u3068\u6700\u65B0\u8A18\u4E8B\u3092\u307E\u3068\u3081\u3066\u3044\u307E\u3059\u3002",
+  topicsMetaDesc: "{site}\u306E\u30C8\u30D4\u30C3\u30AF\u5225\u30CF\u30D6\u30DA\u30FC\u30B8\u3067\u3059\u3002K-POP\u901F\u5831\u3068VTuber\u901F\u5831\u306E2\u3064\u306E\u30C8\u30D4\u30C3\u30AF\u306B\u3064\u3044\u3066\u3001\u53C2\u52A0\u3057\u3066\u3044\u308B\u30D6\u30ED\u30B0\u306E\u4E00\u89A7\u3068\u5404\u30D6\u30ED\u30B0\u306E\u6700\u65B0\u8A18\u4E8B\u3092\u307E\u3068\u3081\u3066\u3044\u307E\u3059\u3002\u6C17\u306B\u306A\u308B\u30C6\u30FC\u30DE\u306E\u901F\u5831\u3092\u3001\u30D6\u30ED\u30B0\u3092\u6A2A\u65AD\u3057\u3066\u30C1\u30A7\u30C3\u30AF\u3067\u304D\u307E\u3059\u5404\u30C8\u30D4\u30C3\u30AF\u304C\u5BFE\u8C61\u3068\u3059\u308B\u30B8\u30E3\u30F3\u30EB\u306B\u3064\u3044\u3066\u3082\u8AAC\u660E\u3057\u3066\u3044\u307E\u3059\u3002",
   topicKpopName: "K-POP\u901F\u5831",
-  topicKpopTagline: "Stray Kids\u3001SEVENTEEN\u3001IVE\u3001ENHYPEN\u3001BTS\u3001TWICE\u3001aespa\u3001BABYMONSTER\u3001LE SSERAFIM\u3001ILLIT\u3001RIIZE\u3001TREASURE\u306E\u901F\u5831\u30D6\u30ED\u30B0",
+  topicKpopTagline: "Stray Kids\u3001SEVENTEEN\u3001IVE\u3001ENHYPEN\u3001BTS\u3001TWICE\u3001aespa\u3001BABYMONSTER\u3001LE SSERAFIM\u3001ILLIT\u3001RIIZE\u3001TREASURE\u306A\u3069\u3001K-POP\u30A2\u30FC\u30C6\u30A3\u30B9\u30C8\u306E\u65E5\u672C\u6D3B\u52D5\u3001\u30EF\u30FC\u30EB\u30C9\u30C4\u30A2\u30FC\u3001\u97F3\u697D\u756A\u7D44\u306E\u901F\u5831\u30D6\u30ED\u30B0\u3092\u307E\u3068\u3081\u3066\u3044\u307E\u3059\u3002",
   topicVtuberName: "VTuber\u901F\u5831",
-  topicVtuberTagline: "\u30DB\u30ED\u30E9\u30A4\u30D6\u3001\u3076\u3044\u3059\u307D\u3063\uFF01\u3001\u30DF\u30EA\u30D7\u30ED\u3001Neo-Porte\u3001\u306A\u306A\u3057\u3044\u3093\u304F\u3001\u3042\u304A\u304E\u308A\u9AD8\u6821\u3001\u3059\u307A\u3057\u3083\u308A\u3066\u306E\u901F\u5831\u30D6\u30ED\u30B0",
+  topicVtuberTagline: "\u30DB\u30ED\u30E9\u30A4\u30D6\u3001\u3076\u3044\u3059\u307D\u3063\uFF01\u3001\u30DF\u30EA\u30D7\u30ED\u3001Neo-Porte\u3001\u306A\u306A\u3057\u3044\u3093\u304F\u3001\u3042\u304A\u304E\u308A\u9AD8\u6821\u3001\u3059\u307A\u3057\u3083\u308A\u3066\u306A\u3069\u3001VTuber\u306E\u914D\u4FE1\u4E88\u5B9A\u3001\u30A4\u30D9\u30F3\u30C8\u51FA\u6F14\u3001\u30B0\u30C3\u30BA\u3084\u30B3\u30E9\u30DC\u30EC\u30FC\u30B7\u30E7\u30F3\u306E\u6700\u65B0\u60C5\u5831\u3092\u3001\u516C\u5F0F\u767A\u8868\u3092\u3082\u3068\u306B\u3044\u3061\u65E9\u304F\u5C4A\u3051\u308B\u901F\u5831\u30D6\u30ED\u30B0\u3092\u307E\u3068\u3081\u3066\u3044\u307E\u3059\u3002",
   topicMemberBlogs: "\u53C2\u52A0\u30D6\u30ED\u30B0",
   viewAllBlogs: "\u3059\u3079\u3066\u306E\u30D6\u30ED\u30B0\u3092\u898B\u308B",
-  blogsPageDesc: "{site}\u3067\u516C\u958B\u3055\u308C\u3066\u3044\u308B\u30D6\u30ED\u30B0\u306E\u4E00\u89A7\u3067\u3059\u3002",
+  blogsPageDesc: "{site}\u3067\u516C\u958B\u3055\u308C\u3066\u3044\u308B\u30D6\u30ED\u30B0\u306E\u4E00\u89A7\u3067\u3059\u3002K-POP\u3084VTuber\u306E\u901F\u5831\u3001\u30B9\u30DD\u30FC\u30C4\u3001\u30CB\u30E5\u30FC\u30B9\u306A\u3069\u3001\u30C6\u30FC\u30DE\u3054\u3068\u306B\u904B\u55B6\u3055\u308C\u3066\u3044\u308B\u30D6\u30ED\u30B0\u3092\u3001\u65B0\u3057\u3044\u8A18\u4E8B\u306E\u9806\u306B\u4E26\u3079\u3066\u3044\u307E\u3059\u3002\u5404\u30D6\u30ED\u30B0\u306E\u8A18\u4E8B\u6570\u3068\u904B\u55B6\u8005\u3082\u78BA\u8A8D\u3067\u304D\u307E\u3059\u30D6\u30ED\u30B0\u3054\u3068\u306E\u8AAC\u660E\u6587\u304B\u3089\u3001\u8AAD\u307F\u305F\u3044\u30C6\u30FC\u30DE\u306B\u5408\u3046\u30D6\u30ED\u30B0\u3092\u63A2\u305B\u307E\u3059\u3002",
   blogMetaDesc: "{name}\u306E\u8A18\u4E8B\u4E00\u89A7\u3067\u3059\u3002",
   blogNavLabel: "\u30D6\u30ED\u30B0\u6848\u5185",
   breadcrumbLabel: "\u30D1\u30F3\u304F\u305A\u30EA\u30B9\u30C8",
@@ -46237,7 +46288,7 @@ var ja_default = {
   contactEmailOptional: "\u9023\u7D61\u5148\u30E1\u30FC\u30EB\u30A2\u30C9\u30EC\u30B9\uFF08\u4EFB\u610F\uFF09",
   contactIntro: "\u8A18\u4E8B\u3078\u306E\u611F\u60F3\u3001\u8AA4\u308A\u306E\u6307\u6458\u3001\u305D\u306E\u4ED6\u306E\u9023\u7D61\u306F\u3053\u3061\u3089\u304B\u3089\u3069\u3046\u305E\u3002\u9001\u4FE1\u3055\u308C\u305F\u5185\u5BB9\u306F\u904B\u55B6\u8005\u304C\u78BA\u8A8D\u3057\u307E\u3059\u3002",
   contactLabel: "\u304A\u554F\u3044\u5408\u308F\u305B",
-  contactMetaDesc: "{site}\u3078\u306E\u304A\u554F\u3044\u5408\u308F\u305B\u3002",
+  contactMetaDesc: "{site}\u3078\u306E\u304A\u554F\u3044\u5408\u308F\u305B\u7A93\u53E3\u306E\u3054\u6848\u5185\u3067\u3059\u3002\u8A18\u4E8B\u306E\u5185\u5BB9\u306B\u95A2\u3059\u308B\u3054\u6307\u6458\u3001\u6A29\u5229\u4FB5\u5BB3\u306E\u7533\u7ACB\u3066\u3001\u53D6\u6750\u3084\u5E83\u544A\u63B2\u8F09\u306E\u3054\u76F8\u8AC7\u306A\u3069\u3001\u5185\u5BB9\u306B\u5FDC\u3058\u305F\u9023\u7D61\u65B9\u6CD5\u3068\u3001\u8FD4\u4FE1\u307E\u3067\u306E\u76EE\u5B89\u306B\u3064\u3044\u3066\u6848\u5185\u3057\u3066\u3044\u307E\u3059\u30D5\u30A9\u30FC\u30E0\u304B\u3089\u306E\u9001\u4FE1\u65B9\u6CD5\u3068\u3001\u524A\u9664\u7533\u7ACB\u3066\u306A\u3069\u76EE\u7684\u5225\u306E\u7A93\u53E3\u3078\u306E\u6848\u5185\u3082\u63B2\u8F09\u3057\u3066\u3044\u307E\u3059\u3002",
   contactReceived: "\u30E1\u30C3\u30BB\u30FC\u30B8\u3092\u53D7\u3051\u53D6\u308A\u307E\u3057\u305F\u3002\u5185\u5BB9\u3092\u78BA\u8A8D\u3057\u3066\u3001\u5FC5\u8981\u306B\u5FDC\u3058\u3066\u8FD4\u4FE1\u3057\u307E\u3059\u3002",
   contactRequired: "\u304A\u540D\u524D\u30FB\u30E1\u30FC\u30EB\u30A2\u30C9\u30EC\u30B9\u30FB\u30E1\u30C3\u30BB\u30FC\u30B8\u3092\u3059\u3079\u3066\u5165\u529B\u3057\u3066\u304F\u3060\u3055\u3044\u3002",
   contactTakedownLead: "\u6A29\u5229\u4FB5\u5BB3\u306E\u304A\u305D\u308C\u304C\u3042\u308B\u8A18\u4E8B\u306B\u3064\u3044\u3066\u306E\u524A\u9664\u7533\u7ACB\u3066\u306F\u3001",
@@ -46876,7 +46927,7 @@ var ja_default = {
   planUsageLabel: "\u4F7F\u7528\u5BB9\u91CF",
   planYenPrice: "{price}\u5186",
   planYenPriceParen: "\uFF08{price}\u5186\uFF09",
-  policyMetaDesc: "{site}\u306E\u30B3\u30F3\u30C6\u30F3\u30C4\u30DD\u30EA\u30B7\u30FC\u3002\u6295\u7A3F\u3067\u304D\u306A\u3044\u5185\u5BB9\u3068\u3001\u901A\u5831\u30FB\u30E2\u30C7\u30EC\u30FC\u30B7\u30E7\u30F3\u306E\u904B\u7528\u57FA\u6E96\u3002",
+  policyMetaDesc: "{site}\u306E\u30B3\u30F3\u30C6\u30F3\u30C4\u30DD\u30EA\u30B7\u30FC\u3067\u3059\u3002\u6295\u7A3F\u3067\u304D\u306A\u3044\u5185\u5BB9\u306E\u7A2E\u985E\u3001\u8457\u4F5C\u6A29\u3084\u30D7\u30E9\u30A4\u30D0\u30B7\u30FC\u3078\u306E\u914D\u616E\u3001\u901A\u5831\u3092\u53D7\u3051\u305F\u969B\u306E\u78BA\u8A8D\u624B\u9806\u3068\u30E2\u30C7\u30EC\u30FC\u30B7\u30E7\u30F3\u306E\u904B\u7528\u57FA\u6E96\u3001\u63AA\u7F6E\u3078\u306E\u7533\u7ACB\u3066\u306E\u65B9\u6CD5\u306B\u3064\u3044\u3066\u5B9A\u3081\u3066\u3044\u307E\u3059\u7533\u7ACB\u3066\u3084\u76F8\u8AC7\u306F\u3001\u304A\u554F\u3044\u5408\u308F\u305B\u7A93\u53E3\u304B\u3089\u53D7\u3051\u4ED8\u3051\u3066\u3044\u307E\u3059\u3002",
   pollChangeHint: " \u30FB \u5225\u306E\u9078\u629E\u80A2\u3092\u30BF\u30C3\u30D7\u3059\u308B\u3068\u6295\u7968\u3092\u5909\u66F4\u3067\u304D\u307E\u3059",
   pollChangeHintTitle: "\u30BF\u30C3\u30D7\u3067\u6295\u7968\u3092\u5909\u66F4\u3067\u304D\u307E\u3059",
   pollClosed: "\u3053\u306E\u30A2\u30F3\u30B1\u30FC\u30C8\u306F\u7DE0\u3081\u5207\u3089\u308C\u307E\u3057\u305F",
@@ -46885,14 +46936,14 @@ var ja_default = {
   pollVotesParen: "\uFF08{n}\u7968\uFF09",
   pollYourVote: "\uFF08\u3042\u306A\u305F\u306E\u6295\u7968\uFF09",
   popularArticles: "\u4EBA\u6C17\u8A18\u4E8B",
-  portalHeadDesc: "\u4E00\u6B21\u60C5\u5831\u3092\u691C\u8A3C\u3057\u3001\u51FA\u5178\u3068\u53D6\u5F97\u6642\u523B\u3092\u660E\u8A18\u3057\u3066\u5C4A\u3051\u308B\u3001\u901F\u5831\u3068\u30C7\u30FC\u30BF\u30D9\u30FC\u30B9\u306E\u30D6\u30ED\u30B0\u30D7\u30E9\u30C3\u30C8\u30D5\u30A9\u30FC\u30E0\u3002",
+  portalHeadDesc: "\u4E00\u6B21\u60C5\u5831\u3092\u691C\u8A3C\u3057\u3001\u51FA\u5178\u3068\u53D6\u5F97\u6642\u523B\u3092\u660E\u8A18\u3057\u3066\u5C4A\u3051\u308B\u3001\u901F\u5831\u3068\u30C7\u30FC\u30BF\u30D9\u30FC\u30B9\u306E\u30D6\u30ED\u30B0\u30D7\u30E9\u30C3\u30C8\u30D5\u30A9\u30FC\u30E0\u3002K-POP\u3084VTuber\u306E\u901F\u5831\u3001\u30B9\u30DD\u30FC\u30C4\u3001\u30CB\u30E5\u30FC\u30B9\u306A\u3069\u3001\u30C6\u30FC\u30DE\u3054\u3068\u306E\u5C02\u9580\u30D6\u30ED\u30B0\u306E\u6700\u65B0\u8A18\u4E8B\u3092\u6A2A\u65AD\u3057\u3066\u8AAD\u3081\u307E\u3059\u53C2\u52A0\u30D6\u30ED\u30B0\u306E\u65B0\u7740\u8A18\u4E8B\u306F\u3001\u30DD\u30FC\u30BF\u30EB\u30C8\u30C3\u30D7\u306B\u96C6\u7D04\u3057\u3066\u8868\u793A\u3055\u308C\u307E\u3059\u3002",
   portalLoadFailed: "\u30DD\u30FC\u30BF\u30EB\u60C5\u5831\u3092\u8AAD\u307F\u8FBC\u3081\u307E\u305B\u3093\u3067\u3057\u305F\u3002",
   portalTagline: "\u4E00\u6B21\u60C5\u5831\u3092\u691C\u8A3C\u3057\u3001\u51FA\u5178\u3068\u53D6\u5F97\u6642\u523B\u3092\u660E\u8A18\u3057\u3066\u5C4A\u3051\u308B\u901F\u5831\u30FB\u30C7\u30FC\u30BF\u30D9\u30FC\u30B9\u7FA4",
   portalTopAria: "\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9\uFF08\u30DD\u30FC\u30BF\u30EB\uFF09\u30C8\u30C3\u30D7\u3078",
   prNote: "\u3053\u306E\u6B04\u306F\u30D6\u30ED\u30B0\u904B\u55B6\u8005\u306B\u3088\u308B\u8CFC\u5165\u67A0\uFF08PR\uFF09\u3067\u3059\u3002\u901A\u5E38\u306E\u30D6\u30ED\u30B0\u4E00\u89A7\u3068\u306F\u5225\u306B\u8868\u793A\u3057\u3066\u3044\u307E\u3059\u3002",
   prevArticle: "\u524D\u306E\u8A18\u4E8B",
   prevNextLabel: "\u524D\u5F8C\u306E\u8A18\u4E8B",
-  privacyMetaDesc: "{site}\u306E\u30D7\u30E9\u30A4\u30D0\u30B7\u30FC\u30DD\u30EA\u30B7\u30FC\u3002\u53D6\u5F97\u3059\u308B\u60C5\u5831\u3001\u5E83\u544A\uFF08Google AdSense\uFF09\u3068\u30A2\u30AF\u30BB\u30B9\u89E3\u6790\u306B\u3064\u3044\u3066\u3002",
+  privacyMetaDesc: "{site}\u306E\u30D7\u30E9\u30A4\u30D0\u30B7\u30FC\u30DD\u30EA\u30B7\u30FC\u3067\u3059\u3002\u53D6\u5F97\u3059\u308B\u60C5\u5831\u306E\u7A2E\u985E\u3068\u5229\u7528\u76EE\u7684\u3001Cookie\u306E\u4F7F\u3044\u65B9\u3001Google AdSense\u3092\u306F\u3058\u3081\u3068\u3059\u308B\u5E83\u544A\u914D\u4FE1\u3068\u30A2\u30AF\u30BB\u30B9\u89E3\u6790\u306E\u4ED5\u7D44\u307F\u3001\u60C5\u5831\u306E\u958B\u793A\u30FB\u524A\u9664\u3092\u8ACB\u6C42\u3059\u308B\u65B9\u6CD5\u306B\u3064\u3044\u3066\u8AAC\u660E\u3057\u3066\u3044\u307E\u3059\u7B2C\u4E09\u8005\u914D\u4FE1\u4E8B\u696D\u8005\u306B\u3088\u308BCookie\u306E\u5229\u7528\u306B\u3064\u3044\u3066\u3082\u8AAC\u660E\u3057\u3066\u3044\u307E\u3059\u3002",
   privacyPolicy: "\u30D7\u30E9\u30A4\u30D0\u30B7\u30FC\u30DD\u30EA\u30B7\u30FC",
   publishedWord: "\u516C\u958B",
   readInBlog: "\u3053\u306E\u8A18\u4E8B\u3092\u30D6\u30ED\u30B0\u3067\u8AAD\u3080",
@@ -46973,8 +47024,8 @@ var ja_default = {
   tags: "\u30BF\u30B0",
   tagsLabel: "\u30BF\u30B0",
   takedownInfo: "\u524A\u9664\u7533\u7ACB\u3066\u306B\u3064\u3044\u3066",
-  takedownMetaDesc: "{site}\u306B\u63B2\u8F09\u3055\u308C\u305F\u8A18\u4E8B\u306B\u3064\u3044\u3066\u3001\u6A29\u5229\u4FB5\u5BB3\u306E\u524A\u9664\u7533\u7ACB\u3066\u3092\u884C\u3046\u65B9\u6CD5\u3068\u5BFE\u5FDC\u306E\u6D41\u308C\u3002",
-  termsMetaDesc: "{site}\u306E\u5229\u7528\u898F\u7D04\u3002\u30A2\u30AB\u30A6\u30F3\u30C8\u767B\u9332\u3001\u30D6\u30ED\u30B0\u306E\u4F5C\u6210\u3068\u6295\u7A3F\u3001\u7981\u6B62\u4E8B\u9805\u3001\u904B\u55B6\u8005\u306E\u63AA\u7F6E\u306B\u3064\u3044\u3066\u3002",
+  takedownMetaDesc: "{site}\u306B\u63B2\u8F09\u3055\u308C\u305F\u8A18\u4E8B\u306B\u3064\u3044\u3066\u3001\u8457\u4F5C\u6A29\u7B49\u306E\u6A29\u5229\u4FB5\u5BB3\u3092\u7406\u7531\u3068\u3059\u308B\u524A\u9664\u7533\u7ACB\u3066\u3092\u884C\u3046\u65B9\u6CD5\u3068\u3001\u5BFE\u5FDC\u306E\u6D41\u308C\u3092\u6848\u5185\u3059\u308B\u30DA\u30FC\u30B8\u3067\u3059\u3002\u7533\u7ACB\u3066\u306B\u5FC5\u8981\u306A\u60C5\u5831\u3001\u672C\u4EBA\u78BA\u8A8D\u306E\u65B9\u6CD5\u3001\u53D7\u4ED8\u5F8C\u306E\u5BFE\u5FDC\u306E\u76EE\u5B89\u3092\u307E\u3068\u3081\u3066\u3044\u307E\u3059\u7533\u7ACB\u3066\u306F\u304A\u554F\u3044\u5408\u308F\u305B\u30D5\u30A9\u30FC\u30E0\u304B\u3089\u53D7\u3051\u4ED8\u3051\u3066\u3044\u307E\u3059\u3002",
+  termsMetaDesc: "{site}\u306E\u5229\u7528\u898F\u7D04\u3067\u3059\u3002\u30A2\u30AB\u30A6\u30F3\u30C8\u767B\u9332\u306E\u6761\u4EF6\u3001\u30D6\u30ED\u30B0\u306E\u4F5C\u6210\u3068\u8A18\u4E8B\u6295\u7A3F\u306E\u30EB\u30FC\u30EB\u3001\u7981\u6B62\u4E8B\u9805\u3001\u9055\u53CD\u304C\u3042\u3063\u305F\u5834\u5408\u306E\u904B\u55B6\u8005\u306E\u63AA\u7F6E\u3001\u6709\u6599\u30D7\u30E9\u30F3\u306E\u5951\u7D04\u3068\u89E3\u7D04\u306E\u6761\u4EF6\u3001\u514D\u8CAC\u4E8B\u9805\u306B\u3064\u3044\u3066\u5B9A\u3081\u3066\u3044\u307E\u3059\u6709\u6599\u30D7\u30E9\u30F3\u306E\u6599\u91D1\u3068\u652F\u6255\u3044\u306B\u3064\u3044\u3066\u3082\u5B9A\u3081\u3066\u3044\u307E\u3059\u3002",
   termsOfService: "\u5229\u7528\u898F\u7D04",
   themeToDark: "\u30C0\u30FC\u30AF\u30E2\u30FC\u30C9\u306B\u3059\u308B",
   themeToLight: "\u30E9\u30A4\u30C8\u30E2\u30FC\u30C9\u306B\u3059\u308B",
@@ -46982,7 +47033,7 @@ var ja_default = {
   toAuthorArticlesPortal: "\u3053\u306E\u8457\u8005\u306E\u8A18\u4E8B\u4E00\u89A7\u3078\uFF08\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9\uFF09",
   toSeriesPage: "\u30B7\u30EA\u30FC\u30BA\u306E\u30DA\u30FC\u30B8\u3078",
   tokushohoLabel: "\u7279\u5B9A\u5546\u53D6\u5F15\u6CD5\u306B\u57FA\u3065\u304F\u8868\u8A18",
-  tokushohoMetaDesc: "{site}\u306E\u6709\u6599\u30D7\u30E9\u30F3\u8CA9\u58F2\u306B\u4FC2\u308B\u7279\u5B9A\u5546\u53D6\u5F15\u6CD5\u306B\u57FA\u3065\u304F\u8868\u8A18\u3002",
+  tokushohoMetaDesc: "{site}\u306E\u6709\u6599\u30D7\u30E9\u30F3\u7B49\u306E\u8CA9\u58F2\u306B\u4FC2\u308B\u3001\u7279\u5B9A\u5546\u53D6\u5F15\u6CD5\u306B\u57FA\u3065\u304F\u8868\u8A18\u3067\u3059\u3002\u8CA9\u58F2\u696D\u8005\u3068\u904B\u55B6\u8CAC\u4EFB\u8005\u3001\u8CA9\u58F2\u4FA1\u683C\u3001\u652F\u6255\u65B9\u6CD5\u3068\u652F\u6255\u6642\u671F\u3001\u30B5\u30FC\u30D3\u30B9\u306E\u63D0\u4F9B\u6642\u671F\u3001\u89E3\u7D04\u3068\u8FD4\u91D1\u306B\u95A2\u3059\u308B\u6761\u4EF6\u3092\u8A18\u8F09\u3057\u3066\u3044\u307E\u3059\u8868\u793A\u4FA1\u683C\u306F\u3059\u3079\u3066\u7A0E\u8FBC\u3067\u3001\u901A\u4FE1\u6599\u91D1\u7B49\u306E\u5FC5\u8981\u6599\u91D1\u306B\u3064\u3044\u3066\u3082\u8A18\u8F09\u3057\u3066\u3044\u307E\u3059\u3002",
   totpBody: "\u8A8D\u8A3C\u30A2\u30D7\u30EA\u306B\u8868\u793A\u3055\u308C\u308B6\u6841\u306E\u30B3\u30FC\u30C9\u3092\u5165\u529B\u3057\u3066\u304F\u3060\u3055\u3044\u3002\u8A8D\u8A3C\u30A2\u30D7\u30EA\u304C\u4F7F\u3048\u306A\u3044\u5834\u5408\u306F\u3001\u30EA\u30AB\u30D0\u30EA\u30FC\u30B3\u30FC\u30C9\u3067\u3082\u30ED\u30B0\u30A4\u30F3\u3067\u304D\u307E\u3059\u3002",
   totpExpiryNote: "\u3053\u306E\u753B\u9762\u306E\u6709\u52B9\u671F\u9650\u306F5\u5206\u3067\u3059\u3002\u671F\u9650\u304C\u5207\u308C\u305F\u5834\u5408\u306F\u3001\u3082\u3046\u4E00\u5EA6\u30ED\u30B0\u30A4\u30F3\u304B\u3089\u3084\u308A\u76F4\u3057\u3066\u304F\u3060\u3055\u3044\u3002",
   totpTitle: "\u4E8C\u8981\u7D20\u8A8D\u8A3C",
@@ -47171,7 +47222,7 @@ var ja_default = {
 var en_default2 = {
   aboutBlog: "About this blog",
   aboutContactLink: "Contact us",
-  aboutMetaDesc: "About the operator (\u3053\u3053\u306B\u3083\u3059) of {site}.",
+  aboutMetaDesc: "About Coconyasu, the operator of {site}: the operating structure, the blogs under its management, an editorial policy built on verifying primary sources with cited retrieval times, and how to reach the operator.",
   aboutOperator: "About the Operator",
   aboutOperatorRead: "Read about the operator",
   accountSettingsLabel: "Account settings",
@@ -47511,7 +47562,7 @@ var en_default2 = {
   announcementDismiss: "Dismiss this notice",
   announcementLabel: "Notice",
   apiGuideLabel: "API Guide",
-  apiGuideMetaDesc: "The article API guide for {site}: create, edit, publish and add language editions with an API key.",
+  apiGuideMetaDesc: "The posting API guide for {site}: the exact, implemented API specification \u2014 authentication with API keys, creating, editing and publishing blogs and articles, uploading images, adding language editions and scheduling posts.",
   archive: "Archive",
   archiveAllDesc: "Articles by month.",
   archiveCount: " ({n} articles)",
@@ -47660,14 +47711,14 @@ var en_default2 = {
   editorialPolicy: "Editorial Policy",
   editorialMetaDesc: "The editorial policy of {site}: how sources are handled, speed versus accuracy, how corrections are made, and how advertising is kept separate from articles.",
   topicsHeading: "Browse by Topic",
-  topicsMetaDesc: "Topic hubs on {site}: the blogs and latest articles of K-POP News and VTuber News, gathered in one place.",
+  topicsMetaDesc: "Topic hubs on {site}: K-POP News and VTuber News gathered in one place, with the participating blogs for each topic and their latest articles, so breaking coverage can be followed across blogs from a single page.",
   topicKpopName: "K-POP News",
-  topicKpopTagline: "News blogs for Stray Kids, SEVENTEEN, IVE, ENHYPEN, BTS, TWICE, aespa, BABYMONSTER, LE SSERAFIM, ILLIT, RIIZE and TREASURE",
+  topicKpopTagline: "News blogs for Stray Kids, SEVENTEEN, IVE, ENHYPEN, BTS, TWICE, aespa, BABYMONSTER, LE SSERAFIM, ILLIT, RIIZE and TREASURE \u2014 breaking coverage of Japanese activities, world tours and music shows.",
   topicVtuberName: "VTuber News",
-  topicVtuberTagline: "News blogs for hololive, VSPO!, Million Production, Neo-Porte, Nanashiinku, Aogiri High School and Specialite",
+  topicVtuberTagline: "News blogs for hololive, VSPO!, Million Production, Neo-Porte, Nanashiinku, Aogiri High School and Specialite \u2014 breaking coverage of streams, events, merchandise and collaborations.",
   topicMemberBlogs: "Blogs in this topic",
   viewAllBlogs: "View all blogs",
-  blogsPageDesc: "All public blogs on {site}.",
+  blogsPageDesc: "A directory of every public blog on {site}: specialist blogs covering K-POP and VTuber news, sports, current affairs and more, listed by their latest articles, with article counts and the operator of each blog.",
   blogMetaDesc: "Articles from {name}.",
   blogNavLabel: "Blog navigation",
   breadcrumbLabel: "Breadcrumb",
@@ -47937,7 +47988,7 @@ var en_default2 = {
   contactEmailOptional: "Contact email (optional)",
   contactIntro: "Send feedback on articles, corrections, or anything else here. The operator reviews every message.",
   contactLabel: "Contact",
-  contactMetaDesc: "Contact {site}.",
+  contactMetaDesc: "How to contact {site}: where to send corrections and feedback about articles, rights-infringement reports, interview requests and advertising inquiries, and what response times to expect for each kind of message.",
   contactReceived: "Your message has been received. We will review it and reply if needed.",
   contactRequired: "Please fill in your name, email address, and message.",
   contactTakedownLead: "For removal requests about articles that may infringe rights, see ",
@@ -48576,7 +48627,7 @@ var en_default2 = {
   planUsageLabel: "Storage used",
   planYenPrice: "\xA5{price}",
   planYenPriceParen: "(\xA5{price})",
-  policyMetaDesc: "The content policy of {site}: what may not be posted, and how reports and moderation work.",
+  policyMetaDesc: "The content policy of {site}: the kinds of content that may not be posted, how copyright and privacy are handled, how reports are reviewed, the moderation standards applied, and how to appeal a moderation decision.",
   pollChangeHint: " \xB7 Tap another option to change your vote",
   pollChangeHintTitle: "Tap to change your vote",
   pollClosed: "This poll is closed",
@@ -48585,14 +48636,14 @@ var en_default2 = {
   pollVotesParen: " ({n} votes)",
   pollYourVote: " (your vote)",
   popularArticles: "Popular articles",
-  portalHeadDesc: "A blog platform of breaking news and databases built on verified primary sources, with sources and retrieval times cited.",
+  portalHeadDesc: "A blog platform of breaking news and databases built on verified primary sources, with sources and retrieval times cited \u2014 follow the latest articles from specialist blogs on K-POP, VTubers, sports and more.",
   portalLoadFailed: "Could not load the portal information.",
   portalTagline: "Breaking news and databases built on verified primary sources, with sources and retrieval times cited",
   portalTopAria: "Go to the \u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9 portal top",
   prNote: "This section is a paid placement (PR) purchased by blog operators, shown separately from the regular blog list.",
   prevArticle: "Previous article",
   prevNextLabel: "Previous and next articles",
-  privacyMetaDesc: "The privacy policy of {site}: what information is collected, advertising (Google AdSense) and analytics.",
+  privacyMetaDesc: "The privacy policy of {site}: what information is collected and why, how cookies are used, how advertising (including Google AdSense) and access analytics work, and how to request disclosure or deletion of your information.",
   privacyPolicy: "Privacy Policy",
   publishedWord: "Published",
   readInBlog: "Read this article in the blog app",
@@ -48673,8 +48724,8 @@ var en_default2 = {
   tags: "Tags",
   tagsLabel: "Tags",
   takedownInfo: "Takedown Requests",
-  takedownMetaDesc: "How to request removal of an article on {site} for rights infringement, and how requests are handled.",
-  termsMetaDesc: "The terms of service of {site}: account registration, creating and posting blogs, prohibited conduct and operator measures.",
+  takedownMetaDesc: "How to request removal of an article published on {site} for infringement of copyright or other rights: what information to include, how identity is verified, and the steps and expected timeline after a request is received.",
+  termsMetaDesc: "The terms of service of {site}: conditions for account registration, the rules for creating blogs and posting articles, prohibited conduct, measures the operator may take, paid plan contracts and cancellation, and disclaimers.",
   termsOfService: "Terms of Service",
   themeToDark: "Switch to dark mode",
   themeToLight: "Switch to light mode",
@@ -48682,7 +48733,7 @@ var en_default2 = {
   toAuthorArticlesPortal: "View this author's articles (\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9)",
   toSeriesPage: "Go to the series page",
   tokushohoLabel: "Commercial Transactions Notice",
-  tokushohoMetaDesc: "Legal notice under the Specified Commercial Transactions Act for paid plan sales on {site}.",
+  tokushohoMetaDesc: "Legal notice for {site} under Japan's Specified Commercial Transactions Act: the seller and operations manager, prices, payment methods and timing, when services are provided, and the terms for cancellation and refunds.",
   totpBody: "Enter the 6-digit code from your authenticator app. If you can't use the app, you can also log in with a recovery code.",
   totpExpiryNote: "This screen expires in 5 minutes. If it expires, please start again from login.",
   totpTitle: "Two-factor authentication",
@@ -68400,6 +68451,7 @@ function ssrFontPresentation(fonts, ownerPaid) {
 }
 function pageHtml(opts) {
   const siteName = opts.siteName ?? SITE_TITLE;
+  const ogImage = opts.ogImage ?? (opts.canonical.startsWith(PORTAL_BASE) ? PORTAL_OG_IMAGE_URL : undefined);
   const redirect = opts.redirectHash ? `<script nonce="${cspNonceSync()}">if(!location.hash){try{if(document.referrer)sessionStorage.setItem("parumenn:landingRef",document.referrer);}catch(e){}location.replace("/"+location.search+${JSON.stringify(opts.redirectHash)});}</script>` : "";
   const ssrBaseStyle = `<style>:root{color-scheme:light dark}body{margin:0 auto;max-width:760px;padding:24px 16px 48px;font-family:"Hiragino Kaku Gothic ProN","Hiragino Sans","Noto Sans JP",system-ui,-apple-system,"Segoe UI",sans-serif;line-height:1.8;color:#26221c;background:#fdfcf9}h1,h2,h3{line-height:1.4}a{color:#7a4b21}img{max-width:100%;height:auto}header img{max-width:80vw}pre,code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}table{border-collapse:collapse}th,td{border:1px solid #d8d2c4;padding:4px 8px}@media (prefers-color-scheme:dark){html:not([data-theme="light"]) body{background:#171512;color:#f0ede6}html:not([data-theme="light"]) main a,html:not([data-theme="light"]) footer a{color:#9aa8d6}html:not([data-theme="light"]) th,html:not([data-theme="light"]) td{border-color:#4a463d}html:not([data-theme="light"]) .ssr-lang{color:#a89f92}html:not([data-theme="light"]) .ssr-logo-light{display:none}html:not([data-theme="light"]) .ssr-logo-dark{display:block}}.ssr-header{border-bottom:2px solid #26221c;margin:-8px 0 20px;padding:10px 0 12px}.ssr-header-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.ssr-brand{display:flex;align-items:center;gap:10px;text-decoration:none;color:inherit;font-weight:700;font-size:19px;line-height:1.2}.ssr-brand img{display:block}.ssr-search{display:flex;flex:1 1 150px;max-width:320px}.ssr-search input{flex:1;min-width:0;border:1px solid #d8d2c4;border-radius:999px 0 0 999px;padding:6px 12px;font:inherit;font-size:14px;background:transparent;color:inherit}.ssr-search button{border:1px solid #d8d2c4;border-left:0;border-radius:0 999px 999px 0;background:transparent;color:inherit;padding:0 12px;cursor:pointer;display:flex;align-items:center}.ssr-tools{display:flex;align-items:center;gap:8px;margin-left:auto}.ssr-lang{display:flex;align-items:center;gap:5px;color:#6b6455}.ssr-lang select{max-width:7.5rem;border:1px solid #d8d2c4;border-radius:999px;background:transparent;color:inherit;padding:6px 8px;font:inherit;font-size:13px;font-weight:700}.ssr-iconbtn{border:1px solid #d8d2c4;border-radius:999px;background:transparent;color:inherit;width:34px;height:34px;cursor:pointer;font-size:15px;line-height:1}.ssr-session{display:flex;align-items:center;gap:8px}.ssr-btn{border-radius:999px;padding:7px 14px;font-size:13px;font-weight:700;text-decoration:none;white-space:nowrap}.ssr-btn-ghost{border:1px solid #d8d2c4;color:inherit}.ssr-btn-solid{background:#c93a1a;color:#fff}html,body{overflow-x:clip}:focus-visible{outline:2px solid #c93a1a;outline-offset:2px}html[data-theme="dark"] :focus-visible{outline-color:#e0603a}html[data-theme="dark"] .ssr-header{border-color:#f0ede6}html[data-theme="dark"] .ssr-search input,html[data-theme="dark"] .ssr-search button,html[data-theme="dark"] .ssr-lang select,html[data-theme="dark"] .ssr-iconbtn,html[data-theme="dark"] .ssr-btn-ghost{border-color:#4a463d}.md-table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch;margin:0 0 1.4em}.md-table{border-collapse:collapse;width:100%;font-size:15px;line-height:1.7}.md-table th,.md-table td{border:1px solid #d8d2c4;padding:8px 12px;text-align:left;vertical-align:top}.md-table th{background:#f1ede2;font-weight:700}html[data-theme="dark"] .md-table th{background:#262019}.ssr-brand .ssr-logo-light{display:block}.ssr-brand .ssr-logo-dark{display:none}html[data-theme="dark"] .ssr-logo-light{display:none}html[data-theme="dark"] .ssr-logo-dark{display:block}html[data-theme="dark"] .ssr-lang{color:#a89f92}</style>`;
   const customCss = requestSsrStorage.getStore()?.customCss ?? "";
@@ -68427,11 +68479,11 @@ function pageHtml(opts) {
     <meta property="og:url" content="${escapeHtml(opts.canonical)}" />
     <meta property="og:site_name" content="${escapeHtml(siteName)}" />
     <meta property="og:locale" content="${SSR_OG_LOCALES[opts.uiLang ?? opts.lang ?? PLATFORM_LANG] ?? "ja_JP"}" />
-    ${opts.ogImage ? `<meta property="og:image" content="${escapeHtml(opts.ogImage)}" />
+    ${ogImage ? `<meta property="og:image" content="${escapeHtml(ogImage)}" />
     ` : ""}<meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="${escapeHtml(opts.title)}" />
     <meta name="twitter:description" content="${escapeHtml(opts.description)}" />
-    ${opts.ogImage ? `<meta name="twitter:image" content="${escapeHtml(opts.ogImage)}" />
+    ${ogImage ? `<meta name="twitter:image" content="${escapeHtml(ogImage)}" />
     ` : ""}${opts.headExtra ? `${opts.headExtra}
     ` : ""}${ssrFonts.head}<script nonce="${cspNonceSync()}">try{var t=localStorage.getItem("blog-theme");var d=t==="dark"||(t!=="light"&&window.matchMedia&&matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.setAttribute("data-theme",d?"dark":"light")}catch(e){}</script>
     <style>html[data-theme="dark"]{color-scheme:dark}html[data-theme="dark"] body{background:#171512;color:#f0ede6}html[data-theme="dark"] main a,html[data-theme="dark"] footer a{color:#9aa8d6}</style>
@@ -69110,11 +69162,13 @@ ${urls}
   }).join(`
 `);
   const rss = `<?xml version="1.0" encoding="UTF-8"?>
-<rss version="2.0">
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
   <channel>
     <title>${xmlEscape(name)}</title>
     <link>${PORTAL_BASE}/</link>
     <description>${xmlEscape(description)}</description>
+    <atom:link rel="hub" href="https://pubsubhubbub.appspot.com/"/>
+    <atom:link rel="self" href="${PORTAL_BASE}/feed.xml"/>
 ${items}
   </channel>
 </rss>`;
@@ -69286,9 +69340,16 @@ ${spots}
   const topicsHref = lang === PLATFORM_LANG ? "/topics" : `/${langUrlPrefix(lang)}/topics`;
   const latest = info.latest.map((a) => `        <li><a href="${escapeHtml(a.blogBaseUrl)}${escapeHtml(articlePathOf({ id: a.id ?? 0, slug: a.slug, lang: a.lang, groupId: a.groupId }))}">${escapeHtml(a.title)}</a>\uFF08<a href="${escapeHtml(a.blogBaseUrl)}/">${escapeHtml(portalLocText(a.blogNameI18n, a.blogName, lang))}</a>\uFF09</li>`).join(`
 `);
+  const featured = (info.featured ?? []).map((a) => `        <li><a href="${escapeHtml(a.blogBaseUrl)}${escapeHtml(articlePathOf({ id: a.id ?? 0, slug: a.slug, lang: a.lang, groupId: a.groupId }))}">${escapeHtml(a.title)}</a>\uFF08<a href="${escapeHtml(a.blogBaseUrl)}/">${escapeHtml(portalLocText(a.blogNameI18n, a.blogName, lang))}</a>\uFF09</li>`).join(`
+`);
+  const featuredHtml = featured ? `      <h2>${ssrT(lang, "editorsPicks")}</h2>
+      <ul>
+${featured}
+      </ul>
+` : "";
   return `      <h1>${escapeHtml(name)}</h1>
       <p>${escapeHtml(portalDescriptionFor(description || info.description, lang))}</p>
-${spotsHtml}      <h2>${ssrT(lang, "popularBlogs")}</h2>
+${featuredHtml}${spotsHtml}      <h2>${ssrT(lang, "popularBlogs")}</h2>
       <ol>
 ${popular}
       </ol>
@@ -69602,6 +69663,7 @@ ${perBlog}
 var PORTAL_BASE = "https://blog.parumenn.com";
 var PLATFORM_ORG_NAME = "\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9";
 var PLATFORM_ORG_LOGO_URL = `${PORTAL_BASE}/logo.svg`;
+var PORTAL_OG_IMAGE_URL = `${PORTAL_BASE}/og-default.png`;
 var PLATFORM_ORG_SAME_AS = ["https://x.com/blogparumenn"];
 function staticPages(pathname, site, logoSrc, uiLang = PLATFORM_LANG, campaignPeriod = null) {
   const SITE_TITLE = site.title;
