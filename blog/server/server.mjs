@@ -46009,6 +46009,7 @@ var ja_default = {
   popularBlogs: "\u4EBA\u6C17\u30D6\u30ED\u30B0",
   editorsPicks: "\u7DE8\u96C6\u90E8\u304A\u3059\u3059\u3081",
   editorialPolicy: "\u7DE8\u96C6\u65B9\u91DD",
+  editorialPageTitle: "\u7DE8\u96C6\u65B9\u91DD\uFF08\u4E00\u6B21\u60C5\u5831\u306E\u691C\u8A3C\u3068\u8A02\u6B63\u306E\u57FA\u6E96\uFF09",
   editorialMetaDesc: "{site}\u306E\u7DE8\u96C6\u65B9\u91DD\u3092\u5B9A\u3081\u305F\u30DA\u30FC\u30B8\u3067\u3059\u3002\u4E00\u6B21\u60C5\u5831\u306E\u78BA\u8A8D\u3068\u51FA\u5178\u30FB\u53D6\u5F97\u6642\u523B\u306E\u660E\u8A18\u3001\u901F\u5831\u3068\u6B63\u78BA\u6027\u306E\u30D0\u30E9\u30F3\u30B9\u3001\u8AA4\u308A\u304C\u5224\u660E\u3057\u305F\u969B\u306E\u8A02\u6B63\u306E\u65B9\u6CD5\u3001\u5E83\u544A\u3068\u8A18\u4E8B\u306E\u533A\u5225\u306E\u65B9\u6CD5\u306B\u3064\u3044\u3066\u3001\u5177\u4F53\u7684\u306A\u57FA\u6E96\u3092\u516C\u958B\u3057\u3066\u3044\u307E\u3059\u3053\u306E\u65B9\u91DD\u306F\u3001\u30D7\u30E9\u30C3\u30C8\u30D5\u30A9\u30FC\u30E0\u306B\u53C2\u52A0\u3059\u308B\u3059\u3079\u3066\u306E\u30D6\u30ED\u30B0\u306B\u5171\u901A\u3057\u3066\u9069\u7528\u3055\u308C\u307E\u3059\u3002",
   topicsHeading: "\u30C8\u30D4\u30C3\u30AF\u304B\u3089\u63A2\u3059",
   topicsMetaDesc: "{site}\u306E\u30C8\u30D4\u30C3\u30AF\u5225\u30CF\u30D6\u30DA\u30FC\u30B8\u3067\u3059\u3002K-POP\u901F\u5831\u3068VTuber\u901F\u5831\u306E2\u3064\u306E\u30C8\u30D4\u30C3\u30AF\u306B\u3064\u3044\u3066\u3001\u53C2\u52A0\u3057\u3066\u3044\u308B\u30D6\u30ED\u30B0\u306E\u4E00\u89A7\u3068\u5404\u30D6\u30ED\u30B0\u306E\u6700\u65B0\u8A18\u4E8B\u3092\u307E\u3068\u3081\u3066\u3044\u307E\u3059\u3002\u6C17\u306B\u306A\u308B\u30C6\u30FC\u30DE\u306E\u901F\u5831\u3092\u3001\u30D6\u30ED\u30B0\u3092\u6A2A\u65AD\u3057\u3066\u30C1\u30A7\u30C3\u30AF\u3067\u304D\u307E\u3059\u5404\u30C8\u30D4\u30C3\u30AF\u304C\u5BFE\u8C61\u3068\u3059\u308B\u30B8\u30E3\u30F3\u30EB\u306B\u3064\u3044\u3066\u3082\u8AAC\u660E\u3057\u3066\u3044\u307E\u3059\u3002",
@@ -46937,6 +46938,7 @@ var ja_default = {
   pollYourVote: "\uFF08\u3042\u306A\u305F\u306E\u6295\u7968\uFF09",
   popularArticles: "\u4EBA\u6C17\u8A18\u4E8B",
   portalHeadDesc: "\u4E00\u6B21\u60C5\u5831\u3092\u691C\u8A3C\u3057\u3001\u51FA\u5178\u3068\u53D6\u5F97\u6642\u523B\u3092\u660E\u8A18\u3057\u3066\u5C4A\u3051\u308B\u3001\u901F\u5831\u3068\u30C7\u30FC\u30BF\u30D9\u30FC\u30B9\u306E\u30D6\u30ED\u30B0\u30D7\u30E9\u30C3\u30C8\u30D5\u30A9\u30FC\u30E0\u3002K-POP\u3084VTuber\u306E\u901F\u5831\u3001\u30B9\u30DD\u30FC\u30C4\u3001\u30CB\u30E5\u30FC\u30B9\u306A\u3069\u3001\u30C6\u30FC\u30DE\u3054\u3068\u306E\u5C02\u9580\u30D6\u30ED\u30B0\u306E\u6700\u65B0\u8A18\u4E8B\u3092\u6A2A\u65AD\u3057\u3066\u8AAD\u3081\u307E\u3059\u53C2\u52A0\u30D6\u30ED\u30B0\u306E\u65B0\u7740\u8A18\u4E8B\u306F\u3001\u30DD\u30FC\u30BF\u30EB\u30C8\u30C3\u30D7\u306B\u96C6\u7D04\u3057\u3066\u8868\u793A\u3055\u308C\u307E\u3059\u3002",
+  portalTitleTagline: "\u901F\u5831\u3068\u30C7\u30FC\u30BF\u30D9\u30FC\u30B9\u306E\u30D6\u30ED\u30B0\u30D7\u30E9\u30C3\u30C8\u30D5\u30A9\u30FC\u30E0",
   portalLoadFailed: "\u30DD\u30FC\u30BF\u30EB\u60C5\u5831\u3092\u8AAD\u307F\u8FBC\u3081\u307E\u305B\u3093\u3067\u3057\u305F\u3002",
   portalTagline: "\u4E00\u6B21\u60C5\u5831\u3092\u691C\u8A3C\u3057\u3001\u51FA\u5178\u3068\u53D6\u5F97\u6642\u523B\u3092\u660E\u8A18\u3057\u3066\u5C4A\u3051\u308B\u901F\u5831\u30FB\u30C7\u30FC\u30BF\u30D9\u30FC\u30B9\u7FA4",
   portalTopAria: "\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9\uFF08\u30DD\u30FC\u30BF\u30EB\uFF09\u30C8\u30C3\u30D7\u3078",
@@ -47027,6 +47029,7 @@ var ja_default = {
   takedownMetaDesc: "{site}\u306B\u63B2\u8F09\u3055\u308C\u305F\u8A18\u4E8B\u306B\u3064\u3044\u3066\u3001\u8457\u4F5C\u6A29\u7B49\u306E\u6A29\u5229\u4FB5\u5BB3\u3092\u7406\u7531\u3068\u3059\u308B\u524A\u9664\u7533\u7ACB\u3066\u3092\u884C\u3046\u65B9\u6CD5\u3068\u3001\u5BFE\u5FDC\u306E\u6D41\u308C\u3092\u6848\u5185\u3059\u308B\u30DA\u30FC\u30B8\u3067\u3059\u3002\u7533\u7ACB\u3066\u306B\u5FC5\u8981\u306A\u60C5\u5831\u3001\u672C\u4EBA\u78BA\u8A8D\u306E\u65B9\u6CD5\u3001\u53D7\u4ED8\u5F8C\u306E\u5BFE\u5FDC\u306E\u76EE\u5B89\u3092\u307E\u3068\u3081\u3066\u3044\u307E\u3059\u7533\u7ACB\u3066\u306F\u304A\u554F\u3044\u5408\u308F\u305B\u30D5\u30A9\u30FC\u30E0\u304B\u3089\u53D7\u3051\u4ED8\u3051\u3066\u3044\u307E\u3059\u3002",
   termsMetaDesc: "{site}\u306E\u5229\u7528\u898F\u7D04\u3067\u3059\u3002\u30A2\u30AB\u30A6\u30F3\u30C8\u767B\u9332\u306E\u6761\u4EF6\u3001\u30D6\u30ED\u30B0\u306E\u4F5C\u6210\u3068\u8A18\u4E8B\u6295\u7A3F\u306E\u30EB\u30FC\u30EB\u3001\u7981\u6B62\u4E8B\u9805\u3001\u9055\u53CD\u304C\u3042\u3063\u305F\u5834\u5408\u306E\u904B\u55B6\u8005\u306E\u63AA\u7F6E\u3001\u6709\u6599\u30D7\u30E9\u30F3\u306E\u5951\u7D04\u3068\u89E3\u7D04\u306E\u6761\u4EF6\u3001\u514D\u8CAC\u4E8B\u9805\u306B\u3064\u3044\u3066\u5B9A\u3081\u3066\u3044\u307E\u3059\u6709\u6599\u30D7\u30E9\u30F3\u306E\u6599\u91D1\u3068\u652F\u6255\u3044\u306B\u3064\u3044\u3066\u3082\u5B9A\u3081\u3066\u3044\u307E\u3059\u3002",
   termsOfService: "\u5229\u7528\u898F\u7D04",
+  termsPageTitle: "\u5229\u7528\u898F\u7D04\uFF08\u6709\u6599\u30D7\u30E9\u30F3\u306E\u6761\u4EF6\u3092\u542B\u3080\uFF09",
   themeToDark: "\u30C0\u30FC\u30AF\u30E2\u30FC\u30C9\u306B\u3059\u308B",
   themeToLight: "\u30E9\u30A4\u30C8\u30E2\u30FC\u30C9\u306B\u3059\u308B",
   toAuthorArticles: "\u3053\u306E\u8457\u8005\u306E\u8A18\u4E8B\u4E00\u89A7\u3078",
@@ -47216,7 +47219,14 @@ var ja_default = {
   cpEyebrow: "\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9 \u8AAD\u8005\u30AD\u30E3\u30F3\u30DA\u30FC\u30F3",
   cpModalNote: "\u5408\u8A08\u30B9\u30BF\u30F3\u30D7{stamps}\u500B\u3001\u627F\u8A8D\u6E08\u307F\u30B7\u30A7\u30A2{shares}\u4EF6\u3002\u30DD\u30A4\u30F3\u30C8\u306F\u30B9\u30BF\u30F3\u30D7\xD7100\uFF0B\u30B7\u30A7\u30A2\xD7200\u3067\u8A08\u7B97\u3055\u308C\u307E\u3059\u3002",
   cpModalStatusBtn: "\u5FDC\u52DF\u72B6\u6CC1\u30DA\u30FC\u30B8\u3067\u8A73\u3057\u304F\u898B\u308B",
-  cpModalToday: "\u672C\u65E5\u306E\u5BFE\u8C61\u8A18\u4E8B"
+  cpModalToday: "\u672C\u65E5\u306E\u5BFE\u8C61\u8A18\u4E8B",
+  liveBannerLive: "\u5F53\u65E5\u30E9\u30A4\u30D6\u66F4\u65B0\u4E2D",
+  liveBannerEventDec30: "\u65E5\u672C\u30EC\u30B3\u30FC\u30C9\u5927\u8CDE",
+  liveBannerEventDec31: "MBC\u6B4C\u8B21\u5927\u796D\u5178\u30FBNHK\u7D05\u767D\u6B4C\u5408\u6226",
+  liveBannerCta: "\u30E9\u30A4\u30D6\u66F4\u65B0\u3092\u898B\u308B",
+  campaignFooterCta: "\u30D1\u30EB\u304D\u3061\u30B9\u30BF\u30F3\u30D7\u30E9\u30EA\u30FC\u958B\u50AC\u4E2D",
+  shareCardDownload: "\u30BB\u30C8\u30EA\u30AB\u30FC\u30C9\u753B\u50CF\u3092\u30C0\u30A6\u30F3\u30ED\u30FC\u30C9",
+  eventsCalendarSubscribe: "\u516C\u6F14\u30FB\u653E\u9001\u4E88\u5B9A\u3092\u30AB\u30EC\u30F3\u30C0\u30FC\u3067\u8CFC\u8AAD\uFF08iCal\uFF09"
 };
 // locales/en.json
 var en_default2 = {
@@ -47709,6 +47719,7 @@ var en_default2 = {
   popularBlogs: "Popular blogs",
   editorsPicks: "Editors' picks",
   editorialPolicy: "Editorial Policy",
+  editorialPageTitle: "Editorial Policy (source verification and corrections)",
   editorialMetaDesc: "The editorial policy of {site}: how sources are handled, speed versus accuracy, how corrections are made, and how advertising is kept separate from articles.",
   topicsHeading: "Browse by Topic",
   topicsMetaDesc: "Topic hubs on {site}: K-POP News and VTuber News gathered in one place, with the participating blogs for each topic and their latest articles, so breaking coverage can be followed across blogs from a single page.",
@@ -48637,6 +48648,7 @@ var en_default2 = {
   pollYourVote: " (your vote)",
   popularArticles: "Popular articles",
   portalHeadDesc: "A blog platform of breaking news and databases built on verified primary sources, with sources and retrieval times cited \u2014 follow the latest articles from specialist blogs on K-POP, VTubers, sports and more.",
+  portalTitleTagline: "Breaking News and Database Blog Platform",
   portalLoadFailed: "Could not load the portal information.",
   portalTagline: "Breaking news and databases built on verified primary sources, with sources and retrieval times cited",
   portalTopAria: "Go to the \u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9 portal top",
@@ -48727,6 +48739,7 @@ var en_default2 = {
   takedownMetaDesc: "How to request removal of an article published on {site} for infringement of copyright or other rights: what information to include, how identity is verified, and the steps and expected timeline after a request is received.",
   termsMetaDesc: "The terms of service of {site}: conditions for account registration, the rules for creating blogs and posting articles, prohibited conduct, measures the operator may take, paid plan contracts and cancellation, and disclaimers.",
   termsOfService: "Terms of Service",
+  termsPageTitle: "Terms of Service (including paid plan terms)",
   themeToDark: "Switch to dark mode",
   themeToLight: "Switch to light mode",
   toAuthorArticles: "View this author's articles",
@@ -48916,7 +48929,14 @@ var en_default2 = {
   cpEyebrow: "Parumenn Press Reader Campaign",
   cpModalNote: "Total stamps: {stamps}; approved shares: {shares}. Points are calculated as stamps \xD7 100 + shares \xD7 200.",
   cpModalStatusBtn: "View details on the entry status page",
-  cpModalToday: "Today's featured articles"
+  cpModalToday: "Today's featured articles",
+  liveBannerLive: "Live today \u2014 updates in progress",
+  liveBannerEventDec30: "Japan Record Awards",
+  liveBannerEventDec31: "MBC Gayo Daejejeon & NHK Kohaku Uta Gassen",
+  liveBannerCta: "Follow the live updates",
+  campaignFooterCta: "The Parukichi Stamp Rally is on now",
+  shareCardDownload: "Download the setlist card image",
+  eventsCalendarSubscribe: "Subscribe to concert & broadcast dates (iCal)"
 };
 // locales/zh.json
 var zh_default = {
@@ -50616,7 +50636,14 @@ var zh_default = {
   cpEyebrow: "Parumenn Press \u8BFB\u8005\u6D3B\u52A8",
   cpModalNote: "\u5370\u7AE0\u5171{stamps}\u679A\uFF0C\u5DF2\u6279\u51C6\u5206\u4EAB{shares}\u4EF6\u3002\u79EF\u5206\u6309\u5370\u7AE0\xD7100\uFF0B\u5206\u4EAB\xD7200\u8BA1\u7B97\u3002",
   cpModalStatusBtn: "\u5728\u53C2\u4E0E\u72B6\u6001\u9875\u9762\u67E5\u770B\u8BE6\u60C5",
-  cpModalToday: "\u4ECA\u65E5\u63A8\u8350\u6587\u7AE0"
+  cpModalToday: "\u4ECA\u65E5\u63A8\u8350\u6587\u7AE0",
+  liveBannerLive: "Live today \u2014 updates in progress",
+  liveBannerEventDec30: "Japan Record Awards",
+  liveBannerEventDec31: "MBC Gayo Daejejeon & NHK Kohaku Uta Gassen",
+  liveBannerCta: "Follow the live updates",
+  campaignFooterCta: "The Parukichi Stamp Rally is on now",
+  shareCardDownload: "Download the setlist card image",
+  eventsCalendarSubscribe: "Subscribe to concert & broadcast dates (iCal)"
 };
 // locales/ko.json
 var ko_default = {
@@ -52316,7 +52343,14 @@ var ko_default = {
   cpEyebrow: "\uD30C\uB8E8\uBA58 \uD504\uB808\uC2A4 \uB3C5\uC790 \uCEA0\uD398\uC778",
   cpModalNote: "\uC2A4\uD0EC\uD504 \uCD1D {stamps}\uAC1C, \uC2B9\uC778\uB41C \uACF5\uC720 {shares}\uAC74. \uD3EC\uC778\uD2B8\uB294 \uC2A4\uD0EC\uD504\xD7100 + \uACF5\uC720\xD7200\uC73C\uB85C \uACC4\uC0B0\uB429\uB2C8\uB2E4.",
   cpModalStatusBtn: "\uC751\uBAA8 \uD604\uD669 \uD398\uC774\uC9C0\uC5D0\uC11C \uC790\uC138\uD788 \uBCF4\uAE30",
-  cpModalToday: "\uC624\uB298\uC758 \uB300\uC0C1 \uAE30\uC0AC"
+  cpModalToday: "\uC624\uB298\uC758 \uB300\uC0C1 \uAE30\uC0AC",
+  liveBannerLive: "\uC624\uB298 \uB77C\uC774\uBE0C \uC5C5\uB370\uC774\uD2B8 \uC911",
+  liveBannerEventDec30: "\uC77C\uBCF8 \uB808\uCF54\uB4DC \uB300\uC0C1",
+  liveBannerEventDec31: "MBC \uAC00\uC694\uB300\uC81C\uC804\u30FBNHK \uD64D\uBC31\uAC00\uD569\uC804",
+  liveBannerCta: "\uB77C\uC774\uBE0C \uC5C5\uB370\uC774\uD2B8 \uBCF4\uAE30",
+  campaignFooterCta: "\uD30C\uB8E8\uD0A4\uCE58 \uC2A4\uD0EC\uD504 \uB7A0\uB9AC \uC9C4\uD589 \uC911",
+  shareCardDownload: "\uC138\uD2B8\uB9AC\uC2A4\uD2B8 \uCE74\uB4DC \uC774\uBBF8\uC9C0 \uB2E4\uC6B4\uB85C\uB4DC",
+  eventsCalendarSubscribe: "\uACF5\uC5F0\u30FB\uBC29\uC1A1 \uC77C\uC815\uC744 \uCE98\uB9B0\uB354\uB85C \uAD6C\uB3C5(iCal)"
 };
 // locales/zh-Hant.json
 var zh_Hant_default = {
@@ -54016,7 +54050,14 @@ var zh_Hant_default = {
   cpEyebrow: "Parumenn Press \u8B80\u8005\u6D3B\u52D5",
   cpModalNote: "\u5370\u7AE0\u5171{stamps}\u679A\uFF0C\u5DF2\u6838\u51C6\u5206\u4EAB{shares}\u4EF6\u3002\u7A4D\u5206\u6309\u5370\u7AE0\xD7100\uFF0B\u5206\u4EAB\xD7200\u8A08\u7B97\u3002",
   cpModalStatusBtn: "\u5728\u53C3\u52A0\u72C0\u614B\u9801\u9762\u67E5\u770B\u8A73\u60C5",
-  cpModalToday: "\u4ECA\u65E5\u63A8\u85A6\u6587\u7AE0"
+  cpModalToday: "\u4ECA\u65E5\u63A8\u85A6\u6587\u7AE0",
+  liveBannerLive: "Live today \u2014 updates in progress",
+  liveBannerEventDec30: "Japan Record Awards",
+  liveBannerEventDec31: "MBC Gayo Daejejeon & NHK Kohaku Uta Gassen",
+  liveBannerCta: "Follow the live updates",
+  campaignFooterCta: "The Parukichi Stamp Rally is on now",
+  shareCardDownload: "Download the setlist card image",
+  eventsCalendarSubscribe: "Subscribe to concert & broadcast dates (iCal)"
 };
 // locales/es.json
 var es_default = {
@@ -55716,7 +55757,14 @@ var es_default = {
   cpEyebrow: "Campa\xF1a para lectores de Parumenn Press",
   cpModalNote: "Sellos en total: {stamps}; comparticiones aprobadas: {shares}. Los puntos se calculan como sellos \xD7 100 + comparticiones \xD7 200.",
   cpModalStatusBtn: "Ver detalles en la p\xE1gina de estado",
-  cpModalToday: "Art\xEDculos destacados de hoy"
+  cpModalToday: "Art\xEDculos destacados de hoy",
+  liveBannerLive: "Live today \u2014 updates in progress",
+  liveBannerEventDec30: "Japan Record Awards",
+  liveBannerEventDec31: "MBC Gayo Daejejeon & NHK Kohaku Uta Gassen",
+  liveBannerCta: "Follow the live updates",
+  campaignFooterCta: "The Parukichi Stamp Rally is on now",
+  shareCardDownload: "Download the setlist card image",
+  eventsCalendarSubscribe: "Subscribe to concert & broadcast dates (iCal)"
 };
 // locales/fr.json
 var fr_default = {
@@ -57416,7 +57464,14 @@ var fr_default = {
   cpEyebrow: "Campagne lecteurs Parumenn Press",
   cpModalNote: "Total des tampons : {stamps} ; partages approuv\xE9s : {shares}. Les points sont calcul\xE9s comme tampons \xD7 100 + partages \xD7 200.",
   cpModalStatusBtn: "Voir le d\xE9tail sur la page de statut",
-  cpModalToday: "Articles mis en avant du jour"
+  cpModalToday: "Articles mis en avant du jour",
+  liveBannerLive: "Live today \u2014 updates in progress",
+  liveBannerEventDec30: "Japan Record Awards",
+  liveBannerEventDec31: "MBC Gayo Daejejeon & NHK Kohaku Uta Gassen",
+  liveBannerCta: "Follow the live updates",
+  campaignFooterCta: "The Parukichi Stamp Rally is on now",
+  shareCardDownload: "Download the setlist card image",
+  eventsCalendarSubscribe: "Subscribe to concert & broadcast dates (iCal)"
 };
 // locales/de.json
 var de_default = {
@@ -59116,7 +59171,14 @@ var de_default = {
   cpEyebrow: "Parumenn Press Leser-Kampagne",
   cpModalNote: "Stempel gesamt: {stamps}; genehmigte Teilen: {shares}. Punkte werden als Stempel \xD7 100 + Teilen \xD7 200 berechnet.",
   cpModalStatusBtn: "Details auf der Statusseite ansehen",
-  cpModalToday: "Heutige ausgew\xE4hlte Artikel"
+  cpModalToday: "Heutige ausgew\xE4hlte Artikel",
+  liveBannerLive: "Live today \u2014 updates in progress",
+  liveBannerEventDec30: "Japan Record Awards",
+  liveBannerEventDec31: "MBC Gayo Daejejeon & NHK Kohaku Uta Gassen",
+  liveBannerCta: "Follow the live updates",
+  campaignFooterCta: "The Parukichi Stamp Rally is on now",
+  shareCardDownload: "Download the setlist card image",
+  eventsCalendarSubscribe: "Subscribe to concert & broadcast dates (iCal)"
 };
 // locales/pt.json
 var pt_default = {
@@ -60816,7 +60878,14 @@ var pt_default = {
   cpEyebrow: "Campanha para leitores da Parumenn Press",
   cpModalNote: "Total de carimbos: {stamps}; compartilhamentos aprovados: {shares}. Os pontos s\xE3o calculados como carimbos \xD7 100 + compartilhamentos \xD7 200.",
   cpModalStatusBtn: "Ver detalhes na p\xE1gina de status",
-  cpModalToday: "Artigos em destaque de hoje"
+  cpModalToday: "Artigos em destaque de hoje",
+  liveBannerLive: "Live today \u2014 updates in progress",
+  liveBannerEventDec30: "Japan Record Awards",
+  liveBannerEventDec31: "MBC Gayo Daejejeon & NHK Kohaku Uta Gassen",
+  liveBannerCta: "Follow the live updates",
+  campaignFooterCta: "The Parukichi Stamp Rally is on now",
+  shareCardDownload: "Download the setlist card image",
+  eventsCalendarSubscribe: "Subscribe to concert & broadcast dates (iCal)"
 };
 // locales/ru.json
 var ru_default = {
@@ -62516,7 +62585,14 @@ var ru_default = {
   cpEyebrow: "\u0427\u0438\u0442\u0430\u0442\u0435\u043B\u044C\u0441\u043A\u0430\u044F \u043A\u0430\u043C\u043F\u0430\u043D\u0438\u044F Parumenn Press",
   cpModalNote: "\u0412\u0441\u0435\u0433\u043E \u0448\u0442\u0430\u043C\u043F\u043E\u0432: {stamps}; \u043E\u0434\u043E\u0431\u0440\u0435\u043D\u043D\u044B\u0445 \u0440\u0435\u043F\u043E\u0441\u0442\u043E\u0432: {shares}. \u0411\u0430\u043B\u043B\u044B \u0440\u0430\u0441\u0441\u0447\u0438\u0442\u044B\u0432\u0430\u044E\u0442\u0441\u044F \u043A\u0430\u043A \u0448\u0442\u0430\u043C\u043F\u044B \xD7 100 + \u0440\u0435\u043F\u043E\u0441\u0442\u044B \xD7 200.",
   cpModalStatusBtn: "\u041F\u043E\u0434\u0440\u043E\u0431\u043D\u0435\u0435 \u043D\u0430 \u0441\u0442\u0440\u0430\u043D\u0438\u0446\u0435 \u0441\u0442\u0430\u0442\u0443\u0441\u0430",
-  cpModalToday: "\u0418\u0437\u0431\u0440\u0430\u043D\u043D\u044B\u0435 \u0441\u0442\u0430\u0442\u044C\u0438 \u0441\u0435\u0433\u043E\u0434\u043D\u044F"
+  cpModalToday: "\u0418\u0437\u0431\u0440\u0430\u043D\u043D\u044B\u0435 \u0441\u0442\u0430\u0442\u044C\u0438 \u0441\u0435\u0433\u043E\u0434\u043D\u044F",
+  liveBannerLive: "Live today \u2014 updates in progress",
+  liveBannerEventDec30: "Japan Record Awards",
+  liveBannerEventDec31: "MBC Gayo Daejejeon & NHK Kohaku Uta Gassen",
+  liveBannerCta: "Follow the live updates",
+  campaignFooterCta: "The Parukichi Stamp Rally is on now",
+  shareCardDownload: "Download the setlist card image",
+  eventsCalendarSubscribe: "Subscribe to concert & broadcast dates (iCal)"
 };
 // locales/id.json
 var id_default = {
@@ -64216,7 +64292,14 @@ var id_default = {
   cpEyebrow: "Kampanye Pembaca Parumenn Press",
   cpModalNote: "Total stempel: {stamps}; pembagian disetujui: {shares}. Poin dihitung sebagai stempel \xD7 100 + pembagian \xD7 200.",
   cpModalStatusBtn: "Lihat detail di halaman status",
-  cpModalToday: "Artikel pilihan hari ini"
+  cpModalToday: "Artikel pilihan hari ini",
+  liveBannerLive: "Live today \u2014 updates in progress",
+  liveBannerEventDec30: "Japan Record Awards",
+  liveBannerEventDec31: "MBC Gayo Daejejeon & NHK Kohaku Uta Gassen",
+  liveBannerCta: "Follow the live updates",
+  campaignFooterCta: "The Parukichi Stamp Rally is on now",
+  shareCardDownload: "Download the setlist card image",
+  eventsCalendarSubscribe: "Subscribe to concert & broadcast dates (iCal)"
 };
 // locales/th.json
 var th_default = {
@@ -65916,7 +65999,14 @@ var th_default = {
   cpEyebrow: "\u0E41\u0E04\u0E21\u0E40\u0E1B\u0E0D\u0E2A\u0E33\u0E2B\u0E23\u0E31\u0E1A\u0E1C\u0E39\u0E49\u0E2D\u0E48\u0E32\u0E19 Parumenn Press",
   cpModalNote: "\u0E41\u0E2A\u0E15\u0E21\u0E1B\u0E4C\u0E17\u0E31\u0E49\u0E07\u0E2B\u0E21\u0E14: {stamps}; \u0E01\u0E32\u0E23\u0E41\u0E0A\u0E23\u0E4C\u0E17\u0E35\u0E48\u0E2D\u0E19\u0E38\u0E21\u0E31\u0E15\u0E34: {shares} \u0E04\u0E30\u0E41\u0E19\u0E19\u0E04\u0E33\u0E19\u0E27\u0E13\u0E08\u0E32\u0E01 \u0E41\u0E2A\u0E15\u0E21\u0E1B\u0E4C \xD7 100 + \u0E01\u0E32\u0E23\u0E41\u0E0A\u0E23\u0E4C \xD7 200",
   cpModalStatusBtn: "\u0E14\u0E39\u0E23\u0E32\u0E22\u0E25\u0E30\u0E40\u0E2D\u0E35\u0E22\u0E14\u0E17\u0E35\u0E48\u0E2B\u0E19\u0E49\u0E32\u0E2A\u0E16\u0E32\u0E19\u0E30",
-  cpModalToday: "\u0E1A\u0E17\u0E04\u0E27\u0E32\u0E21\u0E40\u0E14\u0E48\u0E19\u0E27\u0E31\u0E19\u0E19\u0E35\u0E49"
+  cpModalToday: "\u0E1A\u0E17\u0E04\u0E27\u0E32\u0E21\u0E40\u0E14\u0E48\u0E19\u0E27\u0E31\u0E19\u0E19\u0E35\u0E49",
+  liveBannerLive: "Live today \u2014 updates in progress",
+  liveBannerEventDec30: "Japan Record Awards",
+  liveBannerEventDec31: "MBC Gayo Daejejeon & NHK Kohaku Uta Gassen",
+  liveBannerCta: "Follow the live updates",
+  campaignFooterCta: "The Parukichi Stamp Rally is on now",
+  shareCardDownload: "Download the setlist card image",
+  eventsCalendarSubscribe: "Subscribe to concert & broadcast dates (iCal)"
 };
 // locales/vi.json
 var vi_default = {
@@ -67616,7 +67706,14 @@ var vi_default = {
   cpEyebrow: "Chi\u1EBFn d\u1ECBch \u0111\u1ED9c gi\u1EA3 Parumenn Press",
   cpModalNote: "T\u1ED5ng s\u1ED1 tem: {stamps}; l\u01B0\u1EE3t chia s\u1EBB \u0111\xE3 duy\u1EC7t: {shares}. \u0110i\u1EC3m \u0111\u01B0\u1EE3c t\xEDnh l\xE0 tem \xD7 100 + chia s\u1EBB \xD7 200.",
   cpModalStatusBtn: "Xem chi ti\u1EBFt tr\xEAn trang tr\u1EA1ng th\xE1i",
-  cpModalToday: "B\xE0i vi\u1EBFt n\u1ED5i b\u1EADt h\xF4m nay"
+  cpModalToday: "B\xE0i vi\u1EBFt n\u1ED5i b\u1EADt h\xF4m nay",
+  liveBannerLive: "Live today \u2014 updates in progress",
+  liveBannerEventDec30: "Japan Record Awards",
+  liveBannerEventDec31: "MBC Gayo Daejejeon & NHK Kohaku Uta Gassen",
+  liveBannerCta: "Follow the live updates",
+  campaignFooterCta: "The Parukichi Stamp Rally is on now",
+  shareCardDownload: "Download the setlist card image",
+  eventsCalendarSubscribe: "Subscribe to concert & broadcast dates (iCal)"
 };
 
 // server.ts
@@ -67931,6 +68028,107 @@ async function portalSettings() {
   portalCache = { at: Date.now(), ...out };
   return out;
 }
+var LIVE_HUB_URL = "https://live-setlist-ticket.parumenn.com/";
+var BUILTIN_BANNER_WINDOWS = [
+  {
+    start: Date.parse("2026-12-30T00:00:00+09:00"),
+    end: Date.parse("2026-12-31T00:00:00+09:00"),
+    eventKey: "liveBannerEventDec30",
+    url: LIVE_HUB_URL
+  },
+  {
+    start: Date.parse("2026-12-31T00:00:00+09:00"),
+    end: Date.parse("2027-01-01T01:00:00+09:00"),
+    eventKey: "liveBannerEventDec31",
+    url: LIVE_HUB_URL
+  }
+];
+var railCache = null;
+function defaultRailSettings() {
+  return {
+    bannerEnabled: true,
+    bannerWindows: BUILTIN_BANNER_WINDOWS,
+    bannerBlogs: null,
+    campaignStart: 0,
+    campaignEnd: 0,
+    icalEvents: null
+  };
+}
+async function refreshRailSettings() {
+  if (railCache && Date.now() - railCache.at < 30000)
+    return;
+  const cfg = defaultRailSettings();
+  try {
+    const rows = await db.select().from(settings);
+    const get = (k) => (rows.find((r) => r.key === k)?.value ?? "").trim();
+    if (get("live_banner_enabled") === "0")
+      cfg.bannerEnabled = false;
+    const start = Date.parse(get("live_banner_start"));
+    const end = Date.parse(get("live_banner_end"));
+    if (Number.isFinite(start) && Number.isFinite(end) && end > start) {
+      cfg.bannerWindows = [
+        {
+          start,
+          end,
+          text: get("live_banner_text") || undefined,
+          url: get("live_banner_url") || LIVE_HUB_URL
+        }
+      ];
+    }
+    const blogs2 = get("live_banner_blogs");
+    if (blogs2) {
+      cfg.bannerBlogs = new Set(blogs2.split(",").map((s) => s.trim()).filter(Boolean));
+    }
+    const cs = Date.parse(get("campaign_stamp_start"));
+    const ce = Date.parse(get("campaign_stamp_end"));
+    if (Number.isFinite(cs))
+      cfg.campaignStart = cs;
+    if (Number.isFinite(ce))
+      cfg.campaignEnd = ce;
+    const rawEvents = get("ical_events");
+    if (rawEvents) {
+      try {
+        const parsed = JSON.parse(rawEvents);
+        if (Array.isArray(parsed)) {
+          cfg.icalEvents = parsed.filter((e) => !!e && typeof e === "object" && typeof e.title === "string" && typeof e.start === "string");
+        }
+      } catch {
+        cfg.icalEvents = null;
+      }
+    }
+  } catch {}
+  railCache = { at: Date.now(), cfg };
+}
+function railSync() {
+  return railCache?.cfg ?? defaultRailSettings();
+}
+function campaignActiveSync(now = Date.now()) {
+  const cfg = railSync();
+  if (cfg.campaignStart && now < cfg.campaignStart)
+    return false;
+  if (cfg.campaignEnd && now > cfg.campaignEnd)
+    return false;
+  return true;
+}
+function liveBannerHtml(lang, slug, isPortal) {
+  const cfg = railSync();
+  if (!cfg.bannerEnabled)
+    return "";
+  const now = Date.now();
+  const win = cfg.bannerWindows.find((w) => now >= w.start && now < w.end);
+  if (!win)
+    return "";
+  if (!isPortal && cfg.bannerBlogs && slug && !cfg.bannerBlogs.has(slug))
+    return "";
+  const label = win.text ?? ssrT(lang, win.eventKey ?? "liveBannerLive");
+  return `<div class="live-banner" role="region" aria-label="${escapeHtml(ssrT(lang, "liveBannerLive"))}"><strong>${escapeHtml(ssrT(lang, "liveBannerLive"))}</strong> <a href="${escapeHtml(win.url)}">${escapeHtml(label)} \u2014 ${escapeHtml(ssrT(lang, "liveBannerCta"))}</a></div>`;
+}
+function campaignBarHtml(lang) {
+  if (!campaignActiveSync())
+    return "";
+  return `<div class="campaign-bar"><a href="${PORTAL_BASE}/campaign/parukichi-stamp">${escapeHtml(ssrT(lang, "campaignFooterCta"))}</a></div>`;
+}
+var RAIL_STYLE = `.live-banner{background:#c93a1a;color:#fff;padding:10px 14px;border-radius:10px;margin:0 0 16px;font-weight:700;line-height:1.6}.live-banner a{color:#fff;text-decoration:underline}.campaign-bar{background:#fdf3e3;color:#7a4b21;padding:8px 14px;border-radius:10px;margin:0 0 12px;font-weight:700}.campaign-bar a{color:#7a4b21}html[data-theme="dark"] .campaign-bar{background:#2b2118;color:#e8c98f}html[data-theme="dark"] .campaign-bar a{color:#e8c98f}`;
 var builtinCoverCache = { at: 0, files: [] };
 function builtinCoverFile(key) {
   if (!/^[a-z0-9-]+$/i.test(key))
@@ -68453,7 +68651,7 @@ function pageHtml(opts) {
   const siteName = opts.siteName ?? SITE_TITLE;
   const ogImage = opts.ogImage ?? (opts.canonical.startsWith(PORTAL_BASE) ? PORTAL_OG_IMAGE_URL : undefined);
   const redirect = opts.redirectHash ? `<script nonce="${cspNonceSync()}">if(!location.hash){try{if(document.referrer)sessionStorage.setItem("parumenn:landingRef",document.referrer);}catch(e){}location.replace("/"+location.search+${JSON.stringify(opts.redirectHash)});}</script>` : "";
-  const ssrBaseStyle = `<style>:root{color-scheme:light dark}body{margin:0 auto;max-width:760px;padding:24px 16px 48px;font-family:"Hiragino Kaku Gothic ProN","Hiragino Sans","Noto Sans JP",system-ui,-apple-system,"Segoe UI",sans-serif;line-height:1.8;color:#26221c;background:#fdfcf9}h1,h2,h3{line-height:1.4}a{color:#7a4b21}img{max-width:100%;height:auto}header img{max-width:80vw}pre,code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}table{border-collapse:collapse}th,td{border:1px solid #d8d2c4;padding:4px 8px}@media (prefers-color-scheme:dark){html:not([data-theme="light"]) body{background:#171512;color:#f0ede6}html:not([data-theme="light"]) main a,html:not([data-theme="light"]) footer a{color:#9aa8d6}html:not([data-theme="light"]) th,html:not([data-theme="light"]) td{border-color:#4a463d}html:not([data-theme="light"]) .ssr-lang{color:#a89f92}html:not([data-theme="light"]) .ssr-logo-light{display:none}html:not([data-theme="light"]) .ssr-logo-dark{display:block}}.ssr-header{border-bottom:2px solid #26221c;margin:-8px 0 20px;padding:10px 0 12px}.ssr-header-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.ssr-brand{display:flex;align-items:center;gap:10px;text-decoration:none;color:inherit;font-weight:700;font-size:19px;line-height:1.2}.ssr-brand img{display:block}.ssr-search{display:flex;flex:1 1 150px;max-width:320px}.ssr-search input{flex:1;min-width:0;border:1px solid #d8d2c4;border-radius:999px 0 0 999px;padding:6px 12px;font:inherit;font-size:14px;background:transparent;color:inherit}.ssr-search button{border:1px solid #d8d2c4;border-left:0;border-radius:0 999px 999px 0;background:transparent;color:inherit;padding:0 12px;cursor:pointer;display:flex;align-items:center}.ssr-tools{display:flex;align-items:center;gap:8px;margin-left:auto}.ssr-lang{display:flex;align-items:center;gap:5px;color:#6b6455}.ssr-lang select{max-width:7.5rem;border:1px solid #d8d2c4;border-radius:999px;background:transparent;color:inherit;padding:6px 8px;font:inherit;font-size:13px;font-weight:700}.ssr-iconbtn{border:1px solid #d8d2c4;border-radius:999px;background:transparent;color:inherit;width:34px;height:34px;cursor:pointer;font-size:15px;line-height:1}.ssr-session{display:flex;align-items:center;gap:8px}.ssr-btn{border-radius:999px;padding:7px 14px;font-size:13px;font-weight:700;text-decoration:none;white-space:nowrap}.ssr-btn-ghost{border:1px solid #d8d2c4;color:inherit}.ssr-btn-solid{background:#c93a1a;color:#fff}html,body{overflow-x:clip}:focus-visible{outline:2px solid #c93a1a;outline-offset:2px}html[data-theme="dark"] :focus-visible{outline-color:#e0603a}html[data-theme="dark"] .ssr-header{border-color:#f0ede6}html[data-theme="dark"] .ssr-search input,html[data-theme="dark"] .ssr-search button,html[data-theme="dark"] .ssr-lang select,html[data-theme="dark"] .ssr-iconbtn,html[data-theme="dark"] .ssr-btn-ghost{border-color:#4a463d}.md-table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch;margin:0 0 1.4em}.md-table{border-collapse:collapse;width:100%;font-size:15px;line-height:1.7}.md-table th,.md-table td{border:1px solid #d8d2c4;padding:8px 12px;text-align:left;vertical-align:top}.md-table th{background:#f1ede2;font-weight:700}html[data-theme="dark"] .md-table th{background:#262019}.ssr-brand .ssr-logo-light{display:block}.ssr-brand .ssr-logo-dark{display:none}html[data-theme="dark"] .ssr-logo-light{display:none}html[data-theme="dark"] .ssr-logo-dark{display:block}html[data-theme="dark"] .ssr-lang{color:#a89f92}</style>`;
+  const ssrBaseStyle = `<style>:root{color-scheme:light dark}body{margin:0 auto;max-width:760px;padding:24px 16px 48px;font-family:"Hiragino Kaku Gothic ProN","Hiragino Sans","Noto Sans JP",system-ui,-apple-system,"Segoe UI",sans-serif;line-height:1.8;color:#26221c;background:#fdfcf9}h1,h2,h3{line-height:1.4}a{color:#7a4b21}img{max-width:100%;height:auto}header img{max-width:80vw}pre,code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}table{border-collapse:collapse}th,td{border:1px solid #d8d2c4;padding:4px 8px}@media (prefers-color-scheme:dark){html:not([data-theme="light"]) body{background:#171512;color:#f0ede6}html:not([data-theme="light"]) main a,html:not([data-theme="light"]) footer a{color:#9aa8d6}html:not([data-theme="light"]) th,html:not([data-theme="light"]) td{border-color:#4a463d}html:not([data-theme="light"]) .ssr-lang{color:#a89f92}html:not([data-theme="light"]) .ssr-logo-light{display:none}html:not([data-theme="light"]) .ssr-logo-dark{display:block}}.ssr-header{border-bottom:2px solid #26221c;margin:-8px 0 20px;padding:10px 0 12px}.ssr-header-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.ssr-brand{display:flex;align-items:center;gap:10px;text-decoration:none;color:inherit;font-weight:700;font-size:19px;line-height:1.2}.ssr-brand img{display:block}.ssr-search{display:flex;flex:1 1 150px;max-width:320px}.ssr-search input{flex:1;min-width:0;border:1px solid #d8d2c4;border-radius:999px 0 0 999px;padding:6px 12px;font:inherit;font-size:14px;background:transparent;color:inherit}.ssr-search button{border:1px solid #d8d2c4;border-left:0;border-radius:0 999px 999px 0;background:transparent;color:inherit;padding:0 12px;cursor:pointer;display:flex;align-items:center}.ssr-tools{display:flex;align-items:center;gap:8px;margin-left:auto}.ssr-lang{display:flex;align-items:center;gap:5px;color:#6b6455}.ssr-lang select{max-width:7.5rem;border:1px solid #d8d2c4;border-radius:999px;background:transparent;color:inherit;padding:6px 8px;font:inherit;font-size:13px;font-weight:700}.ssr-iconbtn{border:1px solid #d8d2c4;border-radius:999px;background:transparent;color:inherit;width:34px;height:34px;cursor:pointer;font-size:15px;line-height:1}.ssr-session{display:flex;align-items:center;gap:8px}.ssr-btn{border-radius:999px;padding:7px 14px;font-size:13px;font-weight:700;text-decoration:none;white-space:nowrap}.ssr-btn-ghost{border:1px solid #d8d2c4;color:inherit}.ssr-btn-solid{background:#c93a1a;color:#fff}html,body{overflow-x:clip}:focus-visible{outline:2px solid #c93a1a;outline-offset:2px}html[data-theme="dark"] :focus-visible{outline-color:#e0603a}html[data-theme="dark"] .ssr-header{border-color:#f0ede6}html[data-theme="dark"] .ssr-search input,html[data-theme="dark"] .ssr-search button,html[data-theme="dark"] .ssr-lang select,html[data-theme="dark"] .ssr-iconbtn,html[data-theme="dark"] .ssr-btn-ghost{border-color:#4a463d}.md-table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch;margin:0 0 1.4em}.md-table{border-collapse:collapse;width:100%;font-size:15px;line-height:1.7}.md-table th,.md-table td{border:1px solid #d8d2c4;padding:8px 12px;text-align:left;vertical-align:top}.md-table th{background:#f1ede2;font-weight:700}html[data-theme="dark"] .md-table th{background:#262019}.ssr-brand .ssr-logo-light{display:block}.ssr-brand .ssr-logo-dark{display:none}html[data-theme="dark"] .ssr-logo-light{display:none}html[data-theme="dark"] .ssr-logo-dark{display:block}html[data-theme="dark"] .ssr-lang{color:#a89f92}${RAIL_STYLE}</style>`;
   const customCss = requestSsrStorage.getStore()?.customCss ?? "";
   const ssrFonts = ssrFontPresentation(requestSsrStorage.getStore()?.fonts, requestSsrStorage.getStore()?.ownerPaid ?? false);
   const uiLangCode = opts.uiLang ?? PLATFORM_LANG;
@@ -68492,10 +68690,12 @@ function pageHtml(opts) {
   </head>
   <body${ssrFonts.bodyClass ? ` class="${ssrFonts.bodyClass}"` : ""}>
     ${ssrHeader}
+    ${liveBannerHtml(opts.uiLang ?? PLATFORM_LANG, requestSsrStorage.getStore()?.hostSlug ?? null, opts.canonical.startsWith(PORTAL_BASE))}
     <main>
 ${opts.body}
     </main>
     <footer>
+      ${opts.canonical.startsWith(PORTAL_BASE) && campaignActiveSync() ? `<p><a href="${PORTAL_BASE}/campaign/parukichi-stamp">${ssrT(opts.uiLang ?? PLATFORM_LANG, "campaignFooterCta")}</a> / <a href="${PORTAL_BASE}/calendar.ics">${ssrT(opts.uiLang ?? PLATFORM_LANG, "eventsCalendarSubscribe")}</a></p>` : ""}
       <p><a href="/about">${ssrT(opts.uiLang ?? PLATFORM_LANG, "aboutOperator")}</a> / <a href="/editorial">${ssrT(opts.uiLang ?? PLATFORM_LANG, "editorialPolicy")}</a> / <a href="/privacy">${ssrT(opts.uiLang ?? PLATFORM_LANG, "privacyPolicy")}</a> / <a href="/terms">${ssrT(opts.uiLang ?? PLATFORM_LANG, "termsOfService")}</a> / <a href="/policy">${ssrT(opts.uiLang ?? PLATFORM_LANG, "contentPolicy")}</a> / <a href="/takedown">${ssrT(opts.uiLang ?? PLATFORM_LANG, "takedownInfo")}</a> / <a href="/tokushoho">${ssrT(opts.uiLang ?? PLATFORM_LANG, "tokushohoLabel")}</a> / <a href="${PORTAL_BASE}/api-guide">${ssrT(opts.uiLang ?? PLATFORM_LANG, "apiGuideLabel")}</a> / <a href="/contact">${ssrT(opts.uiLang ?? PLATFORM_LANG, "contactLabel")}</a></p>
       <p>${ssrT(opts.uiLang ?? PLATFORM_LANG, "operatedBy")}: \u3053\u3053\u306B\u3083\u3059</p>
     </footer>
@@ -69369,7 +69569,11 @@ function jsonLdTextOf(value) {
 }
 var spaHtmlCache = new Map;
 function getSpaHtml(head) {
-  const key = `${head.canonical}|${head.lang ?? ""}|${head.noindex ? 1 : 0}|${faviconHrefSync()}|${head.ogImage ?? ""}`;
+  const railCfg = railSync();
+  const railNow = Date.now();
+  const railWin = railCfg.bannerEnabled ? railCfg.bannerWindows.find((w) => railNow >= w.start && railNow < w.end) : undefined;
+  const railKey = `${railWin ? railWin.start : 0}|${campaignActiveSync() ? 1 : 0}`;
+  const key = `${head.canonical}|${head.lang ?? ""}|${head.noindex ? 1 : 0}|${faviconHrefSync()}|${head.ogImage ?? ""}|${railKey}`;
   const hit = spaHtmlCache.get(key);
   if (hit && Date.now() - hit.at < 60000)
     return hit.html;
@@ -69426,6 +69630,22 @@ function getSpaHtml(head) {
     `);
   html = html.replace("</head>", `    ${extra}
   </head>`);
+  let railBars = "";
+  try {
+    const host = new URL(head.canonical).hostname;
+    const isPortalHost = host === PORTAL_HOST;
+    const slug = host.endsWith(".parumenn.com") ? host.slice(0, -".parumenn.com".length) : null;
+    const banner = liveBannerHtml(head.lang ?? PLATFORM_LANG, isPortalHost ? "" : slug, isPortalHost);
+    const campaign = isPortalHost ? campaignBarHtml(head.lang ?? PLATFORM_LANG) : "";
+    if (banner || campaign) {
+      railBars = `<style>${RAIL_STYLE}</style>${banner}${campaign}`;
+    }
+  } catch {
+    railBars = "";
+  }
+  if (railBars) {
+    html = html.replace(/<body[^>]*>/, (m) => `${m}${railBars}`);
+  }
   spaHtmlCache.set(key, { at: Date.now(), html });
   return html;
 }
@@ -69442,7 +69662,7 @@ function spaHeadFor(resolution, site, noindex, lang = PLATFORM_LANG, mediaKeys) 
     const headDesc = ssrT(lang, "portalHeadDesc");
     const portalDesc = storedDesc.length >= headDesc.length ? storedDesc : headDesc;
     return {
-      title: resolution.name,
+      title: `${resolution.name} | ${ssrT(lang, "portalTitleTagline")}`,
       description: portalDesc,
       canonical: `${site.base}/`,
       siteName: resolution.name,
@@ -69574,6 +69794,43 @@ ${authorIds.map((id) => `          <li><a href="/author/${id}">${escapeHtml(acco
     </div>`;
     ssrHomeCache.set(key, { at: Date.now(), html });
     return html;
+  } catch {
+    return "";
+  }
+}
+async function popularLinksHtml(blogId, lang, limit = 6) {
+  try {
+    const published = (await db.select().from(articles).where(eq(articles.status, "published"))).filter((r) => (blogId === null || (r.blogId ?? 1) === blogId) && isLiveRow(r) && visibilityOf(r) === "public" && isDefaultEdition(r));
+    if (!published.length)
+      return "";
+    const allEditions = (await db.select().from(articles)).filter((r) => (blogId === null || (r.blogId ?? 1) === blogId) && !r.deletedAt);
+    const totals = groupViewTotalsOf(allEditions);
+    const viewsOf = (a) => totals.get(groupKeyOf(a)) ?? a.views ?? 0;
+    const popular = [...published].sort((x, y) => viewsOf(y) - viewsOf(x)).slice(0, limit);
+    const latest = [...published].sort((x, y) => {
+      const dx = x.publishedAt?.getTime() ?? x.createdAt.getTime();
+      const dy = y.publishedAt?.getTime() ?? y.createdAt.getTime();
+      return dy - dx;
+    }).slice(0, limit);
+    let blogBaseById = null;
+    if (blogId === null) {
+      const blogRows = await db.select().from(blogs);
+      blogBaseById = new Map(blogRows.map((b) => [b.id, baseForBlog(b)]));
+    }
+    const hrefOf = (a) => blogBaseById ? `${blogBaseById.get(a.blogId ?? 1) ?? ""}${articlePathOf(a)}` : articlePathOf(a);
+    const item = (a) => `        <li><a href="${escapeHtml(hrefOf(a))}">${escapeHtml(a.title)}</a></li>`;
+    return `      <section aria-label="${escapeHtml(ssrT(lang, "popularArticles"))}">
+        <h2>${ssrT(lang, "popularArticles")}</h2>
+        <ul>
+${popular.map(item).join(`
+`)}
+        </ul>
+        <h2>${ssrT(lang, "latestArticles")}</h2>
+        <ul>
+${latest.map(item).join(`
+`)}
+        </ul>
+      </section>`;
   } catch {
     return "";
   }
@@ -70143,7 +70400,7 @@ ${cpNotesHtml}
   }
   if (pathname === "/editorial") {
     return pageHtml({
-      title: `${ssrT(uiLang, "editorialPolicy")} | ${SITE_TITLE}`,
+      title: `${ssrT(uiLang, "editorialPageTitle")} | ${SITE_TITLE}`,
       description: ssrT(uiLang, "editorialMetaDesc", { site: SITE_TITLE }),
       canonical: `${PORTAL_BASE}/editorial`,
       siteName: SITE_TITLE,
@@ -70238,7 +70495,7 @@ ${cpNotesHtml}
   }
   if (pathname === "/terms") {
     return pageHtml({
-      title: `${ssrT(uiLang, "termsOfService")} | ${SITE_TITLE}`,
+      title: `${ssrT(uiLang, "termsPageTitle")} | ${SITE_TITLE}`,
       description: ssrT(uiLang, "termsMetaDesc", { site: SITE_TITLE }),
       canonical: `${PORTAL_BASE}/terms`,
       siteName: SITE_TITLE,
@@ -70552,6 +70809,7 @@ async function handleRequest(req) {
   const url = new URL(req.url);
   const path = decodeURIComponent(url.pathname);
   await refreshFaviconHref();
+  await refreshRailSettings();
   if (path === "/favicon.ico") {
     const href = faviconHrefSync();
     if (href.startsWith("/favicon.svg")) {
@@ -70629,7 +70887,8 @@ async function handleRequest(req) {
   const res = await requestBlogStorage.run(resolvedBlogId, () => requestSsrStorage.run({
     customCss: ssrExtras.customCss,
     fonts: "fonts" in ssrExtras ? ssrExtras.fonts : undefined,
-    ownerPaid: "ownerPaid" in ssrExtras ? ssrExtras.ownerPaid : undefined
+    ownerPaid: "ownerPaid" in ssrExtras ? ssrExtras.ownerPaid : undefined,
+    hostSlug: resolution.kind === "blog" ? resolution.blog.slug : resolution.kind === "portal" ? "" : null
   }, async () => {
     if (resolution.kind === "blog" && resolution.canonicalCustomDomain && (req.method === "GET" || req.method === "HEAD")) {
       return new Response(null, {
@@ -71456,7 +71715,8 @@ ${hits.length ? hits.map((h) => `      <article>
         <p>${h.date}${h.blogName ? ` / ${escapeHtml(h.blogName)}` : ""}</p>
         <p>${escapeHtml(h.excerpt)}</p>
       </article>`).join(`
-`) : `      <p>${ssrT(uiLang, "ssrSearchNoResults")}</p>`}` : `      <p>${ssrT(uiLang, "searchIntro")}</p>`;
+`) : `      <p>${ssrT(uiLang, "ssrSearchNoResults")}</p>
+${await popularLinksHtml(resolution.kind === "portal" ? null : resolution.kind === "blog" ? resolution.blog.id : null, uiLang)}`}` : `      <p>${ssrT(uiLang, "searchIntro")}</p>`;
     return new Response(pageHtml({
       title: q ? `${ssrT(uiLang, "searchTitleFor", { q })} | ${ssrSiteTitle(site, uiLang)}` : `${ssrT(uiLang, "searchHeading")} | ${ssrSiteTitle(site, uiLang)}`,
       description: q ? ssrT(uiLang, "searchDescFor", { q }) : ssrT(uiLang, "searchDesc", { site: ssrSiteTitle(site, uiLang) }),
@@ -71834,6 +72094,7 @@ ${list}
   }
   const mediaRows404 = await db.select().from(media);
   const uiLang404 = resolveSsrUiLang(req);
+  const popular404 = await popularLinksHtml(resolution.kind === "portal" ? null : resolution.kind === "blog" ? resolution.blog.id : null, uiLang404);
   return new Response(pageHtml({
     title: `${ssrT(uiLang404, "notFoundTitle")} | ${ssrSiteTitle(site, uiLang404)}`,
     description: ssrT(uiLang404, "notFoundMetaDesc"),
@@ -71844,7 +72105,8 @@ ${list}
     uiLang: uiLang404,
     body: `      <h1>${ssrT(uiLang404, "notFoundTitle")}</h1>
       <p>${ssrT(uiLang404, "notFoundDesc")}</p>
-      <p><a href="/">${ssrT(uiLang404, "backToTop")}</a></p>`
+      <p><a href="/">${ssrT(uiLang404, "backToTop")}</a></p>
+${popular404}`
   }), { status: 404, headers: { "content-type": "text/html; charset=utf-8" } });
 }
 function notifyTransport() {
