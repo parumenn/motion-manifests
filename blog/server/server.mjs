@@ -50643,7 +50643,10 @@ var zh_default = {
   liveBannerCta: "Follow the live updates",
   campaignFooterCta: "The Parukichi Stamp Rally is on now",
   shareCardDownload: "Download the setlist card image",
-  eventsCalendarSubscribe: "Subscribe to concert & broadcast dates (iCal)"
+  eventsCalendarSubscribe: "Subscribe to concert & broadcast dates (iCal)",
+  editorialPageTitle: "Editorial Policy (source verification and corrections)",
+  portalTitleTagline: "Breaking News and Database Blog Platform",
+  termsPageTitle: "Terms of Service (including paid plan terms)"
 };
 // locales/ko.json
 var ko_default = {
@@ -52350,7 +52353,10 @@ var ko_default = {
   liveBannerCta: "\uB77C\uC774\uBE0C \uC5C5\uB370\uC774\uD2B8 \uBCF4\uAE30",
   campaignFooterCta: "\uD30C\uB8E8\uD0A4\uCE58 \uC2A4\uD0EC\uD504 \uB7A0\uB9AC \uC9C4\uD589 \uC911",
   shareCardDownload: "\uC138\uD2B8\uB9AC\uC2A4\uD2B8 \uCE74\uB4DC \uC774\uBBF8\uC9C0 \uB2E4\uC6B4\uB85C\uB4DC",
-  eventsCalendarSubscribe: "\uACF5\uC5F0\u30FB\uBC29\uC1A1 \uC77C\uC815\uC744 \uCE98\uB9B0\uB354\uB85C \uAD6C\uB3C5(iCal)"
+  eventsCalendarSubscribe: "\uACF5\uC5F0\u30FB\uBC29\uC1A1 \uC77C\uC815\uC744 \uCE98\uB9B0\uB354\uB85C \uAD6C\uB3C5(iCal)",
+  editorialPageTitle: "Editorial Policy (source verification and corrections)",
+  portalTitleTagline: "Breaking News and Database Blog Platform",
+  termsPageTitle: "Terms of Service (including paid plan terms)"
 };
 // locales/zh-Hant.json
 var zh_Hant_default = {
@@ -54057,7 +54063,10 @@ var zh_Hant_default = {
   liveBannerCta: "Follow the live updates",
   campaignFooterCta: "The Parukichi Stamp Rally is on now",
   shareCardDownload: "Download the setlist card image",
-  eventsCalendarSubscribe: "Subscribe to concert & broadcast dates (iCal)"
+  eventsCalendarSubscribe: "Subscribe to concert & broadcast dates (iCal)",
+  editorialPageTitle: "Editorial Policy (source verification and corrections)",
+  portalTitleTagline: "Breaking News and Database Blog Platform",
+  termsPageTitle: "Terms of Service (including paid plan terms)"
 };
 // locales/es.json
 var es_default = {
@@ -55764,7 +55773,10 @@ var es_default = {
   liveBannerCta: "Follow the live updates",
   campaignFooterCta: "The Parukichi Stamp Rally is on now",
   shareCardDownload: "Download the setlist card image",
-  eventsCalendarSubscribe: "Subscribe to concert & broadcast dates (iCal)"
+  eventsCalendarSubscribe: "Subscribe to concert & broadcast dates (iCal)",
+  editorialPageTitle: "Editorial Policy (source verification and corrections)",
+  portalTitleTagline: "Breaking News and Database Blog Platform",
+  termsPageTitle: "Terms of Service (including paid plan terms)"
 };
 // locales/fr.json
 var fr_default = {
@@ -57471,7 +57483,10 @@ var fr_default = {
   liveBannerCta: "Follow the live updates",
   campaignFooterCta: "The Parukichi Stamp Rally is on now",
   shareCardDownload: "Download the setlist card image",
-  eventsCalendarSubscribe: "Subscribe to concert & broadcast dates (iCal)"
+  eventsCalendarSubscribe: "Subscribe to concert & broadcast dates (iCal)",
+  editorialPageTitle: "Editorial Policy (source verification and corrections)",
+  portalTitleTagline: "Breaking News and Database Blog Platform",
+  termsPageTitle: "Terms of Service (including paid plan terms)"
 };
 // locales/de.json
 var de_default = {
@@ -59178,7 +59193,10 @@ var de_default = {
   liveBannerCta: "Follow the live updates",
   campaignFooterCta: "The Parukichi Stamp Rally is on now",
   shareCardDownload: "Download the setlist card image",
-  eventsCalendarSubscribe: "Subscribe to concert & broadcast dates (iCal)"
+  eventsCalendarSubscribe: "Subscribe to concert & broadcast dates (iCal)",
+  editorialPageTitle: "Editorial Policy (source verification and corrections)",
+  portalTitleTagline: "Breaking News and Database Blog Platform",
+  termsPageTitle: "Terms of Service (including paid plan terms)"
 };
 // locales/pt.json
 var pt_default = {
@@ -60885,7 +60903,10 @@ var pt_default = {
   liveBannerCta: "Follow the live updates",
   campaignFooterCta: "The Parukichi Stamp Rally is on now",
   shareCardDownload: "Download the setlist card image",
-  eventsCalendarSubscribe: "Subscribe to concert & broadcast dates (iCal)"
+  eventsCalendarSubscribe: "Subscribe to concert & broadcast dates (iCal)",
+  editorialPageTitle: "Editorial Policy (source verification and corrections)",
+  portalTitleTagline: "Breaking News and Database Blog Platform",
+  termsPageTitle: "Terms of Service (including paid plan terms)"
 };
 // locales/ru.json
 var ru_default = {
@@ -62592,7 +62613,10 @@ var ru_default = {
   liveBannerCta: "Follow the live updates",
   campaignFooterCta: "The Parukichi Stamp Rally is on now",
   shareCardDownload: "Download the setlist card image",
-  eventsCalendarSubscribe: "Subscribe to concert & broadcast dates (iCal)"
+  eventsCalendarSubscribe: "Subscribe to concert & broadcast dates (iCal)",
+  editorialPageTitle: "Editorial Policy (source verification and corrections)",
+  portalTitleTagline: "Breaking News and Database Blog Platform",
+  termsPageTitle: "Terms of Service (including paid plan terms)"
 };
 // locales/id.json
 var id_default = {
@@ -64299,7 +64323,10 @@ var id_default = {
   liveBannerCta: "Follow the live updates",
   campaignFooterCta: "The Parukichi Stamp Rally is on now",
   shareCardDownload: "Download the setlist card image",
-  eventsCalendarSubscribe: "Subscribe to concert & broadcast dates (iCal)"
+  eventsCalendarSubscribe: "Subscribe to concert & broadcast dates (iCal)",
+  editorialPageTitle: "Editorial Policy (source verification and corrections)",
+  portalTitleTagline: "Breaking News and Database Blog Platform",
+  termsPageTitle: "Terms of Service (including paid plan terms)"
 };
 // locales/th.json
 var th_default = {
@@ -66006,7 +66033,10 @@ var th_default = {
   liveBannerCta: "Follow the live updates",
   campaignFooterCta: "The Parukichi Stamp Rally is on now",
   shareCardDownload: "Download the setlist card image",
-  eventsCalendarSubscribe: "Subscribe to concert & broadcast dates (iCal)"
+  eventsCalendarSubscribe: "Subscribe to concert & broadcast dates (iCal)",
+  editorialPageTitle: "Editorial Policy (source verification and corrections)",
+  portalTitleTagline: "Breaking News and Database Blog Platform",
+  termsPageTitle: "Terms of Service (including paid plan terms)"
 };
 // locales/vi.json
 var vi_default = {
@@ -67713,7 +67743,10 @@ var vi_default = {
   liveBannerCta: "Follow the live updates",
   campaignFooterCta: "The Parukichi Stamp Rally is on now",
   shareCardDownload: "Download the setlist card image",
-  eventsCalendarSubscribe: "Subscribe to concert & broadcast dates (iCal)"
+  eventsCalendarSubscribe: "Subscribe to concert & broadcast dates (iCal)",
+  editorialPageTitle: "Editorial Policy (source verification and corrections)",
+  portalTitleTagline: "Breaking News and Database Blog Platform",
+  termsPageTitle: "Terms of Service (including paid plan terms)"
 };
 
 // server.ts
@@ -68041,6 +68074,34 @@ var BUILTIN_BANNER_WINDOWS = [
     end: Date.parse("2027-01-01T01:00:00+09:00"),
     eventKey: "liveBannerEventDec31",
     url: LIVE_HUB_URL
+  }
+];
+var BUILTIN_ICAL_EVENTS = [
+  {
+    title: "\u7B2C68\u56DE \u8F1D\u304F\uFF01\u65E5\u672C\u30EC\u30B3\u30FC\u30C9\u5927\u8CDE\uFF08TBS\u7CFB 17:30-22:00\uFF09",
+    start: "2026-12-30T17:30:00+09:00",
+    end: "2026-12-30T22:00:00+09:00",
+    url: LIVE_HUB_URL,
+    location: "\u65B0\u56FD\u7ACB\u5287\u5834\uFF08\u6771\u4EAC\u30FB\u6E0B\u8C37\uFF09",
+    description: "TBS\u7CFB\u3067\u751F\u653E\u9001\u3002\u30E9\u30A4\u30D6\u66F4\u65B0\u306F\u30EA\u30F3\u30AF\u5148\u306E\u7279\u96C6\u3067\u5B9F\u65BD\u3057\u307E\u3059\u3002",
+    blog: "live-setlist-ticket"
+  },
+  {
+    title: "\u7B2C77\u56DENHK\u7D05\u767D\u6B4C\u5408\u6226\uFF08NHK\u7DCF\u5408 19:20-23:45\uFF09",
+    start: "2026-12-31T19:20:00+09:00",
+    end: "2026-12-31T23:45:00+09:00",
+    url: LIVE_HUB_URL,
+    location: "NHK\u30DB\u30FC\u30EB\uFF08\u6771\u4EAC\u30FB\u6E0B\u8C37\uFF09",
+    description: "NHK\u7DCF\u5408\u307B\u304B\u3067\u653E\u9001\uFF08\u4E2D\u65AD\u30CB\u30E5\u30FC\u30B9\u3042\u308A\uFF09\u3002\u30E9\u30A4\u30D6\u66F4\u65B0\u306F\u30EA\u30F3\u30AF\u5148\u306E\u7279\u96C6\u3067\u5B9F\u65BD\u3057\u307E\u3059\u3002",
+    blog: "live-setlist-ticket"
+  },
+  {
+    title: "2026 MBC\u6B4C\u8B21\u5927\u796D\u5178\uFF0820:40\u958B\u59CB\u4E88\u5B9A\uFF09",
+    start: "2026-12-31T20:40:00+09:00",
+    end: "2027-01-01T00:40:00+09:00",
+    url: LIVE_HUB_URL,
+    description: "\u97D3\u56FDMBC\u306E\u5E74\u672B\u97F3\u697D\u7279\u756A\u3002\u958B\u59CB\u6642\u523B\u306F\u4E88\u5B9A\u3067\u3059\u3002\u30E9\u30A4\u30D6\u66F4\u65B0\u306F\u30EA\u30F3\u30AF\u5148\u306E\u7279\u96C6\u3067\u5B9F\u65BD\u3057\u307E\u3059\u3002",
+    blog: "live-setlist-ticket"
   }
 ];
 var railCache = null;
@@ -68690,12 +68751,12 @@ function pageHtml(opts) {
   </head>
   <body${ssrFonts.bodyClass ? ` class="${ssrFonts.bodyClass}"` : ""}>
     ${ssrHeader}
-    ${liveBannerHtml(opts.uiLang ?? PLATFORM_LANG, requestSsrStorage.getStore()?.hostSlug ?? null, opts.canonical.startsWith(PORTAL_BASE))}
+    ${liveBannerHtml(opts.uiLang ?? PLATFORM_LANG, requestSsrStorage.getStore()?.hostSlug ?? null, requestSsrStorage.getStore()?.hostSlug === "")}
     <main>
 ${opts.body}
     </main>
     <footer>
-      ${opts.canonical.startsWith(PORTAL_BASE) && campaignActiveSync() ? `<p><a href="${PORTAL_BASE}/campaign/parukichi-stamp">${ssrT(opts.uiLang ?? PLATFORM_LANG, "campaignFooterCta")}</a> / <a href="${PORTAL_BASE}/calendar.ics">${ssrT(opts.uiLang ?? PLATFORM_LANG, "eventsCalendarSubscribe")}</a></p>` : ""}
+      ${requestSsrStorage.getStore()?.hostSlug === "" && campaignActiveSync() ? `<p><a href="${PORTAL_BASE}/campaign/parukichi-stamp">${ssrT(opts.uiLang ?? PLATFORM_LANG, "campaignFooterCta")}</a> / <a href="${PORTAL_BASE}/calendar.ics">${ssrT(opts.uiLang ?? PLATFORM_LANG, "eventsCalendarSubscribe")}</a></p>` : ""}
       <p><a href="/about">${ssrT(opts.uiLang ?? PLATFORM_LANG, "aboutOperator")}</a> / <a href="/editorial">${ssrT(opts.uiLang ?? PLATFORM_LANG, "editorialPolicy")}</a> / <a href="/privacy">${ssrT(opts.uiLang ?? PLATFORM_LANG, "privacyPolicy")}</a> / <a href="/terms">${ssrT(opts.uiLang ?? PLATFORM_LANG, "termsOfService")}</a> / <a href="/policy">${ssrT(opts.uiLang ?? PLATFORM_LANG, "contentPolicy")}</a> / <a href="/takedown">${ssrT(opts.uiLang ?? PLATFORM_LANG, "takedownInfo")}</a> / <a href="/tokushoho">${ssrT(opts.uiLang ?? PLATFORM_LANG, "tokushohoLabel")}</a> / <a href="${PORTAL_BASE}/api-guide">${ssrT(opts.uiLang ?? PLATFORM_LANG, "apiGuideLabel")}</a> / <a href="/contact">${ssrT(opts.uiLang ?? PLATFORM_LANG, "contactLabel")}</a></p>
       <p>${ssrT(opts.uiLang ?? PLATFORM_LANG, "operatedBy")}: \u3053\u3053\u306B\u3083\u3059</p>
     </footer>
@@ -69549,7 +69610,10 @@ ${featured}
 ` : "";
   return `      <h1>${escapeHtml(name)}</h1>
       <p>${escapeHtml(portalDescriptionFor(description || info.description, lang))}</p>
-${featuredHtml}${spotsHtml}      <h2>${ssrT(lang, "popularBlogs")}</h2>
+${featuredHtml}${spotsHtml}${campaignActiveSync() ? `      <h2>${ssrT(lang, "campaignFooterCta")}</h2>
+      <p><a href="${PORTAL_BASE}/campaign/parukichi-stamp">${ssrT(lang, "campaignFooterCta")}</a></p>
+` : ""}      <p><a href="${PORTAL_BASE}/calendar.ics">${ssrT(lang, "eventsCalendarSubscribe")}</a></p>
+      <h2>${ssrT(lang, "popularBlogs")}</h2>
       <ol>
 ${popular}
       </ol>
@@ -69569,11 +69633,7 @@ function jsonLdTextOf(value) {
 }
 var spaHtmlCache = new Map;
 function getSpaHtml(head) {
-  const railCfg = railSync();
-  const railNow = Date.now();
-  const railWin = railCfg.bannerEnabled ? railCfg.bannerWindows.find((w) => railNow >= w.start && railNow < w.end) : undefined;
-  const railKey = `${railWin ? railWin.start : 0}|${campaignActiveSync() ? 1 : 0}`;
-  const key = `${head.canonical}|${head.lang ?? ""}|${head.noindex ? 1 : 0}|${faviconHrefSync()}|${head.ogImage ?? ""}|${railKey}`;
+  const key = `${head.canonical}|${head.lang ?? ""}|${head.noindex ? 1 : 0}|${faviconHrefSync()}|${head.ogImage ?? ""}`;
   const hit = spaHtmlCache.get(key);
   if (hit && Date.now() - hit.at < 60000)
     return hit.html;
@@ -69630,22 +69690,6 @@ function getSpaHtml(head) {
     `);
   html = html.replace("</head>", `    ${extra}
   </head>`);
-  let railBars = "";
-  try {
-    const host = new URL(head.canonical).hostname;
-    const isPortalHost = host === PORTAL_HOST;
-    const slug = host.endsWith(".parumenn.com") ? host.slice(0, -".parumenn.com".length) : null;
-    const banner = liveBannerHtml(head.lang ?? PLATFORM_LANG, isPortalHost ? "" : slug, isPortalHost);
-    const campaign = isPortalHost ? campaignBarHtml(head.lang ?? PLATFORM_LANG) : "";
-    if (banner || campaign) {
-      railBars = `<style>${RAIL_STYLE}</style>${banner}${campaign}`;
-    }
-  } catch {
-    railBars = "";
-  }
-  if (railBars) {
-    html = html.replace(/<body[^>]*>/, (m) => `${m}${railBars}`);
-  }
   spaHtmlCache.set(key, { at: Date.now(), html });
   return html;
 }
@@ -69834,6 +69878,63 @@ ${latest.map(item).join(`
   } catch {
     return "";
   }
+}
+var SETLIST_MARKERS = ["\u30BB\u30C8\u30EA", "\u30BB\u30C3\u30C8\u30EA\u30B9\u30C8", "setlist", "Setlist", "SETLIST"];
+function extractSetlistLines(body) {
+  const clean = (s) => s.replace(/[*_`>#]/g, "").replace(/\s+/g, " ").trim().slice(0, 60);
+  const lines = (body ?? "").split(/\r?\n/);
+  const isHeading = (l) => /^#{1,6}\s/.test(l.trim());
+  const itemOf = (l) => {
+    const t = l.trim();
+    const m = /^(?:\d{1,3}[.)\u3001\uFF0E]|[-*\u30FB])\s*(.+)$/.exec(t);
+    if (m)
+      return clean(m[1]);
+    return null;
+  };
+  let start = -1;
+  for (let i = 0;i < lines.length; i++) {
+    if (isHeading(lines[i]) && SETLIST_MARKERS.some((mk) => lines[i].includes(mk))) {
+      start = i;
+      break;
+    }
+  }
+  const out = [];
+  if (start >= 0) {
+    for (let i = start + 1;i < lines.length && out.length < 12; i++) {
+      if (isHeading(lines[i]))
+        break;
+      const it = itemOf(lines[i]);
+      if (it)
+        out.push(it);
+    }
+  }
+  if (!out.length) {
+    for (const l of lines) {
+      const it = itemOf(l);
+      if (it)
+        out.push(it);
+      if (out.length >= 12)
+        break;
+    }
+  }
+  return out;
+}
+function wrapCardText(text, perLine) {
+  const out = [];
+  let rest = (text ?? "").trim();
+  while (rest.length > perLine && out.length < 4) {
+    out.push(rest.slice(0, perLine));
+    rest = rest.slice(perLine);
+  }
+  if (rest)
+    out.push(rest);
+  return out;
+}
+function isSetlistArticle(a) {
+  const hay = `${a.title} ${a.category} ${a.tags}`;
+  if (SETLIST_MARKERS.some((mk) => hay.includes(mk)))
+    return true;
+  return extractSetlistLines(a.body).length >= 5;
 }
 async function ssrTopicPage(pathname, site, logoSrc, uiLang = PLATFORM_LANG) {
   const SITE_TITLE = site.title;
@@ -71107,6 +71208,78 @@ async function handleResolvedInner(req, resolution, path, pathLang) {
   if (path === "/ahrefs_1490975dc75bf3962dbc81f16e80ba205c904a04d75bd44a5e17ff55639a5cc1" && resolution.kind === "portal") {
     return new Response("ahrefs-site-verification_1490975dc75bf3962dbc81f16e80ba205c904a04d75bd44a5e17ff55639a5cc1", { headers: { "content-type": "text/plain; charset=utf-8" } });
   }
+  if (path === "/calendar.ics") {
+    const cfg = railSync();
+    const events = cfg.icalEvents ?? BUILTIN_ICAL_EVENTS;
+    const slug = resolution.kind === "blog" ? resolution.blog.slug : null;
+    const mine = slug ? events.filter((e) => !e.blog || e.blog === slug) : events;
+    const esc = (s) => s.replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
+    const dtUtc = (iso) => {
+      const t = Date.parse(iso);
+      if (!Number.isFinite(t))
+        return null;
+      return new Date(t).toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
+    };
+    const stamp = dtUtc(new Date().toISOString()) ?? "";
+    const lines = [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "PRODID:-//Parumenn Press//Events//JA",
+      "CALSCALE:GREGORIAN",
+      "METHOD:PUBLISH"
+    ];
+    for (const e of mine) {
+      const start = dtUtc(e.start);
+      if (!start)
+        continue;
+      const uid = createHash2("sha256").update(`${e.title}|${e.start}`).digest("hex").slice(0, 24) + "@parumenn.com";
+      lines.push("BEGIN:VEVENT", `UID:${uid}`, `DTSTAMP:${stamp}`, `DTSTART:${start}`);
+      const end = e.end ? dtUtc(e.end) : null;
+      if (end)
+        lines.push(`DTEND:${end}`);
+      lines.push(`SUMMARY:${esc(e.title)}`);
+      if (e.location)
+        lines.push(`LOCATION:${esc(e.location)}`);
+      if (e.description)
+        lines.push(`DESCRIPTION:${esc(e.description)}`);
+      if (e.url)
+        lines.push(`URL:${e.url}`);
+      lines.push("END:VEVENT");
+    }
+    lines.push("END:VCALENDAR");
+    const folded = lines.map((l) => l.length > 70 ? l.match(/.{1,70}/g).join(`\r
+ `) : l).join(`\r
+`);
+    return new Response(folded + `\r
+`, {
+      headers: {
+        "content-type": "text/calendar; charset=utf-8",
+        "cache-control": "public, max-age=300"
+      }
+    });
+  }
+  const cardMatch = /^\/card\/([a-z0-9][a-z0-9-]*)\.svg$/i.exec(path);
+  if (cardMatch && (req.method === "GET" || req.method === "HEAD")) {
+    const slugWanted = cardMatch[1];
+    const blogId = resolution.kind === "blog" ? resolution.blog.id : null;
+    const row = (await db.select().from(articles).where(eq(articles.status, "published"))).filter((r) => r.slug === slugWanted && (blogId === null || (r.blogId ?? 1) === blogId) && isLiveRow(r) && visibilityOf(r) === "public").sort((x, y) => (isDefaultEdition(y) ? 1 : 0) - (isDefaultEdition(x) ? 1 : 0))[0];
+    if (!row)
+      return new Response("not found", { status: 404 });
+    const articleUrl = `${site.base}${articlePathOf(row)}`;
+    const items = extractSetlistLines(row.body).slice(0, 9);
+    const titleLines = wrapCardText(row.title, 26).slice(0, 3);
+    const escX = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    const titleSvg = titleLines.map((l, i) => `<text x="64" y="${150 + i * 56}" font-size="44" font-weight="700" fill="#26221c">${escX(l)}</text>`).join("");
+    const itemsSvg = items.map((l, i) => `<text x="64" y="${360 + i * 34}" font-size="24" fill="#4a4438">${escX(`${i + 1}. ${l}`)}</text>`).join("");
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630"><rect width="1200" height="630" fill="#fdfcf9"/><rect width="1200" height="14" fill="#c93a1a"/><text x="64" y="84" font-size="28" font-weight="700" fill="#c93a1a">${escX(ssrSiteTitle(site, PLATFORM_LANG))}</text>${titleSvg}${itemsSvg}<text x="64" y="586" font-size="22" fill="#7a4b21">${escX(articleUrl)}</text></svg>`;
+    return new Response(svg, {
+      headers: {
+        "content-type": "image/svg+xml; charset=utf-8",
+        "cache-control": "public, max-age=3600",
+        "content-disposition": `inline; filename="setlist-card-${row.slug}.svg"`
+      }
+    });
+  }
   if (path === "/sitemap.xml" || path === "/news-sitemap.xml" || path === "/feed.xml" || path === "/rss.xml" || path === "/robots.txt") {
     try {
       const rawFiles = resolution.kind === "portal" ? await portalSeoFiles() : await seoFiles(resolution.kind === "blog" ? resolution.blog.id : null);
@@ -71597,6 +71770,8 @@ ${approvedComments.map((c) => `          <div>
           ogImageOverride = `${site.base}/blobs/${key}`;
       }
       const verifyBoxHtml = ssrVerificationBoxHtml(a, visibleBody, uiLang);
+      const setlistCardHtml = isSetlistArticle(a) ? `        <p><a href="/card/${encodeURIComponent(a.slug)}.svg" download>${ssrT(uiLang, "shareCardDownload")}</a></p>
+` : "";
       return new Response(pageHtml({
         title: ogTitle,
         description: ogDescription,
@@ -71619,7 +71794,7 @@ ${bylineHtml}
 ${fallbackNoticeHtml}${adSlotHtml(adSlots.top, "top")}${renderArticleBody(visibleBody, mediaUrls, !site.blog || site.blog.slug === LEGACY_BLOG_SLUG || site.blog.linkTrusted, true, pollDefs.length ? { articleId: a.id, states: pollStates } : null, { seen: 0 }, adSlots.inline, uiLang)}
 ${paywallHtml}
 ${adSlotHtml(adSlots.bottom, "bottom")}${adSlotHtml(adSlots.sidebar, "sidebar")}${tagsHtml}${attachmentsHtml}
-${verifyBoxHtml}${likeHtml}
+${verifyBoxHtml}${setlistCardHtml}${likeHtml}
 ${pollDefs.length ? pollScriptHtml(a.id, uiLang) : ""}
 ${commentsHtml}
 ${prevNextHtml}
@@ -72079,6 +72254,13 @@ ${list}
       homeMediaKeys = new Map(mediaRows.map((m) => [m.id, m.blobKey]));
     }
     let html = getSpaHtml(spaHeadFor(resolution, site, noindex, ssrLang, homeMediaKeys));
+    {
+      const banner = liveBannerHtml(ssrLang, resolution.kind === "blog" ? resolution.blog.slug : resolution.kind === "portal" ? "" : null, resolution.kind === "portal");
+      const campaign = resolution.kind === "portal" ? campaignBarHtml(ssrLang) : "";
+      if (banner || campaign) {
+        html = html.replace(/<body[^>]*>/, (m) => `${m}<style>${RAIL_STYLE}</style>${banner}${campaign}`);
+      }
+    }
     if (!noindex) {
       const ssr = resolution.kind === "portal" ? await ssrPortalHtml(resolution.name, resolution.description, ssrLang) : await ssrHomeHtml(resolution.kind === "blog" ? resolution.blog.id : null, site, ssrLang);
       if (ssr) {
