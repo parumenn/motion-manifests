@@ -2,19 +2,22 @@
 <html lang="ja">
 <head>
 <meta charset="UTF-8">
+<meta name="google-adsense-account" content="ca-pub-8961158026153736">
+<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-8961158026153736" crossorigin="anonymous"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>parumenn.com｜個人で作って運用するWebサービスとアイテム紹介</title>
-<meta name="description" content="parumenn.comは、メモアプリ「Motion」、ボード「MyBoard」、テーマ別アイテム紹介「テーマ on アイテム」など、個人で開発・運用しているWebサービスのポータルサイトです。自宅Kubernetesでの運用の記録も公開しています。">
+<meta name="description" content="parumenn.comは、メモアプリ「Motion」、ボード「MyBoard」、テーマ別アイテム紹介「テーマ on アイテム」、電子書籍の本棚「共通本棚」など、個人で開発・運用しているWebサービスのポータルサイトです。自宅Kubernetesでの運用の記録も公開しています。">
+<link rel="alternate" type="application/rss+xml" title="parumenn.com 更新情報" href="/feed.xml">
 <link rel="canonical" href="https://parumenn.com/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="parumenn.com">
 <meta property="og:title" content="parumenn.com｜個人で作って運用するWebサービスとアイテム紹介">
-<meta property="og:description" content="メモアプリ「Motion」、ボード「MyBoard」、テーマ別アイテム紹介「テーマ on アイテム」のポータルサイト。自宅Kubernetesでの個人サービス運用の記録も公開しています。">
+<meta property="og:description" content="メモアプリ「Motion」、ボード「MyBoard」、テーマ別アイテム紹介「テーマ on アイテム」、電子書籍の本棚「共通本棚」のポータルサイト。自宅Kubernetesでの個人サービス運用の記録も公開しています。">
 <meta property="og:url" content="https://parumenn.com/">
 <meta name="twitter:card" content="summary">
 <link rel="icon" href="/favicon.ico" sizes="any">
 <style>
-  :root { --ink:#5B4636; --line:#EADFD2; --bg:#FFFBF3; --accent:#B07B4F; }
+  :root { --ink:#5B4636; --line:#EADFD2; --bg:#FFFBF3; --accent:#96613A; }
   * { box-sizing:border-box; margin:0; padding:0; }
   body { font-family:"Hiragino Maru Gothic ProN","Hiragino Sans","Noto Sans JP",sans-serif; background:var(--bg); color:var(--ink); line-height:1.7; }
   a { color:var(--accent); }
@@ -23,8 +26,9 @@
   .site-inner { max-width:760px; margin:0 auto; padding:14px 16px; display:flex; flex-wrap:wrap; align-items:center; gap:10px 18px; }
   .logo { font-size:20px; font-weight:800; letter-spacing:.03em; color:var(--ink); text-decoration:none; }
   nav.main { display:flex; flex-wrap:wrap; gap:6px 14px; font-size:13px; }
-  nav.main a { color:var(--ink); text-decoration:none; opacity:.85; }
+  nav.main a { color:var(--ink); text-decoration:none; opacity:.85; padding:9px 2px; }
   nav.main a:hover { text-decoration:underline; opacity:1; }
+nav.main a:focus-visible, a:focus-visible, button:focus-visible { outline:3px solid var(--accent); outline-offset:2px; }
   .hero { text-align:center; padding:40px 0 8px; }
   .hero h1 { font-size:27px; font-weight:800; letter-spacing:.04em; line-height:1.4; }
   .hero p { font-size:14px; margin-top:12px; opacity:.88; }
@@ -58,7 +62,7 @@
       "name": "parumenn.com",
       "url": "https://parumenn.com/",
       "inLanguage": "ja",
-      "description": "個人で開発・運用しているWebサービス（Motion、MyBoard、テーマ on アイテム）のポータルサイト",
+      "description": "個人で開発・運用しているWebサービス（Motion、MyBoard、テーマ on アイテム、共通本棚）のポータルサイト",
       "publisher": { "@id": "https://parumenn.com/#organization" }
     },
     {
@@ -66,11 +70,19 @@
       "@id": "https://parumenn.com/#organization",
       "name": "parumenn.com",
       "url": "https://parumenn.com/",
-      "description": "ここにゃすの個人プロジェクト群。Webサービスの開発・運用と、テーマ別アイテム紹介を行っています。",
+      "description": "「ここにゃす」が運営する個人プロジェクト群。Webサービスの開発・運用と、テーマ別アイテム紹介を行っています。",
       "sameAs": [ "https://x.com/blogparumenn", "https://www.instagram.com/coco.nyas/" ]
     }
   ]
 }
+</script>
+<!-- Google tag (gtag.js) -->
+<script async src="https://www.googletagmanager.com/gtag/js?id=G-M28LEYF08C"></script>
+<script>
+  window.dataLayer = window.dataLayer || [];
+  function gtag(){dataLayer.push(arguments);}
+  gtag('js', new Date());
+  gtag('config', 'G-M28LEYF08C');
 </script>
 </head>
 <body>
@@ -85,18 +97,28 @@
       <a href="/privacy.html">プライバシーポリシー</a>
       <a href="/terms.html">利用規約</a>
       <a href="/contact.html">お問い合わせ</a>
+      <a href="/updates.html">更新情報</a>
     </nav>
   </div>
 </header>
+<main>
 <div class="wrap">
   <section class="hero">
     <h1>個人で作って、運用して、<br>育てているWebサービス</h1>
-    <p>parumenn.com は、FUJIWARA（ここにゃす）が個人で開発・運用している<br>Webサービスと、テーマ別アイテム紹介のポータルサイトです。</p>
+    <p>parumenn.com は、「ここにゃす」が個人で開発・運用している<br>Webサービスと、テーマ別アイテム紹介のポータルサイトです。</p>
   </section>
 
   <section class="sec" id="services">
     <h2>サービス</h2>
     <div class="cards">
+      <a class="card" href="https://blog.parumenn.com/">
+        <div class="info">
+          <div class="name">ぱるめんプレス</div>
+          <div class="host">blog.parumenn.com</div>
+          <div class="desc">ニュースとブログのプラットフォーム。K-POPやVTuberなどの速報ブログをトピック別に探せます。誰でも無料でブログを始められ、記事の公開や購読ができます。画面表示は13言語に対応し、有料プランでは独自ドメインも使えます。</div>
+        </div>
+        <span class="go">開く</span>
+      </a>
       <a class="card" href="https://motion.parumenn.com/">
         <div class="info">
           <div class="name">Motion</div>
@@ -121,6 +143,14 @@
         </div>
         <span class="go">見る</span>
       </a>
+      <a class="card" href="https://books.parumenn.com/">
+        <div class="info">
+          <div class="name">共通本棚</div>
+          <div class="host">books.parumenn.com</div>
+          <div class="desc">KindleやU-NEXTなど、買った電子書籍がどのサービスにあるかをまとめて探せる本棚サービス。複数の電子書籍ストアのライブラリを1か所に集約して、読みたい本を公式リーダーで開けます。</div>
+        </div>
+        <span class="go">開く</span>
+      </a>
     </div>
   </section>
 
@@ -128,6 +158,90 @@
     <h2>記事・記録</h2>
     <p>サービスの運用の裏側や、使っている仕組みについての記録です。</p>
     <div class="article-list" style="margin-top:12px;">
+      <a href="/articles/winter-dryness-care.html">
+        <span class="date">2026年12月16日</span>
+        <span class="ttl">冬の室内の乾燥対策｜加湿と換気を無理なく続けるコツ</span>
+      </a>
+      <a href="/articles/stock-management.html">
+        <span class="date">2026年12月14日</span>
+        <span class="ttl">日用品のストック管理を楽にするコツ｜切らさない・買いすぎない暮らしの工夫</span>
+      </a>
+      <a href="/articles/gift-choosing.html">
+        <span class="date">2026年12月13日</span>
+        <span class="ttl">贈り物を選ぶときに迷わないための考え方｜相手の暮らしに合うアイテムの選び方</span>
+      </a>
+      <a href="/articles/price-watch-habits.html">
+        <span class="date">2026年12月12日</span>
+        <span class="ttl">気になるアイテムの値下がりを無理なく追う方法｜お気に入りとメモで買い時を逃さない</span>
+      </a>
+      <a href="/articles/home-server-reliability.html">
+        <span class="date">2026年12月11日</span>
+        <span class="ttl">個人サービスを止めないための工夫｜バックアップ・復旧・監視の実践</span>
+      </a>
+      <a href="/articles/reading-list.html">
+        <span class="date">2026年12月11日</span>
+        <span class="ttl">読みたい本を忘れないためのリストの作り方｜買った本の置き場所も一緒に整理する</span>
+      </a>
+      <a href="/articles/new-year-notes.html">
+        <span class="date">2026年12月10日</span>
+        <span class="ttl">年始に向けてメモと予定を整理する小さな手順｜書きっぱなしを減らす</span>
+      </a>
+      <a href="/articles/year-end-cleaning.html">
+        <span class="date">2026年12月9日</span>
+        <span class="ttl">年末の大掃除を無理なく進める進め方｜場所を区切って少しずつ</span>
+      </a>
+      <a href="/articles/christmas-room.html">
+        <span class="date">2026年12月8日</span>
+        <span class="ttl">クリスマスの部屋づくりをテーマカラーでそろえる小さな工夫</span>
+      </a>
+      <a href="/articles/winter-wfh-tips.html">
+        <span class="date">2026年12月7日</span>
+        <span class="ttl">冬の在宅ワークを快適にする小さな工夫｜寒さ・乾燥・照明の見直し</span>
+      </a>
+      <a href="/articles/books-guide.html">
+        <span class="date">2026年12月6日</span>
+        <span class="ttl">共通本棚の使い方｜買った電子書籍をまとめて探す</span>
+      </a>
+      <a href="/articles/seasonal-winter.html">
+        <span class="date">2026年12月6日</span>
+        <span class="ttl">冬の暮らし準備特集｜クリスマス・大掃除・年始の在宅ワーク</span>
+      </a>
+      <a href="/articles/shopping-guide.html">
+        <span class="date">2026年12月6日</span>
+        <span class="ttl">紹介アイテムのリンクと価格の見方｜アフィリエイトと画像について</span>
+      </a>
+      <a href="/articles/desk-setup.html">
+        <span class="date">2026年12月6日</span>
+        <span class="ttl">テーマ別に考えるデスク周りのアイテム選び</span>
+      </a>
+      <a href="/articles/myboard-guide.html">
+        <span class="date">2026年12月6日</span>
+        <span class="ttl">MyBoardの使い方｜進捗やステータスをカードで眺めるボード</span>
+      </a>
+      <a href="/articles/motion-guide.html">
+        <span class="date">2026年12月6日</span>
+        <span class="ttl">Motionの使い方｜メモを書いて、探して、残す</span>
+      </a>
+      <a href="/articles/favorites-guide.html">
+        <span class="date">2026年12月5日</span>
+        <span class="ttl">テーマ on アイテムの楽しみ方｜ID検索とお気に入りでアイテムを集める</span>
+      </a>
+      <a href="/articles/services-guide.html">
+        <span class="date">2026年12月4日</span>
+        <span class="ttl">parumenn.comのサービス案内｜Motion・MyBoard・テーマ on アイテムの使い分け</span>
+      </a>
+      <a href="/articles/themes-guide.html">
+        <span class="date">2026年12月3日</span>
+        <span class="ttl">暮らしのテーマいろいろ｜白・ピンク・緑・ホテルライクなど9テーマ紹介</span>
+      </a>
+      <a href="/articles/new-themes.html">
+        <span class="date">2026年12月2日</span>
+        <span class="ttl">新しいテーマが増えました｜晩酌・アート・時計・コーヒーのページ紹介</span>
+      </a>
+      <a href="/articles/go-guide.html">
+        <span class="date">2026年12月1日</span>
+        <span class="ttl">テーマ on アイテムの使い方｜テーマから探すアイテム紹介の見方</span>
+      </a>
       <a href="/articles/home-kubernetes.html">
         <span class="date">2026年11月30日</span>
         <span class="ttl">自宅Kubernetesで個人サービスを運用する話</span>
@@ -140,6 +254,7 @@
     <p>このサイトと各サービスは、個人プロジェクトとして運営しています。運営者の情報や活動内容は <a href="/about.html">運営者について</a> にまとめています。お問い合わせは <a href="/contact.html">お問い合わせページ</a> からお願いします。</p>
   </section>
 
+</main>
   <footer class="site">
     <nav>
       <a href="/">トップ</a>
