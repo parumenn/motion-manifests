@@ -69155,7 +69155,7 @@ function readableSourceLabel(rawUrl) {
       const seg = (segs[i] ?? "").replace(/\.[a-z0-9]+$/i, "").replace(/[-_]+/g, " ").trim();
       if (!seg || seg.length < 3)
         continue;
-      if (/^\d+$/.test(seg))
+      if (/^[\d.]+$/.test(seg))
         continue;
       if (VERIFY_GENERIC_SEGMENTS.has(seg.toLowerCase()))
         continue;
