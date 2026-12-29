@@ -30533,6 +30533,7 @@ var announcements = sqliteTable("announcements", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   title: text("title").notNull(),
   body: text("body").notNull().default(""),
+  linkUrl: text("link_url").notNull().default(""),
   publishedAt: integer("published_at", { mode: "timestamp_ms" }),
   expiresAt: integer("expires_at", { mode: "timestamp_ms" }),
   createdBy: integer("created_by"),
@@ -31159,8 +31160,6 @@ function noteAuthSuccess() {
 }
 var rateBuckets = new Map;
 var viewDedup = new Map;
-// SEC-AUDIT 2026-12-29 (L-6): sweep stale rate-limit buckets at most
-// once a minute so the map cannot grow without bound.
 var lastRateBucketPrune = 0;
 function pruneRateBuckets(now) {
   if (now - lastRateBucketPrune < 60000)
@@ -31515,8 +31514,6 @@ async function legacyPasscodeDisabled(ctx) {
 async function requireAdmin(ctx, token) {
   const resolved = await resolveUserSession(ctx, token || undefined);
   if (resolved && resolved.user.role === "admin" && resolved.user.status === "active") {
-    // SEC-AUDIT 2026-12-29 (M-1): apply the F-24 second-factor gate
-    // on this legacy funnel too (requirePlatformAdmin parity).
     if (!await adminHasSecondFactor(ctx, resolved.user)) {
       throw httpError(403, SECOND_FACTOR_REQUIRED_MESSAGE);
     }
@@ -31616,7 +31613,6 @@ async function accountByApiKey(ctx, apiKey) {
       gatedMatch = true;
       continue;
     }
-    // SEC-AUDIT 2026-12-29 (L-7): per-account ceiling for api*.
     checkRateLimit(`api:account:${account.id}`, 600, 60000);
     return account;
   }
@@ -33843,9 +33839,6 @@ var linkMetaCache = new Map;
 function isPublicIpAddress(ip) {
   if (ip.includes(":")) {
     const v = ip.toLowerCase();
-    // SEC-AUDIT 2026-12-29 (M-2): IPv4-mapped / NAT64-embedded forms
-    // embed an IPv4 address; re-judge it with the IPv4 rules and fail
-    // closed on an unparseable tail (::ffff:127.0.0.1 is loopback).
     const embedded = v.match(/^::ffff:(.+)$/) ?? v.match(/^64:ff9b::(.+)$/);
     if (embedded) {
       const tail = embedded[1];
@@ -41007,6 +41000,7 @@ Sitemap: ${base}/news-sitemap.xml`;
         id: number2(),
         title: string2(),
         body: string2(),
+        linkUrl: string2(),
         publishedAt: string2()
       }))
     }),
@@ -41036,6 +41030,7 @@ Sitemap: ${base}/news-sitemap.xml`;
         id: a.id,
         title: a.title,
         body: a.body,
+        linkUrl: a.linkUrl ?? "",
         publishedAt: a.publishedAt.toISOString()
       }));
       return {
@@ -41860,8 +41855,6 @@ Sitemap: ${base}/news-sitemap.xml`;
         throw httpError(400, "\u30D1\u30B9\u30AD\u30FC\u304C\u767B\u9332\u3055\u308C\u3066\u3044\u307E\u305B\u3093\u3002");
       const options = await generateAuthenticationOptions({
         rpID: WEBAUTHN_RP_ID,
-        // SEC-AUDIT 2026-12-29 (L-4): step-up requires user
-        // verification, not possession alone.
         userVerification: "required",
         allowCredentials: creds.map((c) => ({
           id: c.credentialId,
@@ -42343,9 +42336,11 @@ Sitemap: ${base}/news-sitemap.xml`;
     request: object({
       token: string2().max(200).default(""),
       query: string2().max(200).default(""),
-      limit: number2().int().positive().max(500).default(100)
+      limit: number2().int().positive().max(500).default(100),
+      offset: number2().int().min(0).default(0)
     }),
     response: object({
+      total: number2(),
       users: array(object({
         id: number2(),
         email: string2(),
@@ -42370,7 +42365,9 @@ Sitemap: ${base}/news-sitemap.xml`;
       await requirePlatformAdmin(ctx, args.token || undefined);
       const db = ctx.db();
       const q = args.query.trim().toLowerCase();
-      const users2 = (await db.select().from(users).orderBy(desc(users.id))).filter((u) => !q || u.email.toLowerCase().includes(q) || u.displayName.toLowerCase().includes(q)).slice(0, args.limit);
+      const filteredUsers = (await db.select().from(users).orderBy(desc(users.id))).filter((u) => !q || u.email.toLowerCase().includes(q) || u.displayName.toLowerCase().includes(q));
+      const total = filteredUsers.length;
+      const users2 = filteredUsers.slice(args.offset ?? 0, (args.offset ?? 0) + (args.limit ?? 100));
       const blogs2 = await db.select().from(blogs);
       const accounts2 = await db.select().from(accounts);
       const articles2 = await db.select({ accountId: articles.accountId }).from(articles);
@@ -42382,6 +42379,7 @@ Sitemap: ${base}/news-sitemap.xml`;
           lastByUser.set(s.userId, t);
       }
       return {
+        total,
         users: users2.map((u) => {
           const accIds = new Set(accounts2.filter((a) => a.ownerUserId === u.id).map((a) => a.id));
           return {
@@ -42633,9 +42631,12 @@ Sitemap: ${base}/news-sitemap.xml`;
       token: string2().max(200).default(""),
       query: string2().max(200).default(""),
       dormantOnly: boolean2().default(false),
-      limit: number2().int().positive().max(500).default(200)
+      status: _enum(["active", "suspended"]).optional(),
+      limit: number2().int().positive().max(500).default(200),
+      offset: number2().int().min(0).default(0)
     }),
     response: object({
+      total: number2(),
       blogs: array(object({
         id: number2(),
         slug: string2(),
@@ -42657,14 +42658,17 @@ Sitemap: ${base}/news-sitemap.xml`;
       const blogs2 = await db.select().from(blogs).orderBy(desc(blogs.id));
       const users2 = await db.select().from(users);
       const accounts2 = await db.select().from(accounts);
-      const articles2 = await db.select({ blogId: articles.blogId }).from(articles);
+      const countRows = await db.select({ blogId: articles.blogId, n: sql`count(*)` }).from(articles).groupBy(articles.blogId);
+      const countByBlog = new Map;
+      for (const r of countRows)
+        countByBlog.set(r.blogId ?? 1, r.n);
       const userById = new Map(users2.map((u) => [u.id, u]));
       const accountById = new Map(accounts2.map((a) => [a.id, a]));
       const dormantBefore = Date.now() - 180 * 24 * 60 * 60 * 1000;
       const q = args.query.trim().toLowerCase();
       const rows = blogs2.map((b) => {
         const ownerUser = (b.ownerUserId ? userById.get(b.ownerUserId) : undefined) ?? (accountById.get(b.ownerAccountId)?.ownerUserId ? userById.get(accountById.get(b.ownerAccountId)?.ownerUserId) : undefined);
-        const count = articles2.filter((a) => (a.blogId ?? 1) === b.id).length;
+        const count = countByBlog.get(b.id) ?? 0;
         return {
           id: b.id,
           slug: b.slug,
@@ -42680,8 +42684,10 @@ Sitemap: ${base}/news-sitemap.xml`;
           dormant: count === 0 && b.createdAt.getTime() < dormantBefore
         };
       });
+      const filtered = rows.filter((b) => (!args.dormantOnly || b.dormant) && (!args.status || b.status === args.status) && (!q || b.slug.toLowerCase().includes(q) || b.name.toLowerCase().includes(q) || b.ownerEmail.toLowerCase().includes(q) || b.ownerName.toLowerCase().includes(q)));
       return {
-        blogs: rows.filter((b) => (!args.dormantOnly || b.dormant) && (!q || b.slug.toLowerCase().includes(q) || b.name.toLowerCase().includes(q) || b.ownerEmail.toLowerCase().includes(q))).slice(0, args.limit)
+        total: filtered.length,
+        blogs: filtered.slice(args.offset ?? 0, (args.offset ?? 0) + (args.limit ?? 200))
       };
     }
   }),
@@ -42807,9 +42813,11 @@ Sitemap: ${base}/news-sitemap.xml`;
     request: object({
       token: string2().max(200).default(""),
       status: _enum(["open", "actioned", "dismissed"]).optional(),
-      limit: number2().int().positive().max(500).default(100)
+      limit: number2().int().positive().max(500).default(100),
+      offset: number2().int().min(0).default(0)
     }),
     response: object({
+      total: number2(),
       reports: array(object({
         id: number2(),
         targetType: string2(),
@@ -42826,12 +42834,25 @@ Sitemap: ${base}/news-sitemap.xml`;
     async handler(ctx, args) {
       await requirePlatformAdmin(ctx, args.token || undefined);
       const db = ctx.db();
-      const rows = (await db.select().from(reports).orderBy(desc(reports.id))).filter((r) => !args.status || r.status === args.status).slice(0, args.limit);
-      const articles2 = await db.select().from(articles);
-      const titleOf = new Map(articles2.map((a) => [a.id, a.title]));
-      const blogs2 = await db.select().from(blogs);
-      const blogName = new Map(blogs2.map((b) => [b.id, b.name]));
+      const allRows = (await db.select().from(reports).orderBy(desc(reports.id))).filter((r) => !args.status || r.status === args.status);
+      const total = allRows.length;
+      const rows = allRows.slice(args.offset ?? 0, (args.offset ?? 0) + (args.limit ?? 100));
+      const articleIds = [...new Set(rows.filter((r) => r.targetType === "article").map((r) => r.targetId))];
+      const blogIds = [...new Set(rows.filter((r) => r.targetType === "blog").map((r) => r.targetId))];
+      const titleOf = new Map;
+      if (articleIds.length > 0) {
+        const arts = await db.select({ id: articles.id, title: articles.title }).from(articles).where(inArray(articles.id, articleIds));
+        for (const a of arts)
+          titleOf.set(a.id, a.title);
+      }
+      const blogName = new Map;
+      if (blogIds.length > 0) {
+        const bs = await db.select({ id: blogs.id, name: blogs.name }).from(blogs).where(inArray(blogs.id, blogIds));
+        for (const b of bs)
+          blogName.set(b.id, b.name);
+      }
       return {
+        total,
         reports: rows.map((r) => ({
           id: r.id,
           targetType: r.targetType,
@@ -43967,6 +43988,7 @@ Sitemap: ${base}/news-sitemap.xml`;
         id: number2(),
         title: string2(),
         body: string2(),
+        linkUrl: string2(),
         publishedAt: string2()
       }))
     }),
@@ -43979,6 +44001,7 @@ Sitemap: ${base}/news-sitemap.xml`;
           id: a.id,
           title: a.title,
           body: a.body,
+          linkUrl: a.linkUrl ?? "",
           publishedAt: a.publishedAt.toISOString()
         }))
       };
@@ -43992,6 +44015,7 @@ Sitemap: ${base}/news-sitemap.xml`;
         id: number2(),
         title: string2(),
         body: string2(),
+        linkUrl: string2(),
         publishedAt: string2().nullable(),
         expiresAt: string2().nullable(),
         createdAt: string2()
@@ -44006,6 +44030,7 @@ Sitemap: ${base}/news-sitemap.xml`;
           id: a.id,
           title: a.title,
           body: a.body,
+          linkUrl: a.linkUrl ?? "",
           publishedAt: a.publishedAt ? a.publishedAt.toISOString() : null,
           expiresAt: a.expiresAt ? a.expiresAt.toISOString() : null,
           createdAt: a.createdAt.toISOString()
@@ -44020,16 +44045,22 @@ Sitemap: ${base}/news-sitemap.xml`;
       id: number2().int().positive().optional(),
       title: string2().trim().min(1).max(200),
       body: string2().max(5000).default(""),
+      linkUrl: string2().trim().max(2000).default(""),
       publishedAt: string2().max(40).nullable().default(null),
       expiresAt: string2().max(40).nullable().default(null)
     }),
     response: object({ id: number2() }),
     async handler(ctx, args) {
       const { user: actor } = await requirePlatformAdmin(ctx, args.token || undefined);
+      const linkUrl = args.linkUrl ?? "";
+      if (linkUrl && !/^https?:\/\/\S+$/.test(linkUrl)) {
+        throw httpError(400, "\u30EA\u30F3\u30AFURL\u306F http:// \u307E\u305F\u306F https:// \u3067\u59CB\u307E\u308BURL\u3092\u5165\u529B\u3057\u3066\u304F\u3060\u3055\u3044\u3002");
+      }
       const db = ctx.db();
       const values = {
         title: args.title,
         body: args.body,
+        linkUrl,
         publishedAt: args.publishedAt ? new Date(args.publishedAt) : null,
         expiresAt: args.expiresAt ? new Date(args.expiresAt) : null
       };
@@ -44085,9 +44116,11 @@ Sitemap: ${base}/news-sitemap.xml`;
     description: "Operator: contact messages (\xA76 \u554F\u3044\u5408\u308F\u305B). Rights-infringement claims arrive as reports with reason \u6A29\u5229\u4FB5\u5BB3 and live in the report queue.",
     request: object({
       token: string2().max(200).default(""),
-      limit: number2().int().positive().max(500).default(100)
+      limit: number2().int().positive().max(500).default(100),
+      offset: number2().int().min(0).default(0)
     }),
     response: object({
+      total: number2(),
       contacts: array(object({
         id: number2(),
         name: string2(),
@@ -44101,8 +44134,10 @@ Sitemap: ${base}/news-sitemap.xml`;
     async handler(ctx, args) {
       await requirePlatformAdmin(ctx, args.token || undefined);
       const db = ctx.db();
-      const rows = await db.select().from(contactMessages).orderBy(desc(contactMessages.id)).limit(args.limit);
+      const [countRow] = await db.select({ n: sql`count(*)` }).from(contactMessages);
+      const rows = await db.select().from(contactMessages).orderBy(desc(contactMessages.id)).limit(args.limit ?? 100).offset(args.offset ?? 0);
       return {
+        total: countRow?.n ?? 0,
         contacts: rows.map((c) => ({
           id: c.id,
           name: c.name,
@@ -45905,6 +45940,7 @@ var ja_default = {
   alreadyHaveAccount: "\u3059\u3067\u306B\u30A2\u30AB\u30A6\u30F3\u30C8\u3092\u304A\u6301\u3061\u306E\u65B9\u306F",
   announcementDismiss: "\u3053\u306E\u304A\u77E5\u3089\u305B\u3092\u9589\u3058\u308B",
   announcementLabel: "\u304A\u77E5\u3089\u305B",
+  announcementDetail: "\u8A73\u3057\u304F\u898B\u308B",
   apiGuideLabel: "API\u30AC\u30A4\u30C9",
   apiGuideMetaDesc: "{site}\u306E\u6295\u7A3FAPI\u30AC\u30A4\u30C9\u3067\u3059\u3002API\u30AD\u30FC\u306B\u3088\u308B\u8A8D\u8A3C\u306E\u4ED5\u7D44\u307F\u304B\u3089\u3001\u30D6\u30ED\u30B0\u3068\u8A18\u4E8B\u306E\u4F5C\u6210\u30FB\u7DE8\u96C6\u30FB\u516C\u958B\u3001\u753B\u50CF\u306E\u30A2\u30C3\u30D7\u30ED\u30FC\u30C9\u3001\u591A\u8A00\u8A9E\u7248\u306E\u8FFD\u52A0\u3001\u4E88\u7D04\u6295\u7A3F\u307E\u3067\u3001\u5B9F\u88C5\u6E08\u307FAPI\u306E\u6B63\u78BA\u306A\u4ED5\u69D8\u3092\u307E\u3068\u3081\u3066\u3044\u307E\u3059\u5404\u30A2\u30AF\u30B7\u30E7\u30F3\u306E\u5F15\u6570\u3068\u623B\u308A\u5024\u3001\u30A8\u30E9\u30FC\u304C\u767A\u751F\u3057\u305F\u5834\u5408\u306E\u6271\u3044\u307E\u3067\u542B\u3093\u3067\u3044\u307E\u3059\u3002",
   archive: "\u30A2\u30FC\u30AB\u30A4\u30D6",
@@ -46037,6 +46073,16 @@ var ja_default = {
   consLifecycleOver30: "30\u65E5\u8D85",
   consListFilterLabel: "\u540D\u524D\u30FB\u30CF\u30F3\u30C9\u30EB\u30FB\u30D6\u30ED\u30B0\u540D\u3067\u7D5E\u308A\u8FBC\u307F",
   consListShowing: "{shown} / {total} \u4EF6\u3092\u8868\u793A\u4E2D",
+  consListPrev: "\u524D\u3078",
+  consListNext: "\u6B21\u3078",
+  consListPageRange: "\u5168{total}\u4EF6\u4E2D {from}\u301C{to}\u4EF6",
+  consBlogStatusLabel: "\u72B6\u614B",
+  consStatusAll: "\u3059\u3079\u3066",
+  consStatusActive: "\u6709\u52B9",
+  consStatusSuspended: "\u51CD\u7D50\u4E2D",
+  consReportOpen: "\u672A\u5BFE\u5FDC",
+  consReportActioned: "\u5BFE\u5FDC\u6E08\u307F",
+  consReportDismissed: "\u898B\u9001\u308A",
   consOutboundByArticle: "\u8A18\u4E8B\u5225",
   consOutboundByHost: "\u30EA\u30F3\u30AF\u5148\u30DB\u30B9\u30C8\u5225",
   consRpmLabel: "\u60F3\u5B9ARPM\uFF08\u5186/1000PV\uFF09",
@@ -46267,6 +46313,7 @@ var ja_default = {
   consAnnStartLabel: "\u8868\u793A\u958B\u59CB",
   consAnnEndLabel: "\u8868\u793A\u7D42\u4E86",
   consAnnDaysLabel: "\u8868\u793A\u65E5\u6570\uFF08\u958B\u59CB\u304B\u3089\uFF09",
+  consAnnLinkUrlLabel: "\u30EA\u30F3\u30AFURL\uFF08\u4EFB\u610F\uFF09",
   consAnnNoExpiry: "\u7121\u671F\u9650",
   consAnnStatusLive: "\u8868\u793A\u4E2D",
   consAnnStatusScheduled: "\u8868\u793A\u671F\u9593\u524D",
@@ -47617,6 +47664,7 @@ var en_default2 = {
   alreadyHaveAccount: "Already have an account?",
   announcementDismiss: "Dismiss this notice",
   announcementLabel: "Notice",
+  announcementDetail: "See details",
   apiGuideLabel: "API Guide",
   apiGuideMetaDesc: "The posting API guide for {site}: the exact, implemented API specification \u2014 authentication with API keys, creating, editing and publishing blogs and articles, uploading images, adding language editions and scheduling posts.",
   archive: "Archive",
@@ -47749,6 +47797,16 @@ var en_default2 = {
   consLifecycleOver30: "Over 30 days",
   consListFilterLabel: "Filter by name, handle, or blog",
   consListShowing: "Showing {shown} of {total}",
+  consListPrev: "Prev",
+  consListNext: "Next",
+  consListPageRange: "{from}\u2013{to} of {total}",
+  consBlogStatusLabel: "Status",
+  consStatusAll: "All",
+  consStatusActive: "Active",
+  consStatusSuspended: "Suspended",
+  consReportOpen: "Open",
+  consReportActioned: "Actioned",
+  consReportDismissed: "Dismissed",
   consOutboundByArticle: "By article",
   consOutboundByHost: "By destination host",
   consRpmLabel: "Assumed RPM (JPY / 1000 PV)",
@@ -47979,6 +48037,7 @@ var en_default2 = {
   consAnnStartLabel: "Display start",
   consAnnEndLabel: "Display end",
   consAnnDaysLabel: "Display days (from start)",
+  consAnnLinkUrlLabel: "Link URL (optional)",
   consAnnNoExpiry: "No end date",
   consAnnStatusLive: "Live",
   consAnnStatusScheduled: "Scheduled",
@@ -49329,6 +49388,7 @@ var zh_default = {
   alreadyHaveAccount: "\u5DF2\u6709\u8D26\u53F7\uFF1F",
   announcementDismiss: "\u5173\u95ED\u6B64\u901A\u77E5",
   announcementLabel: "\u901A\u77E5",
+  announcementDetail: "\u67E5\u770B\u8BE6\u60C5",
   apiGuideLabel: "API \u6307\u5357",
   apiGuideMetaDesc: "{site}\u7684\u6587\u7AE0 API \u6307\u5357\uFF1A\u4F7F\u7528 API \u5BC6\u94A5\u521B\u5EFA\u3001\u7F16\u8F91\u3001\u53D1\u5E03\u535A\u5BA2\u4E0E\u6587\u7AE0\u5E76\u6DFB\u52A0\u8BED\u8A00\u7248\u672C\u3002",
   archive: "\u5F52\u6863",
@@ -49461,6 +49521,16 @@ var zh_default = {
   consLifecycleOver30: "\u8D85\u8FC730\u5929",
   consListFilterLabel: "\u6309\u540D\u79F0\u3001\u8D26\u53F7\u6216\u535A\u5BA2\u7B5B\u9009",
   consListShowing: "\u6B63\u5728\u663E\u793A {shown} / {total} \u6761",
+  consListPrev: "\u4E0A\u4E00\u9875",
+  consListNext: "\u4E0B\u4E00\u9875",
+  consListPageRange: "\u5171 {total} \u6761\u4E2D\u7684 {from}\u2013{to} \u6761",
+  consBlogStatusLabel: "\u72B6\u6001",
+  consStatusAll: "\u5168\u90E8",
+  consStatusActive: "\u542F\u7528",
+  consStatusSuspended: "\u5DF2\u51BB\u7ED3",
+  consReportOpen: "\u672A\u5904\u7406",
+  consReportActioned: "\u5DF2\u5904\u7406",
+  consReportDismissed: "\u5DF2\u5FFD\u7565",
   consOutboundByArticle: "\u6309\u6587\u7AE0",
   consOutboundByHost: "\u6309\u76EE\u6807\u4E3B\u673A",
   consRpmLabel: "\u8BBE\u5B9ARPM\uFF08\u65E5\u5143/1000PV\uFF09",
@@ -49690,6 +49760,7 @@ var zh_default = {
   consAnnStartLabel: "\u663E\u793A\u5F00\u59CB",
   consAnnEndLabel: "\u663E\u793A\u7ED3\u675F",
   consAnnDaysLabel: "\u663E\u793A\u5929\u6570\uFF08\u4ECE\u5F00\u59CB\u8D77\uFF09",
+  consAnnLinkUrlLabel: "\u94FE\u63A5 URL\uFF08\u53EF\u9009\uFF09",
   consAnnNoExpiry: "\u65E0\u671F\u9650",
   consAnnStatusLive: "\u663E\u793A\u4E2D",
   consAnnStatusScheduled: "\u5C1A\u672A\u5F00\u59CB",
@@ -51041,6 +51112,7 @@ var ko_default = {
   alreadyHaveAccount: "\uC774\uBBF8 \uACC4\uC815\uC774 \uC788\uC73C\uC2E0\uAC00\uC694?",
   announcementDismiss: "\uC774 \uACF5\uC9C0 \uB2EB\uAE30",
   announcementLabel: "\uACF5\uC9C0",
+  announcementDetail: "\uC790\uC138\uD788 \uBCF4\uAE30",
   apiGuideLabel: "API \uAC00\uC774\uB4DC",
   apiGuideMetaDesc: "{site} \uAE00 API \uAC00\uC774\uB4DC\uC608\uC694. API \uD0A4\uB85C \uAE00\uC744 \uC791\uC131\xB7\uD3B8\uC9D1\xB7\uBC1C\uD589\uD558\uACE0 \uC5B8\uC5B4\uD310\uC744 \uCD94\uAC00\uD560 \uC218 \uC788\uC5B4\uC694.",
   archive: "\uC544\uCE74\uC774\uBE0C",
@@ -51173,6 +51245,16 @@ var ko_default = {
   consLifecycleOver30: "30\uC77C \uCD08\uACFC",
   consListFilterLabel: "\uC774\uB984\xB7\uD578\uB4E4\xB7\uBE14\uB85C\uADF8\uBA85\uC73C\uB85C \uD544\uD130",
   consListShowing: "{shown} / {total}\uAC74 \uD45C\uC2DC \uC911",
+  consListPrev: "\uC774\uC804",
+  consListNext: "\uB2E4\uC74C",
+  consListPageRange: "\uC804\uCCB4 {total}\uAC74 \uC911 {from}~{to}\uAC74",
+  consBlogStatusLabel: "\uC0C1\uD0DC",
+  consStatusAll: "\uC804\uCCB4",
+  consStatusActive: "\uD65C\uC131",
+  consStatusSuspended: "\uC815\uC9C0\uB428",
+  consReportOpen: "\uBBF8\uCC98\uB9AC",
+  consReportActioned: "\uCC98\uB9AC \uC644\uB8CC",
+  consReportDismissed: "\uBCF4\uB958",
   consOutboundByArticle: "\uAE00\uBCC4",
   consOutboundByHost: "\uB9C1\uD06C \uB300\uC0C1 \uD638\uC2A4\uD2B8\uBCC4",
   consRpmLabel: "\uAC00\uC815 RPM(\uC5D4/1000PV)",
@@ -51402,6 +51484,7 @@ var ko_default = {
   consAnnStartLabel: "\uD45C\uC2DC \uC2DC\uC791",
   consAnnEndLabel: "\uD45C\uC2DC \uC885\uB8CC",
   consAnnDaysLabel: "\uD45C\uC2DC \uC77C\uC218(\uC2DC\uC791\uBD80\uD130)",
+  consAnnLinkUrlLabel: "\uB9C1\uD06C URL(\uC120\uD0DD)",
   consAnnNoExpiry: "\uBB34\uAE30\uD55C",
   consAnnStatusLive: "\uD45C\uC2DC \uC911",
   consAnnStatusScheduled: "\uC2DC\uC791 \uC804",
@@ -52753,6 +52836,7 @@ var zh_Hant_default = {
   alreadyHaveAccount: "\u5DF2\u7D93\u6709\u5E33\u865F\u4E86\u55CE\uFF1F",
   announcementDismiss: "\u95DC\u9589\u9019\u5247\u516C\u544A",
   announcementLabel: "\u516C\u544A",
+  announcementDetail: "\u67E5\u770B\u8A73\u60C5",
   apiGuideLabel: "API \u6307\u5357",
   apiGuideMetaDesc: "{site} \u7684\u6587\u7AE0 API \u6307\u5357\uFF1A\u4F7F\u7528 API \u91D1\u9470\u5EFA\u7ACB\u3001\u7DE8\u8F2F\u3001\u767C\u5E03\u6587\u7AE0\uFF0C\u4E26\u65B0\u589E\u8A9E\u8A00\u7248\u672C\u3002",
   archive: "\u6587\u7AE0\u5F59\u6574",
@@ -52885,6 +52969,16 @@ var zh_Hant_default = {
   consLifecycleOver30: "\u8D85\u904E30\u5929",
   consListFilterLabel: "\u6309\u540D\u7A31\u3001\u5E33\u865F\u6216\u90E8\u843D\u683C\u7BE9\u9078",
   consListShowing: "\u6B63\u5728\u986F\u793A {shown} / {total} \u689D",
+  consListPrev: "\u4E0A\u4E00\u9801",
+  consListNext: "\u4E0B\u4E00\u9801",
+  consListPageRange: "\u5171 {total} \u7B46\u4E2D\u7684 {from}\u2013{to} \u7B46",
+  consBlogStatusLabel: "\u72C0\u614B",
+  consStatusAll: "\u5168\u90E8",
+  consStatusActive: "\u555F\u7528",
+  consStatusSuspended: "\u5DF2\u51CD\u7D50",
+  consReportOpen: "\u672A\u8655\u7406",
+  consReportActioned: "\u5DF2\u8655\u7406",
+  consReportDismissed: "\u5DF2\u5FFD\u7565",
   consOutboundByArticle: "\u6309\u6587\u7AE0",
   consOutboundByHost: "\u6309\u76EE\u6A19\u4E3B\u6A5F",
   consRpmLabel: "\u8A2D\u5B9ARPM\uFF08\u65E5\u5713/1000PV\uFF09",
@@ -53114,6 +53208,7 @@ var zh_Hant_default = {
   consAnnStartLabel: "\u986F\u793A\u958B\u59CB",
   consAnnEndLabel: "\u986F\u793A\u7D50\u675F",
   consAnnDaysLabel: "\u986F\u793A\u5929\u6578\uFF08\u5F9E\u958B\u59CB\u8D77\uFF09",
+  consAnnLinkUrlLabel: "\u9023\u7D50 URL\uFF08\u9078\u586B\uFF09",
   consAnnNoExpiry: "\u7121\u671F\u9650",
   consAnnStatusLive: "\u986F\u793A\u4E2D",
   consAnnStatusScheduled: "\u5C1A\u672A\u958B\u59CB",
@@ -54465,6 +54560,7 @@ var es_default = {
   alreadyHaveAccount: "\xBFYa tienes una cuenta?",
   announcementDismiss: "Cerrar este aviso",
   announcementLabel: "Aviso",
+  announcementDetail: "Ver detalles",
   apiGuideLabel: "Gu\xEDa de la API",
   apiGuideMetaDesc: "Gu\xEDa de la API de art\xEDculos de {site} para crear, editar, publicar y a\xF1adir versiones traducidas con una clave de API.",
   archive: "Archivo",
@@ -54597,6 +54693,16 @@ var es_default = {
   consLifecycleOver30: "M\xE1s de 30 d\xEDas",
   consListFilterLabel: "Filtrar por nombre, cuenta o blog",
   consListShowing: "Mostrando {shown} de {total}",
+  consListPrev: "Anterior",
+  consListNext: "Siguiente",
+  consListPageRange: "{from}\u2013{to} de {total}",
+  consBlogStatusLabel: "Estado",
+  consStatusAll: "Todos",
+  consStatusActive: "Activo",
+  consStatusSuspended: "Suspendido",
+  consReportOpen: "Abierto",
+  consReportActioned: "Resuelto",
+  consReportDismissed: "Descartado",
   consOutboundByArticle: "Por art\xEDculo",
   consOutboundByHost: "Por host de destino",
   consRpmLabel: "RPM supuesto (JPY/1000 PV)",
@@ -54826,6 +54932,7 @@ var es_default = {
   consAnnStartLabel: "Inicio de visualizaci\xF3n",
   consAnnEndLabel: "Fin de visualizaci\xF3n",
   consAnnDaysLabel: "D\xEDas de visualizaci\xF3n (desde el inicio)",
+  consAnnLinkUrlLabel: "URL de enlace (opcional)",
   consAnnNoExpiry: "Sin fecha de fin",
   consAnnStatusLive: "En curso",
   consAnnStatusScheduled: "Programado",
@@ -56177,6 +56284,7 @@ var fr_default = {
   alreadyHaveAccount: "Vous avez d\xE9j\xE0 un compte ?",
   announcementDismiss: "Masquer cette annonce",
   announcementLabel: "Annonce",
+  announcementDetail: "Voir les d\xE9tails",
   apiGuideLabel: "Guide API",
   apiGuideMetaDesc: "Le guide de l'API articles de {site} : cr\xE9er, modifier, publier et ajouter des \xE9ditions linguistiques avec une cl\xE9 API.",
   archive: "Archives",
@@ -56309,6 +56417,16 @@ var fr_default = {
   consLifecycleOver30: "Plus de 30 jours",
   consListFilterLabel: "Filtrer par nom, identifiant ou blog",
   consListShowing: "Affichage de {shown} sur {total}",
+  consListPrev: "Pr\xE9c\xE9dent",
+  consListNext: "Suivant",
+  consListPageRange: "{from}\u2013{to} sur {total}",
+  consBlogStatusLabel: "Statut",
+  consStatusAll: "Tous",
+  consStatusActive: "Actif",
+  consStatusSuspended: "Suspendu",
+  consReportOpen: "Ouvert",
+  consReportActioned: "Trait\xE9",
+  consReportDismissed: "Rejet\xE9",
   consOutboundByArticle: "Par article",
   consOutboundByHost: "Par h\xF4te de destination",
   consRpmLabel: "RPM suppos\xE9 (JPY / 1000 PV)",
@@ -56538,6 +56656,7 @@ var fr_default = {
   consAnnStartLabel: "D\xE9but d'affichage",
   consAnnEndLabel: "Fin d'affichage",
   consAnnDaysLabel: "Jours d'affichage (\xE0 partir du d\xE9but)",
+  consAnnLinkUrlLabel: "URL du lien (facultatif)",
   consAnnNoExpiry: "Sans date de fin",
   consAnnStatusLive: "En cours",
   consAnnStatusScheduled: "Programm\xE9",
@@ -57889,6 +58008,7 @@ var de_default = {
   alreadyHaveAccount: "Du hast schon ein Konto?",
   announcementDismiss: "Diesen Hinweis schlie\xDFen",
   announcementLabel: "Hinweis",
+  announcementDetail: "Details ansehen",
   apiGuideLabel: "API-Anleitung",
   apiGuideMetaDesc: "Die API-Anleitung f\xFCr {site}: Artikel mit einem API-Schl\xFCssel erstellen, bearbeiten, ver\xF6ffentlichen und Sprachversionen hinzuf\xFCgen.",
   archive: "Archiv",
@@ -58021,6 +58141,16 @@ var de_default = {
   consLifecycleOver30: "\xDCber 30 Tage",
   consListFilterLabel: "Nach Name, Handle oder Blog filtern",
   consListShowing: "{shown} von {total} werden angezeigt",
+  consListPrev: "Zur\xFCck",
+  consListNext: "Weiter",
+  consListPageRange: "{from}\u2013{to} von {total}",
+  consBlogStatusLabel: "Status",
+  consStatusAll: "Alle",
+  consStatusActive: "Aktiv",
+  consStatusSuspended: "Gesperrt",
+  consReportOpen: "Offen",
+  consReportActioned: "Erledigt",
+  consReportDismissed: "Abgewiesen",
   consOutboundByArticle: "Pro Artikel",
   consOutboundByHost: "Nach Zielhost",
   consRpmLabel: "Angenommene RPM (JPY/1000 PV)",
@@ -58250,6 +58380,7 @@ var de_default = {
   consAnnStartLabel: "Anzeigebeginn",
   consAnnEndLabel: "Anzeigeende",
   consAnnDaysLabel: "Anzeigetage (ab Beginn)",
+  consAnnLinkUrlLabel: "Link-URL (optional)",
   consAnnNoExpiry: "Kein Enddatum",
   consAnnStatusLive: "Wird angezeigt",
   consAnnStatusScheduled: "Geplant",
@@ -59601,6 +59732,7 @@ var pt_default = {
   alreadyHaveAccount: "J\xE1 tem uma conta?",
   announcementDismiss: "Fechar este aviso",
   announcementLabel: "Aviso",
+  announcementDetail: "Ver detalhes",
   apiGuideLabel: "Guia da API",
   apiGuideMetaDesc: "Guia da API de artigos de {site}: crie, edite, publique e adicione vers\xF5es em outros idiomas com uma chave de API.",
   archive: "Arquivo",
@@ -59733,6 +59865,16 @@ var pt_default = {
   consLifecycleOver30: "Mais de 30 dias",
   consListFilterLabel: "Filtrar por nome, identificador ou blog",
   consListShowing: "Exibindo {shown} de {total}",
+  consListPrev: "Anterior",
+  consListNext: "Pr\xF3xima",
+  consListPageRange: "{from}\u2013{to} de {total}",
+  consBlogStatusLabel: "Status",
+  consStatusAll: "Todos",
+  consStatusActive: "Ativo",
+  consStatusSuspended: "Suspenso",
+  consReportOpen: "Aberto",
+  consReportActioned: "Resolvido",
+  consReportDismissed: "Descartado",
   consOutboundByArticle: "Por artigo",
   consOutboundByHost: "Por host de destino",
   consRpmLabel: "RPM presumido (JPY/1000 PV)",
@@ -59962,6 +60104,7 @@ var pt_default = {
   consAnnStartLabel: "In\xEDcio da exibi\xE7\xE3o",
   consAnnEndLabel: "Fim da exibi\xE7\xE3o",
   consAnnDaysLabel: "Dias de exibi\xE7\xE3o (a partir do in\xEDcio)",
+  consAnnLinkUrlLabel: "URL do link (opcional)",
   consAnnNoExpiry: "Sem data de fim",
   consAnnStatusLive: "Em exibi\xE7\xE3o",
   consAnnStatusScheduled: "Agendado",
@@ -61313,6 +61456,7 @@ var ru_default = {
   alreadyHaveAccount: "\u0423\u0436\u0435 \u0435\u0441\u0442\u044C \u0430\u043A\u043A\u0430\u0443\u043D\u0442?",
   announcementDismiss: "\u0417\u0430\u043A\u0440\u044B\u0442\u044C \u043E\u0431\u044A\u044F\u0432\u043B\u0435\u043D\u0438\u0435",
   announcementLabel: "\u041E\u0431\u044A\u044F\u0432\u043B\u0435\u043D\u0438\u0435",
+  announcementDetail: "\u041F\u043E\u0434\u0440\u043E\u0431\u043D\u0435\u0435",
   apiGuideLabel: "\u0420\u0443\u043A\u043E\u0432\u043E\u0434\u0441\u0442\u0432\u043E \u043F\u043E API",
   apiGuideMetaDesc: "\u0420\u0443\u043A\u043E\u0432\u043E\u0434\u0441\u0442\u0432\u043E \u043F\u043E API \u0441\u0442\u0430\u0442\u0435\u0439 \u0434\u043B\u044F {site}: \u0441\u043E\u0437\u0434\u0430\u043D\u0438\u0435, \u0440\u0435\u0434\u0430\u043A\u0442\u0438\u0440\u043E\u0432\u0430\u043D\u0438\u0435, \u043F\u0443\u0431\u043B\u0438\u043A\u0430\u0446\u0438\u044F \u0438 \u0434\u043E\u0431\u0430\u0432\u043B\u0435\u043D\u0438\u0435 \u044F\u0437\u044B\u043A\u043E\u0432\u044B\u0445 \u0432\u0435\u0440\u0441\u0438\u0439 \u0441 \u043F\u043E\u043C\u043E\u0449\u044C\u044E \u043A\u043B\u044E\u0447\u0430 API.",
   archive: "\u0410\u0440\u0445\u0438\u0432",
@@ -61445,6 +61589,16 @@ var ru_default = {
   consLifecycleOver30: "\u0411\u043E\u043B\u0435\u0435 30 \u0434\u043D\u0435\u0439",
   consListFilterLabel: "\u0424\u0438\u043B\u044C\u0442\u0440 \u043F\u043E \u0438\u043C\u0435\u043D\u0438, \u043D\u0438\u043A\u043D\u0435\u0439\u043C\u0443 \u0438\u043B\u0438 \u0431\u043B\u043E\u0433\u0443",
   consListShowing: "\u041F\u043E\u043A\u0430\u0437\u0430\u043D\u043E {shown} \u0438\u0437 {total}",
+  consListPrev: "\u041D\u0430\u0437\u0430\u0434",
+  consListNext: "\u0412\u043F\u0435\u0440\u0451\u0434",
+  consListPageRange: "{from}\u2013{to} \u0438\u0437 {total}",
+  consBlogStatusLabel: "\u0421\u0442\u0430\u0442\u0443\u0441",
+  consStatusAll: "\u0412\u0441\u0435",
+  consStatusActive: "\u0410\u043A\u0442\u0438\u0432\u0435\u043D",
+  consStatusSuspended: "\u0417\u0430\u0431\u043B\u043E\u043A\u0438\u0440\u043E\u0432\u0430\u043D",
+  consReportOpen: "\u041E\u0442\u043A\u0440\u044B\u0442\u043E",
+  consReportActioned: "\u041E\u0431\u0440\u0430\u0431\u043E\u0442\u0430\u043D\u043E",
+  consReportDismissed: "\u041E\u0442\u043A\u043B\u043E\u043D\u0435\u043D\u043E",
   consOutboundByArticle: "\u041F\u043E \u0441\u0442\u0430\u0442\u044C\u044F\u043C",
   consOutboundByHost: "\u041F\u043E \u0445\u043E\u0441\u0442\u0430\u043C \u043D\u0430\u0437\u043D\u0430\u0447\u0435\u043D\u0438\u044F",
   consRpmLabel: "\u041F\u0440\u0435\u0434\u043F\u043E\u043B\u0430\u0433\u0430\u0435\u043C\u044B\u0439 RPM (JPY/1000 \u043F\u0440\u043E\u0441\u043C\u043E\u0442\u0440\u043E\u0432)",
@@ -61674,6 +61828,7 @@ var ru_default = {
   consAnnStartLabel: "\u041D\u0430\u0447\u0430\u043B\u043E \u043F\u043E\u043A\u0430\u0437\u0430",
   consAnnEndLabel: "\u041A\u043E\u043D\u0435\u0446 \u043F\u043E\u043A\u0430\u0437\u0430",
   consAnnDaysLabel: "\u0414\u043D\u0435\u0439 \u043F\u043E\u043A\u0430\u0437\u0430 (\u043E\u0442 \u043D\u0430\u0447\u0430\u043B\u0430)",
+  consAnnLinkUrlLabel: "URL \u0441\u0441\u044B\u043B\u043A\u0438 (\u043D\u0435\u043E\u0431\u044F\u0437\u0430\u0442\u0435\u043B\u044C\u043D\u043E)",
   consAnnNoExpiry: "\u0411\u0435\u0437 \u0434\u0430\u0442\u044B \u043E\u043A\u043E\u043D\u0447\u0430\u043D\u0438\u044F",
   consAnnStatusLive: "\u041F\u043E\u043A\u0430\u0437\u044B\u0432\u0430\u0435\u0442\u0441\u044F",
   consAnnStatusScheduled: "\u0417\u0430\u043F\u043B\u0430\u043D\u0438\u0440\u043E\u0432\u0430\u043D\u043E",
@@ -63025,6 +63180,7 @@ var id_default = {
   alreadyHaveAccount: "Sudah punya akun?",
   announcementDismiss: "Tutup pengumuman ini",
   announcementLabel: "Pengumuman",
+  announcementDetail: "Lihat detail",
   apiGuideLabel: "Panduan API",
   apiGuideMetaDesc: "Panduan API artikel untuk {site}: membuat, mengedit, menerbitkan, dan menambahkan edisi bahasa dengan kunci API.",
   archive: "Arsip",
@@ -63157,6 +63313,16 @@ var id_default = {
   consLifecycleOver30: "Lebih dari 30 hari",
   consListFilterLabel: "Filter menurut nama, nama pengguna, atau blog",
   consListShowing: "Menampilkan {shown} dari {total}",
+  consListPrev: "Sebelumnya",
+  consListNext: "Berikutnya",
+  consListPageRange: "{from}\u2013{to} dari {total}",
+  consBlogStatusLabel: "Status",
+  consStatusAll: "Semua",
+  consStatusActive: "Aktif",
+  consStatusSuspended: "Ditangguhkan",
+  consReportOpen: "Terbuka",
+  consReportActioned: "Ditindaklanjuti",
+  consReportDismissed: "Diabaikan",
   consOutboundByArticle: "Berdasarkan artikel",
   consOutboundByHost: "Berdasarkan host tujuan",
   consRpmLabel: "RPM asumsi (JPY/1000 PV)",
@@ -63386,6 +63552,7 @@ var id_default = {
   consAnnStartLabel: "Mulai tampil",
   consAnnEndLabel: "Selesai tampil",
   consAnnDaysLabel: "Hari tampil (dari mulai)",
+  consAnnLinkUrlLabel: "URL tautan (opsional)",
   consAnnNoExpiry: "Tanpa tanggal selesai",
   consAnnStatusLive: "Sedang tampil",
   consAnnStatusScheduled: "Terjadwal",
@@ -64737,6 +64904,7 @@ var th_default = {
   alreadyHaveAccount: "\u0E21\u0E35\u0E1A\u0E31\u0E0D\u0E0A\u0E35\u0E2D\u0E22\u0E39\u0E48\u0E41\u0E25\u0E49\u0E27?",
   announcementDismiss: "\u0E1B\u0E34\u0E14\u0E1B\u0E23\u0E30\u0E01\u0E32\u0E28\u0E19\u0E35\u0E49",
   announcementLabel: "\u0E1B\u0E23\u0E30\u0E01\u0E32\u0E28",
+  announcementDetail: "\u0E14\u0E39\u0E23\u0E32\u0E22\u0E25\u0E30\u0E40\u0E2D\u0E35\u0E22\u0E14",
   apiGuideLabel: "\u0E04\u0E39\u0E48\u0E21\u0E37\u0E2D API",
   apiGuideMetaDesc: "\u0E04\u0E39\u0E48\u0E21\u0E37\u0E2D API \u0E2A\u0E33\u0E2B\u0E23\u0E31\u0E1A\u0E1A\u0E17\u0E04\u0E27\u0E32\u0E21\u0E02\u0E2D\u0E07 {site}: \u0E2A\u0E23\u0E49\u0E32\u0E07 \u0E41\u0E01\u0E49\u0E44\u0E02 \u0E40\u0E1C\u0E22\u0E41\u0E1E\u0E23\u0E48 \u0E41\u0E25\u0E30\u0E40\u0E1E\u0E34\u0E48\u0E21\u0E40\u0E27\u0E2D\u0E23\u0E4C\u0E0A\u0E31\u0E19\u0E20\u0E32\u0E29\u0E32\u0E14\u0E49\u0E27\u0E22\u0E04\u0E35\u0E22\u0E4C API",
   archive: "\u0E04\u0E25\u0E31\u0E07\u0E1A\u0E17\u0E04\u0E27\u0E32\u0E21",
@@ -64869,6 +65037,16 @@ var th_default = {
   consLifecycleOver30: "\u0E40\u0E01\u0E34\u0E19 30 \u0E27\u0E31\u0E19",
   consListFilterLabel: "\u0E01\u0E23\u0E2D\u0E07\u0E15\u0E32\u0E21\u0E0A\u0E37\u0E48\u0E2D \u0E0A\u0E37\u0E48\u0E2D\u0E1C\u0E39\u0E49\u0E43\u0E0A\u0E49 \u0E2B\u0E23\u0E37\u0E2D\u0E1A\u0E25\u0E47\u0E2D\u0E01",
   consListShowing: "\u0E01\u0E33\u0E25\u0E31\u0E07\u0E41\u0E2A\u0E14\u0E07 {shown} \u0E08\u0E32\u0E01 {total} \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23",
+  consListPrev: "\u0E01\u0E48\u0E2D\u0E19\u0E2B\u0E19\u0E49\u0E32",
+  consListNext: "\u0E16\u0E31\u0E14\u0E44\u0E1B",
+  consListPageRange: "{from}\u2013{to} \u0E08\u0E32\u0E01 {total}",
+  consBlogStatusLabel: "\u0E2A\u0E16\u0E32\u0E19\u0E30",
+  consStatusAll: "\u0E17\u0E31\u0E49\u0E07\u0E2B\u0E21\u0E14",
+  consStatusActive: "\u0E43\u0E0A\u0E49\u0E07\u0E32\u0E19",
+  consStatusSuspended: "\u0E16\u0E39\u0E01\u0E23\u0E30\u0E07\u0E31\u0E1A",
+  consReportOpen: "\u0E23\u0E2D\u0E14\u0E33\u0E40\u0E19\u0E34\u0E19\u0E01\u0E32\u0E23",
+  consReportActioned: "\u0E14\u0E33\u0E40\u0E19\u0E34\u0E19\u0E01\u0E32\u0E23\u0E41\u0E25\u0E49\u0E27",
+  consReportDismissed: "\u0E1B\u0E0F\u0E34\u0E40\u0E2A\u0E18",
   consOutboundByArticle: "\u0E41\u0E22\u0E01\u0E15\u0E32\u0E21\u0E1A\u0E17\u0E04\u0E27\u0E32\u0E21",
   consOutboundByHost: "\u0E41\u0E22\u0E01\u0E15\u0E32\u0E21\u0E42\u0E2E\u0E2A\u0E15\u0E4C\u0E1B\u0E25\u0E32\u0E22\u0E17\u0E32\u0E07",
   consRpmLabel: "RPM \u0E17\u0E35\u0E48\u0E2A\u0E21\u0E21\u0E15\u0E34 (\u0E40\u0E22\u0E19/1000 PV)",
@@ -65098,6 +65276,7 @@ var th_default = {
   consAnnStartLabel: "\u0E40\u0E23\u0E34\u0E48\u0E21\u0E41\u0E2A\u0E14\u0E07",
   consAnnEndLabel: "\u0E2A\u0E34\u0E49\u0E19\u0E2A\u0E38\u0E14\u0E01\u0E32\u0E23\u0E41\u0E2A\u0E14\u0E07",
   consAnnDaysLabel: "\u0E08\u0E33\u0E19\u0E27\u0E19\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E41\u0E2A\u0E14\u0E07 (\u0E08\u0E32\u0E01\u0E27\u0E31\u0E19\u0E40\u0E23\u0E34\u0E48\u0E21)",
+  consAnnLinkUrlLabel: "URL \u0E25\u0E34\u0E07\u0E01\u0E4C (\u0E44\u0E21\u0E48\u0E1A\u0E31\u0E07\u0E04\u0E31\u0E1A)",
   consAnnNoExpiry: "\u0E44\u0E21\u0E48\u0E21\u0E35\u0E01\u0E33\u0E2B\u0E19\u0E14\u0E2A\u0E34\u0E49\u0E19\u0E2A\u0E38\u0E14",
   consAnnStatusLive: "\u0E01\u0E33\u0E25\u0E31\u0E07\u0E41\u0E2A\u0E14\u0E07",
   consAnnStatusScheduled: "\u0E23\u0E2D\u0E40\u0E23\u0E34\u0E48\u0E21\u0E41\u0E2A\u0E14\u0E07",
@@ -66449,6 +66628,7 @@ var vi_default = {
   alreadyHaveAccount: "B\u1EA1n \u0111\xE3 c\xF3 t\xE0i kho\u1EA3n?",
   announcementDismiss: "\u0110\xF3ng th\xF4ng b\xE1o n\xE0y",
   announcementLabel: "Th\xF4ng b\xE1o",
+  announcementDetail: "Xem chi ti\u1EBFt",
   apiGuideLabel: "H\u01B0\u1EDBng d\u1EABn API",
   apiGuideMetaDesc: "H\u01B0\u1EDBng d\u1EABn API b\xE0i vi\u1EBFt c\u1EE7a {site}: t\u1EA1o, ch\u1EC9nh s\u1EEDa, \u0111\u0103ng b\xE0i v\xE0 th\xEAm b\u1EA3n ng\xF4n ng\u1EEF b\u1EB1ng kh\xF3a API.",
   archive: "L\u01B0u tr\u1EEF",
@@ -66581,6 +66761,16 @@ var vi_default = {
   consLifecycleOver30: "Tr\xEAn 30 ng\xE0y",
   consListFilterLabel: "L\u1ECDc theo t\xEAn, t\xEAn ng\u01B0\u1EDDi d\xF9ng ho\u1EB7c blog",
   consListShowing: "\u0110ang hi\u1EC3n th\u1ECB {shown} / {total}",
+  consListPrev: "Tr\u01B0\u1EDBc",
+  consListNext: "Ti\u1EBFp",
+  consListPageRange: "{from}\u2013{to} trong {total}",
+  consBlogStatusLabel: "Tr\u1EA1ng th\xE1i",
+  consStatusAll: "T\u1EA5t c\u1EA3",
+  consStatusActive: "\u0110ang ho\u1EA1t \u0111\u1ED9ng",
+  consStatusSuspended: "\u0110\xE3 t\u1EA1m ng\u01B0ng",
+  consReportOpen: "Ch\u01B0a x\u1EED l\xFD",
+  consReportActioned: "\u0110\xE3 x\u1EED l\xFD",
+  consReportDismissed: "\u0110\xE3 b\u1ECF qua",
   consOutboundByArticle: "Theo b\xE0i vi\u1EBFt",
   consOutboundByHost: "Theo m\xE1y ch\u1EE7 \u0111\xEDch",
   consRpmLabel: "RPM gi\u1EA3 \u0111\u1ECBnh (JPY/1000 PV)",
@@ -66810,6 +67000,7 @@ var vi_default = {
   consAnnStartLabel: "B\u1EAFt \u0111\u1EA7u hi\u1EC3n th\u1ECB",
   consAnnEndLabel: "K\u1EBFt th\xFAc hi\u1EC3n th\u1ECB",
   consAnnDaysLabel: "S\u1ED1 ng\xE0y hi\u1EC3n th\u1ECB (t\u1EEB ng\xE0y b\u1EAFt \u0111\u1EA7u)",
+  consAnnLinkUrlLabel: "URL li\xEAn k\u1EBFt (t\xF9y ch\u1ECDn)",
   consAnnNoExpiry: "Kh\xF4ng c\xF3 ng\xE0y k\u1EBFt th\xFAc",
   consAnnStatusLive: "\u0110ang hi\u1EC3n th\u1ECB",
   consAnnStatusScheduled: "\u0110\xE3 l\xEAn l\u1ECBch",
@@ -70952,8 +71143,6 @@ function buildCsp(nonce) {
 }
 function withSecurityHeaders(res, nonce) {
   try {
-    // SEC-AUDIT 2026-12-29 (L-1): HSTS at the app layer too (the
-    // edge adds it, but direct tunnel access bypasses the edge).
     res.headers.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
     res.headers.set("X-Content-Type-Options", "nosniff");
     res.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
