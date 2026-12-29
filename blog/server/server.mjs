@@ -69112,6 +69112,55 @@ function blobImageDims(blobKey) {
   return dims;
 }
 var VERIFY_URL_CAP = 10;
+var VERIFY_GENERIC_SEGMENTS = new Set([
+  "watch",
+  "article",
+  "articles",
+  "news",
+  "view",
+  "index",
+  "detail",
+  "details",
+  "post",
+  "posts",
+  "page",
+  "pages",
+  "en",
+  "ja",
+  "entry",
+  "entries",
+  "story",
+  "stories"
+]);
+function readableSourceLabel(rawUrl) {
+  try {
+    const u = new URL(rawUrl);
+    const host = u.hostname.replace(/^www\./, "");
+    const segs = u.pathname.split("/").map((s) => {
+      try {
+        return decodeURIComponent(s);
+      } catch {
+        return s;
+      }
+    }).filter(Boolean);
+    for (let i = segs.length - 1;i >= 0; i--) {
+      const seg = (segs[i] ?? "").replace(/\.[a-z0-9]+$/i, "").replace(/[-_]+/g, " ").trim();
+      if (!seg || seg.length < 3)
+        continue;
+      if (/^\d+$/.test(seg))
+        continue;
+      if (VERIFY_GENERIC_SEGMENTS.has(seg.toLowerCase()))
+        continue;
+      if (/^[A-Za-z0-9]+$/.test(seg) && /\d/.test(seg) && /[A-Za-z]/.test(seg) && seg.length >= 8)
+        continue;
+      const clipped = seg.length > 60 ? seg.slice(0, 60).trim() : seg;
+      return `${host} \u2014 ${clipped}`;
+    }
+    return host;
+  } catch {
+    return rawUrl;
+  }
+}
 function extractVerification(body) {
   const lines = body.split(`
 `);
@@ -69141,7 +69190,17 @@ function extractVerification(body) {
     fallback = true;
     region = body;
   }
-  const urls = [];
+  const labelByUrl = new Map;
+  for (const m of region.matchAll(/\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/g)) {
+    const label = (m[1] ?? "").replace(/\s+/g, " ").trim();
+    const u = (m[2] ?? "").trim().replace(/[.,\u3001\u3002\uFF09)\u300D\u300F]+$/u, "");
+    if (!label || /^https?:\/\//i.test(label) || label === u)
+      continue;
+    if (!labelByUrl.has(u)) {
+      labelByUrl.set(u, label.length > 120 ? label.slice(0, 120).trim() : label);
+    }
+  }
+  const sources = [];
   const seen = new Set;
   const pushUrl = (raw) => {
     const u = raw.trim().replace(/[.,\u3001\u3002\uFF09)\u300D\u300F]+$/u, "");
@@ -69160,8 +69219,9 @@ function extractVerification(body) {
     if (seen.has(u))
       return;
     seen.add(u);
-    if (urls.length < VERIFY_URL_CAP)
-      urls.push(u);
+    if (sources.length < VERIFY_URL_CAP) {
+      sources.push({ url: u, label: labelByUrl.get(u) ?? readableSourceLabel(u) });
+    }
   };
   const urlRe = /https?:\/\/[^\s)\]\uFF09\u300D\u3002\uFF08\u3001]+/g;
   if (fallback) {
@@ -69186,9 +69246,9 @@ function extractVerification(body) {
     if (t && !retrieved.includes(t) && retrieved.length < 3)
       retrieved.push(t);
   }
-  if (urls.length === 0 && retrieved.length === 0)
+  if (sources.length === 0 && retrieved.length === 0)
     return null;
-  return { urls, retrieved };
+  return { sources, retrieved };
 }
 function ssrVerificationBoxHtml(a, visibleBody, uiLang) {
   const v = extractVerification(visibleBody);
@@ -69204,8 +69264,8 @@ function ssrVerificationBoxHtml(a, visibleBody, uiLang) {
     `          <h2 style="font-size:16px;margin:0 0 8px">${escapeHtml(ssrT(uiLang, "verifySourcesTitle"))}</h2>`,
     `          <p style="font-size:13px;line-height:1.8;margin:0">${escapeHtml(ssrT(uiLang, "verifyMethodText"))}</p>`
   ];
-  if (v.urls.length > 0) {
-    parts.push(`          <p style="font-size:13px;margin:10px 0 4px"><strong>${escapeHtml(ssrT(uiLang, "verifySourcesLabel"))}</strong></p>`, `          <ul style="font-size:13px;line-height:1.9;margin:0;padding-left:20px">`, ...v.urls.map((u) => `            <li><a href="${escapeHtml(u)}" rel="noreferrer" style="word-break:break-all">${escapeHtml(u)}</a></li>`), `          </ul>`);
+  if (v.sources.length > 0) {
+    parts.push(`          <p style="font-size:13px;margin:10px 0 4px"><strong>${escapeHtml(ssrT(uiLang, "verifySourcesLabel"))}</strong></p>`, `          <ul style="font-size:13px;line-height:1.9;margin:0;padding-left:20px">`, ...v.sources.map((s) => `            <li><a href="${escapeHtml(s.url)}" rel="noreferrer">${escapeHtml(s.label)}</a></li>`), `          </ul>`);
   }
   if (v.retrieved.length > 0) {
     parts.push(`          <p style="font-size:13px;margin:10px 0 0"><strong>${escapeHtml(ssrT(uiLang, "verifyRetrievedLabel"))}</strong>${colon}${escapeHtml(v.retrieved.join(joiner))}</p>`);
