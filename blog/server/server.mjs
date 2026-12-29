@@ -31159,8 +31159,24 @@ function noteAuthSuccess() {
 }
 var rateBuckets = new Map;
 var viewDedup = new Map;
+// SEC-AUDIT 2026-12-29 (L-6): sweep stale rate-limit buckets at most
+// once a minute so the map cannot grow without bound.
+var lastRateBucketPrune = 0;
+function pruneRateBuckets(now) {
+  if (now - lastRateBucketPrune < 60000)
+    return;
+  lastRateBucketPrune = now;
+  const horizon = 2 * 3600000;
+  for (const [key, hits] of rateBuckets) {
+    const newest = hits[hits.length - 1];
+    if (newest === undefined || now - newest > horizon) {
+      rateBuckets.delete(key);
+    }
+  }
+}
 function checkRateLimit(key, limit, windowMs) {
   const now = Date.now();
+  pruneRateBuckets(now);
   const hits = (rateBuckets.get(key) ?? []).filter((t) => now - t < windowMs);
   if (hits.length >= limit) {
     rateBuckets.set(key, hits);
@@ -31499,6 +31515,11 @@ async function legacyPasscodeDisabled(ctx) {
 async function requireAdmin(ctx, token) {
   const resolved = await resolveUserSession(ctx, token || undefined);
   if (resolved && resolved.user.role === "admin" && resolved.user.status === "active") {
+    // SEC-AUDIT 2026-12-29 (M-1): apply the F-24 second-factor gate
+    // on this legacy funnel too (requirePlatformAdmin parity).
+    if (!await adminHasSecondFactor(ctx, resolved.user)) {
+      throw httpError(403, SECOND_FACTOR_REQUIRED_MESSAGE);
+    }
     return;
   }
   if (await legacyPasscodeDisabled(ctx)) {
@@ -31590,11 +31611,14 @@ async function accountByApiKey(ctx, apiKey) {
     const account = await accountByApiKeyHash(ctx, candidate);
     if (!account)
       continue;
-    if (!await apiPaidGateOn(ctx))
-      return account;
-    if (await effectiveApiAccess(ctx, account) > 0)
-      return account;
-    gatedMatch = true;
+    const entitled = !await apiPaidGateOn(ctx) || await effectiveApiAccess(ctx, account) > 0;
+    if (!entitled) {
+      gatedMatch = true;
+      continue;
+    }
+    // SEC-AUDIT 2026-12-29 (L-7): per-account ceiling for api*.
+    checkRateLimit(`api:account:${account.id}`, 600, 60000);
+    return account;
   }
   if (gatedMatch)
     throw apiPaidPlanRequiredError();
@@ -33819,6 +33843,24 @@ var linkMetaCache = new Map;
 function isPublicIpAddress(ip) {
   if (ip.includes(":")) {
     const v = ip.toLowerCase();
+    // SEC-AUDIT 2026-12-29 (M-2): IPv4-mapped / NAT64-embedded forms
+    // embed an IPv4 address; re-judge it with the IPv4 rules and fail
+    // closed on an unparseable tail (::ffff:127.0.0.1 is loopback).
+    const embedded = v.match(/^::ffff:(.+)$/) ?? v.match(/^64:ff9b::(.+)$/);
+    if (embedded) {
+      const tail = embedded[1];
+      if (tail.includes("."))
+        return isPublicIpAddress(tail);
+      const hexParts = tail.split(":");
+      if (hexParts.length === 2) {
+        const hi = parseInt(hexParts[0], 16);
+        const lo = parseInt(hexParts[1], 16);
+        if (!Number.isNaN(hi) && !Number.isNaN(lo)) {
+          return isPublicIpAddress(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`);
+        }
+      }
+      return false;
+    }
     return !(v === "::1" || v === "::" || v.startsWith("fe80:") || v.startsWith("fc") || v.startsWith("fd"));
   }
   const parts = ip.split(".").map(Number);
@@ -41818,7 +41860,9 @@ Sitemap: ${base}/news-sitemap.xml`;
         throw httpError(400, "\u30D1\u30B9\u30AD\u30FC\u304C\u767B\u9332\u3055\u308C\u3066\u3044\u307E\u305B\u3093\u3002");
       const options = await generateAuthenticationOptions({
         rpID: WEBAUTHN_RP_ID,
-        userVerification: "preferred",
+        // SEC-AUDIT 2026-12-29 (L-4): step-up requires user
+        // verification, not possession alone.
+        userVerification: "required",
         allowCredentials: creds.map((c) => ({
           id: c.credentialId,
           transports: JSON.parse(c.transports)
@@ -70908,6 +70952,9 @@ function buildCsp(nonce) {
 }
 function withSecurityHeaders(res, nonce) {
   try {
+    // SEC-AUDIT 2026-12-29 (L-1): HSTS at the app layer too (the
+    // edge adds it, but direct tunnel access bypasses the edge).
+    res.headers.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
     res.headers.set("X-Content-Type-Options", "nosniff");
     res.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
     res.headers.set("X-Frame-Options", "SAMEORIGIN");
@@ -71295,7 +71342,8 @@ async function handleResolvedInner(req, resolution, path, pathLang) {
         headers: { "content-type": "application/rss+xml; charset=utf-8" }
       });
     } catch (e) {
-      return new Response(`seo files unavailable: ${e.message}`, { status: 500 });
+      console.error("seo files failed:", e);
+      return new Response("seo files unavailable", { status: 500 });
     }
   }
   if (path === "/smartformat.xml") {
@@ -71308,7 +71356,8 @@ async function handleResolvedInner(req, resolution, path, pathLang) {
         headers: { "content-type": "application/rss+xml; charset=utf-8" }
       });
     } catch (e) {
-      return new Response(`smartformat feed unavailable: ${e.message}`, { status: 500 });
+      console.error("smartformat feed failed:", e);
+      return new Response("smartformat feed unavailable", { status: 500 });
     }
   }
   if (path === "/yandex_d887069a7846dacb.html" && resolution.kind === "portal") {
@@ -71508,7 +71557,8 @@ async function handleResolvedInner(req, resolution, path, pathLang) {
         headers: { "content-type": "application/rss+xml; charset=utf-8" }
       });
     } catch (e) {
-      return new Response(`seo files unavailable: ${e.message}`, { status: 500 });
+      console.error("seo files failed:", e);
+      return new Response("seo files unavailable", { status: 500 });
     }
   }
   if (path.startsWith("/blobs/")) {
