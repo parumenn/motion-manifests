@@ -68322,6 +68322,26 @@ async function portalSettings() {
   portalCache = { at: Date.now(), ...out };
   return out;
 }
+var announcementsCache = null;
+async function activeAnnouncementsJson() {
+  if (announcementsCache && Date.now() - announcementsCache.at < 30000) {
+    return announcementsCache.json;
+  }
+  let json = "[]";
+  try {
+    const now = new Date;
+    const rows = await db.select().from(announcements).orderBy(desc(announcements.id));
+    json = JSON.stringify(rows.filter((a) => a.publishedAt !== null && a.publishedAt.getTime() <= now.getTime() && (a.expiresAt === null || a.expiresAt.getTime() > now.getTime())).slice(0, 5).map((a) => ({
+      id: a.id,
+      title: a.title,
+      body: a.body,
+      linkUrl: a.linkUrl ?? "",
+      publishedAt: a.publishedAt.toISOString()
+    }))).replace(/</g, "\\u003c");
+  } catch {}
+  announcementsCache = { at: Date.now(), json };
+  return json;
+}
 var LIVE_HUB_URL = "https://live-setlist-ticket.parumenn.com/";
 var BUILTIN_BANNER_WINDOWS = [
   {
@@ -72786,6 +72806,10 @@ ${list}
       if (banner || campaign) {
         html = html.replace(/<body[^>]*>/, (m) => `${m}<style>${RAIL_STYLE}</style>${banner}${campaign}`);
       }
+    }
+    {
+      const annJson = await activeAnnouncementsJson();
+      html = html.replace(/<body[^>]*>/, (m) => `${m}<script nonce="${cspNonceSync()}">window.__PARUMENN_ANNOUNCEMENTS__=${annJson};</script>`);
     }
     if (!noindex) {
       const ssr = resolution.kind === "portal" ? await ssrPortalHtml(resolution.name, resolution.description, ssrLang) : await ssrHomeHtml(resolution.kind === "blog" ? resolution.blog.id : null, site, ssrLang);
