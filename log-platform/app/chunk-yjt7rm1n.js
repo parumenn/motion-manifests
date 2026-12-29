@@ -24123,6 +24123,28 @@ function TimeRangePicker({ value, onChange }) {
   const [open, setOpen] = import_react2.useState(false);
   const [fromIn, setFromIn] = import_react2.useState(() => toLocalInput(value.from));
   const [toIn, setToIn] = import_react2.useState(() => toLocalInput(value.to));
+  const rootRef = import_react2.useRef(null);
+  import_react2.useEffect(() => {
+    if (!open)
+      return;
+    const onDown = (e) => {
+      if (rootRef.current && !rootRef.current.contains(e.target)) {
+        setOpen(false);
+      }
+    };
+    const onKey = (e) => {
+      if (e.key === "Escape")
+        setOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("touchstart", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("touchstart", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
   const pick = (key) => {
     onChange(rangeForPreset(key));
     setOpen(false);
@@ -24137,6 +24159,7 @@ function TimeRangePicker({ value, onChange }) {
   };
   return /* @__PURE__ */ jsx_dev_runtime2.jsxDEV("div", {
     className: "trp",
+    ref: rootRef,
     children: [
       /* @__PURE__ */ jsx_dev_runtime2.jsxDEV("button", {
         type: "button",
@@ -24371,19 +24394,10 @@ function Axes({
     ]
   }, undefined, true, undefined, this);
 }
-function smoothPath(pts) {
+function linePath(pts) {
   if (pts.length === 0)
     return "";
-  if (pts.length === 1)
-    return `M ${pts[0][0]},${pts[0][1]}`;
-  let d = `M ${pts[0][0]},${pts[0][1]}`;
-  for (let k = 1;k < pts.length - 1; k++) {
-    const mx = (pts[k][0] + pts[k + 1][0]) / 2;
-    const my = (pts[k][1] + pts[k + 1][1]) / 2;
-    d += ` Q ${pts[k][0]},${pts[k][1]} ${mx},${my}`;
-  }
-  const last = pts[pts.length - 1];
-  return `${d} L ${last[0]},${last[1]}`;
+  return pts.map(([px, py], i) => `${i === 0 ? "M" : "L"} ${px},${py}`).join(" ");
 }
 function LineChart({
   labels,
@@ -24419,7 +24433,7 @@ function LineChart({
                   opacity: 0.18
                 }, undefined, false, undefined, this),
                 pts.length > 1 ? /* @__PURE__ */ jsx_dev_runtime4.jsxDEV("path", {
-                  d: smoothPath(pts),
+                  d: linePath(pts),
                   fill: "none",
                   stroke: colorAt(si),
                   strokeWidth: 1.8,

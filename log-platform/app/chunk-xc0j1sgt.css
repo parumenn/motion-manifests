@@ -1186,7 +1186,10 @@ button, input, select, textarea {
 
   .trp-panel {
     position: fixed;
+    overflow-y: auto;
     width: auto;
+    max-height: calc(100dvh - 16px);
+    top: 8px;
     left: 8px;
     right: 8px;
   }
