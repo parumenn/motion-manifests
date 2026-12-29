@@ -69130,7 +69130,15 @@ var VERIFY_GENERIC_SEGMENTS = new Set([
   "entry",
   "entries",
   "story",
-  "stories"
+  "stories",
+  "full",
+  "notice",
+  "notices",
+  "pressrelease",
+  "data",
+  "list",
+  "html",
+  "main"
 ]);
 function readableSourceLabel(rawUrl) {
   try {
