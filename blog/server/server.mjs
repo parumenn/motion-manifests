@@ -71718,7 +71718,7 @@ async function handleResolvedInner(req, resolution, path, pathLang) {
       }
     });
   }
-  if (path === "/sitemap.xml" || path === "/news-sitemap.xml" || path === "/feed.xml" || path === "/rss.xml" || path === "/robots.txt") {
+  if (path === "/sitemap.xml" || path === "/news-sitemap.xml" || path === "/sitemap-news.xml" || path === "/feed.xml" || path === "/rss.xml" || path === "/robots.txt") {
     try {
       const rawFiles = resolution.kind === "portal" ? await portalSeoFiles() : await seoFiles(resolution.kind === "blog" ? resolution.blog.id : null);
       const files = resolution.kind === "blog" ? {
@@ -71732,7 +71732,7 @@ async function handleResolvedInner(req, resolution, path, pathLang) {
           headers: { "content-type": "application/xml; charset=utf-8" }
         });
       }
-      if (path === "/news-sitemap.xml") {
+      if (path === "/news-sitemap.xml" || path === "/sitemap-news.xml") {
         return new Response(files.newsSitemap, {
           headers: { "content-type": "application/xml; charset=utf-8" }
         });
