@@ -25607,7 +25607,9 @@ function MapChart({
   items,
   fill,
   mode: modeProp,
-  arcs: arcsProp
+  arcs: arcsProp,
+  controls = true,
+  legend = true
 }) {
   const data = buildMapData(items);
   const uid = import_react5.useId().replace(/[^a-zA-Z0-9]/g, "");
@@ -25970,7 +25972,7 @@ function MapChart({
                   }, undefined, false, undefined, this)
                 ]
               }, undefined, true, undefined, this),
-              /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("div", {
+              controls && /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("div", {
                 className: "map-switch",
                 role: "group",
                 "aria-label": "地図の表示",
@@ -26020,7 +26022,7 @@ function MapChart({
           }, undefined, true, undefined, this)
         ]
       }, undefined, true, undefined, this),
-      /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("div", {
+      legend && /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("div", {
         className: "map-side",
         children: [
           sel ? /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("div", {
@@ -28689,6 +28691,8 @@ function PanelResult({
         items: mapItems,
         mode: panel.mapMode,
         arcs: panel.mapArcs,
+        controls: false,
+        legend: panel.mapLegend ?? true,
         fill: true
       }, undefined, false, undefined, this);
     }
@@ -29848,13 +29852,13 @@ function PanelEditorPopup({
                       }, undefined, false, undefined, this),
                       /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("option", {
                         value: "arc",
-                        children: "アーク"
+                        children: "アークのみ"
                       }, undefined, false, undefined, this)
                     ]
                   }, undefined, true, undefined, this)
                 ]
               }, undefined, true, undefined, this),
-              /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("label", {
+              draft.mapMode !== "arc" && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("label", {
                 className: "panel-pop-field",
                 children: [
                   /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("span", {
@@ -29877,6 +29881,34 @@ function PanelEditorPopup({
                       /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("option", {
                         value: "off",
                         children: "重ねない"
+                      }, undefined, false, undefined, this)
+                    ]
+                  }, undefined, true, undefined, this)
+                ]
+              }, undefined, true, undefined, this),
+              /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("label", {
+                className: "panel-pop-field",
+                children: [
+                  /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("span", {
+                    children: "凡例（国別 上位リスト）"
+                  }, undefined, false, undefined, this),
+                  /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("select", {
+                    value: draft.mapLegend === undefined ? "" : draft.mapLegend ? "on" : "off",
+                    onChange: (e) => onPatch({
+                      mapLegend: e.target.value === "" ? undefined : e.target.value === "on"
+                    }),
+                    children: [
+                      /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("option", {
+                        value: "",
+                        children: "表示（既定）"
+                      }, undefined, false, undefined, this),
+                      /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("option", {
+                        value: "on",
+                        children: "表示"
+                      }, undefined, false, undefined, this),
+                      /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("option", {
+                        value: "off",
+                        children: "非表示"
                       }, undefined, false, undefined, this)
                     ]
                   }, undefined, true, undefined, this)

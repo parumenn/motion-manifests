@@ -1799,6 +1799,7 @@ function validateDashboardDefinition(def) {
       pieLabels: pp.pieLabels === "inside" || pp.pieLabels === "callout" ? pp.pieLabels : pp.pieLabels === "legend" ? "legend" : undefined,
       mapMode: pp.mapMode === "bubble" || pp.mapMode === "pie" || pp.mapMode === "arc" ? pp.mapMode : undefined,
       mapArcs: typeof pp.mapArcs === "boolean" ? pp.mapArcs : undefined,
+      mapLegend: typeof pp.mapLegend === "boolean" ? pp.mapLegend : undefined,
       kind,
       metric,
       mount: typeof pp.mount === "string" && pp.mount ? pp.mount : undefined,
