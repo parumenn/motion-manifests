@@ -25835,64 +25835,51 @@ function normalizeAlertSound(input) {
   };
 }
 function bellSchedule() {
-  const strike = (at) => [
-    {
-      freq: 1046,
-      type: "sine",
-      at,
-      dur: 0.5,
-      peak: 0.16,
-      envelope: "bell"
-    },
-    {
-      freq: 1568,
-      type: "sine",
-      at,
-      dur: 0.3,
-      peak: 0.05,
-      envelope: "bell"
-    }
-  ];
-  return [0, 1.05, 2.75, 3.8].flatMap((setStart) => [
-    ...strike(setStart),
-    ...strike(setStart + 0.35)
-  ]);
+  const evs = [];
+  const tone = (type, f0, t, dur, vol) => {
+    evs.push({ type, freq: f0, at: t, dur, peak: vol });
+  };
+  const bellUnit = (t) => {
+    [0, 0.35].forEach((off) => {
+      tone("sine", 1046, t + off, 0.5, 0.16);
+      tone("sine", 1568, t + off, 0.3, 0.05);
+    });
+  };
+  bellUnit(0);
+  bellUnit(1.05);
+  bellUnit(2.75);
+  bellUnit(3.8);
+  return evs;
 }
 function riseSchedule() {
-  const note = (freq, at) => ({
-    freq,
-    type: "sine",
-    at,
-    dur: 0.16,
-    peak: 0.18,
-    envelope: "tone"
-  });
-  const arpeggio = (start) => [
-    note(660, start),
-    note(830, start + 0.11),
-    note(990, start + 0.22),
-    {
-      freq: 1980,
-      type: "sine",
-      at: start + 0.22,
-      dur: 0.2,
-      peak: 0.05,
-      envelope: "tone"
-    }
-  ];
-  return [0, 0.55, 1.75, 2.3].flatMap(arpeggio);
+  const evs = [];
+  const tone = (type, f0, t, dur, vol) => {
+    evs.push({ type, freq: f0, at: t, dur, peak: vol });
+  };
+  const riseUnit = (t) => {
+    [660, 830, 990].forEach((f, i) => tone("sine", f, t + i * 0.11, 0.16, 0.18));
+    tone("sine", 1980, t + 0.22, 0.2, 0.05);
+  };
+  riseUnit(0);
+  riseUnit(0.55);
+  riseUnit(1.75);
+  riseUnit(2.3);
+  return evs;
 }
 function trillSchedule() {
-  const STEP = 0.18;
-  const block = (start) => [880, 1175, 880, 1175].map((freq, i) => ({
-    freq,
-    type: "triangle",
-    at: start + i * STEP,
-    dur: 0.165,
-    peak: 0.18,
-    envelope: "tone"
-  }));
-  return [0, 1.27, 3.29, 4.56].flatMap(block);
+  const evs = [];
+  const tone = (type, f0, t, dur, vol) => {
+    evs.push({ type, freq: f0, at: t, dur, peak: vol });
+  };
+  const trillUnit = (t) => {
+    for (let i = 0;i < 4; i++)
+      tone("triangle", i % 2 ? 1175 : 880, t + i * 0.18, 0.165, 0.18);
+  };
+  trillUnit(0);
+  trillUnit(1.27);
+  trillUnit(3.29);
+  trillUnit(4.56);
+  return evs;
 }
 function patternSchedule(id) {
   switch (id) {
@@ -25904,39 +25891,25 @@ function patternSchedule(id) {
       return trillSchedule();
   }
 }
-function scheduleTone(ctx, ev, t0) {
-  const voices = [
-    { freq: ev.freq, peak: ev.peak },
-    ...(ev.partials ?? []).map((p) => ({
-      freq: ev.freq * p.mult,
-      peak: p.peak
-    }))
-  ];
-  for (const v of voices) {
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = ev.type;
-    osc.frequency.value = v.freq;
-    const start = t0 + ev.at;
-    if (ev.envelope === "bell") {
-      gain.gain.setValueAtTime(0, start);
-      gain.gain.linearRampToValueAtTime(v.peak, start + 0.008);
-      gain.gain.exponentialRampToValueAtTime(0.0001, start + ev.dur);
-    } else {
-      gain.gain.setValueAtTime(0, start);
-      gain.gain.linearRampToValueAtTime(v.peak, start + 0.02);
-      gain.gain.setValueAtTime(v.peak, start + Math.max(0.02, ev.dur - 0.03));
-      gain.gain.linearRampToValueAtTime(0, start + ev.dur);
-    }
-    osc.connect(gain).connect(ctx.destination);
-    osc.start(start);
-    osc.stop(start + ev.dur + 0.05);
-  }
+function tone(ctx, t0, type, f0, t, dur, vol) {
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = type;
+  const s = t0 + t;
+  osc.frequency.setValueAtTime(f0, s);
+  gain.gain.setValueAtTime(0.0001, s);
+  gain.gain.exponentialRampToValueAtTime(vol, s + 0.012);
+  gain.gain.exponentialRampToValueAtTime(0.0001, s + dur);
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start(s);
+  osc.stop(s + dur + 0.05);
 }
 function playAlertPattern(ctx, id) {
-  const t0 = ctx.currentTime + 0.05;
-  for (const ev of patternSchedule(id))
-    scheduleTone(ctx, ev, t0);
+  const t0 = ctx.currentTime;
+  for (const ev of patternSchedule(id)) {
+    tone(ctx, t0, ev.type, ev.freq, ev.at, ev.dur, ev.peak);
+  }
 }
 var INITIAL_SOUND_STATE = {
   lastPlayedAt: 0,
