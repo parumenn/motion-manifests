@@ -119,11 +119,18 @@ spec:
         - --ref=main
         - --root=/git
         - --link=mugilinkcurrent
-        - --period=120s
+        - --period=330s
         - --max-failures=30
+        - --git-gc=auto
+        - --sparse-checkout-file=/etc/git-sync/sparse-checkout
+        resources:
+          limits: { memory: "512Mi", cpu: "500m" }
         volumeMounts:
         - name: content
           mountPath: /git
+        - name: sparse
+          mountPath: /etc/git-sync
+          readOnly: true
       - name: nginx
         image: nginx:alpine
         ports:
@@ -139,6 +146,9 @@ spec:
       volumes:
       - name: content
         emptyDir: {}
+      - name: sparse
+        configMap:
+          name: mugi-link-gitsync-sparse
       - name: conf
         configMap:
           name: mugi-link-nginx-conf
@@ -156,3 +166,12 @@ spec:
     port: 80
     targetPort: 80
   type: ClusterIP
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mugi-link-gitsync-sparse
+  namespace: default
+data:
+  sparse-checkout: |
+    /mugi-link/
