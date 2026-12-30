@@ -1383,6 +1383,20 @@ body.dash-dark {
   min-width: 0;
 }
 
+.pie-wrap.solo {
+  justify-content: center;
+}
+
+.pie-wrap.solo .chart.pie {
+  width: min(430px, 100%);
+}
+
+.pie-wrap.fill.solo .chart.pie {
+  width: auto;
+  max-width: 100%;
+  height: 100%;
+}
+
 .mon-viz {
   display: flex;
   flex-direction: column;

@@ -1795,6 +1795,8 @@ function validateDashboardDefinition(def) {
       chart,
       zeroMode: pp.zeroMode === "zero" ? "zero" : pp.zeroMode === "skip" ? "skip" : undefined,
       pieTopN: typeof pp.pieTopN === "number" && Number.isFinite(pp.pieTopN) ? Math.min(50, Math.max(1, Math.floor(pp.pieTopN))) : undefined,
+      pieStyle: pp.pieStyle === "donut" ? "donut" : pp.pieStyle === "pie" ? "pie" : undefined,
+      pieLabels: pp.pieLabels === "inside" || pp.pieLabels === "callout" ? pp.pieLabels : pp.pieLabels === "legend" ? "legend" : undefined,
       mapMode: pp.mapMode === "bubble" || pp.mapMode === "pie" || pp.mapMode === "arc" ? pp.mapMode : undefined,
       mapArcs: typeof pp.mapArcs === "boolean" ? pp.mapArcs : undefined,
       kind,
@@ -1939,7 +1941,8 @@ init_metrics();
 var DEFAULT_ALERT_SOUND = {
   warnPattern: "bell",
   critPattern: "trill",
-  repeat: "every"
+  repeat: "every",
+  schedule: []
 };
 var ALERT_PATTERNS = ["bell", "rise", "trill"];
 var ALERT_REPEATS = ["every", "once", "1min", "5min"];
@@ -2017,12 +2020,49 @@ function getAlertSettings() {
     return structuredClone(DEFAULT_ALERT_SETTINGS);
   }
 }
+function parseHmServer(v) {
+  if (typeof v !== "string")
+    return null;
+  const m = /^(\d{2}):(\d{2})$/.exec(v.trim());
+  if (!m)
+    return null;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (h > 23 || min > 59)
+    return null;
+  return h * 60 + min;
+}
+function normalizeScheduleServer(input) {
+  if (!Array.isArray(input))
+    return [];
+  const out = [];
+  for (const r of input.slice(0, 12)) {
+    const rr = r ?? {};
+    const start = parseHmServer(rr.start);
+    const end = parseHmServer(rr.end);
+    if (start === null || end === null || start === end)
+      continue;
+    if (rr.mode !== "mute" && rr.mode !== "volume")
+      continue;
+    let volume = 0;
+    if (rr.mode === "volume") {
+      const v = Number(rr.volume);
+      if (!Number.isFinite(v))
+        continue;
+      volume = Math.min(100, Math.max(0, Math.round(v)));
+    }
+    const fmt = (min) => `${String(Math.floor(min / 60)).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`;
+    out.push({ start: fmt(start), end: fmt(end), mode: rr.mode, volume });
+  }
+  return out;
+}
 function normalizeSound(input) {
   const s = input ?? {};
   return {
     warnPattern: ALERT_PATTERNS.includes(s.warnPattern) ? s.warnPattern : DEFAULT_ALERT_SOUND.warnPattern,
     critPattern: ALERT_PATTERNS.includes(s.critPattern) ? s.critPattern : DEFAULT_ALERT_SOUND.critPattern,
-    repeat: ALERT_REPEATS.includes(s.repeat) ? s.repeat : DEFAULT_ALERT_SOUND.repeat
+    repeat: ALERT_REPEATS.includes(s.repeat) ? s.repeat : DEFAULT_ALERT_SOUND.repeat,
+    schedule: normalizeScheduleServer(s.schedule)
   };
 }
 function numOrNull(v, field) {

@@ -25282,34 +25282,120 @@ function pieSlices(items, topN) {
   }
   return entries.map((e, i) => ({ ...e, pct: tenths[i] / 10 }));
 }
+var PIE_INSIDE_FULL_MIN_PCT = 12;
+var PIE_INSIDE_PCT_MIN_PCT = 6;
+function pieLabelPlacement(mode, pct) {
+  if (mode === "legend")
+    return "legend";
+  if (mode === "callout")
+    return "callout";
+  if (pct >= PIE_INSIDE_FULL_MIN_PCT)
+    return "inside-full";
+  if (pct >= PIE_INSIDE_PCT_MIN_PCT)
+    return "inside-pct";
+  return "callout";
+}
+function donutCenter(slices) {
+  const total = slices.reduce((s, x) => s + x.value, 0);
+  let top = null;
+  for (const s of slices) {
+    if (!top || s.value > top.value)
+      top = s;
+  }
+  return {
+    total,
+    topLabel: top ? top.label : "",
+    topPct: top ? top.pct : 0
+  };
+}
+function layoutCalloutLabels(ys, minGap, min, max) {
+  const order = ys.map((y, i) => ({ y, i })).sort((a, b) => a.y - b.y || a.i - b.i);
+  const placed = new Array(ys.length).fill(0);
+  let prev = min - minGap;
+  for (const o of order) {
+    prev = Math.max(o.y, prev + minGap);
+    placed[o.i] = prev;
+  }
+  const overflow = order.length > 0 ? placed[order[order.length - 1].i] - max : 0;
+  if (overflow > 0) {
+    for (let i = 0;i < placed.length; i++)
+      placed[i] -= overflow;
+  }
+  for (let i = 0;i < placed.length; i++) {
+    placed[i] = Math.max(min, placed[i]);
+  }
+  return placed;
+}
+function truncatePieLabel(label, max = 12) {
+  const chars = [...label];
+  return chars.length > max ? `${chars.slice(0, max - 1).join("")}…` : label;
+}
 function PieChart({
   items,
   fill,
-  topN
+  topN,
+  pieStyle = "pie",
+  pieLabels = "legend"
 }) {
   const slices = pieSlices(items, topN);
   const total = Math.max(1, slices.reduce((s, i) => s + i.value, 0));
   const uid = import_react5.useId().replace(/[^a-zA-Z0-9]/g, "");
   const R = 84;
+  const IR = pieStyle === "donut" ? R * 0.62 : 0;
   const C = 100;
+  const pt = (a, r) => [
+    C + r * Math.sin(a),
+    C - r * Math.cos(a)
+  ];
   let acc = 0;
   const arcs = slices.map((s, i) => {
     const start = acc / total * Math.PI * 2;
     acc += s.value;
     const end = acc / total * Math.PI * 2;
     const large = end - start > Math.PI ? 1 : 0;
-    const x1 = C + R * Math.sin(start);
-    const y1 = C - R * Math.cos(start);
-    const x2 = C + R * Math.sin(end);
-    const y2 = C - R * Math.cos(end);
-    const d = slices.length === 1 || s.value === total ? `M ${C} ${C - R} A ${R} ${R} 0 1 1 ${C - 0.01} ${C - R} Z` : `M ${C} ${C} L ${x1} ${y1} A ${R} ${R} 0 ${large} 1 ${x2} ${y2} Z`;
-    return { ...s, d, gid: `pie-g-${uid}-${i}` };
+    const full = slices.length === 1 || s.value === total;
+    const [x1, y1] = pt(start, R);
+    const [x2, y2] = pt(end, R);
+    let d;
+    if (pieStyle === "donut") {
+      const [ix1, iy1] = pt(start, IR);
+      const [ix2, iy2] = pt(end, IR);
+      d = full ? `M ${C} ${C - R} A ${R} ${R} 0 1 1 ${C - 0.01} ${C - R} L ${C - 0.01} ${C - IR} A ${IR} ${IR} 0 1 0 ${C} ${C - IR} Z` : `M ${x1} ${y1} A ${R} ${R} 0 ${large} 1 ${x2} ${y2} L ${ix2} ${iy2} A ${IR} ${IR} 0 ${large} 0 ${ix1} ${iy1} Z`;
+    } else {
+      d = full ? `M ${C} ${C - R} A ${R} ${R} 0 1 1 ${C - 0.01} ${C - R} Z` : `M ${C} ${C} L ${x1} ${y1} A ${R} ${R} 0 ${large} 1 ${x2} ${y2} Z`;
+    }
+    const mid = (start + end) / 2;
+    const labelR = pieStyle === "donut" ? (R + IR) / 2 : R * 0.62;
+    const [lx, ly] = pt(mid, labelR);
+    const [ox, oy] = pt(mid, R * 1.02);
+    return {
+      ...s,
+      d,
+      gid: `pie-g-${uid}-${i}`,
+      placement: pieLabelPlacement(pieLabels, s.pct),
+      lx,
+      ly,
+      ox,
+      oy,
+      side: Math.sin(mid) >= 0 ? "right" : "left",
+      textColor: isLightColor(s.color) ? "#16232e" : "#ffffff"
+    };
   });
+  const callouts = arcs.filter((a) => a.placement === "callout");
+  const calloutY = new Map;
+  for (const side of ["left", "right"]) {
+    const sideArcs = callouts.filter((a) => a.side === side);
+    const ys = layoutCalloutLabels(sideArcs.map((a) => a.oy), 13, 8, 192);
+    sideArcs.forEach((a, k) => calloutY.set(arcs.indexOf(a), ys[k]));
+  }
+  const solo = pieLabels !== "legend";
+  const center = pieStyle === "donut" ? donutCenter(slices) : null;
+  const viewBox = solo ? callouts.length > 0 ? "-102 -6 404 212" : "0 0 200 200" : "0 0 200 200";
   return /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("div", {
-    className: `pie-wrap${fill ? " fill" : ""}`,
+    className: `pie-wrap${fill ? " fill" : ""}${solo ? " solo" : ""}`,
     children: [
       /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("svg", {
-        viewBox: "0 0 200 200",
+        viewBox,
         className: "chart pie",
         children: [
           /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("defs", {
@@ -25355,10 +25441,117 @@ function PieChart({
                 ]
               }, undefined, true, undefined, this)
             }, i, false, undefined, this))
-          }, undefined, false, undefined, this)
+          }, undefined, false, undefined, this),
+          solo && arcs.map((a, i) => {
+            if (a.placement === "inside-full") {
+              return /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("text", {
+                x: a.lx,
+                y: a.ly,
+                textAnchor: "middle",
+                fill: a.textColor,
+                fontSize: 11,
+                fontWeight: 600,
+                children: [
+                  /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("tspan", {
+                    x: a.lx,
+                    dy: -2,
+                    children: truncatePieLabel(a.label || "(空)")
+                  }, undefined, false, undefined, this),
+                  /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("tspan", {
+                    x: a.lx,
+                    dy: 13,
+                    fontSize: 10.5,
+                    children: [
+                      a.pct.toFixed(1),
+                      "%"
+                    ]
+                  }, undefined, true, undefined, this)
+                ]
+              }, `t-${i}`, true, undefined, this);
+            }
+            if (a.placement === "inside-pct") {
+              return /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("text", {
+                x: a.lx,
+                y: a.ly + 4,
+                textAnchor: "middle",
+                fill: a.textColor,
+                fontSize: 11,
+                fontWeight: 700,
+                children: [
+                  a.pct.toFixed(1),
+                  "%"
+                ]
+              }, `t-${i}`, true, undefined, this);
+            }
+            return null;
+          }),
+          solo && arcs.map((a, i) => {
+            if (a.placement !== "callout")
+              return null;
+            const ly = calloutY.get(i) ?? a.oy;
+            const elbowX = a.side === "right" ? C + R + 12 : C - R - 12;
+            const textX = a.side === "right" ? elbowX + 5 : elbowX - 5;
+            return /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("g", {
+              children: [
+                /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("path", {
+                  d: `M ${a.ox} ${a.oy} L ${elbowX} ${ly}`,
+                  fill: "none",
+                  stroke: "var(--muted)",
+                  strokeWidth: 1
+                }, undefined, false, undefined, this),
+                /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("text", {
+                  x: textX,
+                  y: ly + 4,
+                  textAnchor: a.side === "right" ? "start" : "end",
+                  fill: "var(--ink)",
+                  fontSize: 11,
+                  children: [
+                    truncatePieLabel(a.label || "(空)", 14),
+                    " ",
+                    a.pct.toFixed(1),
+                    "%"
+                  ]
+                }, undefined, true, undefined, this)
+              ]
+            }, `c-${i}`, true, undefined, this);
+          }),
+          center && slices.length > 0 && /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("text", {
+            textAnchor: "middle",
+            fill: "var(--ink)",
+            children: [
+              /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("tspan", {
+                x: C,
+                y: C - 2,
+                fontSize: 24,
+                fontWeight: 700,
+                children: [
+                  center.topPct.toFixed(1),
+                  "%"
+                ]
+              }, undefined, true, undefined, this),
+              /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("tspan", {
+                x: C,
+                y: C + 15,
+                fontSize: 10.5,
+                fill: "var(--muted)",
+                children: truncatePieLabel(center.topLabel || "(空)", 14)
+              }, undefined, false, undefined, this),
+              /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("tspan", {
+                x: C,
+                y: C + 29,
+                fontSize: 9.5,
+                fill: "var(--muted)",
+                children: [
+                  "全 ",
+                  center.total.toLocaleString(),
+                  " 件"
+                ]
+              }, undefined, true, undefined, this)
+            ]
+          }, undefined, true, undefined, this)
         ]
       }, undefined, true, undefined, this),
-      /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("ul", {
+      !solo && /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("ul", {
         className: "pie-legend",
         children: arcs.map((a, i) => /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("li", {
           children: [
@@ -26012,7 +26205,8 @@ var import_react6 = __toESM(require_react(), 1);
 var DEFAULT_ALERT_SOUND = {
   warnPattern: "bell",
   critPattern: "trill",
-  repeat: "every"
+  repeat: "every",
+  schedule: []
 };
 var ALERT_PATTERN_META = [
   { id: "bell", label: "ベル（サイン波ベル 2打セット×2 → 休憩 → 2打セット×2）" },
@@ -26031,12 +26225,106 @@ function isAlertPatternId(v) {
 function isAlertRepeat(v) {
   return v === "every" || v === "once" || v === "1min" || v === "5min";
 }
+function parseHm(v) {
+  if (typeof v !== "string")
+    return null;
+  const m = /^(\d{2}):(\d{2})$/.exec(v.trim());
+  if (!m)
+    return null;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (h > 23 || min > 59)
+    return null;
+  return h * 60 + min;
+}
+function formatHm(minutes) {
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+}
+function normalizeSoundSchedule(input) {
+  if (!Array.isArray(input))
+    return [];
+  const out = [];
+  for (const r of input.slice(0, 12)) {
+    const rr = r ?? {};
+    const start = parseHm(rr.start);
+    const end = parseHm(rr.end);
+    if (start === null || end === null || start === end)
+      continue;
+    if (rr.mode !== "mute" && rr.mode !== "volume")
+      continue;
+    let volume = 0;
+    if (rr.mode === "volume") {
+      const v = Number(rr.volume);
+      if (!Number.isFinite(v))
+        continue;
+      volume = Math.min(100, Math.max(0, Math.round(v)));
+    }
+    out.push({
+      start: formatHm(start),
+      end: formatHm(end),
+      mode: rr.mode,
+      volume
+    });
+  }
+  return out;
+}
 function normalizeAlertSound(input) {
   return {
     warnPattern: isAlertPatternId(input?.warnPattern) ? input.warnPattern : DEFAULT_ALERT_SOUND.warnPattern,
     critPattern: isAlertPatternId(input?.critPattern) ? input.critPattern : DEFAULT_ALERT_SOUND.critPattern,
-    repeat: isAlertRepeat(input?.repeat) ? input.repeat : DEFAULT_ALERT_SOUND.repeat
+    repeat: isAlertRepeat(input?.repeat) ? input.repeat : DEFAULT_ALERT_SOUND.repeat,
+    schedule: normalizeSoundSchedule(input?.schedule)
   };
+}
+function scheduleRuleAt(schedule, minutes) {
+  for (const r of schedule) {
+    const start = parseHm(r.start);
+    const end = parseHm(r.end);
+    if (start === null || end === null || start === end)
+      continue;
+    const inside = start < end ? minutes >= start && minutes < end : minutes >= start || minutes < end;
+    if (inside)
+      return r;
+  }
+  return null;
+}
+function effectiveSoundState(opts) {
+  if (opts.manualMuted)
+    return { muted: true, volume: 0, reason: "manual" };
+  const minutes = opts.now.getHours() * 60 + opts.now.getMinutes();
+  const rule = scheduleRuleAt(opts.sound.schedule ?? [], minutes);
+  if (!rule)
+    return { muted: false, volume: 1, reason: "default" };
+  if (rule.mode === "mute") {
+    return { muted: true, volume: 0, reason: "schedule-mute" };
+  }
+  const volume = Math.min(100, Math.max(0, rule.volume)) / 100;
+  return { muted: volume <= 0, volume, reason: "schedule-volume" };
+}
+var ALERT_SOUND_PREF_KEY = "lp.alertSound";
+var DEFAULT_ALERT_SOUND_PREF = {
+  on: false,
+  muted: false
+};
+function parseAlertSoundPref(raw) {
+  if (!raw)
+    return { ...DEFAULT_ALERT_SOUND_PREF };
+  try {
+    const p = JSON.parse(raw);
+    return { on: p.on === true, muted: p.muted === true };
+  } catch {
+    return { ...DEFAULT_ALERT_SOUND_PREF };
+  }
+}
+function serializeAlertSoundPref(pref) {
+  return JSON.stringify({ on: pref.on === true, muted: pref.muted === true });
+}
+function soundArmState(pref, unlocked) {
+  if (!pref.on)
+    return "off";
+  return unlocked ? "ready" : "pending";
 }
 function bellSchedule() {
   const evs = [];
@@ -26109,10 +26397,11 @@ function tone(ctx, t0, type, f0, t, dur, vol) {
   osc.start(s);
   osc.stop(s + dur + 0.05);
 }
-function playAlertPattern(ctx, id) {
+function playAlertPattern(ctx, id, volumeScale = 1) {
+  const scale = Math.min(1, Math.max(0, volumeScale));
   const t0 = ctx.currentTime;
   for (const ev of patternSchedule(id)) {
-    tone(ctx, t0, ev.type, ev.freq, ev.at, ev.dur, ev.peak);
+    tone(ctx, t0, ev.type, ev.freq, ev.at, ev.dur, ev.peak * scale);
   }
 }
 var INITIAL_SOUND_STATE = {
@@ -26222,11 +26511,30 @@ function alertStateFor(alerts, metric, mount) {
   }
   return s;
 }
+function loadAlertSoundPref() {
+  try {
+    return parseAlertSoundPref(window.localStorage.getItem(ALERT_SOUND_PREF_KEY));
+  } catch {
+    return parseAlertSoundPref(null);
+  }
+}
+function saveAlertSoundPref(pref) {
+  try {
+    window.localStorage.setItem(ALERT_SOUND_PREF_KEY, serializeAlertSoundPref(pref));
+  } catch {}
+}
 function useAlertSound() {
-  const [soundOn, setSoundOn] = import_react6.useState(false);
-  const [muted, setMuted] = import_react6.useState(false);
+  const [initialPref] = import_react6.useState(() => loadAlertSoundPref());
+  const [soundOn, setSoundOn] = import_react6.useState(initialPref.on);
+  const [muted, setMutedState] = import_react6.useState(initialPref.muted);
+  const [unlocked, setUnlocked] = import_react6.useState(false);
   const audioRef = import_react6.useRef(null);
   const playStateRef = import_react6.useRef({ ...INITIAL_SOUND_STATE });
+  const prefRef = import_react6.useRef(initialPref);
+  const persist = import_react6.useCallback((patch) => {
+    prefRef.current = { ...prefRef.current, ...patch };
+    saveAlertSoundPref(prefRef.current);
+  }, []);
   const ensureCtx = import_react6.useCallback(() => {
     if (!audioRef.current) {
       audioRef.current = new AudioContext;
@@ -26234,29 +26542,62 @@ function useAlertSound() {
     audioRef.current.resume();
     return audioRef.current;
   }, []);
+  const setMuted = import_react6.useCallback((m) => {
+    setMutedState(m);
+    persist({ muted: m });
+  }, [persist]);
+  import_react6.useEffect(() => {
+    if (!soundOn || unlocked)
+      return;
+    const unlock = () => {
+      ensureCtx();
+      setUnlocked(true);
+    };
+    window.addEventListener("pointerdown", unlock, { once: true });
+    window.addEventListener("keydown", unlock, { once: true });
+    return () => {
+      window.removeEventListener("pointerdown", unlock);
+      window.removeEventListener("keydown", unlock);
+    };
+  }, [soundOn, unlocked, ensureCtx]);
+  const unlockSound = import_react6.useCallback(() => {
+    ensureCtx();
+    setUnlocked(true);
+  }, [ensureCtx]);
   const enableSound = import_react6.useCallback((warnPattern) => {
     const ctx = ensureCtx();
     setSoundOn(true);
-    setMuted(false);
+    setMutedState(false);
+    setUnlocked(true);
+    persist({ on: true, muted: false });
     playAlertPattern(ctx, warnPattern);
-  }, [ensureCtx]);
+  }, [ensureCtx, persist]);
   const testSound = import_react6.useCallback((pattern) => {
     const ctx = ensureCtx();
     setSoundOn(true);
-    setMuted(false);
+    setMutedState(false);
+    setUnlocked(true);
+    persist({ on: true, muted: false });
     playAlertPattern(ctx, pattern);
-  }, [ensureCtx]);
+  }, [ensureCtx, persist]);
   const playWorst = import_react6.useCallback((alerts, sound) => {
     if (alerts.length === 0) {
       playStateRef.current = { ...INITIAL_SOUND_STATE };
       return;
     }
-    if (!soundOn || muted)
+    if (!soundOn || muted || !unlocked)
       return;
     const ctx = audioRef.current;
     if (!ctx)
       return;
     const settings = normalizeAlertSound(sound);
+    const eff = effectiveSoundState({
+      manualMuted: muted,
+      sound: settings,
+      now: new Date
+    });
+    if (eff.muted || eff.volume <= 0)
+      return;
     const decision = soundDecision(playStateRef.current, alerts.map((a) => ({ ruleId: a.rule.id, severity: a.severity })), settings, Date.now());
     if (!decision)
       return;
@@ -26264,9 +26605,19 @@ function useAlertSound() {
       lastPlayedAt: Date.now(),
       lastKey: decision.key
     };
-    playAlertPattern(ctx, patternForSeverity(settings, decision.severity));
-  }, [soundOn, muted]);
-  return { soundOn, muted, setMuted, enableSound, testSound, playWorst };
+    playAlertPattern(ctx, patternForSeverity(settings, decision.severity), eff.volume);
+  }, [soundOn, muted, unlocked]);
+  const arm = soundArmState({ on: soundOn, muted }, unlocked);
+  return {
+    soundOn,
+    muted,
+    setMuted,
+    enableSound,
+    testSound,
+    playWorst,
+    pendingUnlock: arm === "pending",
+    unlockSound
+  };
 }
 function fmtTimeLabel(t, rangeMs) {
   const d = new Date(t);
@@ -26881,6 +27232,97 @@ function AlertSettingsEditor({
           }, undefined, true, undefined, this)
         ]
       }, undefined, true, undefined, this),
+      /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("h4", {
+        className: "mon-settings-subtitle",
+        children: "時間帯スケジュール（自動発報の音だけに適用。上の行ほど優先）"
+      }, undefined, false, undefined, this),
+      /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("div", {
+        className: "mon-sound-rows",
+        children: [
+          soundDraft.schedule.map((r, i) => /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("div", {
+            className: "mon-sound-row",
+            children: [
+              /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("input", {
+                type: "time",
+                value: r.start,
+                onChange: (e) => updateSound({
+                  schedule: soundDraft.schedule.map((x, j) => j === i ? { ...x, start: e.target.value } : x)
+                })
+              }, undefined, false, undefined, this),
+              /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("span", {
+                children: "〜"
+              }, undefined, false, undefined, this),
+              /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("input", {
+                type: "time",
+                value: r.end,
+                onChange: (e) => updateSound({
+                  schedule: soundDraft.schedule.map((x, j) => j === i ? { ...x, end: e.target.value } : x)
+                })
+              }, undefined, false, undefined, this),
+              /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("select", {
+                value: r.mode,
+                onChange: (e) => updateSound({
+                  schedule: soundDraft.schedule.map((x, j) => j === i ? {
+                    ...x,
+                    mode: e.target.value
+                  } : x)
+                }),
+                children: [
+                  /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("option", {
+                    value: "mute",
+                    children: "ミュート"
+                  }, undefined, false, undefined, this),
+                  /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("option", {
+                    value: "volume",
+                    children: "音量"
+                  }, undefined, false, undefined, this)
+                ]
+              }, undefined, true, undefined, this),
+              r.mode === "volume" && /* @__PURE__ */ jsx_dev_runtime6.jsxDEV(jsx_dev_runtime6.Fragment, {
+                children: [
+                  /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("input", {
+                    type: "number",
+                    min: 0,
+                    max: 100,
+                    step: 5,
+                    value: r.volume,
+                    onChange: (e) => updateSound({
+                      schedule: soundDraft.schedule.map((x, j) => j === i ? { ...x, volume: Number(e.target.value) } : x)
+                    })
+                  }, undefined, false, undefined, this),
+                  /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("span", {
+                    children: "%"
+                  }, undefined, false, undefined, this)
+                ]
+              }, undefined, true, undefined, this),
+              /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("button", {
+                type: "button",
+                onClick: () => updateSound({
+                  schedule: soundDraft.schedule.filter((_, j) => j !== i)
+                }),
+                children: "削除"
+              }, undefined, false, undefined, this)
+            ]
+          }, i, true, undefined, this)),
+          /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("div", {
+            className: "mon-sound-row",
+            children: /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("button", {
+              type: "button",
+              onClick: () => updateSound({
+                schedule: [
+                  ...soundDraft.schedule,
+                  { start: "22:00", end: "07:00", mode: "mute", volume: 30 }
+                ]
+              }),
+              children: "時間帯を追加"
+            }, undefined, false, undefined, this)
+          }, undefined, false, undefined, this),
+          /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("p", {
+            className: "mon-note-inline",
+            children: "深夜をまたぐ時間帯（例: 22:00〜07:00）もそのまま指定できます。どの時間帯にも当たらないときはミュートなし・音量100%です。スケジュールは自動発報の音だけに適用され、試聴・テスト音は時間帯にかかわらず鳴ります。"
+          }, undefined, false, undefined, this)
+        ]
+      }, undefined, true, undefined, this),
       /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("div", {
         className: "mon-settings-actions",
         children: [
@@ -26918,7 +27360,7 @@ function AlertSettingsEditor({
       }, undefined, true, undefined, this),
       /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("p", {
         className: "mon-note-inline",
-        children: "しきい値は「その値以上が継続時間ずっと続いたら発報」です（継続0分は最新サンプルで即時判定）。アラートの発報（バナーと音）は、ダッシュボードの編集モード（ダッシュボード設定）で「アラートを有効化」したダッシュボードを開いているときだけ行われます。音はブラウザの自動再生制限のため、「アラート音を有効化」を押したページでのみ鳴ります。"
+        children: "しきい値は「その値以上が継続時間ずっと続いたら発報」です（継続0分は最新サンプルで即時判定）。アラートの発報（バナーと音）は、ダッシュボードの編集モード（ダッシュボード設定）で「アラートを有効化」したダッシュボードを開いているときだけ行われます。音の有効化はブラウザに記憶され、次回からはダッシュボードを開いて最初の画面操作の後に鳴るようになります（開いて一度も画面に触れていない間は、ブラウザの自動再生制限で鳴りません）。"
       }, undefined, false, undefined, this)
     ]
   }, undefined, true, undefined, this);
@@ -27031,6 +27473,8 @@ function SearchPage() {
   const [fieldValues, setFieldValues] = import_react8.useState(null);
   const [tab, setTab] = import_react8.useState("events");
   const [chartType, setChartType] = import_react8.useState("line");
+  const [pieStyle, setPieStyle] = import_react8.useState("pie");
+  const [pieLabels, setPieLabels] = import_react8.useState("legend");
   const [zeroMode, setZeroMode] = import_react8.useState("skip");
   const [selectedFields, setSelectedFields] = import_react8.useState([]);
   const [sortState, setSortState] = import_react8.useState(null);
@@ -27743,6 +28187,37 @@ function SearchPage() {
                         onClick: () => setChartType(t),
                         children: t === "line" ? "折れ線" : t === "bar" ? "棒" : t === "area" ? "面" : t === "pie" ? "円" : t === "map" ? "地図" : "数字"
                       }, t, false, undefined, this)),
+                      chartType === "pie" && /* @__PURE__ */ jsx_dev_runtime8.jsxDEV(jsx_dev_runtime8.Fragment, {
+                        children: [
+                          /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("span", {
+                            className: "chart-switch-sep",
+                            children: "形状"
+                          }, undefined, false, undefined, this),
+                          [
+                            ["pie", "円"],
+                            ["donut", "ドーナツ"]
+                          ].map(([m, label]) => /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("button", {
+                            type: "button",
+                            className: pieStyle === m ? "sel" : "",
+                            onClick: () => setPieStyle(m),
+                            children: label
+                          }, m, false, undefined, this)),
+                          /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("span", {
+                            className: "chart-switch-sep",
+                            children: "ラベル"
+                          }, undefined, false, undefined, this),
+                          [
+                            ["legend", "凡例"],
+                            ["inside", "円の中"],
+                            ["callout", "外側"]
+                          ].map(([m, label]) => /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("button", {
+                            type: "button",
+                            className: pieLabels === m ? "sel" : "",
+                            onClick: () => setPieLabels(m),
+                            children: label
+                          }, m, false, undefined, this))
+                        ]
+                      }, undefined, true, undefined, this),
                       (chartType === "line" || chartType === "area") && /* @__PURE__ */ jsx_dev_runtime8.jsxDEV(jsx_dev_runtime8.Fragment, {
                         children: [
                           /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("span", {
@@ -27859,7 +28334,9 @@ function SearchPage() {
                       ]
                     }, undefined, true, undefined, this)
                   }, undefined, false, undefined, this) : chartType === "pie" ? /* @__PURE__ */ jsx_dev_runtime8.jsxDEV(PieChart, {
-                    items: statsItems
+                    items: statsItems,
+                    pieStyle,
+                    pieLabels
                   }, undefined, false, undefined, this) : chartType === "bar" ? /* @__PURE__ */ jsx_dev_runtime8.jsxDEV(BarChart, {
                     labels: statsItems.map((i) => i.label),
                     series: [{ name: "count", data: statsItems.map((i) => i.value) }]
@@ -28034,6 +28511,12 @@ function reflowLayouts(layouts, order, pinnedId) {
     result.set(id, l);
   }
   return result;
+}
+function dragDeltaPx(startClient, currentClient, startScroll, currentScroll) {
+  return {
+    dx: currentClient.x - startClient.x + (currentScroll.x - startScroll.x),
+    dy: currentClient.y - startClient.y + (currentScroll.y - startScroll.y)
+  };
 }
 function dragCandidate(orig, mode, dxPx, dyPx, cellW, cellH) {
   const dx = Math.round(dxPx / cellW);
@@ -28213,6 +28696,8 @@ function PanelResult({
       return /* @__PURE__ */ jsx_dev_runtime9.jsxDEV(PieChart, {
         items,
         topN: panel.pieTopN ?? DEFAULT_PIE_TOP_N,
+        pieStyle: panel.pieStyle,
+        pieLabels: panel.pieLabels,
         fill: true
       }, undefined, false, undefined, this);
     if (panel.chart === "bar")
@@ -28330,6 +28815,7 @@ function DashboardView({
   const [layoutMsg, setLayoutMsg] = import_react9.useState(null);
   const editLayout = editing;
   const gridRef = import_react9.useRef(null);
+  const gridScrollRef = import_react9.useRef(null);
   const dragRef = import_react9.useRef(null);
   const pinchRef = import_react9.useRef(null);
   const pointersRef = import_react9.useRef(new Map);
@@ -28621,9 +29107,9 @@ function DashboardView({
     return replacePanel(def.panels, panelDraft);
   }, [def, panelDraft]);
   const fallbackSize = import_react9.useCallback((panel, l) => {
-    const headH = isMonitorPanel(panel) ? 23 : 39;
+    const headH = isMonitorPanel(panel) || panel.chart === "single" ? 23 : 39;
     if (narrow && !editLayout) {
-      const cellH = panel.kind === "kpi" ? 150 : 250;
+      const cellH = panel.kind === "kpi" || panel.chart === "single" ? 150 : 250;
       return {
         w: Math.max(80, (gridW || 360) - 24),
         h: Math.max(20, cellH - 14 - headH - 4)
@@ -28654,7 +29140,30 @@ function DashboardView({
       h: ROW_H + GAP
     };
   }, []);
-  const minSizeFor = (p) => p.kind === "kpi" ? { w: 2, h: 1 } : { w: 3, h: 2 };
+  const minSizeFor = (p) => p.kind === "kpi" || p.chart === "single" ? { w: 2, h: 1 } : { w: 3, h: 2 };
+  const scrollNow = import_react9.useCallback(() => {
+    const el = gridScrollRef.current;
+    return {
+      x: (typeof window !== "undefined" ? window.scrollX : 0) + (el?.scrollLeft ?? 0),
+      y: (typeof window !== "undefined" ? window.scrollY : 0) + (el?.scrollTop ?? 0)
+    };
+  }, []);
+  const applyDragAt = import_react9.useCallback((drag, clientX, clientY) => {
+    const cell = cellSize();
+    const { dx, dy } = dragDeltaPx({ x: drag.startX, y: drag.startY }, { x: clientX, y: clientY }, { x: drag.startScrollX, y: drag.startScrollY }, scrollNow());
+    applyLayout(drag.panelId, dragCandidate(drag.orig, drag.mode, dx, dy, cell.w, cell.h), drag.minW, drag.minH);
+  }, [applyLayout, cellSize, scrollNow]);
+  const applyDragAtRef = import_react9.useRef(applyDragAt);
+  applyDragAtRef.current = applyDragAt;
+  import_react9.useEffect(() => {
+    const onScroll = () => {
+      const drag = dragRef.current;
+      if (drag)
+        applyDragAtRef.current(drag, drag.lastX, drag.lastY);
+    };
+    window.addEventListener("scroll", onScroll, { capture: true, passive: true });
+    return () => window.removeEventListener("scroll", onScroll, { capture: true });
+  }, []);
   const onCellPointerDown = (e, panel, mode) => {
     if (!editLayout)
       return;
@@ -28682,11 +29191,19 @@ function DashboardView({
     }
     if (mode === "pinch")
       return;
+    const sc = scrollNow();
+    const min = minSizeFor(panel);
     dragRef.current = {
       panelId: panel.id,
       mode,
       startX: e.clientX,
       startY: e.clientY,
+      lastX: e.clientX,
+      lastY: e.clientY,
+      startScrollX: sc.x,
+      startScrollY: sc.y,
+      minW: min.w,
+      minH: min.h,
       orig: currentLayouts.get(panel.id) ?? { x: 0, y: 0, w: 6, h: 4 }
     };
   };
@@ -28716,9 +29233,9 @@ function DashboardView({
     const drag = dragRef.current;
     if (!drag || drag.panelId !== panel.id)
       return;
-    const cell = cellSize();
-    const min = minSizeFor(panel);
-    applyLayout(panel.id, dragCandidate(drag.orig, drag.mode, e.clientX - drag.startX, e.clientY - drag.startY, cell.w, cell.h), min.w, min.h);
+    drag.lastX = e.clientX;
+    drag.lastY = e.clientY;
+    applyDragAt(drag, e.clientX, e.clientY);
   };
   const onCellPointerUp = (e, panel) => {
     pointersRef.current.delete(e.pointerId);
@@ -28782,6 +29299,11 @@ function DashboardView({
                     className: "btn btn-small",
                     onClick: () => sound.enableSound(normalizeAlertSound(alertSettings?.sound).warnPattern),
                     children: "アラート音を有効化"
+                  }, undefined, false, undefined, this) : sound.pendingUnlock ? /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
+                    type: "button",
+                    className: "btn btn-small",
+                    onClick: () => sound.unlockSound(),
+                    children: "アラート音ON（画面操作で有効になります）"
                   }, undefined, false, undefined, this) : /* @__PURE__ */ jsx_dev_runtime9.jsxDEV(jsx_dev_runtime9.Fragment, {
                     children: [
                       /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
@@ -28917,6 +29439,7 @@ function DashboardView({
       }, undefined, false, undefined, this),
       /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
         className: "dash-grid-scroll",
+        ref: gridScrollRef,
         children: /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
           className: `dash-grid12${editLayout ? " editing" : ""}`,
           ref: gridRef,
@@ -28997,7 +29520,7 @@ function DashboardView({
                           }, undefined, true, undefined, this)
                         ]
                       }, undefined, true, undefined, this),
-                      !monitor && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("span", {
+                      !monitor && panel.chart !== "single" && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("span", {
                         className: "dim dash-panel-query",
                         title: substituteVariables(panel.query, varValues),
                         children: substituteVariables(panel.query, varValues)
@@ -29215,25 +29738,86 @@ function PanelEditorPopup({
               }, undefined, true, undefined, this)
             ]
           }, undefined, true, undefined, this),
-          draft.chart === "pie" && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("label", {
-            className: "panel-pop-field",
+          draft.chart === "pie" && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV(jsx_dev_runtime9.Fragment, {
             children: [
-              /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("span", {
-                children: "円グラフの表示件数（上位N件＋その他）"
-              }, undefined, false, undefined, this),
-              /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("input", {
-                type: "number",
-                min: 1,
-                max: 50,
-                step: 1,
-                value: draft.pieTopN ?? DEFAULT_PIE_TOP_N,
-                onChange: (e) => {
-                  const n = parseInt(e.target.value, 10);
-                  onPatch({
-                    pieTopN: Number.isFinite(n) ? Math.min(50, Math.max(1, n)) : DEFAULT_PIE_TOP_N
-                  });
-                }
-              }, undefined, false, undefined, this)
+              /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
+                className: "panel-pop-row",
+                children: [
+                  /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("label", {
+                    className: "panel-pop-field",
+                    children: [
+                      /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("span", {
+                        children: "円の形状"
+                      }, undefined, false, undefined, this),
+                      /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("select", {
+                        value: draft.pieStyle ?? "pie",
+                        onChange: (e) => onPatch({
+                          pieStyle: e.target.value
+                        }),
+                        children: [
+                          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("option", {
+                            value: "pie",
+                            children: "円"
+                          }, undefined, false, undefined, this),
+                          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("option", {
+                            value: "donut",
+                            children: "ドーナツ"
+                          }, undefined, false, undefined, this)
+                        ]
+                      }, undefined, true, undefined, this)
+                    ]
+                  }, undefined, true, undefined, this),
+                  /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("label", {
+                    className: "panel-pop-field",
+                    children: [
+                      /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("span", {
+                        children: "ラベル"
+                      }, undefined, false, undefined, this),
+                      /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("select", {
+                        value: draft.pieLabels ?? "legend",
+                        onChange: (e) => onPatch({
+                          pieLabels: e.target.value
+                        }),
+                        children: [
+                          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("option", {
+                            value: "legend",
+                            children: "凡例"
+                          }, undefined, false, undefined, this),
+                          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("option", {
+                            value: "inside",
+                            children: "円の中に記載"
+                          }, undefined, false, undefined, this),
+                          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("option", {
+                            value: "callout",
+                            children: "外側に引き出し"
+                          }, undefined, false, undefined, this)
+                        ]
+                      }, undefined, true, undefined, this)
+                    ]
+                  }, undefined, true, undefined, this)
+                ]
+              }, undefined, true, undefined, this),
+              /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("label", {
+                className: "panel-pop-field",
+                children: [
+                  /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("span", {
+                    children: "円グラフの表示件数（上位N件＋その他）"
+                  }, undefined, false, undefined, this),
+                  /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("input", {
+                    type: "number",
+                    min: 1,
+                    max: 50,
+                    step: 1,
+                    value: draft.pieTopN ?? DEFAULT_PIE_TOP_N,
+                    onChange: (e) => {
+                      const n = parseInt(e.target.value, 10);
+                      onPatch({
+                        pieTopN: Number.isFinite(n) ? Math.min(50, Math.max(1, n)) : DEFAULT_PIE_TOP_N
+                      });
+                    }
+                  }, undefined, false, undefined, this)
+                ]
+              }, undefined, true, undefined, this)
             ]
           }, undefined, true, undefined, this),
           draft.chart === "map" && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV(jsx_dev_runtime9.Fragment, {
