@@ -1784,7 +1784,7 @@ function validateDashboardDefinition(def) {
   const panels = panelsIn.map((p, i) => {
     const pp = p ?? {};
     const viz = pp.viz === "stats" || pp.viz === "timechart" ? pp.viz : "events";
-    const chart = pp.chart === "bar" || pp.chart === "area" || pp.chart === "pie" ? pp.chart : "line";
+    const chart = pp.chart === "bar" || pp.chart === "area" || pp.chart === "pie" || pp.chart === "map" ? pp.chart : "line";
     const kind = PANEL_KINDS.includes(pp.kind) ? pp.kind : undefined;
     const metric = typeof pp.metric === "string" && PANEL_METRICS.has(pp.metric) ? pp.metric : undefined;
     return {
@@ -1795,6 +1795,8 @@ function validateDashboardDefinition(def) {
       chart,
       zeroMode: pp.zeroMode === "zero" ? "zero" : pp.zeroMode === "skip" ? "skip" : undefined,
       pieTopN: typeof pp.pieTopN === "number" && Number.isFinite(pp.pieTopN) ? Math.min(50, Math.max(1, Math.floor(pp.pieTopN))) : undefined,
+      mapMode: pp.mapMode === "bubble" || pp.mapMode === "pie" || pp.mapMode === "arc" ? pp.mapMode : undefined,
+      mapArcs: typeof pp.mapArcs === "boolean" ? pp.mapArcs : undefined,
       kind,
       metric,
       mount: typeof pp.mount === "string" && pp.mount ? pp.mount : undefined,
