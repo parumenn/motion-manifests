@@ -1656,6 +1656,22 @@ function clampInt(v, min, max) {
     return null;
   return Math.min(max, Math.max(min, Math.round(n)));
 }
+function validateKpiRanges(input) {
+  if (!Array.isArray(input))
+    return;
+  const out = [];
+  for (const r of input.slice(0, 8)) {
+    const rr = r ?? {};
+    const max = rr.max === null ? null : Number(rr.max);
+    if (max !== null && !Number.isFinite(max))
+      continue;
+    if (typeof rr.color !== "string" || !/^#[0-9a-fA-F]{6}$/.test(rr.color)) {
+      continue;
+    }
+    out.push({ max, color: rr.color });
+  }
+  return out;
+}
 function validatePanelLayout(input) {
   if (!input || typeof input !== "object")
     return;
@@ -1693,6 +1709,7 @@ function validateDashboardDefinition(def) {
       kind,
       metric,
       mount: typeof pp.mount === "string" && pp.mount ? pp.mount : undefined,
+      ranges: validateKpiRanges(pp.ranges),
       layout: validatePanelLayout(pp.layout)
     };
   });
@@ -1749,6 +1766,28 @@ function deleteDashboard(userId, id) {
   const res = ownDb().query(`DELETE FROM dashboards WHERE id = ? AND user_id = ?`).run(id, userId);
   return res.changes > 0;
 }
+var MONITOR_KPI_DEFAULT_RANGES = {
+  cpu_pct: [
+    { max: 90, color: "#6366F1" },
+    { max: 97, color: "#9a6206" },
+    { max: null, color: "#a41f1f" }
+  ],
+  mem_pct: [
+    { max: 90, color: "#6366F1" },
+    { max: 95, color: "#9a6206" },
+    { max: null, color: "#a41f1f" }
+  ],
+  disk_pct: [
+    { max: 85, color: "#6366F1" },
+    { max: 95, color: "#9a6206" },
+    { max: null, color: "#a41f1f" }
+  ],
+  load_per_core: [
+    { max: 1, color: "#6366F1" },
+    { max: 1.5, color: "#9a6206" },
+    { max: null, color: "#a41f1f" }
+  ]
+};
 var MONITOR_DASHBOARD_DEFINITION = {
   name: "\u30B5\u30FC\u30D0\u76E3\u8996",
   system: "monitor",
@@ -1756,10 +1795,10 @@ var MONITOR_DASHBOARD_DEFINITION = {
   defaultPeriod: "24h",
   variables: [],
   panels: [
-    { id: "kpi-cpu", title: "CPU\u4F7F\u7528\u7387\uFF08\u73FE\u5728\uFF09", query: "", viz: "stats", chart: "line", kind: "kpi", metric: "cpu_pct", layout: { x: 0, y: 0, w: 3, h: 2 } },
-    { id: "kpi-mem", title: "\u30E1\u30E2\u30EA\u4F7F\u7528\u7387\uFF08\u73FE\u5728\uFF09", query: "", viz: "stats", chart: "line", kind: "kpi", metric: "mem_pct", layout: { x: 3, y: 0, w: 3, h: 2 } },
-    { id: "kpi-disk", title: "\u30C7\u30A3\u30B9\u30AF\u4F7F\u7528\u7387\uFF08\u73FE\u5728\u30FB/\uFF09", query: "", viz: "stats", chart: "line", kind: "kpi", metric: "disk_pct", mount: "/", layout: { x: 6, y: 0, w: 2, h: 2 } },
-    { id: "kpi-load", title: "\u30ED\u30FC\u30C9\u5E73\u5747\uFF08\u73FE\u5728\u30FB\u30B3\u30A2\u3042\u305F\u308A\uFF09", query: "", viz: "stats", chart: "line", kind: "kpi", metric: "load_per_core", layout: { x: 8, y: 0, w: 2, h: 2 } },
+    { id: "kpi-cpu", title: "CPU\u4F7F\u7528\u7387\uFF08\u73FE\u5728\uFF09", query: "", viz: "stats", chart: "line", kind: "kpi", metric: "cpu_pct", ranges: MONITOR_KPI_DEFAULT_RANGES.cpu_pct, layout: { x: 0, y: 0, w: 3, h: 2 } },
+    { id: "kpi-mem", title: "\u30E1\u30E2\u30EA\u4F7F\u7528\u7387\uFF08\u73FE\u5728\uFF09", query: "", viz: "stats", chart: "line", kind: "kpi", metric: "mem_pct", ranges: MONITOR_KPI_DEFAULT_RANGES.mem_pct, layout: { x: 3, y: 0, w: 3, h: 2 } },
+    { id: "kpi-disk", title: "\u30C7\u30A3\u30B9\u30AF\u4F7F\u7528\u7387\uFF08\u73FE\u5728\u30FB/\uFF09", query: "", viz: "stats", chart: "line", kind: "kpi", metric: "disk_pct", mount: "/", ranges: MONITOR_KPI_DEFAULT_RANGES.disk_pct, layout: { x: 6, y: 0, w: 2, h: 2 } },
+    { id: "kpi-load", title: "\u30ED\u30FC\u30C9\u5E73\u5747\uFF08\u73FE\u5728\u30FB\u30B3\u30A2\u3042\u305F\u308A\uFF09", query: "", viz: "stats", chart: "line", kind: "kpi", metric: "load_per_core", ranges: MONITOR_KPI_DEFAULT_RANGES.load_per_core, layout: { x: 8, y: 0, w: 2, h: 2 } },
     { id: "kpi-access", title: "\u30A2\u30AF\u30BB\u30B9\u6570\uFF08\u671F\u9593\u5408\u8A08\uFF09", query: "", viz: "stats", chart: "line", kind: "kpi", metric: "access_total", layout: { x: 10, y: 0, w: 2, h: 2 } },
     { id: "chart-cpu", title: "CPU\u4F7F\u7528\u7387\uFF08%\uFF09", query: "", viz: "timechart", chart: "area", kind: "metric", metric: "cpu_pct", layout: { x: 0, y: 2, w: 6, h: 4 } },
     { id: "chart-mem", title: "\u30E1\u30E2\u30EA\u4F7F\u7528\u7387\uFF08%\uFF09", query: "", viz: "timechart", chart: "area", kind: "metric", metric: "mem_pct", layout: { x: 6, y: 2, w: 6, h: 4 } },
@@ -1771,8 +1810,26 @@ var MONITOR_DASHBOARD_DEFINITION = {
 };
 function ensureMonitorDashboard(userId) {
   const existing = listDashboards(userId).find((d) => d.definition.system === "monitor");
-  if (existing)
+  if (existing) {
+    let changed = false;
+    const panels = existing.definition.panels.map((p) => {
+      if (p.kind === "kpi" && p.ranges === undefined && p.metric) {
+        const def = MONITOR_KPI_DEFAULT_RANGES[p.metric];
+        if (def) {
+          changed = true;
+          return { ...p, ranges: structuredClone(def) };
+        }
+      }
+      return p;
+    });
+    if (changed) {
+      return updateDashboard(userId, existing.id, {
+        ...existing.definition,
+        panels
+      }) ?? existing;
+    }
     return existing;
+  }
   return createDashboard(userId, structuredClone(MONITOR_DASHBOARD_DEFINITION));
 }
 function recordAudit(entry) {
@@ -2304,6 +2361,7 @@ var MIME = {
   ".js": "text/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".json": "application/json; charset=utf-8",
+  ".webmanifest": "application/manifest+json; charset=utf-8",
   ".svg": "image/svg+xml",
   ".png": "image/png",
   ".webp": "image/webp",

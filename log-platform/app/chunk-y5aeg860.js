@@ -24378,6 +24378,66 @@ function kpiDensity(bodyH) {
     return "medium";
   return "compact";
 }
+var KPI_VALUE_BASE_PX = {
+  full: 54,
+  medium: 40,
+  compact: 26
+};
+var KPI_TILE_PAD_X = {
+  full: 28,
+  medium: 24,
+  compact: 20
+};
+var KPI_UNIT_RATIO = 0.48;
+var CHAR_EM = {
+  ".": 0.3,
+  ",": 0.3,
+  "-": 0.38,
+  "+": 0.58,
+  "%": 0.95,
+  " ": 0.3
+};
+function textEmWidth(text) {
+  let w = 0;
+  for (const ch of text) {
+    w += CHAR_EM[ch] ?? (ch >= "0" && ch <= "9" ? 0.57 : 0.6);
+  }
+  return w;
+}
+function kpiValueFontPx(boxW, density, value, unit, reservePx = 0) {
+  const base = KPI_VALUE_BASE_PX[density];
+  if (!boxW || boxW <= 0)
+    return base;
+  const em = textEmWidth(value) + (unit ? textEmWidth(unit) * KPI_UNIT_RATIO : 0);
+  if (em <= 0)
+    return base;
+  const avail = boxW - KPI_TILE_PAD_X[density] - (unit ? 4 : 0) - reservePx;
+  const fit = Math.floor(avail / em);
+  return Math.max(12, Math.min(base, fit));
+}
+function kpiRangeColor(ranges, value) {
+  if (!ranges || ranges.length === 0)
+    return null;
+  if (value === null || !Number.isFinite(value))
+    return null;
+  for (const r of ranges) {
+    if (r.max === null || value < r.max)
+      return r.color;
+  }
+  return ranges[ranges.length - 1].color;
+}
+function isLightColor(hex) {
+  const m = /^#([0-9a-fA-F]{6})$/.exec(hex.trim());
+  if (!m)
+    return false;
+  const n = parseInt(m[1], 16);
+  const lin = (c) => {
+    const s = c / 255;
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  };
+  const lum = 0.2126 * lin(n >> 16 & 255) + 0.7152 * lin(n >> 8 & 255) + 0.0722 * lin(n & 255);
+  return lum > 0.45;
+}
 var EVENTS_HEAD_PX = 27;
 var EVENTS_ROW_PX = 25;
 var EVENTS_CARD_ROW_PX = 118;
@@ -24411,21 +24471,31 @@ var X_LABELS_MIN_PLOT_H = 56;
 
 // client/src/Charts.tsx
 var jsx_dev_runtime5 = __toESM(require_jsx_dev_runtime(), 1);
-var COLORS = [
-  "#2563eb",
-  "#dc2626",
-  "#059669",
-  "#d97706",
-  "#7c3aed",
-  "#db2777",
-  "#0891b2",
-  "#65a30d",
-  "#9333ea",
-  "#ea580c",
-  "#6b7280"
+var SERIES_COLORS = [
+  "#6366F1",
+  "#22D3EE",
+  "#34D399",
+  "#FBBF24",
+  "#FB7185",
+  "#A78BFA",
+  "#38BDF8",
+  "#A3E635",
+  "#94A3B8"
 ];
+function mixWithWhite(hex, ratio) {
+  const n = parseInt(hex.slice(1), 16);
+  const mix = (c) => Math.round(c + (255 - c) * ratio);
+  const r = mix(n >> 16 & 255);
+  const g = mix(n >> 8 & 255);
+  const b = mix(n & 255);
+  return `#${(r << 16 | g << 8 | b).toString(16).padStart(6, "0")}`;
+}
 function colorAt(i) {
-  return COLORS[i % COLORS.length];
+  const base = SERIES_COLORS[i % SERIES_COLORS.length];
+  const cycle = Math.floor(i / SERIES_COLORS.length);
+  if (cycle <= 0)
+    return base;
+  return mixWithWhite(base, Math.min(0.3 + 0.2 * (cycle - 1), 0.7));
 }
 var DEFAULT_W = 720;
 var DEFAULT_H = 220;
@@ -24523,6 +24593,7 @@ function LineChart({
   area,
   zeroMode = "skip",
   yMax,
+  colorOffset = 0,
   fill
 }) {
   const { ref, W, H } = usePlotSize(fill);
@@ -24550,13 +24621,13 @@ function LineChart({
           children: [
             area && pts.length > 0 && /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("polygon", {
               points: `${pts[0][0]},${y(0)} ${areaPts} ${pts[pts.length - 1][0]},${y(0)}`,
-              fill: colorAt(si),
+              fill: colorAt(colorOffset + si),
               opacity: 0.18
             }, undefined, false, undefined, this),
             pts.length > 1 ? /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("path", {
               d: linePath(pts),
               fill: "none",
-              stroke: colorAt(si),
+              stroke: colorAt(colorOffset + si),
               strokeWidth: 1.8,
               strokeLinejoin: "round",
               strokeLinecap: "round"
@@ -24565,7 +24636,7 @@ function LineChart({
               cx: x(p.i),
               cy: y(p.v),
               r: 2,
-              fill: colorAt(si),
+              fill: colorAt(colorOffset + si),
               children: /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("title", {
                 children: [
                   s.name,
@@ -24586,7 +24657,8 @@ function LineChart({
     plotRef: ref,
     svg,
     legend: /* @__PURE__ */ jsx_dev_runtime5.jsxDEV(Legend, {
-      series
+      series,
+      colorOffset
     }, undefined, false, undefined, this)
   }, undefined, false, undefined, this);
 }
@@ -24756,7 +24828,10 @@ function PieChart({
     ]
   }, undefined, true, undefined, this);
 }
-function Legend({ series }) {
+function Legend({
+  series,
+  colorOffset = 0
+}) {
   if (series.length <= 1)
     return null;
   return /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("ul", {
@@ -24765,7 +24840,7 @@ function Legend({ series }) {
       children: [
         /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("span", {
           className: "swatch",
-          style: { background: colorAt(i) }
+          style: { background: colorAt(colorOffset + i) }
         }, undefined, false, undefined, this),
         s.name || "(その他)"
       ]
@@ -24794,7 +24869,10 @@ function HBars({
             className: "hbar-track",
             children: /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("span", {
               className: "hbar-fill",
-              style: { width: `${it.value / max * 100}%` }
+              style: {
+                width: `${it.value / max * 100}%`,
+                background: colorAt(i)
+              }
             }, undefined, false, undefined, this)
           }, undefined, false, undefined, this),
           /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("span", {
@@ -25700,6 +25778,12 @@ function substituteVariables(query, values) {
 // client/src/MonitorPanels.tsx
 var import_react7 = __toESM(require_react(), 1);
 var jsx_dev_runtime8 = __toESM(require_jsx_dev_runtime(), 1);
+var METRIC_COLOR_OFFSET = {
+  cpu_pct: 0,
+  mem_pct: 1,
+  disk_pct: 2,
+  load_per_core: 3
+};
 var METRIC_LABELS = {
   cpu_pct: "CPU使用率（%）",
   mem_pct: "メモリ使用率（%）",
@@ -25908,6 +25992,7 @@ function useMonitorData(range, tick, settings) {
 }
 function KpiTile({
   value,
+  valueNum,
   unit,
   delta,
   deltaUnit,
@@ -25915,8 +26000,13 @@ function KpiTile({
   goodWhenUp,
   state,
   sub,
-  density
+  density,
+  size,
+  ranges
 }) {
+  const rangeBg = kpiRangeColor(ranges, valueNum);
+  const onLight = rangeBg !== null && isLightColor(rangeBg);
+  const valueFontPx = kpiValueFontPx(size.w, density, value, unit, density === "compact" && delta !== null ? 64 : 0);
   const deltaEl = delta === null ? density === "compact" ? null : /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("span", {
     className: "mon-dim",
     children: "前期間データなし"
@@ -25930,11 +26020,13 @@ function KpiTile({
     ]
   }, undefined, true, undefined, this);
   return /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
-    className: `mon-kpi mon-kpi-${state} mon-kpi-${density}`,
+    className: `mon-kpi mon-kpi-${state} mon-kpi-${density}${onLight ? " mon-kpi-on-light" : ""}`,
     "data-density": density,
+    style: rangeBg ? { background: rangeBg } : undefined,
     children: [
       /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
         className: "mon-kpi-value",
+        style: { fontSize: valueFontPx },
         children: [
           value,
           unit && /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("span", {
@@ -25991,38 +26083,47 @@ function MonitorPanelBody({
       const prev = access?.services.reduce((s, x) => s + x.prevTotal, 0) ?? 0;
       return /* @__PURE__ */ jsx_dev_runtime8.jsxDEV(KpiTile, {
         value: total.toLocaleString(),
+        valueNum: total,
         delta: deltaPct(total, prev),
         deltaUnit: "%",
         deltaNote: "vs 前期間",
         goodWhenUp: true,
         state: "ok",
         sub: "ブログ＋itemhiroba の閲覧・クリック",
-        density
+        density,
+        size,
+        ranges: panel.ranges
       }, undefined, false, undefined, this);
     }
     if (metric === "disk_pct") {
       const d = metrics.disk.find((x) => x.mount === (panel.mount ?? "/")) ?? metrics.disk[0];
       return /* @__PURE__ */ jsx_dev_runtime8.jsxDEV(KpiTile, {
         value: d ? String(d.kpi.current ?? "—") : "—",
+        valueNum: d?.kpi.current ?? null,
         unit: "%",
         delta: d?.kpi.delta ?? null,
         deltaUnit: "pt",
         deltaNote: "期間平均 vs 前期間",
         state: alertStateFor(alerts, "disk_pct", panel.mount ?? "/"),
         sub: d ? `総容量 ${fmtBytes(d.sizeBytes)}` : undefined,
-        density
+        density,
+        size,
+        ranges: panel.ranges
       }, undefined, false, undefined, this);
     }
     const kpi = metric === "mem_pct" ? metrics.kpi.mem_pct : metric === "load_per_core" ? metrics.kpi.load_per_core : metrics.kpi.cpu_pct;
     return /* @__PURE__ */ jsx_dev_runtime8.jsxDEV(KpiTile, {
       value: kpi.current === null ? "—" : String(kpi.current),
+      valueNum: kpi.current,
       unit: metric === "load_per_core" ? undefined : "%",
       delta: kpi.delta,
       deltaUnit: metric === "load_per_core" ? "" : "pt",
       deltaNote: "期間平均 vs 前期間",
       state: alertStateFor(alerts, metric),
       sub: metric === "load_per_core" && metrics.cpuCount ? `${metrics.cpuCount} コア` : undefined,
-      density
+      density,
+      size,
+      ranges: panel.ranges
     }, undefined, false, undefined, this);
   }
   if (panel.kind === "metric") {
@@ -26036,6 +26137,7 @@ function MonitorPanelBody({
         area: true,
         zeroMode: "zero",
         yMax: 100,
+        colorOffset: METRIC_COLOR_OFFSET.disk_pct,
         fill: true
       }, undefined, false, undefined, this);
     }
@@ -26053,6 +26155,7 @@ function MonitorPanelBody({
           }
         ],
         zeroMode: "zero",
+        colorOffset: METRIC_COLOR_OFFSET.load_per_core,
         fill: true
       }, undefined, false, undefined, this);
     }
@@ -26062,6 +26165,7 @@ function MonitorPanelBody({
       area: true,
       zeroMode: "zero",
       yMax: 100,
+      colorOffset: METRIC_COLOR_OFFSET[metric] ?? 0,
       fill: true
     }, undefined, false, undefined, this);
   }
@@ -27222,6 +27326,108 @@ var PANEL_KIND_OPTIONS = [
   { value: "access-services", label: "サービス別アクセス（監視）" },
   { value: "access-blogs", label: "ブログ別アクセス（監視）" }
 ];
+function KpiRangesEditor({
+  ranges,
+  metric,
+  onChange
+}) {
+  const unit = metric === "load_per_core" ? "コアあたりの実数" : metric === "access_total" ? "件数" : "%";
+  const list = ranges ?? [];
+  const setRange = (j, patch) => onChange(list.map((r, k) => k === j ? { ...r, ...patch } : r));
+  return /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
+    className: "kpi-ranges",
+    children: [
+      /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
+        className: "kpi-ranges-head",
+        children: [
+          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("span", {
+            children: [
+              "閾値による色分け（単位: ",
+              unit,
+              "）:",
+              " ",
+              list.length === 0 ? "なし（通常色）" : `${list.length} 件の範囲`
+            ]
+          }, undefined, true, undefined, this),
+          list.length === 0 ? /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
+            type: "button",
+            className: "btn btn-small",
+            onClick: () => onChange([
+              { max: 80, color: "#6366F1" },
+              { max: null, color: "#a41f1f" }
+            ]),
+            children: "色分けを設定する"
+          }, undefined, false, undefined, this) : /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
+            type: "button",
+            className: "link-btn danger",
+            onClick: () => onChange([]),
+            children: "色分けをやめる"
+          }, undefined, false, undefined, this)
+        ]
+      }, undefined, true, undefined, this),
+      list.map((r, j) => /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
+        className: "kpi-range-row",
+        children: [
+          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("label", {
+            children: [
+              "上限値",
+              /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("input", {
+                type: "number",
+                step: "any",
+                value: r.max === null ? "" : r.max,
+                placeholder: "上限なし",
+                onChange: (e) => {
+                  const n = parseFloat(e.target.value);
+                  setRange(j, {
+                    max: e.target.value === "" || !Number.isFinite(n) ? null : n
+                  });
+                }
+              }, undefined, false, undefined, this)
+            ]
+          }, undefined, true, undefined, this),
+          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("span", {
+            children: "未満は"
+          }, undefined, false, undefined, this),
+          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("input", {
+            type: "color",
+            value: r.color,
+            onChange: (e) => setRange(j, { color: e.target.value })
+          }, undefined, false, undefined, this),
+          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("input", {
+            type: "text",
+            value: r.color,
+            spellCheck: false,
+            onChange: (e) => {
+              if (/^#[0-9a-fA-F]{6}$/.test(e.target.value)) {
+                setRange(j, { color: e.target.value });
+              }
+            }
+          }, undefined, false, undefined, this),
+          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
+            type: "button",
+            className: "link-btn danger",
+            onClick: () => onChange(list.filter((_, k) => k !== j)),
+            children: "削除"
+          }, undefined, false, undefined, this)
+        ]
+      }, j, true, undefined, this)),
+      list.length > 0 && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV(jsx_dev_runtime9.Fragment, {
+        children: [
+          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
+            type: "button",
+            className: "btn btn-small",
+            onClick: () => onChange([...list, { max: null, color: "#6366F1" }]),
+            children: "範囲を追加"
+          }, undefined, false, undefined, this),
+          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("p", {
+            className: "dim kpi-ranges-note",
+            children: "現在値が上限値未満になる最初の範囲の色がタイルの背景になります（上限値ちょうどは次の範囲の色）。「上限なし」は最後の範囲に使います。"
+          }, undefined, false, undefined, this)
+        ]
+      }, undefined, true, undefined, this)
+    ]
+  }, undefined, true, undefined, this);
+}
 function DashboardEditor({
   initial,
   onSave,
@@ -27489,6 +27695,11 @@ function DashboardEditor({
             (kind === "access-services" || kind === "access-blogs") && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("p", {
               className: "dim",
               children: "監視データ（view_events 集計）を表示します。追加の設定はありません。"
+            }, undefined, false, undefined, this),
+            kind === "kpi" && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV(KpiRangesEditor, {
+              ranges: p.ranges,
+              metric: p.metric,
+              onChange: (ranges) => setPanel(i, { ranges })
             }, undefined, false, undefined, this)
           ]
         }, p.id, true, undefined, this);
