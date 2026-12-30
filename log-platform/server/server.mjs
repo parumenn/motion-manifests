@@ -342,8 +342,335 @@ var init_spl = __esm(() => {
   TERM_RE = /^([A-Za-z_][A-Za-z0-9_]*)(!=|=)([\s\S]*)$/;
 });
 
-// src/indexes.ts
+// src/limits.ts
+var LIMITS;
+var init_limits = __esm(() => {
+  LIMITS = {
+    MAX_RANGE_MS: 365 * 86400000,
+    MAX_EVENT_ROWS: 1e4,
+    SEARCH_PAGE_LIMIT: 200,
+    QUERY_TIMEOUT_MS: 1e4,
+    MAX_CONCURRENT_SEARCHES: 4,
+    AUDIT_RETENTION_MS: 30 * 86400000,
+    AUDIT_PURGE_INTERVAL_MS: 24 * 3600000
+  };
+});
+
+// src/metrics.ts
 import { Database as Database2 } from "bun:sqlite";
+import { mkdirSync } from "fs";
+import { dirname, join } from "path";
+function metricsDbPath() {
+  if (process.env.LP_METRICS_DB_PATH)
+    return process.env.LP_METRICS_DB_PATH;
+  const lp = process.env.LP_DB_PATH ?? "data/log-platform.db";
+  return join(dirname(lp), "server-metrics.db");
+}
+function nodeExporterUrl() {
+  return process.env.NODE_EXPORTER_URL ?? "http://my-monitor-prometheus-node-exporter.monitoring.svc.cluster.local:9100/metrics";
+}
+function metricsDb() {
+  if (wdb)
+    return wdb;
+  const path = metricsDbPath();
+  if (path !== ":memory:") {
+    mkdirSync(dirname(path), { recursive: true });
+  }
+  const db = new Database2(path, { create: true });
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    CREATE TABLE IF NOT EXISTS samples (
+      ts INTEGER NOT NULL,
+      metric TEXT NOT NULL,
+      mount TEXT NOT NULL DEFAULT '',
+      value REAL NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS samples_metric_ts ON samples(metric, ts);
+  `);
+  wdb = db;
+  return db;
+}
+function parseNodeExporter(text, ts) {
+  let cpuBusy = 0;
+  let cpuTotal = 0;
+  let cpuCount = 0;
+  const cpuSeen = new Set;
+  let memTotal = NaN;
+  let memAvail = NaN;
+  const loads = {};
+  const diskSize = new Map;
+  const diskAvail = new Map;
+  for (const line of text.split(`
+`)) {
+    if (!line || line.startsWith("#"))
+      continue;
+    const sp = line.lastIndexOf(" ");
+    if (sp < 0)
+      continue;
+    const head = line.slice(0, sp);
+    const value = Number(line.slice(sp + 1));
+    if (!Number.isFinite(value))
+      continue;
+    const brace = head.indexOf("{");
+    const name = brace < 0 ? head : head.slice(0, brace);
+    const labels = brace < 0 ? "" : head.slice(brace + 1, head.lastIndexOf("}"));
+    const label = (k) => {
+      const m = new RegExp(`(?:^|,)${k}="([^"]*)"`).exec(labels);
+      return m ? m[1] : "";
+    };
+    switch (name) {
+      case "node_cpu_seconds_total": {
+        const cpu = label("cpu");
+        if (!cpuSeen.has(cpu)) {
+          cpuSeen.add(cpu);
+          cpuCount += 1;
+        }
+        cpuTotal += value;
+        if (label("mode") !== "idle")
+          cpuBusy += value;
+        break;
+      }
+      case "node_memory_MemTotal_bytes":
+        memTotal = value;
+        break;
+      case "node_memory_MemAvailable_bytes":
+        memAvail = value;
+        break;
+      case "node_load1":
+        loads.load1 = value;
+        break;
+      case "node_load5":
+        loads.load5 = value;
+        break;
+      case "node_load15":
+        loads.load15 = value;
+        break;
+      case "node_filesystem_size_bytes":
+        if (DISK_FSTYPES.has(label("fstype"))) {
+          diskSize.set(label("mountpoint"), value);
+        }
+        break;
+      case "node_filesystem_avail_bytes":
+        if (DISK_FSTYPES.has(label("fstype"))) {
+          diskAvail.set(label("mountpoint"), value);
+        }
+        break;
+    }
+  }
+  const out = [];
+  if (cpuTotal > 0) {
+    out.push({ metric: "cpu_busy_seconds", mount: "", value: cpuBusy });
+    out.push({ metric: "cpu_total_seconds", mount: "", value: cpuTotal });
+    out.push({ metric: "cpu_count", mount: "", value: cpuCount });
+  }
+  if (Number.isFinite(memTotal) && memTotal > 0) {
+    out.push({ metric: "mem_total_bytes", mount: "", value: memTotal });
+    out.push({ metric: "mem_avail_bytes", mount: "", value: memAvail });
+  }
+  for (const [metric, v] of Object.entries(loads)) {
+    out.push({ metric, mount: "", value: v });
+  }
+  for (const [mount, size] of diskSize) {
+    const avail = diskAvail.get(mount);
+    if (avail === undefined)
+      continue;
+    out.push({ metric: "disk_size_bytes", mount, value: size });
+    out.push({ metric: "disk_avail_bytes", mount, value: avail });
+  }
+  return out;
+}
+function insertSamples(ts, rows) {
+  const db = metricsDb();
+  const stmt = db.query(`INSERT INTO samples (ts, metric, mount, value) VALUES (?, ?, ?, ?)`);
+  db.transaction(() => {
+    for (const r of rows)
+      stmt.run(ts, r.metric, r.mount, r.value);
+  })();
+}
+function purgeOldSamples(now = Date.now()) {
+  const res = metricsDb().query(`DELETE FROM samples WHERE ts < ?`).run(now - RETENTION_MS);
+  return res.changes;
+}
+async function scrapeOnce() {
+  const url = nodeExporterUrl();
+  if (!url)
+    return;
+  const res = await fetch(url, { signal: AbortSignal.timeout(1e4) });
+  if (!res.ok)
+    throw new Error(`node_exporter HTTP ${res.status}`);
+  const text = await res.text();
+  const ts = Date.now();
+  const rows = parseNodeExporter(text, ts);
+  if (rows.length === 0)
+    throw new Error("node_exporter: no usable metrics");
+  insertSamples(ts, rows);
+}
+function startMetricsSampler() {
+  if (samplerStarted)
+    return;
+  samplerStarted = true;
+  if (process.env.LP_METRICS_ENABLED === "0") {
+    console.log("metrics sampler disabled (LP_METRICS_ENABLED=0)");
+    return;
+  }
+  try {
+    metricsDb();
+    purgeOldSamples();
+  } catch (e) {
+    console.error("metrics db init failed", e);
+  }
+  const tick = () => {
+    scrapeOnce().catch((e) => console.error("metrics scrape failed", e));
+  };
+  tick();
+  const timer = setInterval(tick, SAMPLE_INTERVAL_MS);
+  timer.unref?.();
+  const purgeTimer = setInterval(() => {
+    try {
+      purgeOldSamples();
+    } catch (e) {
+      console.error("metrics purge failed", e);
+    }
+  }, LIMITS.AUDIT_PURGE_INTERVAL_MS);
+  purgeTimer.unref?.();
+  console.log(`metrics sampler started (interval ${SAMPLE_INTERVAL_MS}ms, source ${nodeExporterUrl()})`);
+}
+function rawSeries(db, metric, mount, from, to, includeBefore) {
+  const rows = db.query(`SELECT ts, value FROM samples WHERE metric = ? AND mount = ? AND ts >= ? AND ts <= ? ORDER BY ts`).all(metric, mount, from, to);
+  if (includeBefore) {
+    const prev = db.query(`SELECT ts, value FROM samples WHERE metric = ? AND mount = ? AND ts < ? ORDER BY ts DESC LIMIT 1`).get(metric, mount, from);
+    if (prev)
+      rows.unshift(prev);
+  }
+  return rows.map((r) => ({ ts: Number(r.ts), value: Number(r.value) }));
+}
+function downsample(points, maxPoints) {
+  if (points.length <= maxPoints)
+    return points;
+  const from = points[0].t;
+  const to = points[points.length - 1].t;
+  const bucket = Math.max(1, Math.ceil((to - from) / maxPoints));
+  const out = [];
+  let acc = 0;
+  let n = 0;
+  let cur = -1;
+  for (const p of points) {
+    const b = Math.floor((p.t - from) / bucket);
+    if (b !== cur) {
+      if (n > 0)
+        out.push({ t: from + cur * bucket + bucket / 2, v: acc / n });
+      cur = b;
+      acc = 0;
+      n = 0;
+    }
+    acc += p.v;
+    n += 1;
+  }
+  if (n > 0)
+    out.push({ t: from + cur * bucket + bucket / 2, v: acc / n });
+  return out;
+}
+function kpiOf(points, from, to) {
+  const span = to - from;
+  const cur = points.filter((p) => p.t >= from && p.t <= to);
+  const prev = points.filter((p) => p.t >= from - span && p.t < from);
+  const avg = (xs) => xs.length ? xs.reduce((s, p) => s + p.v, 0) / xs.length : null;
+  const a = avg(cur);
+  const pa = avg(prev);
+  return {
+    current: cur.length ? round1(cur[cur.length - 1].v) : null,
+    avg: a === null ? null : round1(a),
+    prevAvg: pa === null ? null : round1(pa),
+    delta: a === null || pa === null ? null : round1(a - pa)
+  };
+}
+function queryMetrics(from, to) {
+  const db = metricsDb();
+  const span = to - from;
+  const readFrom = from - span;
+  const first = db.query(`SELECT MIN(ts) AS ts FROM samples`).get();
+  const cpuCountRow = db.query(`SELECT value FROM samples WHERE metric = 'cpu_count' ORDER BY ts DESC LIMIT 1`).get();
+  const cpuCount = cpuCountRow ? Number(cpuCountRow.value) : null;
+  const busy = rawSeries(db, "cpu_busy_seconds", "", readFrom, to, true);
+  const total = rawSeries(db, "cpu_total_seconds", "", readFrom, to, true);
+  const cpuPctFull = [];
+  const totalByTs = new Map(total.map((r) => [r.ts, r.value]));
+  for (let i = 1;i < busy.length; i++) {
+    const t1 = busy[i - 1];
+    const t2 = busy[i];
+    const tot1 = totalByTs.get(t1.ts);
+    const tot2 = totalByTs.get(t2.ts);
+    if (tot1 === undefined || tot2 === undefined)
+      continue;
+    const dt = tot2 - tot1;
+    if (dt <= 0)
+      continue;
+    const pct = 100 * (t2.value - t1.value) / dt;
+    cpuPctFull.push({ t: t2.ts, v: Math.min(100, Math.max(0, pct)) });
+  }
+  const memT = rawSeries(db, "mem_total_bytes", "", readFrom, to, false);
+  const memA = rawSeries(db, "mem_avail_bytes", "", readFrom, to, false);
+  const availByTs = new Map(memA.map((r) => [r.ts, r.value]));
+  const memPctFull = [];
+  for (const r of memT) {
+    const avail = availByTs.get(r.ts);
+    if (avail === undefined || r.value <= 0)
+      continue;
+    memPctFull.push({ t: r.ts, v: 100 * (1 - avail / r.value) });
+  }
+  const loadRows = rawSeries(db, "load1", "", readFrom, to, false);
+  const loadFull = loadRows.map((r) => ({ t: r.ts, v: r.value }));
+  const loadPerCoreFull = cpuCount && cpuCount > 0 ? loadFull.map((p) => ({ t: p.t, v: p.v / cpuCount })) : [];
+  const mounts = db.query(`SELECT DISTINCT mount FROM samples WHERE metric = 'disk_size_bytes' AND ts >= ? AND ts <= ? ORDER BY mount`).all(readFrom, to);
+  const disk = mounts.map((m) => {
+    const size = rawSeries(db, "disk_size_bytes", m.mount, readFrom, to, false);
+    const avail = rawSeries(db, "disk_avail_bytes", m.mount, readFrom, to, false);
+    const availMap = new Map(avail.map((r) => [r.ts, r.value]));
+    const full = [];
+    for (const r of size) {
+      const a = availMap.get(r.ts);
+      if (a === undefined || r.value <= 0)
+        continue;
+      full.push({ t: r.ts, v: 100 * (1 - a / r.value) });
+    }
+    const inRange = full.filter((p) => p.t >= from && p.t <= to);
+    return {
+      mount: m.mount,
+      sizeBytes: size.length ? size[size.length - 1].value : null,
+      series: downsample(inRange, 300),
+      kpi: kpiOf(full, from, to)
+    };
+  });
+  const inRange = (xs) => downsample(xs.filter((p) => p.t >= from && p.t <= to), 300);
+  return {
+    source: "node_exporter",
+    sampleIntervalMs: SAMPLE_INTERVAL_MS,
+    firstSampleAt: first.ts === null ? null : Number(first.ts),
+    cpuCount,
+    series: {
+      cpu_pct: inRange(cpuPctFull),
+      mem_pct: inRange(memPctFull),
+      load1: inRange(loadFull),
+      load_per_core: inRange(loadPerCoreFull)
+    },
+    disk,
+    kpi: {
+      cpu_pct: kpiOf(cpuPctFull, from, to),
+      mem_pct: kpiOf(memPctFull, from, to),
+      load_per_core: kpiOf(loadPerCoreFull, from, to)
+    }
+  };
+}
+var SAMPLE_INTERVAL_MS, RETENTION_MS, wdb = null, DISK_FSTYPES, samplerStarted = false, round1 = (v) => Math.round(v * 10) / 10;
+var init_metrics = __esm(() => {
+  init_limits();
+  SAMPLE_INTERVAL_MS = Number(process.env.LP_METRICS_INTERVAL_MS ?? 60000);
+  RETENTION_MS = LIMITS.AUDIT_RETENTION_MS;
+  DISK_FSTYPES = new Set(["ext4", "xfs", "btrfs"]);
+});
+
+// src/indexes.ts
+import { Database as Database3 } from "bun:sqlite";
 function openReadonly(key, path) {
   const cached = dbCache.get(key);
   if (cached)
@@ -351,7 +678,7 @@ function openReadonly(key, path) {
   if (!path) {
     throw new Error(`index "${key}" \u306EDB\u30D1\u30B9\u304C\u8A2D\u5B9A\u3055\u308C\u3066\u3044\u307E\u305B\u3093\uFF08\u74B0\u5883\u5909\u6570\u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044\uFF09`);
   }
-  const db = new Database2(path, { readonly: true });
+  const db = new Database3(path, { readonly: true });
   dbCache.set(key, db);
   return db;
 }
@@ -371,8 +698,9 @@ function getIndex(name) {
     throw new Error(`\u5B9A\u7FA9\u3055\u308C\u3066\u3044\u306A\u3044 index \u3067\u3059: ${name}`);
   return def;
 }
-var dbCache, BLOG_SERVICE = "blog", GO_SERVICE = "go", blogIndex, goIndex, INDEXES, DEFAULT_INDEX = "blog";
+var dbCache, BLOG_SERVICE = "blog", blogIndex, GO_SERVICE = "go", goIndex, SERVER_SERVICE = "server", serverIndex, INDEXES, DEFAULT_INDEX = "blog";
 var init_indexes = __esm(() => {
+  init_metrics();
   dbCache = new Map;
   blogIndex = {
     name: "blog",
@@ -405,52 +733,56 @@ var init_indexes = __esm(() => {
       }
     ]
   };
-goIndex = {
-  name: "go",
-  description: "itemhiroba view_events\uff08\u516c\u958b\u30da\u30fc\u30b8\u306e\u95b2\u89a7\u30fb\u8cfc\u5165\u30ea\u30f3\u30af\u306e\u30af\u30ea\u30c3\u30af\uff09",
-  service: GO_SERVICE,
-  openDb: () => openReadonly("go", process.env.GO_DB_PATH),
-  from: "view_events ve LEFT JOIN view_event_geo g ON g.view_event_id = ve.id",
-  timeExpr: "ve.created_at",
-  idExpr: "ve.id",
-  fields: {
-    service: { expr: `'${GO_SERVICE}'`, label: "\u30b5\u30fc\u30d3\u30b9" },
-    kind: { expr: "ve.kind", label: "\u7a2e\u5225" },
-    ip: { expr: "ve.ip", label: "IP\u30a2\u30c9\u30ec\u30b9" },
-    shop: { expr: "ve.slug", label: "\u30b7\u30e7\u30c3\u30d7" },
-    path: { expr: "ve.path", label: "\u30d1\u30b9" },
-    product: { expr: "ve.product_code", label: "\u5546\u54c1\u30b3\u30fc\u30c9" },
-    product_name: { expr: "ve.product_name", label: "\u5546\u54c1\u540d" },
-    via: { expr: "ve.via", label: "\u30ea\u30f3\u30af\u7a2e\u5225" },
-    target: { expr: "ve.target_host", label: "\u79fb\u52d5\u5148\u30db\u30b9\u30c8" },
-    referrer: { expr: "ve.referrer_host", label: "\u6d41\u5165\u5143" },
-    device: { expr: "ve.device", label: "\u30c7\u30d0\u30a4\u30b9" },
-    visitor: { expr: "ve.visitor_id", label: "\u8a2a\u554f\u8005ID" },
-    class: { expr: "ve.source_class", label: "\u767a\u751f\u6e90\u5206\u985e" },
-    country: { expr: "g.country_code", label: "\u56fd\uff08IP\u63a8\u5b9a\uff09" },
-    asn: { expr: "g.asn", label: "ASN\uff08IP\u63a8\u5b9a\uff09" },
-    asn_org: { expr: "g.asn_org", label: "ASN\u7d44\u7e54\uff08IP\u63a8\u5b9a\uff09" },
-  },
-  eventFields: ["service", "kind", "ip", "class", "country", "asn_org", "shop", "path", "product", "via", "referrer", "device", "visitor"],
-  notes: []
+  goIndex = {
+    name: "go",
+    description: "itemhiroba view_events\uFF08\u516C\u958B\u30DA\u30FC\u30B8\u306E\u95B2\u89A7\u30FB\u8CFC\u5165\u30EA\u30F3\u30AF\u306E\u30AF\u30EA\u30C3\u30AF\uFF09",
+    service: GO_SERVICE,
+    openDb: () => openReadonly("go", process.env.GO_DB_PATH),
+    from: "view_events ve LEFT JOIN view_event_geo g ON g.view_event_id = ve.id",
+    timeExpr: "ve.created_at",
+    idExpr: "ve.id",
+    fields: {
+      service: { expr: `'${GO_SERVICE}'`, label: "\u30B5\u30FC\u30D3\u30B9" },
+      kind: { expr: "ve.kind", label: "\u7A2E\u5225" },
+      ip: { expr: "ve.ip", label: "IP\u30A2\u30C9\u30EC\u30B9" },
+      shop: { expr: "ve.slug", label: "\u30B7\u30E7\u30C3\u30D7" },
+      path: { expr: "ve.path", label: "\u30D1\u30B9" },
+      product: { expr: "ve.product_code", label: "\u5546\u54C1\u30B3\u30FC\u30C9" },
+      product_name: { expr: "ve.product_name", label: "\u5546\u54C1\u540D" },
+      via: { expr: "ve.via", label: "\u30EA\u30F3\u30AF\u7A2E\u5225" },
+      target: { expr: "ve.target_host", label: "\u79FB\u52D5\u5148\u30DB\u30B9\u30C8" },
+      referrer: { expr: "ve.referrer_host", label: "\u6D41\u5165\u5143" },
+      device: { expr: "ve.device", label: "\u30C7\u30D0\u30A4\u30B9" },
+      visitor: { expr: "ve.visitor_id", label: "\u8A2A\u554F\u8005ID" },
+      class: { expr: "ve.source_class", label: "\u767A\u751F\u6E90\u5206\u985E" },
+      country: { expr: "g.country_code", label: "\u56FD\uFF08IP\u63A8\u5B9A\uFF09" },
+      asn: { expr: "g.asn", label: "ASN\uFF08IP\u63A8\u5B9A\uFF09" },
+      asn_org: { expr: "g.asn_org", label: "ASN\u7D44\u7E54\uFF08IP\u63A8\u5B9A\uFF09" }
+    },
+    eventFields: ["service", "kind", "ip", "class", "country", "asn_org", "shop", "path", "product", "via", "referrer", "device", "visitor"],
+    notes: []
+  };
+  serverIndex = {
+    name: "server",
+    description: "\u30B5\u30FC\u30D0\u30EA\u30BD\u30FC\u30B9\uFF08node_exporter \u304B\u30891\u5206\u9593\u9694\u3067\u53CE\u96C6\u3057\u305F\u751F\u30B5\u30F3\u30D7\u30EB\uFF09",
+    service: SERVER_SERVICE,
+    openDb: () => openReadonly("server", metricsDbPath()),
+    from: "samples s",
+    timeExpr: "s.ts",
+    idExpr: "s.rowid",
+    fields: {
+      service: { expr: `'${SERVER_SERVICE}'`, label: "\u30B5\u30FC\u30D3\u30B9" },
+      metric: { expr: "s.metric", label: "\u30E1\u30C8\u30EA\u30AF\u30B9" },
+      value: { expr: "CAST(s.value AS TEXT)", label: "\u5024" },
+      mount: { expr: "s.mount", label: "\u30DE\u30A6\u30F3\u30C8" }
+    },
+    eventFields: ["service", "metric", "value", "mount"],
+    notes: []
   };
   INDEXES = {
     blog: blogIndex,
-    go: goIndex
-  };
-});
-
-// src/limits.ts
-var LIMITS;
-var init_limits = __esm(() => {
-  LIMITS = {
-    MAX_RANGE_MS: 365 * 86400000,
-    MAX_EVENT_ROWS: 1e4,
-    SEARCH_PAGE_LIMIT: 200,
-    QUERY_TIMEOUT_MS: 1e4,
-    MAX_CONCURRENT_SEARCHES: 4,
-    AUDIT_RETENTION_MS: 30 * 86400000,
-    AUDIT_PURGE_INTERVAL_MS: 24 * 3600000
+    go: goIndex,
+    server: serverIndex
   };
 });
 
@@ -1007,7 +1339,7 @@ var init_engine = __esm(() => {
 
 // server.ts
 import { existsSync as existsSync2 } from "fs";
-import { join as join2, normalize } from "path";
+import { join as join3, normalize } from "path";
 
 // src/auth.ts
 import { Database } from "bun:sqlite";
@@ -1093,7 +1425,7 @@ init_engine();
 init_limits();
 init_spl();
 import { existsSync } from "fs";
-import { dirname, join } from "path";
+import { dirname as dirname2, join as join2 } from "path";
 import { fileURLToPath } from "url";
 
 class SearchTimeoutError extends Error {
@@ -1125,10 +1457,10 @@ function workerPath() {
   const candidates = [];
   const argv1 = process.argv[1];
   if (argv1)
-    candidates.push(join(dirname(argv1), "search-worker.mjs"));
-  const here = dirname(fileURLToPath(import.meta.url));
-  candidates.push(join(here, "search-worker.mjs"));
-  candidates.push(join(here, "search-worker.ts"));
+    candidates.push(join2(dirname2(argv1), "search-worker.mjs"));
+  const here = dirname2(fileURLToPath(import.meta.url));
+  candidates.push(join2(here, "search-worker.mjs"));
+  candidates.push(join2(here, "search-worker.ts"));
   for (const c of candidates)
     if (existsSync(c))
       return c;
@@ -1224,18 +1556,18 @@ init_limits();
 
 // src/store.ts
 init_limits();
-import { Database as Database3 } from "bun:sqlite";
-import { mkdirSync } from "fs";
-import { dirname as dirname2 } from "path";
+import { Database as Database4 } from "bun:sqlite";
+import { mkdirSync as mkdirSync2 } from "fs";
+import { dirname as dirname3 } from "path";
 var db = null;
 function ownDb() {
   if (db)
     return db;
   const path = process.env.LP_DB_PATH ?? "data/log-platform.db";
   if (path !== ":memory:") {
-    mkdirSync(dirname2(path), { recursive: true });
+    mkdirSync2(dirname3(path), { recursive: true });
   }
-  db = new Database3(path, { create: true });
+  db = new Database4(path, { create: true });
   db.exec(`
     CREATE TABLE IF NOT EXISTS saved_searches (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1385,6 +1717,136 @@ function purgeAuditLog(now = Date.now()) {
 }
 
 // src/api.ts
+init_metrics();
+
+// src/alerts.ts
+var ALERT_METRICS = {
+  cpu_pct: { label: "CPU\u4F7F\u7528\u7387", unit: "%" },
+  mem_pct: { label: "\u30E1\u30E2\u30EA\u4F7F\u7528\u7387", unit: "%" },
+  disk_pct: { label: "\u30C7\u30A3\u30B9\u30AF\u4F7F\u7528\u7387", unit: "%" },
+  load_per_core: { label: "\u30ED\u30FC\u30C9\u5E73\u5747\uFF081\u5206\u30FB\u30B3\u30A2\u3042\u305F\u308A\uFF09", unit: "" }
+};
+var DEFAULT_ALERT_SETTINGS = {
+  rules: [
+    {
+      id: "cpu",
+      label: "CPU\u4F7F\u7528\u7387",
+      metric: "cpu_pct",
+      warn: 90,
+      crit: 97,
+      durationMin: 5,
+      enabled: true
+    },
+    {
+      id: "mem",
+      label: "\u30E1\u30E2\u30EA\u4F7F\u7528\u7387",
+      metric: "mem_pct",
+      warn: 90,
+      crit: 95,
+      durationMin: 0,
+      enabled: true
+    },
+    {
+      id: "disk-root",
+      label: "\u30C7\u30A3\u30B9\u30AF\u4F7F\u7528\u7387\uFF08/\uFF09",
+      metric: "disk_pct",
+      mount: "/",
+      warn: 85,
+      crit: 95,
+      durationMin: 0,
+      enabled: true
+    },
+    {
+      id: "load",
+      label: "\u30ED\u30FC\u30C9\u5E73\u5747\uFF08\u30B3\u30A2\u3042\u305F\u308A\uFF09",
+      metric: "load_per_core",
+      warn: 1,
+      crit: 1.5,
+      durationMin: 5,
+      enabled: true
+    }
+  ],
+  updatedAt: 0
+};
+function ensureTable() {
+  ownDb().exec(`
+    CREATE TABLE IF NOT EXISTS alert_settings (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      settings TEXT NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+  `);
+}
+function getAlertSettings() {
+  ensureTable();
+  const row = ownDb().query(`SELECT settings, updated_at AS updatedAt FROM alert_settings WHERE id = 1`).get();
+  if (!row)
+    return structuredClone(DEFAULT_ALERT_SETTINGS);
+  try {
+    const parsed = JSON.parse(row.settings);
+    return { rules: parsed.rules, updatedAt: Number(row.updatedAt) };
+  } catch {
+    return structuredClone(DEFAULT_ALERT_SETTINGS);
+  }
+}
+function numOrNull(v, field) {
+  if (v === null || v === undefined || v === "")
+    return null;
+  const n = Number(v);
+  if (!Number.isFinite(n) || n < 0 || n > 1e5) {
+    throw new Error(`${field} \u304C\u4E0D\u6B63\u3067\u3059`);
+  }
+  return n;
+}
+function validateAlertSettings(input) {
+  if (!input || typeof input !== "object") {
+    throw new Error("\u30A2\u30E9\u30FC\u30C8\u8A2D\u5B9A\u304C\u4E0D\u6B63\u3067\u3059");
+  }
+  const rulesIn = input.rules;
+  if (!Array.isArray(rulesIn) || rulesIn.length === 0 || rulesIn.length > 20) {
+    throw new Error("\u30EB\u30FC\u30EB\u306F1\u301C20\u4EF6\u3067\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044");
+  }
+  const rules = rulesIn.map((r, i) => {
+    const rr = r ?? {};
+    const metric = typeof rr.metric === "string" ? rr.metric : "";
+    if (!ALERT_METRICS[metric]) {
+      throw new Error(`\u672A\u77E5\u306E\u76E3\u8996\u9805\u76EE\u3067\u3059: ${metric}`);
+    }
+    const warn = numOrNull(rr.warn, "\u8B66\u544A\u3057\u304D\u3044\u5024");
+    const crit = numOrNull(rr.crit, "\u5371\u967A\u3057\u304D\u3044\u5024");
+    if (warn === null && crit === null) {
+      throw new Error("\u8B66\u544A\u304B\u5371\u967A\u306E\u3069\u3061\u3089\u304B\u306E\u3057\u304D\u3044\u5024\u304C\u5FC5\u8981\u3067\u3059");
+    }
+    if (warn !== null && crit !== null && crit <= warn) {
+      throw new Error("\u5371\u967A\u3057\u304D\u3044\u5024\u306F\u8B66\u544A\u3057\u304D\u3044\u5024\u3088\u308A\u5927\u304D\u304F\u3057\u3066\u304F\u3060\u3055\u3044");
+    }
+    const durationMin = Number(rr.durationMin ?? 0);
+    if (!Number.isFinite(durationMin) || durationMin < 0 || durationMin > 120) {
+      throw new Error("\u7D99\u7D9A\u6642\u9593\uFF08\u5206\uFF09\u304C\u4E0D\u6B63\u3067\u3059");
+    }
+    return {
+      id: typeof rr.id === "string" && rr.id ? rr.id : `rule-${i + 1}`,
+      label: typeof rr.label === "string" && rr.label.trim() ? rr.label.trim().slice(0, 40) : ALERT_METRICS[metric].label,
+      metric,
+      mount: metric === "disk_pct" ? typeof rr.mount === "string" && rr.mount ? rr.mount : "/" : undefined,
+      warn,
+      crit,
+      durationMin,
+      enabled: rr.enabled !== false
+    };
+  });
+  return { rules, updatedAt: Date.now() };
+}
+function saveAlertSettings(settings) {
+  ensureTable();
+  const now = Date.now();
+  ownDb().query(`INSERT INTO alert_settings (id, settings, updated_at) VALUES (1, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET settings = excluded.settings, updated_at = excluded.updated_at`).run(JSON.stringify({ rules: settings.rules }), now);
+  return { rules: settings.rules, updatedAt: now };
+}
+
+// src/api.ts
+init_indexes();
 function json(body, status = 200, headers = {}) {
   return new Response(JSON.stringify(body), {
     status,
@@ -1573,6 +2035,28 @@ async function handleApi(req, url) {
         }
       });
     }
+    if (path === "/api/monitor/metrics" && method === "GET") {
+      const { from, to } = periodOf({
+        from: Number(url.searchParams.get("from")),
+        to: Number(url.searchParams.get("to"))
+      });
+      return json(queryMetrics(from, to));
+    }
+    if (path === "/api/monitor/access" && method === "GET") {
+      const { from, to } = periodOf({
+        from: Number(url.searchParams.get("from")),
+        to: Number(url.searchParams.get("to"))
+      });
+      return json(queryAccess(from, to));
+    }
+    if (path === "/api/alerts/settings" && method === "GET") {
+      return json({ settings: getAlertSettings() });
+    }
+    if (path === "/api/alerts/settings" && method === "PUT") {
+      const body = await readBody(req);
+      const settings = validateAlertSettings(body.settings ?? body);
+      return json({ settings: saveAlertSettings(settings) });
+    }
     if (path === "/api/saved" && method === "GET") {
       return json({ saved: listSavedSearches(user.id) });
     }
@@ -1624,18 +2108,123 @@ async function handleApi(req, url) {
     return errorResponse(e);
   }
 }
+var BUCKET_STEPS_MS = [
+  60000,
+  300000,
+  900000,
+  1800000,
+  3600000,
+  21600000,
+  86400000
+];
+function bucketFor(rangeMs) {
+  for (const step of BUCKET_STEPS_MS) {
+    if (rangeMs / step <= 180)
+      return step;
+  }
+  return BUCKET_STEPS_MS[BUCKET_STEPS_MS.length - 1];
+}
+function fillSeries(rows, from, to, bucket) {
+  const counts = new Map;
+  for (const r of rows) {
+    const t = Number(r.bk) * bucket;
+    counts.set(t, (counts.get(t) ?? 0) + Number(r.c));
+  }
+  const out = [];
+  const start = Math.floor(from / bucket) * bucket;
+  for (let t = start;t < to; t += bucket) {
+    out.push({ t, v: counts.get(t) ?? 0 });
+  }
+  return out;
+}
+var UNAVAILABLE_SERVICES = [
+  { name: "motion", label: "Motion\uFF08\u30E1\u30E2\uFF09" },
+  { name: "board", label: "board\uFF08\u63B2\u793A\u677F\uFF09" },
+  { name: "books", label: "books\uFF08\u5171\u901A\u672C\u68DA\uFF09" },
+  { name: "bridge", label: "bridge\uFF08\u30A8\u30FC\u30B8\u30A7\u30F3\u30C8\u9023\u643A\uFF09" }
+];
+var TOP_BLOGS = 8;
+function queryAccess(from, to) {
+  const bucket = bucketFor(to - from);
+  const span = to - from;
+  const prevFrom = from - span;
+  const unavailable = [...UNAVAILABLE_SERVICES];
+  const services = [];
+  let blogs = [];
+  let otherBlogs = null;
+  try {
+    const db = getIndex("blog").openDb();
+    const fromClause = "view_events ve JOIN articles a ON a.id = ve.article_id JOIN blogs b ON b.id = coalesce(a.blog_id, 1)";
+    const totalRows = db.query(`SELECT CAST(ve.created_at / ? AS INTEGER) AS bk, COUNT(*) AS c FROM ${fromClause} WHERE ve.created_at >= ? AND ve.created_at < ? GROUP BY bk`).all(bucket, from, to);
+    const total = totalRows.reduce((s, r) => s + Number(r.c), 0);
+    const prevRow = db.query(`SELECT COUNT(*) AS c FROM ${fromClause} WHERE ve.created_at >= ? AND ve.created_at < ?`).get(prevFrom, from);
+    services.push({
+      name: "blog",
+      label: "\u30D6\u30ED\u30B0\uFF08\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9\uFF09",
+      total,
+      prevTotal: Number(prevRow.c),
+      series: fillSeries(totalRows, from, to, bucket)
+    });
+    const perBlog = db.query(`SELECT CAST(ve.created_at / ? AS INTEGER) AS bk, b.slug AS slug, COUNT(*) AS c FROM ${fromClause} WHERE ve.created_at >= ? AND ve.created_at < ? GROUP BY bk, b.slug`).all(bucket, from, to);
+    const bySlug = new Map;
+    const totals = new Map;
+    for (const r of perBlog) {
+      const slug = String(r.slug ?? "");
+      if (!bySlug.has(slug))
+        bySlug.set(slug, []);
+      bySlug.get(slug).push(r);
+      totals.set(slug, (totals.get(slug) ?? 0) + Number(r.c));
+    }
+    const ranked = [...totals.entries()].sort((a, b2) => b2[1] - a[1]);
+    const top = ranked.slice(0, TOP_BLOGS);
+    blogs = top.map(([slug, t]) => ({
+      slug,
+      total: t,
+      series: fillSeries(bySlug.get(slug) ?? [], from, to, bucket)
+    }));
+    const rest = ranked.slice(TOP_BLOGS);
+    if (rest.length > 0) {
+      const restRows = [];
+      for (const [slug] of rest)
+        restRows.push(...bySlug.get(slug) ?? []);
+      otherBlogs = {
+        total: rest.reduce((s, [, t]) => s + t, 0),
+        series: fillSeries(restRows, from, to, bucket)
+      };
+    }
+  } catch {
+    unavailable.push({ name: "blog", label: "\u30D6\u30ED\u30B0\uFF08\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9\uFF09" });
+  }
+  try {
+    const db = getIndex("go").openDb();
+    const totalRows = db.query(`SELECT CAST(ve.created_at / ? AS INTEGER) AS bk, COUNT(*) AS c FROM view_events ve WHERE ve.created_at >= ? AND ve.created_at < ? GROUP BY bk`).all(bucket, from, to);
+    const total = totalRows.reduce((s, r) => s + Number(r.c), 0);
+    const prevRow = db.query(`SELECT COUNT(*) AS c FROM view_events ve WHERE ve.created_at >= ? AND ve.created_at < ?`).get(prevFrom, from);
+    services.push({
+      name: "go",
+      label: "itemhiroba\uFF08go\uFF09",
+      total,
+      prevTotal: Number(prevRow.c),
+      series: fillSeries(totalRows, from, to, bucket)
+    });
+  } catch {
+    unavailable.push({ name: "go", label: "itemhiroba\uFF08go\uFF09" });
+  }
+  return { bucketMs: bucket, services, blogs, otherBlogs, unavailable };
+}
 
 // server.ts
+init_metrics();
 init_limits();
 function resolveClientDist() {
   if (process.env.LP_CLIENT_DIST)
     return process.env.LP_CLIENT_DIST;
   const candidates = [
-    join2(import.meta.dir, "client-dist"),
-    join2(import.meta.dir, "..", "client-dist")
+    join3(import.meta.dir, "client-dist"),
+    join3(import.meta.dir, "..", "client-dist")
   ];
   for (const c of candidates) {
-    if (existsSync2(join2(c, "index.html")))
+    if (existsSync2(join3(c, "index.html")))
       return c;
   }
   return candidates[0];
@@ -1671,14 +2260,14 @@ async function serveStatic(pathname) {
   const safe = normalize(rel);
   if (safe.startsWith(".."))
     return new Response("not found", { status: 404 });
-  const file = Bun.file(join2(CLIENT_DIST, safe));
+  const file = Bun.file(join3(CLIENT_DIST, safe));
   if (await file.exists()) {
     const ext = safe.slice(safe.lastIndexOf("."));
     return new Response(file, {
       headers: { "content-type": MIME[ext] ?? "application/octet-stream" }
     });
   }
-  const index = Bun.file(join2(CLIENT_DIST, "index.html"));
+  const index = Bun.file(join3(CLIENT_DIST, "index.html"));
   if (await index.exists()) {
     return new Response(index, {
       headers: { "content-type": MIME[".html"] }
@@ -1719,6 +2308,11 @@ if (import.meta.main) {
     }
   }, LIMITS.AUDIT_PURGE_INTERVAL_MS);
   purgeTimer.unref?.();
+  try {
+    startMetricsSampler();
+  } catch (e) {
+    console.error("metrics sampler failed to start", e);
+  }
   Bun.serve({ port, fetch: handleRequest });
   console.log(`parumenn log platform listening on :${port}`);
 }

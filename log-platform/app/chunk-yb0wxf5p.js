@@ -23667,7 +23667,7 @@ var require_jsx_dev_runtime = __commonJS(function(exports, module) {
 var import_client = __toESM(require_client(), 1);
 
 // client/src/App.tsx
-var import_react7 = __toESM(require_react(), 1);
+var import_react8 = __toESM(require_react(), 1);
 
 // client/src/api.ts
 class ApiError extends Error {
@@ -23725,7 +23725,14 @@ var api = {
     method: "PUT",
     body: JSON.stringify({ definition })
   }),
-  deleteDashboard: (id) => call(`/api/dashboards/${id}`, { method: "DELETE" })
+  deleteDashboard: (id) => call(`/api/dashboards/${id}`, { method: "DELETE" }),
+  monitorMetrics: (from, to) => call(`/api/monitor/metrics?from=${from}&to=${to}`),
+  monitorAccess: (from, to) => call(`/api/monitor/access?from=${from}&to=${to}`),
+  alertSettings: () => call("/api/alerts/settings"),
+  saveAlertSettings: (settings) => call("/api/alerts/settings", {
+    method: "PUT",
+    body: JSON.stringify({ settings })
+  })
 };
 var regionNames = (() => {
   try {
@@ -24349,8 +24356,8 @@ function colorAt(i) {
 var W2 = 720;
 var H2 = 220;
 var PAD = { l: 44, r: 8, t: 10, b: 22 };
-function scales(labels, series) {
-  const max = Math.max(1, ...series.flatMap((s) => s.data));
+function scales(labels, series, maxOverride) {
+  const max = maxOverride && maxOverride > 0 ? maxOverride : Math.max(1, ...series.flatMap((s) => s.data));
   const iw = W2 - PAD.l - PAD.r;
   const ih = H2 - PAD.t - PAD.b;
   const x = (i) => PAD.l + (labels.length <= 1 ? iw / 2 : i / (labels.length - 1) * iw);
@@ -24403,9 +24410,10 @@ function LineChart({
   labels,
   series,
   area,
-  zeroMode = "skip"
+  zeroMode = "skip",
+  yMax
 }) {
-  const { max, x, y } = scales(labels, series);
+  const { max, x, y } = scales(labels, series, yMax);
   return /* @__PURE__ */ jsx_dev_runtime4.jsxDEV("div", {
     children: [
       /* @__PURE__ */ jsx_dev_runtime4.jsxDEV("svg", {
@@ -24455,6 +24463,61 @@ function LineChart({
                     ]
                   }, undefined, true, undefined, this)
                 }, p.i, false, undefined, this))
+              ]
+            }, s.name, true, undefined, this);
+          })
+        ]
+      }, undefined, true, undefined, this),
+      /* @__PURE__ */ jsx_dev_runtime4.jsxDEV(Legend, {
+        series
+      }, undefined, false, undefined, this)
+    ]
+  }, undefined, true, undefined, this);
+}
+function StackedAreaChart({
+  labels,
+  series,
+  yMax
+}) {
+  const cum = [];
+  series.forEach((s, j) => {
+    cum.push(s.data.map((v, i) => v + (j > 0 ? cum[j - 1][i] : 0)));
+  });
+  const totals = labels.map((_, i) => series.length ? cum[series.length - 1][i] : 0);
+  const { max, x, y } = scales(labels, [{ name: "", data: totals }], yMax);
+  return /* @__PURE__ */ jsx_dev_runtime4.jsxDEV("div", {
+    children: [
+      /* @__PURE__ */ jsx_dev_runtime4.jsxDEV("svg", {
+        viewBox: `0 0 ${W2} ${H2}`,
+        className: "chart",
+        children: [
+          /* @__PURE__ */ jsx_dev_runtime4.jsxDEV(Axes, {
+            labels,
+            max,
+            x,
+            y
+          }, undefined, false, undefined, this),
+          series.map((s, j) => ({ s, j })).reverse().map(({ s, j }) => {
+            const top = labels.map((_, i) => [x(i), y(cum[j][i])]);
+            const bottom = labels.map((_, i) => [x(i), y(j > 0 ? cum[j - 1][i] : 0)]);
+            const pts = [...top, ...bottom.reverse()].map(([px, py]) => `${px},${py}`).join(" ");
+            return /* @__PURE__ */ jsx_dev_runtime4.jsxDEV("g", {
+              children: [
+                /* @__PURE__ */ jsx_dev_runtime4.jsxDEV("polygon", {
+                  points: pts,
+                  fill: colorAt(j),
+                  opacity: 0.72,
+                  children: /* @__PURE__ */ jsx_dev_runtime4.jsxDEV("title", {
+                    children: s.name
+                  }, undefined, false, undefined, this)
+                }, undefined, false, undefined, this),
+                /* @__PURE__ */ jsx_dev_runtime4.jsxDEV("path", {
+                  d: linePath(top),
+                  fill: "none",
+                  stroke: colorAt(j),
+                  strokeWidth: 1.2,
+                  strokeLinejoin: "round"
+                }, undefined, false, undefined, this)
               ]
             }, s.name, true, undefined, this);
           })
@@ -26233,8 +26296,731 @@ function DashboardsPage() {
   }, undefined, true, undefined, this);
 }
 
-// client/src/App.tsx
+// client/src/Monitor.tsx
+var import_react7 = __toESM(require_react(), 1);
 var jsx_dev_runtime8 = __toESM(require_jsx_dev_runtime(), 1);
+var PRESET_KEYS = ["15m", "1h", "4h", "24h", "7d"];
+var METRIC_LABELS = {
+  cpu_pct: "CPU使用率（%）",
+  mem_pct: "メモリ使用率（%）",
+  disk_pct: "ディスク使用率（%）",
+  load_per_core: "ロード平均（コアあたり）"
+};
+function pickSeries(m, rule) {
+  switch (rule.metric) {
+    case "cpu_pct":
+      return m.series.cpu_pct;
+    case "mem_pct":
+      return m.series.mem_pct;
+    case "load_per_core":
+      return m.series.load_per_core;
+    case "disk_pct": {
+      const d = m.disk.find((x) => x.mount === (rule.mount ?? "/")) ?? m.disk[0];
+      return d ? d.series : [];
+    }
+    default:
+      return [];
+  }
+}
+function evaluateAlerts(settings, m, now = Date.now()) {
+  const out = [];
+  for (const rule of settings.rules) {
+    if (!rule.enabled)
+      continue;
+    const series = pickSeries(m, rule);
+    if (series.length === 0)
+      continue;
+    const latest = series[series.length - 1];
+    if (now - latest.t > 3 * 60000)
+      continue;
+    const durMs = rule.durationMin * 60000;
+    if (durMs > 0 && series[0].t > latest.t - durMs + 90000) {
+      continue;
+    }
+    const windowPts = series.filter((p) => p.t >= latest.t - durMs);
+    if (windowPts.length === 0)
+      continue;
+    const allAbove = (th) => windowPts.every((p) => p.v >= th);
+    if (rule.crit !== null && allAbove(rule.crit)) {
+      out.push({ rule, severity: "crit", current: latest.v });
+    } else if (rule.warn !== null && allAbove(rule.warn)) {
+      out.push({ rule, severity: "warn", current: latest.v });
+    }
+  }
+  return out;
+}
+function beep(ctx, freq, startAt, dur, peak = 0.06) {
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = "square";
+  osc.frequency.value = freq;
+  gain.gain.setValueAtTime(0, startAt);
+  gain.gain.linearRampToValueAtTime(peak, startAt + 0.02);
+  gain.gain.setValueAtTime(peak, startAt + dur - 0.03);
+  gain.gain.linearRampToValueAtTime(0, startAt + dur);
+  osc.connect(gain).connect(ctx.destination);
+  osc.start(startAt);
+  osc.stop(startAt + dur + 0.05);
+}
+function playPattern(ctx, severity) {
+  const t0 = ctx.currentTime + 0.05;
+  if (severity === "crit") {
+    for (let i = 0;i < 3; i++) {
+      beep(ctx, 880, t0 + i * 0.45, 0.18);
+      beep(ctx, 620, t0 + i * 0.45 + 0.22, 0.18);
+    }
+  } else {
+    beep(ctx, 660, t0, 0.2);
+    beep(ctx, 660, t0 + 0.3, 0.2);
+  }
+}
+function fmtTimeLabel(t, rangeMs) {
+  const d = new Date(t);
+  const p = (n) => String(n).padStart(2, "0");
+  if (rangeMs > 2 * 86400000)
+    return `${d.getMonth() + 1}/${d.getDate()}`;
+  if (rangeMs > 86400000) {
+    return `${d.getMonth() + 1}/${d.getDate()} ${p(d.getHours())}:00`;
+  }
+  return `${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+function toChartData(points, rangeMs) {
+  return {
+    labels: points.map((p) => fmtTimeLabel(p.t, rangeMs)),
+    data: points.map((p) => Math.round(p.v * 10) / 10)
+  };
+}
+function fmtBytes(v) {
+  if (v === null)
+    return "—";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let x = v;
+  let i = 0;
+  while (x >= 1024 && i < units.length - 1) {
+    x /= 1024;
+    i += 1;
+  }
+  return `${x.toFixed(x >= 100 ? 0 : 1)} ${units[i]}`;
+}
+function KpiTile({
+  label,
+  value,
+  unit,
+  delta,
+  deltaLabel,
+  state,
+  sub
+}) {
+  return /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+    className: `mon-kpi mon-kpi-${state}`,
+    children: [
+      /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+        className: "mon-kpi-label",
+        children: label
+      }, undefined, false, undefined, this),
+      /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+        className: "mon-kpi-value",
+        children: [
+          value,
+          unit && /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("span", {
+            className: "mon-kpi-unit",
+            children: unit
+          }, undefined, false, undefined, this)
+        ]
+      }, undefined, true, undefined, this),
+      /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+        className: "mon-kpi-delta",
+        children: [
+          delta === null ? /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("span", {
+            className: "mon-dim",
+            children: "前期間データなし"
+          }, undefined, false, undefined, this) : /* @__PURE__ */ jsx_dev_runtime8.jsxDEV(jsx_dev_runtime8.Fragment, {
+            children: [
+              /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("span", {
+                className: delta >= 0 ? "mon-up" : "mon-down",
+                children: [
+                  delta >= 0 ? "↗" : "↘",
+                  " ",
+                  Math.abs(delta)
+                ]
+              }, undefined, true, undefined, this),
+              /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("span", {
+                className: "mon-dim",
+                children: [
+                  " ",
+                  deltaLabel
+                ]
+              }, undefined, true, undefined, this)
+            ]
+          }, undefined, true, undefined, this),
+          sub && /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+            className: "mon-dim",
+            children: sub
+          }, undefined, false, undefined, this)
+        ]
+      }, undefined, true, undefined, this)
+    ]
+  }, undefined, true, undefined, this);
+}
+function deltaPct(cur, prev) {
+  if (!prev)
+    return null;
+  return Math.round((cur - prev) / prev * 1000) / 10;
+}
+function MonitorPage() {
+  const [preset, setPreset] = import_react7.useState("24h");
+  const [refreshSec, setRefreshSec] = import_react7.useState(30);
+  const [metrics, setMetrics] = import_react7.useState(null);
+  const [tail, setTail] = import_react7.useState(null);
+  const [access, setAccess] = import_react7.useState(null);
+  const [error, setError] = import_react7.useState(null);
+  const [updatedAt, setUpdatedAt] = import_react7.useState(null);
+  const [settings, setSettings] = import_react7.useState(null);
+  const [draft, setDraft] = import_react7.useState(null);
+  const [showSettings, setShowSettings] = import_react7.useState(false);
+  const [saveMsg, setSaveMsg] = import_react7.useState(null);
+  const [saving, setSaving] = import_react7.useState(false);
+  const [soundOn, setSoundOn] = import_react7.useState(false);
+  const [muted, setMuted] = import_react7.useState(false);
+  const audioRef = import_react7.useRef(null);
+  const load = import_react7.useCallback(async () => {
+    try {
+      const range = rangeForPreset(preset);
+      const [m, a] = await Promise.all([
+        api.monitorMetrics(range.from, range.to),
+        api.monitorAccess(range.from, range.to)
+      ]);
+      setMetrics(m);
+      setAccess(a);
+      setError(null);
+      setUpdatedAt(Date.now());
+      const maxDur = Math.max(70, ...settings?.rules.map((r) => r.durationMin + 15) ?? [70]);
+      const now = Date.now();
+      const t = await api.monitorMetrics(now - maxDur * 60000, now).catch(() => null);
+      if (t)
+        setTail(t);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "読み込みに失敗しました");
+    }
+  }, [preset, settings]);
+  import_react7.useEffect(() => {
+    load();
+  }, [load]);
+  useAutoRefresh(refreshSec, load);
+  import_react7.useEffect(() => {
+    api.alertSettings().then((r) => {
+      setSettings(r.settings);
+      setDraft(structuredClone(r.settings));
+    }).catch(() => {
+      return;
+    });
+  }, []);
+  const activeAlerts = import_react7.useMemo(() => {
+    if (!settings || !tail)
+      return [];
+    return evaluateAlerts(settings, tail);
+  }, [settings, tail]);
+  import_react7.useEffect(() => {
+    if (!soundOn || muted || activeAlerts.length === 0 || !updatedAt)
+      return;
+    const ctx = audioRef.current;
+    if (!ctx)
+      return;
+    playPattern(ctx, activeAlerts.some((a) => a.severity === "crit") ? "crit" : "warn");
+  }, [activeAlerts, updatedAt, soundOn, muted]);
+  const enableSound = () => {
+    if (!audioRef.current) {
+      audioRef.current = new AudioContext;
+    }
+    audioRef.current.resume();
+    setSoundOn(true);
+    setMuted(false);
+    playPattern(audioRef.current, "warn");
+  };
+  const testSound = () => {
+    if (!audioRef.current)
+      enableSound();
+    if (audioRef.current)
+      playPattern(audioRef.current, "crit");
+  };
+  const alertStateFor = (metric, mount) => {
+    let s = "ok";
+    for (const a of activeAlerts) {
+      if (a.rule.metric !== metric)
+        continue;
+      if (metric === "disk_pct" && (a.rule.mount ?? "/") !== (mount ?? "/")) {
+        continue;
+      }
+      if (a.severity === "crit")
+        return "crit";
+      s = "warn";
+    }
+    return s;
+  };
+  const rangeMs = metrics ? rangeForPreset(preset).to - rangeForPreset(preset).from : 0;
+  const rootDisk = metrics?.disk.find((d) => d.mount === "/") ?? metrics?.disk[0];
+  const accessTotal = access?.services.reduce((s, x) => s + x.total, 0) ?? 0;
+  const accessPrev = access?.services.reduce((s, x) => s + x.prevTotal, 0) ?? 0;
+  const saveSettings = async () => {
+    if (!draft)
+      return;
+    setSaving(true);
+    setSaveMsg(null);
+    try {
+      const r = await api.saveAlertSettings(draft);
+      setSettings(r.settings);
+      setDraft(structuredClone(r.settings));
+      setSaveMsg("保存しました。この画面にも即時反映されています。");
+    } catch (e) {
+      setSaveMsg(e instanceof Error ? `保存に失敗しました: ${e.message}` : "保存に失敗しました");
+    } finally {
+      setSaving(false);
+    }
+  };
+  const updateRule = (idx, patch) => {
+    setDraft((d) => d ? {
+      ...d,
+      rules: d.rules.map((r, i) => i === idx ? { ...r, ...patch } : r)
+    } : d);
+    setSaveMsg(null);
+  };
+  return /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+    className: "monitor",
+    children: [
+      /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+        className: "mon-toolbar",
+        children: [
+          /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+            className: "mon-presets",
+            children: PRESET_KEYS.map((k) => /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("button", {
+              type: "button",
+              className: preset === k ? "sel" : "",
+              onClick: () => setPreset(k),
+              children: rangeForPreset(k).label
+            }, k, false, undefined, this))
+          }, undefined, false, undefined, this),
+          /* @__PURE__ */ jsx_dev_runtime8.jsxDEV(AutoRefreshSelect, {
+            value: refreshSec,
+            onChange: setRefreshSec
+          }, undefined, false, undefined, this),
+          /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("span", {
+            className: "mon-updated",
+            children: updatedAt ? `最終更新 ${new Date(updatedAt).toLocaleTimeString("ja-JP")}` : "読み込み中…"
+          }, undefined, false, undefined, this),
+          /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+            className: "mon-sound",
+            children: [
+              !soundOn ? /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("button", {
+                type: "button",
+                onClick: enableSound,
+                children: "アラート音を有効化"
+              }, undefined, false, undefined, this) : /* @__PURE__ */ jsx_dev_runtime8.jsxDEV(jsx_dev_runtime8.Fragment, {
+                children: [
+                  /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("button", {
+                    type: "button",
+                    onClick: () => setMuted((v) => !v),
+                    children: muted ? "ミュート解除" : "ミュート"
+                  }, undefined, false, undefined, this),
+                  /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("button", {
+                    type: "button",
+                    onClick: testSound,
+                    children: "テスト音"
+                  }, undefined, false, undefined, this)
+                ]
+              }, undefined, true, undefined, this),
+              /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("button", {
+                type: "button",
+                onClick: () => setShowSettings((v) => !v),
+                children: "アラート設定"
+              }, undefined, false, undefined, this)
+            ]
+          }, undefined, true, undefined, this)
+        ]
+      }, undefined, true, undefined, this),
+      error && /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+        className: "mon-error",
+        children: error
+      }, undefined, false, undefined, this),
+      activeAlerts.length > 0 && /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+        className: `mon-alertbar ${activeAlerts.some((a) => a.severity === "crit") ? "mon-alertbar-crit" : "mon-alertbar-warn"}`,
+        children: activeAlerts.map((a) => /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+          className: "mon-alertbar-row",
+          children: [
+            /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("strong", {
+              children: [
+                a.severity === "crit" ? "危険" : "警告",
+                ": ",
+                a.rule.label
+              ]
+            }, undefined, true, undefined, this),
+            /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("span", {
+              children: [
+                "現在値 ",
+                Math.round(a.current * 10) / 10,
+                a.rule.metric === "load_per_core" ? "" : "%",
+                "（しきい値",
+                " ",
+                a.severity === "crit" ? a.rule.crit : a.rule.warn,
+                a.rule.durationMin > 0 ? `・${a.rule.durationMin}分継続` : "",
+                "）"
+              ]
+            }, undefined, true, undefined, this)
+          ]
+        }, a.rule.id, true, undefined, this))
+      }, undefined, false, undefined, this),
+      metrics && metrics.firstSampleAt === null && /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+        className: "mon-note",
+        children: "サーバリソースのデータはまだありません。収集は開始されており、最初のサンプルが入ると表示されます。"
+      }, undefined, false, undefined, this),
+      metrics && /* @__PURE__ */ jsx_dev_runtime8.jsxDEV(jsx_dev_runtime8.Fragment, {
+        children: [
+          /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+            className: "mon-kpis",
+            children: [
+              /* @__PURE__ */ jsx_dev_runtime8.jsxDEV(KpiTile, {
+                label: "CPU使用率（現在）",
+                value: metrics.kpi.cpu_pct.current === null ? "—" : String(metrics.kpi.cpu_pct.current),
+                unit: "%",
+                delta: metrics.kpi.cpu_pct.delta,
+                deltaLabel: "pt（期間平均 vs 前期間）",
+                state: alertStateFor("cpu_pct")
+              }, undefined, false, undefined, this),
+              /* @__PURE__ */ jsx_dev_runtime8.jsxDEV(KpiTile, {
+                label: "メモリ使用率（現在）",
+                value: metrics.kpi.mem_pct.current === null ? "—" : String(metrics.kpi.mem_pct.current),
+                unit: "%",
+                delta: metrics.kpi.mem_pct.delta,
+                deltaLabel: "pt（期間平均 vs 前期間）",
+                state: alertStateFor("mem_pct")
+              }, undefined, false, undefined, this),
+              /* @__PURE__ */ jsx_dev_runtime8.jsxDEV(KpiTile, {
+                label: `ディスク使用率（現在・${rootDisk?.mount ?? "/"}）`,
+                value: rootDisk?.kpi.current === null || rootDisk === undefined ? "—" : String(rootDisk.kpi.current),
+                unit: "%",
+                delta: rootDisk?.kpi.delta ?? null,
+                deltaLabel: "pt（期間平均 vs 前期間）",
+                state: alertStateFor("disk_pct", rootDisk?.mount),
+                sub: rootDisk ? `総容量 ${fmtBytes(rootDisk.sizeBytes)}` : undefined
+              }, undefined, false, undefined, this),
+              /* @__PURE__ */ jsx_dev_runtime8.jsxDEV(KpiTile, {
+                label: "ロード平均（現在・コアあたり）",
+                value: metrics.kpi.load_per_core.current === null ? "—" : String(metrics.kpi.load_per_core.current),
+                delta: metrics.kpi.load_per_core.delta,
+                deltaLabel: "（期間平均 vs 前期間）",
+                state: alertStateFor("load_per_core"),
+                sub: metrics.cpuCount ? `${metrics.cpuCount} コア` : undefined
+              }, undefined, false, undefined, this),
+              /* @__PURE__ */ jsx_dev_runtime8.jsxDEV(KpiTile, {
+                label: "アクセス数（期間合計）",
+                value: accessTotal.toLocaleString(),
+                delta: deltaPct(accessTotal, accessPrev),
+                deltaLabel: "%（vs 前期間）",
+                state: "ok",
+                sub: "ブログ＋itemhiroba の閲覧・クリック"
+              }, undefined, false, undefined, this)
+            ]
+          }, undefined, true, undefined, this),
+          /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+            className: "mon-grid",
+            children: [
+              /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("section", {
+                className: "mon-panel",
+                children: [
+                  /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("h3", {
+                    children: "CPU使用率（%）"
+                  }, undefined, false, undefined, this),
+                  /* @__PURE__ */ jsx_dev_runtime8.jsxDEV(LineChart, {
+                    ...toChartProps(metrics.series.cpu_pct, rangeMs),
+                    area: true,
+                    zeroMode: "zero",
+                    yMax: 100
+                  }, undefined, false, undefined, this)
+                ]
+              }, undefined, true, undefined, this),
+              /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("section", {
+                className: "mon-panel",
+                children: [
+                  /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("h3", {
+                    children: "メモリ使用率（%）"
+                  }, undefined, false, undefined, this),
+                  /* @__PURE__ */ jsx_dev_runtime8.jsxDEV(LineChart, {
+                    ...toChartProps(metrics.series.mem_pct, rangeMs),
+                    area: true,
+                    zeroMode: "zero",
+                    yMax: 100
+                  }, undefined, false, undefined, this)
+                ]
+              }, undefined, true, undefined, this),
+              /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("section", {
+                className: "mon-panel",
+                children: [
+                  /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("h3", {
+                    children: "ディスク使用率（%）"
+                  }, undefined, false, undefined, this),
+                  /* @__PURE__ */ jsx_dev_runtime8.jsxDEV(LineChart, {
+                    labels: metrics.disk[0] ? toChartData(metrics.disk[0].series, rangeMs).labels : [],
+                    series: metrics.disk.map((d) => ({
+                      name: d.mount,
+                      data: toChartData(d.series, rangeMs).data
+                    })),
+                    area: true,
+                    zeroMode: "zero",
+                    yMax: 100
+                  }, undefined, false, undefined, this)
+                ]
+              }, undefined, true, undefined, this),
+              /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("section", {
+                className: "mon-panel",
+                children: [
+                  /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("h3", {
+                    children: "ロード平均"
+                  }, undefined, false, undefined, this),
+                  /* @__PURE__ */ jsx_dev_runtime8.jsxDEV(LineChart, {
+                    labels: toChartData(metrics.series.load1, rangeMs).labels,
+                    series: [
+                      {
+                        name: "load1",
+                        data: toChartData(metrics.series.load1, rangeMs).data
+                      },
+                      {
+                        name: "コアあたり",
+                        data: toChartData(metrics.series.load_per_core, rangeMs).data
+                      }
+                    ],
+                    zeroMode: "zero"
+                  }, undefined, false, undefined, this)
+                ]
+              }, undefined, true, undefined, this),
+              access && /* @__PURE__ */ jsx_dev_runtime8.jsxDEV(jsx_dev_runtime8.Fragment, {
+                children: [
+                  /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("section", {
+                    className: "mon-panel mon-panel-wide",
+                    children: [
+                      /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("h3", {
+                        children: "サービス別アクセス数"
+                      }, undefined, false, undefined, this),
+                      /* @__PURE__ */ jsx_dev_runtime8.jsxDEV(StackedAreaChart, {
+                        labels: access.services[0] ? toChartData(access.services[0].series, rangeMs).labels : [],
+                        series: access.services.map((s) => ({
+                          name: s.label,
+                          data: toChartData(s.series, rangeMs).data
+                        }))
+                      }, undefined, false, undefined, this),
+                      access.unavailable.length > 0 && /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("p", {
+                        className: "mon-note-inline",
+                        children: [
+                          "データなし（取り込み未接続）:",
+                          " ",
+                          access.unavailable.map((u) => u.label).join("、")
+                        ]
+                      }, undefined, true, undefined, this)
+                    ]
+                  }, undefined, true, undefined, this),
+                  /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("section", {
+                    className: "mon-panel mon-panel-wide",
+                    children: [
+                      /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("h3", {
+                        children: "ブログ別アクセス数（ぱるめんプレス）"
+                      }, undefined, false, undefined, this),
+                      /* @__PURE__ */ jsx_dev_runtime8.jsxDEV(StackedAreaChart, {
+                        labels: access.blogs[0] ? toChartData(access.blogs[0].series, rangeMs).labels : [],
+                        series: [
+                          ...access.blogs.map((b) => ({
+                            name: b.slug,
+                            data: toChartData(b.series, rangeMs).data
+                          })),
+                          ...access.otherBlogs ? [
+                            {
+                              name: "その他",
+                              data: toChartData(access.otherBlogs.series, rangeMs).data
+                            }
+                          ] : []
+                        ]
+                      }, undefined, false, undefined, this)
+                    ]
+                  }, undefined, true, undefined, this)
+                ]
+              }, undefined, true, undefined, this)
+            ]
+          }, undefined, true, undefined, this)
+        ]
+      }, undefined, true, undefined, this),
+      showSettings && draft && /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("section", {
+        className: "mon-panel mon-settings",
+        children: [
+          /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("h3", {
+            children: "アラート設定（サーバ側に保存され、保存と同時に反映されます）"
+          }, undefined, false, undefined, this),
+          /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("table", {
+            className: "mon-settings-table",
+            children: [
+              /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("thead", {
+                children: /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("tr", {
+                  children: [
+                    /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("th", {
+                      children: "有効"
+                    }, undefined, false, undefined, this),
+                    /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("th", {
+                      children: "名前"
+                    }, undefined, false, undefined, this),
+                    /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("th", {
+                      children: "監視項目"
+                    }, undefined, false, undefined, this),
+                    /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("th", {
+                      children: "警告しきい値"
+                    }, undefined, false, undefined, this),
+                    /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("th", {
+                      children: "危険しきい値"
+                    }, undefined, false, undefined, this),
+                    /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("th", {
+                      children: "継続（分）"
+                    }, undefined, false, undefined, this),
+                    /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("th", {}, undefined, false, undefined, this)
+                  ]
+                }, undefined, true, undefined, this)
+              }, undefined, false, undefined, this),
+              /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("tbody", {
+                children: draft.rules.map((r, i) => /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("tr", {
+                  children: [
+                    /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("td", {
+                      children: /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("input", {
+                        type: "checkbox",
+                        checked: r.enabled,
+                        onChange: (e) => updateRule(i, { enabled: e.target.checked })
+                      }, undefined, false, undefined, this)
+                    }, undefined, false, undefined, this),
+                    /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("td", {
+                      children: /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("input", {
+                        type: "text",
+                        value: r.label,
+                        onChange: (e) => updateRule(i, { label: e.target.value })
+                      }, undefined, false, undefined, this)
+                    }, undefined, false, undefined, this),
+                    /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("td", {
+                      children: [
+                        /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("select", {
+                          value: r.metric,
+                          onChange: (e) => updateRule(i, {
+                            metric: e.target.value,
+                            mount: e.target.value === "disk_pct" ? r.mount ?? "/" : undefined
+                          }),
+                          children: Object.entries(METRIC_LABELS).map(([k, v]) => /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("option", {
+                            value: k,
+                            children: v
+                          }, k, false, undefined, this))
+                        }, undefined, false, undefined, this),
+                        r.metric === "disk_pct" && /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("input", {
+                          type: "text",
+                          className: "mon-mount-input",
+                          value: r.mount ?? "/",
+                          onChange: (e) => updateRule(i, { mount: e.target.value }),
+                          title: "マウントポイント"
+                        }, undefined, false, undefined, this)
+                      ]
+                    }, undefined, true, undefined, this),
+                    /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("td", {
+                      children: /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("input", {
+                        type: "number",
+                        step: "any",
+                        value: r.warn ?? "",
+                        onChange: (e) => updateRule(i, {
+                          warn: e.target.value === "" ? null : Number(e.target.value)
+                        })
+                      }, undefined, false, undefined, this)
+                    }, undefined, false, undefined, this),
+                    /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("td", {
+                      children: /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("input", {
+                        type: "number",
+                        step: "any",
+                        value: r.crit ?? "",
+                        onChange: (e) => updateRule(i, {
+                          crit: e.target.value === "" ? null : Number(e.target.value)
+                        })
+                      }, undefined, false, undefined, this)
+                    }, undefined, false, undefined, this),
+                    /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("td", {
+                      children: /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("input", {
+                        type: "number",
+                        min: 0,
+                        max: 120,
+                        value: r.durationMin,
+                        onChange: (e) => updateRule(i, { durationMin: Number(e.target.value) })
+                      }, undefined, false, undefined, this)
+                    }, undefined, false, undefined, this),
+                    /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("td", {
+                      children: /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("button", {
+                        type: "button",
+                        onClick: () => setDraft((d) => d ? {
+                          ...d,
+                          rules: d.rules.filter((_, j) => j !== i)
+                        } : d),
+                        children: "削除"
+                      }, undefined, false, undefined, this)
+                    }, undefined, false, undefined, this)
+                  ]
+                }, r.id, true, undefined, this))
+              }, undefined, false, undefined, this)
+            ]
+          }, undefined, true, undefined, this),
+          /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+            className: "mon-settings-actions",
+            children: [
+              /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("button", {
+                type: "button",
+                onClick: () => setDraft((d) => d ? {
+                  ...d,
+                  rules: [
+                    ...d.rules,
+                    {
+                      id: `rule-${Date.now()}`,
+                      label: "新しいルール",
+                      metric: "cpu_pct",
+                      warn: 90,
+                      crit: null,
+                      durationMin: 5,
+                      enabled: true
+                    }
+                  ]
+                } : d),
+                children: "ルールを追加"
+              }, undefined, false, undefined, this),
+              /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("button", {
+                type: "button",
+                className: "btn btn-search",
+                onClick: saveSettings,
+                disabled: saving,
+                children: saving ? "保存中…" : "保存する"
+              }, undefined, false, undefined, this),
+              saveMsg && /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("span", {
+                className: "mon-save-msg",
+                children: saveMsg
+              }, undefined, false, undefined, this)
+            ]
+          }, undefined, true, undefined, this),
+          /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("p", {
+            className: "mon-note-inline",
+            children: "しきい値は「その値以上が継続時間ずっと続いたら発報」です（継続0分は最新サンプルで即時判定）。現在は対象はサーバ性能のみで、それ以外のアラート対象は今後ここへ追加します。音はブラウザの自動再生制限のため、「アラート音を有効化」を押したページでのみ鳴ります。"
+          }, undefined, false, undefined, this)
+        ]
+      }, undefined, true, undefined, this),
+      /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("p", {
+        className: "mon-footnote",
+        children: [
+          "データ取得元: node_exporter（既存の Prometheus 監視基盤）を本基盤が",
+          metrics ? `${Math.round(metrics.sampleIntervalMs / 1000)}秒` : "一定",
+          "間隔で取得して保存しています。Prometheus 本体は Agent モードでクエリ API が使えないため、node_exporter から直接取得しています。アクセス数は検索対象と同じ view_events から集計しています。"
+        ]
+      }, undefined, true, undefined, this)
+    ]
+  }, undefined, true, undefined, this);
+}
+function toChartProps(points, rangeMs) {
+  const { labels, data } = toChartData(points, rangeMs);
+  return { labels, series: [{ name: "", data }] };
+}
+
+// client/src/App.tsx
+var jsx_dev_runtime9 = __toESM(require_jsx_dev_runtime(), 1);
 var BLOG_LOGIN_URL = "https://blog.parumenn.com/";
 var REASON_MESSAGES = {
   "no-session": "ログインが必要です。ぱるめんプレスに運営者アカウントでログインしてから、このページを開き直してください。",
@@ -26243,45 +27029,45 @@ var REASON_MESSAGES = {
   unavailable: "認証基盤（ブログDB）に接続できません。時間をおいて開き直してください。"
 };
 function App() {
-  const [user, setUser] = import_react7.useState(null);
-  const [reason, setReason] = import_react7.useState(null);
-  const [loading, setLoading] = import_react7.useState(true);
-  const [view, setView] = import_react7.useState("search");
-  import_react7.useEffect(() => {
+  const [user, setUser] = import_react8.useState(null);
+  const [reason, setReason] = import_react8.useState(null);
+  const [loading, setLoading] = import_react8.useState(true);
+  const [view, setView] = import_react8.useState("search");
+  import_react8.useEffect(() => {
     api.me().then((u) => setUser(u)).catch((e) => {
       setReason(e instanceof ApiError && e.reason ? e.reason : "no-session");
     }).finally(() => setLoading(false));
   }, []);
   if (loading) {
-    return /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+    return /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
       className: "login-screen",
-      children: /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("p", {
+      children: /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("p", {
         className: "dim",
         children: "読み込み中…"
       }, undefined, false, undefined, this)
     }, undefined, false, undefined, this);
   }
   if (!user) {
-    return /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+    return /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
       className: "login-screen",
-      children: /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+      children: /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
         className: "login-card",
         children: [
-          /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("h1", {
+          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("h1", {
             children: "parumenn log platform"
           }, undefined, false, undefined, this),
-          /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("p", {
+          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("p", {
             children: REASON_MESSAGES[reason ?? "no-session"] ?? REASON_MESSAGES["no-session"]
           }, undefined, false, undefined, this),
-          /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("p", {
-            children: /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("a", {
+          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("p", {
+            children: /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("a", {
               className: "btn btn-search",
               href: BLOG_LOGIN_URL,
               children: "ぱるめんプレスでログイン"
             }, undefined, false, undefined, this)
           }, undefined, false, undefined, this),
-          /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("p", {
-            children: /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("button", {
+          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("p", {
+            children: /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
               type: "button",
               className: "btn",
               onClick: () => window.location.reload(),
@@ -26292,50 +27078,56 @@ function App() {
       }, undefined, true, undefined, this)
     }, undefined, false, undefined, this);
   }
-  return /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+  return /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
     className: "app",
     children: [
-      /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("header", {
+      /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("header", {
         className: "app-header",
         children: [
-          /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("span", {
+          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("span", {
             className: "app-title",
             children: "parumenn log platform"
           }, undefined, false, undefined, this),
-          /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("nav", {
+          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("nav", {
             className: "app-nav",
             children: [
-              /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("button", {
+              /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
                 type: "button",
                 className: view === "search" ? "sel" : "",
                 onClick: () => setView("search"),
                 children: "検索"
               }, undefined, false, undefined, this),
-              /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("button", {
+              /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
                 type: "button",
                 className: view === "dashboards" ? "sel" : "",
                 onClick: () => setView("dashboards"),
                 children: "ダッシュボード"
+              }, undefined, false, undefined, this),
+              /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
+                type: "button",
+                className: view === "monitor" ? "sel" : "",
+                onClick: () => setView("monitor"),
+                children: "監視"
               }, undefined, false, undefined, this)
             ]
           }, undefined, true, undefined, this),
-          /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("span", {
+          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("span", {
             className: "app-user",
             children: user.email
           }, undefined, false, undefined, this)
         ]
       }, undefined, true, undefined, this),
-      /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("main", {
+      /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("main", {
         className: "app-main",
-        children: view === "search" ? /* @__PURE__ */ jsx_dev_runtime8.jsxDEV(SearchPage, {}, undefined, false, undefined, this) : /* @__PURE__ */ jsx_dev_runtime8.jsxDEV(DashboardsPage, {}, undefined, false, undefined, this)
+        children: view === "search" ? /* @__PURE__ */ jsx_dev_runtime9.jsxDEV(SearchPage, {}, undefined, false, undefined, this) : view === "dashboards" ? /* @__PURE__ */ jsx_dev_runtime9.jsxDEV(DashboardsPage, {}, undefined, false, undefined, this) : /* @__PURE__ */ jsx_dev_runtime9.jsxDEV(MonitorPage, {}, undefined, false, undefined, this)
       }, undefined, false, undefined, this)
     ]
   }, undefined, true, undefined, this);
 }
 
 // client/src/main.tsx
-var jsx_dev_runtime9 = __toESM(require_jsx_dev_runtime(), 1);
+var jsx_dev_runtime10 = __toESM(require_jsx_dev_runtime(), 1);
 var el = document.getElementById("root");
 if (el) {
-  import_client.createRoot(el).render(/* @__PURE__ */ jsx_dev_runtime9.jsxDEV(App, {}, undefined, false, undefined, this));
+  import_client.createRoot(el).render(/* @__PURE__ */ jsx_dev_runtime10.jsxDEV(App, {}, undefined, false, undefined, this));
 }

@@ -329,6 +329,33 @@ function splLikePattern(value) {
 
 // src/indexes.ts
 import { Database } from "bun:sqlite";
+
+// src/metrics.ts
+import { dirname, join } from "path";
+
+// src/limits.ts
+var LIMITS = {
+  MAX_RANGE_MS: 365 * 86400000,
+  MAX_EVENT_ROWS: 1e4,
+  SEARCH_PAGE_LIMIT: 200,
+  QUERY_TIMEOUT_MS: 1e4,
+  MAX_CONCURRENT_SEARCHES: 4,
+  AUDIT_RETENTION_MS: 30 * 86400000,
+  AUDIT_PURGE_INTERVAL_MS: 24 * 3600000
+};
+
+// src/metrics.ts
+function metricsDbPath() {
+  if (process.env.LP_METRICS_DB_PATH)
+    return process.env.LP_METRICS_DB_PATH;
+  const lp = process.env.LP_DB_PATH ?? "data/log-platform.db";
+  return join(dirname(lp), "server-metrics.db");
+}
+var SAMPLE_INTERVAL_MS = Number(process.env.LP_METRICS_INTERVAL_MS ?? 60000);
+var RETENTION_MS = LIMITS.AUDIT_RETENTION_MS;
+var DISK_FSTYPES = new Set(["ext4", "xfs", "btrfs"]);
+
+// src/indexes.ts
 var dbCache = new Map;
 function openReadonly(key, path) {
   const cached = dbCache.get(key);
@@ -375,37 +402,56 @@ var blogIndex = {
 };
 var GO_SERVICE = "go";
 var goIndex = {
-name: "go",
-description: "itemhiroba view_events\uff08\u516c\u958b\u30da\u30fc\u30b8\u306e\u95b2\u89a7\u30fb\u8cfc\u5165\u30ea\u30f3\u30af\u306e\u30af\u30ea\u30c3\u30af\uff09",
-service: GO_SERVICE,
-openDb: () => openReadonly("go", process.env.GO_DB_PATH),
-from: "view_events ve LEFT JOIN view_event_geo g ON g.view_event_id = ve.id",
-timeExpr: "ve.created_at",
-idExpr: "ve.id",
-fields: {
-  service: { expr: `'${GO_SERVICE}'`, label: "\u30b5\u30fc\u30d3\u30b9" },
-  kind: { expr: "ve.kind", label: "\u7a2e\u5225" },
-  ip: { expr: "ve.ip", label: "IP\u30a2\u30c9\u30ec\u30b9" },
-  shop: { expr: "ve.slug", label: "\u30b7\u30e7\u30c3\u30d7" },
-  path: { expr: "ve.path", label: "\u30d1\u30b9" },
-  product: { expr: "ve.product_code", label: "\u5546\u54c1\u30b3\u30fc\u30c9" },
-  product_name: { expr: "ve.product_name", label: "\u5546\u54c1\u540d" },
-  via: { expr: "ve.via", label: "\u30ea\u30f3\u30af\u7a2e\u5225" },
-  target: { expr: "ve.target_host", label: "\u79fb\u52d5\u5148\u30db\u30b9\u30c8" },
-  referrer: { expr: "ve.referrer_host", label: "\u6d41\u5165\u5143" },
-  device: { expr: "ve.device", label: "\u30c7\u30d0\u30a4\u30b9" },
-  visitor: { expr: "ve.visitor_id", label: "\u8a2a\u554f\u8005ID" },
-  class: { expr: "ve.source_class", label: "\u767a\u751f\u6e90\u5206\u985e" },
-  country: { expr: "g.country_code", label: "\u56fd\uff08IP\u63a8\u5b9a\uff09" },
-  asn: { expr: "g.asn", label: "ASN\uff08IP\u63a8\u5b9a\uff09" },
-  asn_org: { expr: "g.asn_org", label: "ASN\u7d44\u7e54\uff08IP\u63a8\u5b9a\uff09" },
-},
-eventFields: ["service", "kind", "ip", "class", "country", "asn_org", "shop", "path", "product", "via", "referrer", "device", "visitor"],
-notes: []
+  name: "go",
+  description: "itemhiroba view_events\uFF08\u516C\u958B\u30DA\u30FC\u30B8\u306E\u95B2\u89A7\u30FB\u8CFC\u5165\u30EA\u30F3\u30AF\u306E\u30AF\u30EA\u30C3\u30AF\uFF09",
+  service: GO_SERVICE,
+  openDb: () => openReadonly("go", process.env.GO_DB_PATH),
+  from: "view_events ve LEFT JOIN view_event_geo g ON g.view_event_id = ve.id",
+  timeExpr: "ve.created_at",
+  idExpr: "ve.id",
+  fields: {
+    service: { expr: `'${GO_SERVICE}'`, label: "\u30B5\u30FC\u30D3\u30B9" },
+    kind: { expr: "ve.kind", label: "\u7A2E\u5225" },
+    ip: { expr: "ve.ip", label: "IP\u30A2\u30C9\u30EC\u30B9" },
+    shop: { expr: "ve.slug", label: "\u30B7\u30E7\u30C3\u30D7" },
+    path: { expr: "ve.path", label: "\u30D1\u30B9" },
+    product: { expr: "ve.product_code", label: "\u5546\u54C1\u30B3\u30FC\u30C9" },
+    product_name: { expr: "ve.product_name", label: "\u5546\u54C1\u540D" },
+    via: { expr: "ve.via", label: "\u30EA\u30F3\u30AF\u7A2E\u5225" },
+    target: { expr: "ve.target_host", label: "\u79FB\u52D5\u5148\u30DB\u30B9\u30C8" },
+    referrer: { expr: "ve.referrer_host", label: "\u6D41\u5165\u5143" },
+    device: { expr: "ve.device", label: "\u30C7\u30D0\u30A4\u30B9" },
+    visitor: { expr: "ve.visitor_id", label: "\u8A2A\u554F\u8005ID" },
+    class: { expr: "ve.source_class", label: "\u767A\u751F\u6E90\u5206\u985E" },
+    country: { expr: "g.country_code", label: "\u56FD\uFF08IP\u63A8\u5B9A\uFF09" },
+    asn: { expr: "g.asn", label: "ASN\uFF08IP\u63A8\u5B9A\uFF09" },
+    asn_org: { expr: "g.asn_org", label: "ASN\u7D44\u7E54\uFF08IP\u63A8\u5B9A\uFF09" }
+  },
+  eventFields: ["service", "kind", "ip", "class", "country", "asn_org", "shop", "path", "product", "via", "referrer", "device", "visitor"],
+  notes: []
+};
+var SERVER_SERVICE = "server";
+var serverIndex = {
+  name: "server",
+  description: "\u30B5\u30FC\u30D0\u30EA\u30BD\u30FC\u30B9\uFF08node_exporter \u304B\u30891\u5206\u9593\u9694\u3067\u53CE\u96C6\u3057\u305F\u751F\u30B5\u30F3\u30D7\u30EB\uFF09",
+  service: SERVER_SERVICE,
+  openDb: () => openReadonly("server", metricsDbPath()),
+  from: "samples s",
+  timeExpr: "s.ts",
+  idExpr: "s.rowid",
+  fields: {
+    service: { expr: `'${SERVER_SERVICE}'`, label: "\u30B5\u30FC\u30D3\u30B9" },
+    metric: { expr: "s.metric", label: "\u30E1\u30C8\u30EA\u30AF\u30B9" },
+    value: { expr: "CAST(s.value AS TEXT)", label: "\u5024" },
+    mount: { expr: "s.mount", label: "\u30DE\u30A6\u30F3\u30C8" }
+  },
+  eventFields: ["service", "metric", "value", "mount"],
+  notes: []
 };
 var INDEXES = {
   blog: blogIndex,
-  go: goIndex
+  go: goIndex,
+  server: serverIndex
 };
 var DEFAULT_INDEX = "blog";
 function fieldNamesOf(def) {
@@ -424,17 +470,6 @@ function getIndex(name) {
     throw new Error(`\u5B9A\u7FA9\u3055\u308C\u3066\u3044\u306A\u3044 index \u3067\u3059: ${name}`);
   return def;
 }
-
-// src/limits.ts
-var LIMITS = {
-  MAX_RANGE_MS: 365 * 86400000,
-  MAX_EVENT_ROWS: 1e4,
-  SEARCH_PAGE_LIMIT: 200,
-  QUERY_TIMEOUT_MS: 1e4,
-  MAX_CONCURRENT_SEARCHES: 4,
-  AUDIT_RETENTION_MS: 30 * 86400000,
-  AUDIT_PURGE_INTERVAL_MS: 24 * 3600000
-};
 
 // src/engine.ts
 var JST_OFFSET_MS = 32400000;
