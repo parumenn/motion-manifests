@@ -26187,6 +26187,128 @@ function AlertSettingsEditor({
   }, undefined, true, undefined, this);
 }
 
+// client/src/gridLayout.ts
+var GRID_COLS = 12;
+var MAX_ROW = 500;
+function rectsOverlap(a, b) {
+  return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+}
+function clampLayout(l, minW, minH) {
+  const w = Math.min(GRID_COLS, Math.max(minW, l.w));
+  const h = Math.min(60, Math.max(minH, l.h));
+  const x = Math.min(GRID_COLS - w, Math.max(0, l.x));
+  const y = Math.min(MAX_ROW, Math.max(0, l.y));
+  return { x, y, w, h };
+}
+function defaultPanelSize(p) {
+  switch (p.kind) {
+    case "kpi":
+      return { w: 3, h: 2 };
+    case "access-services":
+    case "access-blogs":
+      return { w: 12, h: 5 };
+    case "metric":
+      return { w: 6, h: 4 };
+    default:
+      return { w: 6, h: 4 };
+  }
+}
+function pushDown(placed, cand) {
+  let y = cand.y;
+  for (;; ) {
+    let bottom = -1;
+    for (const o of placed) {
+      if (rectsOverlap({ ...cand, y }, o)) {
+        bottom = Math.max(bottom, o.y + o.h);
+      }
+    }
+    if (bottom < 0)
+      return { ...cand, y };
+    y = bottom;
+  }
+}
+function resolveLayouts(panels) {
+  const out = new Map;
+  const placed = [];
+  for (const p of panels) {
+    if (!p.layout)
+      continue;
+    const l = pushDown(placed, clampLayout(p.layout, 1, 1));
+    out.set(p.id, l);
+    placed.push(l);
+  }
+  for (const p of panels) {
+    if (out.has(p.id))
+      continue;
+    const { w, h } = defaultPanelSize(p);
+    let spot = null;
+    for (let y = 0;!spot; y++) {
+      for (let x = 0;x + w <= GRID_COLS; x++) {
+        const r = { x, y, w, h };
+        if (!placed.some((o) => rectsOverlap(r, o))) {
+          spot = r;
+          break;
+        }
+      }
+    }
+    out.set(p.id, spot);
+    placed.push(spot);
+  }
+  return out;
+}
+function reflowLayouts(layouts, order, pinnedId) {
+  const idx = new Map(order.map((id, i) => [id, i]));
+  const byPos = (a, b) => {
+    const la = layouts.get(a);
+    const lb = layouts.get(b);
+    return la.y - lb.y || la.x - lb.x || idx.get(a) - idx.get(b);
+  };
+  const result = new Map;
+  const placed = [];
+  const pinned = layouts.get(pinnedId);
+  if (pinned) {
+    result.set(pinnedId, pinned);
+    placed.push(pinned);
+  }
+  const others = order.filter((id) => id !== pinnedId && layouts.has(id)).sort(byPos);
+  for (const id of others) {
+    const l = pushDown(placed, layouts.get(id));
+    result.set(id, l);
+    placed.push(l);
+  }
+  const compactOrder = [...result.keys()].filter((id) => id !== pinnedId).sort((a, b) => {
+    const la = result.get(a);
+    const lb = result.get(b);
+    return la.y - lb.y || la.x - lb.x || idx.get(a) - idx.get(b);
+  });
+  for (const id of compactOrder) {
+    let l = result.get(id);
+    while (l.y > 0) {
+      const up = { ...l, y: l.y - 1 };
+      let blocked = false;
+      for (const [oid, ol] of result) {
+        if (oid !== id && rectsOverlap(up, ol)) {
+          blocked = true;
+          break;
+        }
+      }
+      if (blocked)
+        break;
+      l = up;
+    }
+    result.set(id, l);
+  }
+  return result;
+}
+function dragCandidate(orig, mode, dxPx, dyPx, cellW, cellH) {
+  const dx = Math.round(dxPx / cellW);
+  const dy = Math.round(dyPx / cellH);
+  if (mode === "move") {
+    return { ...orig, x: orig.x + dx, y: orig.y + dy };
+  }
+  return { ...orig, w: orig.w + dx, h: orig.h + dy };
+}
+
 // client/src/Dashboards.tsx
 var jsx_dev_runtime8 = __toESM(require_jsx_dev_runtime(), 1);
 function fmtTime2(ms) {
@@ -26212,60 +26334,8 @@ function fmtBucket2(iso) {
 function isMonitorPanel(p) {
   return !!p.kind && p.kind !== "query";
 }
-var GRID_COLS = 12;
 var ROW_H = 64;
 var GAP = 8;
-function defaultPanelSize(p) {
-  switch (p.kind) {
-    case "kpi":
-      return { w: 3, h: 2 };
-    case "access-services":
-    case "access-blogs":
-      return { w: 12, h: 5 };
-    case "metric":
-      return { w: 6, h: 4 };
-    default:
-      return { w: 6, h: 4 };
-  }
-}
-function rectsOverlap(a, b) {
-  return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
-}
-function resolveLayouts(panels) {
-  const out = new Map;
-  const placed = [];
-  for (const p of panels) {
-    if (p.layout) {
-      out.set(p.id, p.layout);
-      placed.push(p.layout);
-    }
-  }
-  for (const p of panels) {
-    if (out.has(p.id))
-      continue;
-    const { w, h } = defaultPanelSize(p);
-    let spot = null;
-    for (let y = 0;!spot; y++) {
-      for (let x = 0;x + w <= GRID_COLS; x++) {
-        const r = { x, y, w, h };
-        if (!placed.some((o) => rectsOverlap(r, o))) {
-          spot = r;
-          break;
-        }
-      }
-    }
-    out.set(p.id, spot);
-    placed.push(spot);
-  }
-  return out;
-}
-function clampLayout(l, minW, minH) {
-  const w = Math.min(GRID_COLS, Math.max(minW, l.w));
-  const h = Math.min(60, Math.max(minH, l.h));
-  const x = Math.min(GRID_COLS - w, Math.max(0, l.x));
-  const y = Math.min(500, Math.max(0, l.y));
-  return { x, y, w, h };
-}
 function PanelResult({
   result,
   panel
@@ -26495,18 +26565,16 @@ function DashboardView({
     const clamped = clampLayout(next, minW, minH);
     setLayouts((prev) => {
       const base = prev ?? resolvedLayouts;
-      const others = (def?.panels ?? []).filter((p) => p.id !== panelId).map((p) => base.get(p.id)).filter((l) => !!l);
-      if (others.some((o) => rectsOverlap(clamped, o)))
-        return prev;
       const m = new Map(base);
       m.set(panelId, clamped);
-      return m;
+      const order = (def?.panels ?? []).map((p) => p.id);
+      return reflowLayouts(m, order, panelId);
     });
   }, [def, resolvedLayouts]);
   const cellSize = import_react7.useCallback(() => {
     const el = gridRef.current;
     return {
-      w: el ? el.clientWidth / GRID_COLS : 60,
+      w: el ? (el.clientWidth + GAP) / GRID_COLS : 60,
       h: ROW_H + GAP
     };
   }, []);
@@ -26514,6 +26582,7 @@ function DashboardView({
   const onCellPointerDown = (e, panel, mode) => {
     if (!editLayout)
       return;
+    e.preventDefault();
     const sec = e.currentTarget.closest("section");
     sec?.setPointerCapture(e.pointerId);
     pointersRef.current.set(e.pointerId, {
@@ -26569,14 +26638,8 @@ function DashboardView({
     if (!drag || drag.panelId !== panel.id)
       return;
     const cell = cellSize();
-    const dx = Math.round((e.clientX - drag.startX) / cell.w);
-    const dy = Math.round((e.clientY - drag.startY) / cell.h);
     const min = minSizeFor(panel);
-    if (drag.mode === "move") {
-      applyLayout(panel.id, { ...drag.orig, x: drag.orig.x + dx, y: drag.orig.y + dy }, min.w, min.h);
-    } else {
-      applyLayout(panel.id, { ...drag.orig, w: drag.orig.w + dx, h: drag.orig.h + dy }, min.w, min.h);
-    }
+    applyLayout(panel.id, dragCandidate(drag.orig, drag.mode, e.clientX - drag.startX, e.clientY - drag.startY, cell.w, cell.h), min.w, min.h);
   };
   const onCellPointerUp = (e, panel) => {
     pointersRef.current.delete(e.pointerId);
@@ -26589,8 +26652,6 @@ function DashboardView({
     }
   };
   const startLayoutEdit = () => {
-    if (window.innerWidth < 760)
-      return;
     setLayouts(new Map(resolvedLayouts));
     setLayoutMsg(null);
     setEditLayout(true);
@@ -26752,7 +26813,7 @@ function DashboardView({
       }, undefined, false, undefined, this),
       editLayout && /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("p", {
         className: "dash-layout-hint",
-        children: "パネルは見出しをドラッグで移動、右下の隅をドラッグ（またはパネル上でピンチ）でサイズ変更できます。サイズはグリッドのマス単位で段階調整されます。他のパネルと重なる位置には置けません。"
+        children: "パネルは見出しをドラッグで移動、右下の隅をドラッグ（またはパネル上でピンチ）でサイズ変更できます。サイズはグリッドのマス単位で段階調整されます。他のパネルの上に重ねて置くと、押しのけられたパネルは下へずれて詰め直されます。"
       }, undefined, false, undefined, this),
       def.variables.length > 0 && /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
         className: "dash-vars",
@@ -26791,69 +26852,72 @@ function DashboardView({
         children: "サーバリソースのデータはまだありません。収集は開始されており、最初のサンプルが入ると表示されます。"
       }, undefined, false, undefined, this),
       /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
-        className: `dash-grid12${editLayout ? " editing" : ""}`,
-        ref: gridRef,
-        children: [
-          def.panels.map((panel) => {
-            const l = currentLayouts.get(panel.id) ?? { x: 0, y: 0, w: 6, h: 4 };
-            const st = panels[panel.id];
-            const monitor = isMonitorPanel(panel);
-            return /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("section", {
-              className: `dash-cell mon-panel${panel.kind === "kpi" ? " kpi-cell" : ""}`,
-              style: {
-                gridColumn: `${l.x + 1} / span ${l.w}`,
-                gridRow: `${l.y + 1} / span ${l.h}`
-              },
-              onPointerMove: (e) => onCellPointerMove(e, panel),
-              onPointerUp: (e) => onCellPointerUp(e, panel),
-              onPointerCancel: (e) => onCellPointerUp(e, panel),
-              children: [
-                /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
-                  className: "dash-cell-head",
-                  onPointerDown: (e) => onCellPointerDown(e, panel, "move"),
-                  children: [
-                    /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("h3", {
-                      children: panel.title || panel.id
-                    }, undefined, false, undefined, this),
-                    !monitor && /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("span", {
-                      className: "dim dash-panel-query",
-                      children: substituteVariables(panel.query, varValues)
-                    }, undefined, false, undefined, this)
-                  ]
-                }, undefined, true, undefined, this),
-                /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
-                  className: "dash-cell-body",
-                  onPointerDown: (e) => onCellPointerDown(e, panel, "pinch"),
-                  children: monitor ? /* @__PURE__ */ jsx_dev_runtime8.jsxDEV(MonitorPanelBody, {
-                    panel,
-                    metrics: monData.metrics,
-                    access: monData.access,
-                    rangeMs,
-                    alerts: activeAlerts
-                  }, undefined, false, undefined, this) : !st || st.loading ? /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("p", {
-                    className: "dim",
-                    children: "読み込み中…"
-                  }, undefined, false, undefined, this) : st.error ? /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
-                    className: "error-banner",
-                    children: st.error
-                  }, undefined, false, undefined, this) : st.result ? /* @__PURE__ */ jsx_dev_runtime8.jsxDEV(PanelResult, {
-                    result: st.result,
-                    panel
-                  }, undefined, false, undefined, this) : null
-                }, undefined, false, undefined, this),
-                editLayout && /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
-                  className: "dash-resize",
-                  onPointerDown: (e) => onCellPointerDown(e, panel, "resize")
-                }, undefined, false, undefined, this)
-              ]
-            }, panel.id, true, undefined, this);
-          }),
-          def.panels.length === 0 && /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("p", {
-            className: "dim",
-            children: "パネルがありません。編集から追加してください。"
-          }, undefined, false, undefined, this)
-        ]
-      }, undefined, true, undefined, this),
+        className: "dash-grid-scroll",
+        children: /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+          className: `dash-grid12${editLayout ? " editing" : ""}`,
+          ref: gridRef,
+          children: [
+            def.panels.map((panel) => {
+              const l = currentLayouts.get(panel.id) ?? { x: 0, y: 0, w: 6, h: 4 };
+              const st = panels[panel.id];
+              const monitor = isMonitorPanel(panel);
+              return /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("section", {
+                className: `dash-cell mon-panel${panel.kind === "kpi" ? " kpi-cell" : ""}`,
+                style: {
+                  gridColumn: `${l.x + 1} / span ${l.w}`,
+                  gridRow: `${l.y + 1} / span ${l.h}`
+                },
+                onPointerMove: (e) => onCellPointerMove(e, panel),
+                onPointerUp: (e) => onCellPointerUp(e, panel),
+                onPointerCancel: (e) => onCellPointerUp(e, panel),
+                children: [
+                  /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+                    className: "dash-cell-head",
+                    onPointerDown: (e) => onCellPointerDown(e, panel, "move"),
+                    children: [
+                      /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("h3", {
+                        children: panel.title || panel.id
+                      }, undefined, false, undefined, this),
+                      !monitor && /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("span", {
+                        className: "dim dash-panel-query",
+                        children: substituteVariables(panel.query, varValues)
+                      }, undefined, false, undefined, this)
+                    ]
+                  }, undefined, true, undefined, this),
+                  /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+                    className: "dash-cell-body",
+                    onPointerDown: (e) => onCellPointerDown(e, panel, "pinch"),
+                    children: monitor ? /* @__PURE__ */ jsx_dev_runtime8.jsxDEV(MonitorPanelBody, {
+                      panel,
+                      metrics: monData.metrics,
+                      access: monData.access,
+                      rangeMs,
+                      alerts: activeAlerts
+                    }, undefined, false, undefined, this) : !st || st.loading ? /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("p", {
+                      className: "dim",
+                      children: "読み込み中…"
+                    }, undefined, false, undefined, this) : st.error ? /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+                      className: "error-banner",
+                      children: st.error
+                    }, undefined, false, undefined, this) : st.result ? /* @__PURE__ */ jsx_dev_runtime8.jsxDEV(PanelResult, {
+                      result: st.result,
+                      panel
+                    }, undefined, false, undefined, this) : null
+                  }, undefined, false, undefined, this),
+                  editLayout && /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+                    className: "dash-resize",
+                    onPointerDown: (e) => onCellPointerDown(e, panel, "resize")
+                  }, undefined, false, undefined, this)
+                ]
+              }, panel.id, true, undefined, this);
+            }),
+            def.panels.length === 0 && /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("p", {
+              className: "dim",
+              children: "パネルがありません。編集から追加してください。"
+            }, undefined, false, undefined, this)
+          ]
+        }, undefined, true, undefined, this)
+      }, undefined, false, undefined, this),
       alertsEnabled && showAlertSettings && alertSettings && /* @__PURE__ */ jsx_dev_runtime8.jsxDEV(AlertSettingsEditor, {
         settings: alertSettings,
         onSaved: setAlertSettings

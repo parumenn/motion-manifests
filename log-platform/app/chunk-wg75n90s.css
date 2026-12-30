@@ -1088,6 +1088,10 @@ button, input, select, textarea {
   padding: 4px 8px;
 }
 
+.dash-grid-scroll {
+  overflow-x: auto;
+}
+
 .dash-grid12 {
   display: grid;
   grid-template-columns: repeat(12, minmax(0, 1fr));
@@ -1527,22 +1531,22 @@ button, input, select, textarea {
     padding: 8px 6px 16px;
   }
 
-  .dash-grid12 {
+  .dash-grid12:not(.editing) {
     display: flex;
     flex-direction: column;
   }
 
-  .dash-cell {
+  .dash-grid12:not(.editing) .dash-cell {
     flex: none;
     height: 250px;
   }
 
-  .dash-cell.kpi-cell {
+  .dash-grid12:not(.editing) .dash-cell.kpi-cell {
     height: 150px;
   }
 
-  .layout-edit-btn {
-    display: none;
+  .dash-grid12.editing {
+    min-width: 700px;
   }
 
   .mon-kpi-value {

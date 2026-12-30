@@ -1338,8 +1338,8 @@ var init_engine = __esm(() => {
 });
 
 // server.ts
-import { existsSync as existsSync2 } from "fs";
-import { join as join3, normalize } from "path";
+import { existsSync as existsSync2, realpathSync, statSync } from "fs";
+import { dirname as dirname4, join as join3, normalize } from "path";
 
 // src/auth.ts
 import { Database } from "bun:sqlite";
@@ -2360,8 +2360,46 @@ async function handleRequest(req) {
   }
   return serveStatic(url.pathname);
 }
+function watchBundleFiles() {
+  const dist = process.env.LP_CLIENT_DIST;
+  if (!dist)
+    return;
+  let real;
+  try {
+    real = realpathSync(dist);
+  } catch {
+    return;
+  }
+  if (real === dist)
+    return;
+  const root = dirname4(dist);
+  const targets = [
+    join3(root, "server", "server.mjs"),
+    join3(root, "server", "search-worker.mjs"),
+    join3(dist, "index.html")
+  ];
+  const sig = (p) => {
+    try {
+      const s = statSync(p);
+      return `${s.ino}:${s.size}:${s.mtimeMs}`;
+    } catch {
+      return "missing";
+    }
+  };
+  const before = new Map(targets.map((t) => [t, sig(t)]));
+  const timer = setInterval(() => {
+    for (const t of targets) {
+      if (sig(t) !== before.get(t)) {
+        console.log(`bundle changed (${t}); exiting so the container restarts onto the new bundle`);
+        process.exit(0);
+      }
+    }
+  }, 30000);
+  timer.unref?.();
+}
 if (import.meta.main) {
   const port = Number(process.env.PORT ?? 8741);
+  watchBundleFiles();
   try {
     const removed = purgeAuditLog();
     if (removed > 0)
