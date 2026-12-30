@@ -120,7 +120,7 @@ spec:
         app: log-platform-app
       annotations:
         # server.mjs を差し替えたらこの値を更新して Pod をロールさせる（値は log-platform/server/server.mjs の sha256 先頭16桁）
-        log-platform/src-sha256: "211163dfa0f574ae"
+        log-platform/src-sha256: "fd0b5aaea62e0320"
     spec:
       automountServiceAccountToken: false
       imagePullSecrets:
@@ -158,7 +158,7 @@ spec:
         command:
         - sh
         - -c
-        - while [ ! -f /git/logplatformcurrent/log-platform/server/server.mjs ]; do sleep 2; done; exec bun /git/logplatformcurrent/log-platform/server/server.mjs
+        - while [ ! -f /git/logplatformcurrent/log-platform/server/supervisor.mjs ]; do sleep 2; done; exec bun /git/logplatformcurrent/log-platform/server/supervisor.mjs
         ports:
         - containerPort: 8080
         readinessProbe:
