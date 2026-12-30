@@ -1313,9 +1313,28 @@ body.dash-dark {
 
 .dash-cell-body {
   overflow: hidden;
+  position: relative;
   flex: 1;
   min-height: 0;
   padding: 2px;
+}
+
+.dash-updating, .dash-stale-error {
+  position: absolute;
+  z-index: 3;
+  pointer-events: none;
+  color: #9fb4c4;
+  background: #0d141dd1;
+  border-radius: 8px;
+  padding: 3px 7px;
+  font-size: 10.5px;
+  line-height: 1;
+  top: 5px;
+  right: 5px;
+}
+
+.dash-stale-error {
+  color: #f0b429;
 }
 
 .viz-box {
@@ -1401,10 +1420,6 @@ body.dash-dark {
   display: flex;
   flex-direction: column;
   height: 100%;
-}
-
-.mon-viz .mon-note-inline {
-  flex: none;
 }
 
 .dash-grid12.editing {
@@ -2145,15 +2160,17 @@ body.dash-dark {
 
 @keyframes map-ring-pulse {
   0% {
-    transform: scale(.8);
+    transform: scale(.78);
+    opacity: 0;
   }
 
-  70% {
-    transform: scale(1.14);
+  20% {
+    opacity: var(--ring-o, .7);
   }
 
   100% {
-    transform: scale(1.14);
+    transform: scale(1.38);
+    opacity: 0;
   }
 }
 
@@ -2332,6 +2349,10 @@ body.dash-dark {
 @media (prefers-reduced-motion: reduce) {
   .map-bubble, .map-bubble-ring, .map-arc-flow, .map-pulse {
     animation: none;
+  }
+
+  .map-bubble-ring {
+    opacity: var(--ring-o, .7);
   }
 
   .map-bubble {

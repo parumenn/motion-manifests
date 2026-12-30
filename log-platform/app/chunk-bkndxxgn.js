@@ -24374,8 +24374,6 @@ function VizBox({
 }
 
 // client/src/worldMap.ts
-var WORLD_W = 720;
-var WORLD_H = 360;
 var WORLD_COUNTRIES = [
   { code: "AD", d: "", cx: 363.2, cy: 94.9 },
   { code: "AE", d: "M463.2,131.5L463.6,132.0L465.2,131.6L466.8,131.7L468.0,131.8L469.4,130.4L470.9,129.1L472.1,127.9L472.5,128.6L472.8,130.1L471.8,130.2L471.6,131.5L472.0,131.7L471.1,132.1L471.1,132.9L470.5,133.8L470.4,134.6L470.0,135.0L464.0,134.0L463.2,132.0L463.2,131.5Z", cx: 468.4, cy: 132.3 },
@@ -24817,6 +24815,64 @@ function buildMapData(items, opts) {
   }));
   return { bubbles, unknown, grandTotal, pie, legend };
 }
+var MAP_LAND_RECT = { x: 0, y: 8, w: 720, h: 292 };
+var MAP_VIEW_EXTENT = { x: -24, y: -8, w: 768, h: 376 };
+function windowOfAspect(rect, aspect, cover) {
+  const w = cover ? Math.min(rect.w, rect.h * aspect) : Math.max(rect.w, rect.h * aspect);
+  return { w, h: w / aspect };
+}
+function mapFitWindow(aspect) {
+  return windowOfAspect(MAP_LAND_RECT, Math.max(0.1, aspect), false);
+}
+function mapCoverWindow(aspect) {
+  return windowOfAspect(MAP_LAND_RECT, Math.max(0.1, aspect), true);
+}
+function mapClampWindow(win) {
+  const e = MAP_VIEW_EXTENT;
+  const clampC = (c, size, lo, span) => size >= span ? lo + span / 2 : Math.min(lo + span - size / 2, Math.max(lo + size / 2, c));
+  return {
+    cx: clampC(win.cx, win.w, e.x, e.w),
+    cy: clampC(win.cy, win.h, e.y, e.h),
+    w: win.w,
+    h: win.h
+  };
+}
+function mapInitialWindow(bubbles, aspect) {
+  const a = Math.max(0.1, aspect);
+  const fit = mapFitWindow(a);
+  if (bubbles.length === 0) {
+    return mapClampWindow({
+      cx: MAP_LAND_RECT.x + MAP_LAND_RECT.w / 2,
+      cy: MAP_LAND_RECT.y + MAP_LAND_RECT.h / 2,
+      w: fit.w,
+      h: fit.h
+    });
+  }
+  const cover = mapCoverWindow(a);
+  const PAD_PT = 26;
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const b of bubbles) {
+    x0 = Math.min(x0, b.x - PAD_PT);
+    x1 = Math.max(x1, b.x + PAD_PT);
+    y0 = Math.min(y0, b.y - PAD_PT);
+    y1 = Math.max(y1, b.y + PAD_PT);
+  }
+  const need = Math.max(x1 - x0, (y1 - y0) * a);
+  const w = Math.min(fit.w, Math.max(cover.w, need));
+  return mapClampWindow({
+    cx: (x0 + x1) / 2,
+    cy: (y0 + y1) / 2,
+    w,
+    h: w / a
+  });
+}
+function mapRingPhaseMs(code) {
+  let h = 0;
+  for (let i = 0;i < code.length; i++) {
+    h = h * 31 + code.charCodeAt(i) >>> 0;
+  }
+  return h % 2600;
+}
 function mapArcs(data, limit = MAP_ARC_LIMIT) {
   const target = countryPoint(MAP_ARC_TARGET);
   if (!target)
@@ -24847,16 +24903,16 @@ var KPI_TILE_PAD_X = {
 var KPI_UNIT_RATIO = 0.48;
 var CHAR_EM = {
   ".": 0.3,
-  ",": 0.3,
+  ",": 0.4,
   "-": 0.38,
   "+": 0.58,
-  "%": 0.95,
+  "%": 1,
   " ": 0.3
 };
 function textEmWidth(text) {
   let w = 0;
   for (const ch of text) {
-    w += CHAR_EM[ch] ?? (ch >= "0" && ch <= "9" ? 0.57 : 0.6);
+    w += CHAR_EM[ch] ?? (ch >= "0" && ch <= "9" ? 0.7 : 0.6);
   }
   return w;
 }
@@ -24870,6 +24926,41 @@ function kpiValueFontPx(boxW, density, value, unit, reservePx = 0) {
   const avail = boxW - KPI_TILE_PAD_X[density] - (unit ? 4 : 0) - reservePx;
   const fit = Math.floor(avail / em);
   return Math.max(12, Math.min(base, fit));
+}
+function estMixedTextWidthPx(text, fontPx, bold) {
+  let em = 0;
+  for (const ch of text) {
+    const cp = ch.codePointAt(0) ?? 0;
+    if (ch >= "0" && ch <= "9")
+      em += bold ? 0.7 : 0.64;
+    else if (ch === ".")
+      em += 0.3;
+    else if (ch === ",")
+      em += 0.4;
+    else if (ch === "%")
+      em += 1;
+    else if (ch === " ")
+      em += 0.3;
+    else if (cp >= 11904 || ch === "↗" || ch === "↘")
+      em += 1;
+    else
+      em += 0.55;
+  }
+  return em * fontPx;
+}
+function kpiDeltaFit(boxW, density, deltaText, deltaBasePx, noteText, reservePx = 0, minFontPx = 11) {
+  if (!boxW || boxW <= 0)
+    return { showNote: !!noteText, fontPx: deltaBasePx };
+  const avail = boxW - KPI_TILE_PAD_X[density] - reservePx;
+  const wDelta = estMixedTextWidthPx(deltaText, deltaBasePx, true);
+  const wNote = noteText ? 4 + estMixedTextWidthPx(noteText, 12, false) : 0;
+  if (wDelta + wNote <= avail) {
+    return { showNote: !!noteText, fontPx: deltaBasePx };
+  }
+  if (wDelta <= avail)
+    return { showNote: false, fontPx: deltaBasePx };
+  const shrunk = Math.max(minFontPx, Math.floor(deltaBasePx * avail / Math.max(1, wDelta)));
+  return { showNote: false, fontPx: shrunk };
 }
 function kpiRangeColor(ranges, value) {
   if (!ranges || ranges.length === 0)
@@ -24975,6 +25066,14 @@ function fmtTick(v) {
 function maxXLabels(plotW) {
   return Math.max(2, Math.floor(plotW / 90));
 }
+function chartPadLeft(tickLabels) {
+  let w = 0;
+  for (const s of tickLabels) {
+    w = Math.max(w, estMixedTextWidthPx(s, 10, false));
+  }
+  return Math.max(14, Math.ceil(w) + 8);
+}
+var CHART_PAD_RIGHT = 4;
 var X_LABELS_MIN_PLOT_H = 56;
 
 // client/src/Charts.tsx
@@ -24999,27 +25098,31 @@ function colorAt(i) {
 }
 var DEFAULT_W = 720;
 var DEFAULT_H = 220;
-var PAD = { l: 44, r: 8, t: 10, b: 22 };
+var PAD = { t: 10, b: 22 };
 function scales(labels, series, W, H, maxOverride) {
   const max = maxOverride && maxOverride > 0 ? maxOverride : Math.max(1, ...series.flatMap((s) => s.data));
-  const iw = Math.max(10, W - PAD.l - PAD.r);
   const ih = Math.max(10, H - PAD.t - PAD.b);
-  const x = (i) => PAD.l + (labels.length <= 1 ? iw / 2 : i / (labels.length - 1) * iw);
+  const ticks = yTicks(max, ih);
+  const padL = chartPadLeft(ticks.map(fmtTick));
+  const padR = CHART_PAD_RIGHT;
+  const iw = Math.max(10, W - padL - padR);
+  const x = (i) => padL + (labels.length <= 1 ? iw / 2 : i / (labels.length - 1) * iw);
   const y = (v) => PAD.t + ih - v / max * ih;
-  return { max, x, y, iw, ih };
+  return { max, x, y, iw, ih, padL, padR, ticks };
 }
 function Axes({
   labels,
-  max,
+  ticks,
+  padL,
+  padR,
   x,
   y,
   W,
   H
 }) {
   const plotH = H - PAD.t - PAD.b;
-  const ticks = yTicks(max, plotH);
   const showX = plotH >= X_LABELS_MIN_PLOT_H;
-  const step = Math.max(1, Math.ceil(labels.length / maxXLabels(W - PAD.l - PAD.r)));
+  const step = Math.max(1, Math.ceil(labels.length / maxXLabels(W - padL - padR)));
   const labelIdx = labels.map((_, i) => i).filter((i) => i % step === 0);
   return /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("g", {
     className: "chart-axes",
@@ -25027,26 +25130,32 @@ function Axes({
       ticks.map((t) => /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("g", {
         children: [
           /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("line", {
-            x1: PAD.l,
-            x2: W - PAD.r,
+            x1: padL,
+            x2: W - padR,
             y1: y(t),
             y2: y(t)
           }, undefined, false, undefined, this),
           /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("text", {
-            x: PAD.l - 6,
+            x: padL - 6,
             y: y(t) + 4,
             textAnchor: "end",
             children: fmtTick(t)
           }, undefined, false, undefined, this)
         ]
       }, t, true, undefined, this)),
-      showX && labelIdx.map((i) => /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("text", {
-        x: x(i),
-        y: H - 6,
-        textAnchor: "middle",
-        className: "chart-xlabel",
-        children: labels[i].length > 14 ? `${labels[i].slice(0, 14)}…` : labels[i]
-      }, i, false, undefined, this))
+      showX && labelIdx.map((i) => {
+        const text = labels[i].length > 14 ? `${labels[i].slice(0, 14)}…` : labels[i];
+        const estW = estMixedTextWidthPx(text, 10, false);
+        const cx = x(i);
+        const anchor = cx - estW / 2 < 1 ? "start" : cx + estW / 2 > W - 1 ? "end" : "middle";
+        return /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("text", {
+          x: cx,
+          y: H - 6,
+          textAnchor: anchor,
+          className: "chart-xlabel",
+          children: text
+        }, i, false, undefined, this);
+      })
     ]
   }, undefined, true, undefined, this);
 }
@@ -25097,14 +25206,16 @@ function LineChart({
   fill
 }) {
   const { ref, W, H } = usePlotSize(fill);
-  const { max, x, y } = scales(labels, series, W, H, yMax);
+  const { max, x, y, padL, padR, ticks } = scales(labels, series, W, H, yMax);
   const svg = /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("svg", {
     viewBox: `0 0 ${W} ${H}`,
     className: "chart",
     children: [
       /* @__PURE__ */ jsx_dev_runtime5.jsxDEV(Axes, {
         labels,
-        max,
+        ticks,
+        padL,
+        padR,
         x,
         y,
         W,
@@ -25174,14 +25285,16 @@ function StackedAreaChart({
     cum.push(s.data.map((v, i) => v + (j > 0 ? cum[j - 1][i] : 0)));
   });
   const totals = labels.map((_, i) => series.length ? cum[series.length - 1][i] : 0);
-  const { max, x, y } = scales(labels, [{ name: "", data: totals }], W, H, yMax);
+  const { max, x, y, padL, padR, ticks } = scales(labels, [{ name: "", data: totals }], W, H, yMax);
   const svg = /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("svg", {
     viewBox: `0 0 ${W} ${H}`,
     className: "chart",
     children: [
       /* @__PURE__ */ jsx_dev_runtime5.jsxDEV(Axes, {
         labels,
-        max,
+        ticks,
+        padL,
+        padR,
         x,
         y,
         W,
@@ -25228,7 +25341,7 @@ function BarChart({
   fill
 }) {
   const { ref, W, H } = usePlotSize(fill);
-  const { max, x, y, iw } = scales(labels, series, W, H);
+  const { max, x, y, iw, padL, padR, ticks } = scales(labels, series, W, H);
   const groupW = labels.length > 0 ? iw / labels.length : iw;
   const barW = Math.max(2, groupW / Math.max(1, series.length) * 0.8);
   const svg = /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("svg", {
@@ -25237,7 +25350,9 @@ function BarChart({
     children: [
       /* @__PURE__ */ jsx_dev_runtime5.jsxDEV(Axes, {
         labels,
-        max,
+        ticks,
+        padL,
+        padR,
         x,
         y,
         W,
@@ -25676,17 +25791,20 @@ function Legend({
     }, s.name, true, undefined, this))
   }, undefined, false, undefined, this);
 }
-var MAP_FULL_VIEW = { k: 1, cx: WORLD_W / 2, cy: WORLD_H / 2 };
-function clampView(v) {
-  const k = Math.min(4, Math.max(1, v.k));
-  const hw = WORLD_W / 2 / k;
-  const hh = WORLD_H / 2 / k;
-  return {
-    k,
-    cx: Math.min(WORLD_W - hw, Math.max(hw, v.cx)),
-    cy: Math.min(WORLD_H - hh, Math.max(hh, v.cy))
-  };
+function mapWindowOf(v, aspect) {
+  const fit = mapFitWindow(aspect);
+  const w = fit.w / v.k;
+  return { cx: v.cx, cy: v.cy, w, h: w / aspect };
 }
+function clampView(v, aspect) {
+  const k = Math.min(8, Math.max(1, v.k));
+  const c = mapClampWindow(mapWindowOf({ ...v, k }, aspect));
+  return { k, cx: c.cx, cy: c.cy };
+}
+var MAP_LAND_CENTER = {
+  cx: MAP_LAND_RECT.x + MAP_LAND_RECT.w / 2,
+  cy: MAP_LAND_RECT.y + MAP_LAND_RECT.h / 2
+};
 function MapChart({
   items,
   fill,
@@ -25702,7 +25820,17 @@ function MapChart({
   const [mode, setMode] = import_react5.useState(() => modeProp ?? (data.pie ? "pie" : "bubble"));
   const [arcsOn, setArcsOn] = import_react5.useState(() => arcsProp ?? true);
   const [selected, setSelected] = import_react5.useState(null);
-  const [view, setView] = import_react5.useState(MAP_FULL_VIEW);
+  const [view, setView] = import_react5.useState(null);
+  const [plotRef, plotSize] = useMeasure();
+  const aspect = plotSize.w > 0 && plotSize.h > 0 ? plotSize.w / plotSize.h : 2;
+  const fitWin = mapFitWindow(aspect);
+  const initialWin = mapInitialWindow(data.bubbles, aspect);
+  const cur = view ? clampView(view, aspect) : {
+    k: fitWin.w / initialWin.w,
+    cx: initialWin.cx,
+    cy: initialWin.cy
+  };
+  const win = mapWindowOf(cur, aspect);
   const animRef = import_react5.useRef(null);
   const dragRef = import_react5.useRef(null);
   import_react5.useEffect(() => {
@@ -25734,8 +25862,8 @@ function MapChart({
   const tweenTo = (to) => {
     if (animRef.current)
       cancelAnimationFrame(animRef.current);
-    const from = view;
-    const targetView = clampView(to);
+    const from = cur;
+    const targetView = clampView(to, aspect);
     const t0 = performance.now();
     const dur = 260;
     const step = (now) => {
@@ -25751,14 +25879,15 @@ function MapChart({
     };
     animRef.current = requestAnimationFrame(step);
   };
-  const zoomBy = (f) => tweenTo({ ...view, k: view.k * f });
-  const resetView = () => tweenTo(MAP_FULL_VIEW);
+  const zoomBy = (f) => tweenTo({ ...cur, k: cur.k * f });
+  const resetView = () => tweenTo({ k: 1, ...MAP_LAND_CENTER });
+  const canPan = win.w < MAP_VIEW_EXTENT.w - 1 || win.h < MAP_VIEW_EXTENT.h - 1;
   const onSvgPointerDown = (e) => {
-    if (view.k <= 1)
+    if (!canPan)
       return;
     e.stopPropagation();
     const rect = e.currentTarget.getBoundingClientRect();
-    dragRef.current = { px: e.clientX, py: e.clientY, view, rectW: rect.width };
+    dragRef.current = { px: e.clientX, py: e.clientY, view: cur, rectW: rect.width };
     e.currentTarget.setPointerCapture(e.pointerId);
   };
   const onSvgPointerMove = (e) => {
@@ -25766,19 +25895,19 @@ function MapChart({
     if (!d)
       return;
     e.stopPropagation();
-    const unitsPerPx = WORLD_W / d.view.k / Math.max(1, d.rectW);
+    const unitsPerPx = mapWindowOf(d.view, aspect).w / Math.max(1, d.rectW);
     setView(clampView({
       k: d.view.k,
       cx: d.view.cx - (e.clientX - d.px) * unitsPerPx,
       cy: d.view.cy - (e.clientY - d.py) * unitsPerPx
-    }));
+    }, aspect));
   };
   const onSvgPointerUp = (e) => {
     if (dragRef.current)
       e.stopPropagation();
     dragRef.current = null;
   };
-  const vb = `${view.cx - WORLD_W / 2 / view.k} ${view.cy - WORLD_H / 2 / view.k} ${WORLD_W / view.k} ${WORLD_H / view.k}`;
+  const vb = `${win.cx - win.w / 2} ${win.cy - win.h / 2} ${win.w} ${win.h}`;
   const gradId = (ci) => `map-g-${uid}-${ci < 0 ? "o" : ci}`;
   const gradColor = (ci) => ci < 0 ? PIE_OTHER_COLOR : colorAt(ci);
   const usedColorIdx = new Set;
@@ -25809,19 +25938,22 @@ function MapChart({
       const col = bubbleRampColor(baseColor, t);
       const label = bubbleCountLabel(b.total);
       const fontSize = label.length <= 2 ? 9 : label.length === 3 ? 8.4 : label.length === 4 ? 7.6 : label.length === 5 ? 6.9 : 6.2;
+      const phase = mapRingPhaseMs(b.code);
       body = /* @__PURE__ */ jsx_dev_runtime5.jsxDEV(jsx_dev_runtime5.Fragment, {
         children: [
-          /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("circle", {
+          [0, 1300].map((off) => /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("circle", {
             cx: b.x,
             cy: b.y,
             r: MAP_BUBBLE_RING_R,
             className: "map-bubble-ring",
-            style: { animationDelay: `${Math.min(i * 35, 500)}ms` },
+            style: {
+              animationDelay: `${-((phase + off) % 2600)}ms`,
+              "--ring-o": 0.3 + 0.6 * t
+            },
             fill: "none",
             stroke: col,
-            strokeWidth: 1.6,
-            opacity: 0.3 + 0.6 * t
-          }, undefined, false, undefined, this),
+            strokeWidth: 1.6
+          }, off, false, undefined, this)),
           /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("circle", {
             cx: b.x,
             cy: b.y,
@@ -25888,7 +26020,7 @@ function MapChart({
     }
     return /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("g", {
       className: "map-bubble",
-      style: { animationDelay: `${Math.min(i * 35, 500)}ms` },
+      style: { animationDelay: `${mapRingPhaseMs(b.code) % 301}ms` },
       onClick: () => setSelected(b.code),
       children: [
         /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("title", {
@@ -25910,10 +26042,12 @@ function MapChart({
         children: [
           /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("div", {
             className: "map-plot",
+            ref: plotRef,
             children: [
               /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("svg", {
                 viewBox: vb,
                 className: "chart map",
+                style: { aspectRatio: `${win.w} / ${win.h}` },
                 preserveAspectRatio: "xMidYMid meet",
                 onPointerDown: onSvgPointerDown,
                 onPointerMove: onSvgPointerMove,
@@ -25987,10 +26121,10 @@ function MapChart({
                     ]
                   }, undefined, true, undefined, this),
                   /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("rect", {
-                    x: view.cx - WORLD_W / 2 / view.k,
-                    y: view.cy - WORLD_H / 2 / view.k,
-                    width: WORLD_W / view.k,
-                    height: WORLD_H / view.k,
+                    x: win.cx - win.w / 2,
+                    y: win.cy - win.h / 2,
+                    width: win.w,
+                    height: win.h,
                     fill: `url(#map-bg-${uid})`
                   }, undefined, false, undefined, this),
                   /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("g", {
@@ -26093,7 +26227,7 @@ function MapChart({
                     "aria-label": "縮小",
                     children: "−"
                   }, undefined, false, undefined, this),
-                  view.k > 1 && /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("button", {
+                  cur.k > 1.02 && /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("button", {
                     type: "button",
                     onClick: resetView,
                     "aria-label": "全体表示",
@@ -26853,9 +26987,7 @@ function useAlertSound() {
     }
     if (!soundOn || muted || !unlocked)
       return;
-    const ctx = audioRef.current;
-    if (!ctx)
-      return;
+    const ctx = ensureCtx();
     const settings = normalizeAlertSound(sound);
     const eff = effectiveSoundState({
       manualMuted: muted,
@@ -26873,7 +27005,7 @@ function useAlertSound() {
     if (!decision)
       return;
     playAlertPattern(ctx, decision.pattern, eff.volume);
-  }, [soundOn, muted, unlocked]);
+  }, [soundOn, muted, unlocked, ensureCtx]);
   const arm = soundArmState({ on: soundOn, muted }, unlocked);
   return {
     soundOn,
@@ -27005,9 +27137,13 @@ function KpiTile({
 }) {
   const rangeBg = kpiRangeColor(ranges, valueNum);
   const onLight = rangeBg !== null && isLightColor(rangeBg);
-  const valueFontPx = kpiValueFontPx(size.w, density, value, unit, density === "compact" && delta !== null ? 64 : 0);
+  const deltaText = delta === null ? "前期間データなし" : `${delta >= 0 ? "↗" : "↘"} ${Math.abs(delta)}${deltaUnit}`;
+  const deltaBasePx = { full: 14, medium: 13, compact: 12 }[density];
+  const valueFontPx = kpiValueFontPx(size.w, density, value, unit, density === "compact" && delta !== null ? Math.ceil(estMixedTextWidthPx(deltaText, 12, true)) + 10 : 0);
+  const deltaFit = kpiDeltaFit(size.w, density, deltaText, delta === null ? 12 : deltaBasePx, delta !== null && deltaNote ? deltaNote : null, density === "compact" && delta !== null ? Math.ceil(valueFontPx * (textEmWidth(value) + (unit ? textEmWidth(unit) * KPI_UNIT_RATIO : 0))) + 10 : 0, delta === null ? 10 : 11);
   const deltaEl = delta === null ? density === "compact" ? null : /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("span", {
     className: "mon-dim",
+    style: deltaFit.fontPx !== 12 ? { fontSize: deltaFit.fontPx } : undefined,
     children: "前期間データなし"
   }, undefined, false, undefined, this) : /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("span", {
     className: delta >= 0 === (goodWhenUp ?? false) ? "mon-delta-good" : "mon-delta-bad",
@@ -27036,12 +27172,14 @@ function KpiTile({
       }, undefined, true, undefined, this),
       density === "compact" ? deltaEl && /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("div", {
         className: "mon-kpi-delta",
+        style: delta !== null && deltaFit.fontPx !== deltaBasePx ? { fontSize: deltaFit.fontPx } : undefined,
         children: deltaEl
       }, undefined, false, undefined, this) : /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("div", {
         className: "mon-kpi-delta",
+        style: delta !== null && deltaFit.fontPx !== deltaBasePx ? { fontSize: deltaFit.fontPx } : undefined,
         children: [
           deltaEl,
-          delta !== null && /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("span", {
+          delta !== null && deltaFit.showNote && /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("span", {
             className: "mon-dim",
             children: [
               " ",
@@ -27180,25 +27318,15 @@ function MonitorPanelBody({
     }
     return /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("div", {
       className: "mon-viz",
-      children: [
-        /* @__PURE__ */ jsx_dev_runtime6.jsxDEV(StackedAreaChart, {
-          labels: access.services[0] ? toChartData(access.services[0].series, rangeMs).labels : [],
-          series: access.services.map((s) => ({
-            name: s.label,
-            data: toChartData(s.series, rangeMs).data
-          })),
-          fill: true
-        }, undefined, false, undefined, this),
-        access.unavailable.length > 0 && /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("p", {
-          className: "mon-note-inline",
-          children: [
-            "データなし（取り込み未接続）:",
-            " ",
-            access.unavailable.map((u) => u.label).join("、")
-          ]
-        }, undefined, true, undefined, this)
-      ]
-    }, undefined, true, undefined, this);
+      children: /* @__PURE__ */ jsx_dev_runtime6.jsxDEV(StackedAreaChart, {
+        labels: access.services[0] ? toChartData(access.services[0].series, rangeMs).labels : [],
+        series: access.services.map((s) => ({
+          name: s.label,
+          data: toChartData(s.series, rangeMs).data
+        })),
+        fill: true
+      }, undefined, false, undefined, this)
+    }, undefined, false, undefined, this);
   }
   if (panel.kind === "access-blogs") {
     if (!access) {
@@ -27273,10 +27401,14 @@ function AlertSettingsEditor({
   const [draft, setDraft] = import_react6.useState(() => structuredClone(settings));
   const [saveMsg, setSaveMsg] = import_react6.useState(null);
   const [saving, setSaving] = import_react6.useState(false);
+  const dirtyRef = import_react6.useRef(false);
   import_react6.useEffect(() => {
+    if (dirtyRef.current)
+      return;
     setDraft(structuredClone(settings));
   }, [settings]);
   const updateRule = (idx, patch) => {
+    dirtyRef.current = true;
     setDraft((d) => ({
       ...d,
       rules: d.rules.map((r, i) => i === idx ? { ...r, ...patch } : r)
@@ -27285,6 +27417,7 @@ function AlertSettingsEditor({
   };
   const soundDraft = normalizeAlertSound(draft.sound);
   const updateSound = (patch) => {
+    dirtyRef.current = true;
     setDraft((d) => ({
       ...d,
       sound: { ...normalizeAlertSound(d.sound), ...patch }
@@ -27305,6 +27438,7 @@ function AlertSettingsEditor({
     try {
       const r = await api.saveAlertSettings(draft);
       onSaved(r.settings);
+      dirtyRef.current = false;
       setDraft(structuredClone(r.settings));
       setSaveMsg("保存しました。開いているダッシュボードにも即時反映されています。");
     } catch (e) {
@@ -27475,10 +27609,13 @@ function AlertSettingsEditor({
                 /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("td", {
                   children: /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("button", {
                     type: "button",
-                    onClick: () => setDraft((d) => ({
-                      ...d,
-                      rules: d.rules.filter((_, j) => j !== i)
-                    })),
+                    onClick: () => {
+                      dirtyRef.current = true;
+                      setDraft((d) => ({
+                        ...d,
+                        rules: d.rules.filter((_, j) => j !== i)
+                      }));
+                    },
                     children: "削除"
                   }, undefined, false, undefined, this)
                 }, undefined, false, undefined, this)
@@ -27656,21 +27793,24 @@ function AlertSettingsEditor({
         children: [
           /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("button", {
             type: "button",
-            onClick: () => setDraft((d) => ({
-              ...d,
-              rules: [
-                ...d.rules,
-                {
-                  id: `rule-${Date.now()}`,
-                  label: "新しいルール",
-                  metric: "cpu_pct",
-                  warn: 90,
-                  crit: null,
-                  durationMin: 5,
-                  enabled: true
-                }
-              ]
-            })),
+            onClick: () => {
+              dirtyRef.current = true;
+              setDraft((d) => ({
+                ...d,
+                rules: [
+                  ...d.rules,
+                  {
+                    id: `rule-${Date.now()}`,
+                    label: "新しいルール",
+                    metric: "cpu_pct",
+                    warn: 90,
+                    crit: null,
+                    durationMin: 5,
+                    enabled: true
+                  }
+                ]
+              }));
+            },
             children: "ルールを追加"
           }, undefined, false, undefined, this),
           /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("button", {
@@ -28856,7 +28996,7 @@ function dragCandidate(orig, mode, dxPx, dyPx, cellW, cellH) {
 }
 
 // client/src/autoScroll.ts
-var AUTO_SCROLL_VIEWPORTS_PER_SEC = 1 / 8;
+var AUTO_SCROLL_VIEWPORTS_PER_SEC = 1 / 20;
 var AUTO_SCROLL_PAUSE_BOTTOM_MS = 3000;
 var AUTO_SCROLL_PAUSE_TOP_MS = 2000;
 function initialAutoScrollState(y, now) {
@@ -29225,6 +29365,26 @@ function DashboardView({
       sound.playWorst(alertsRef.current, soundSettingsRef.current);
     }
   }, [monData.updatedAt]);
+  const soundReadyRef = import_react9.useRef(false);
+  import_react9.useEffect(() => {
+    const ready = sound.soundOn && !sound.pendingUnlock && !!alertSettings;
+    const was = soundReadyRef.current;
+    soundReadyRef.current = ready;
+    if (ready && !was && alertsRef.current.length > 0) {
+      sound.playWorst(alertsRef.current, soundSettingsRef.current);
+    }
+  });
+  const playWorstRef = import_react9.useRef(sound.playWorst);
+  playWorstRef.current = sound.playWorst;
+  import_react9.useEffect(() => {
+    const onVis = () => {
+      if (document.visibilityState === "visible" && alertsRef.current.length > 0) {
+        playWorstRef.current(alertsRef.current, soundSettingsRef.current);
+      }
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, []);
   import_react9.useEffect(() => {
     api.dashboard(id).then(({ dashboard }) => {
       setDash(dashboard);
@@ -29246,6 +29406,17 @@ function DashboardView({
       return;
     });
   }, [alertsEnabled]);
+  const showAlertSettingsRef = import_react9.useRef(showAlertSettings);
+  showAlertSettingsRef.current = showAlertSettings;
+  import_react9.useEffect(() => {
+    if (!alertsEnabled || tick === 0)
+      return;
+    if (showAlertSettingsRef.current)
+      return;
+    api.alertSettings().then((r) => setAlertSettings(r.settings)).catch(() => {
+      return;
+    });
+  }, [alertsEnabled, tick]);
   import_react9.useEffect(() => {
     if (!dash || !period)
       return;
@@ -29267,7 +29438,10 @@ function DashboardView({
     if (!period || isMonitorPanel(panel))
       return;
     const q = substituteVariables(panel.query, varValues);
-    setPanels((prev) => ({ ...prev, [panel.id]: { loading: true } }));
+    setPanels((prev) => ({
+      ...prev,
+      [panel.id]: { ...prev[panel.id], loading: true, error: undefined }
+    }));
     api.search({
       query: q,
       from: period.from,
@@ -29295,6 +29469,7 @@ function DashboardView({
     }).catch((e) => setPanels((prev) => ({
       ...prev,
       [panel.id]: {
+        ...prev[panel.id],
         loading: false,
         error: e instanceof ApiError ? e.message : "検索に失敗しました"
       }
@@ -29708,7 +29883,7 @@ function DashboardView({
   return /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
     className: "dash-page",
     children: [
-      /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
+      !autoScrollOn && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
         className: "dash-view-head",
         children: [
           /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
@@ -29972,33 +30147,44 @@ function DashboardView({
                   /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
                     className: "dash-cell-body",
                     onPointerDown: (e) => onCellPointerDown(e, panel, "pinch"),
-                    children: /* @__PURE__ */ jsx_dev_runtime9.jsxDEV(VizBox, {
-                      fallback: fallbackSize(panel, l),
-                      children: (size) => monitor ? /* @__PURE__ */ jsx_dev_runtime9.jsxDEV(MonitorPanelBody, {
-                        panel,
-                        metrics: monData.metrics,
-                        access: monData.access,
-                        rangeMs,
-                        alerts: activeAlerts,
-                        size
-                      }, undefined, false, undefined, this) : !st || st.loading ? /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
-                        className: "viz-center",
-                        children: /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("p", {
-                          className: "dim",
-                          children: "読み込み中…"
-                        }, undefined, false, undefined, this)
-                      }, undefined, false, undefined, this) : st.error ? /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
-                        className: "error-banner",
-                        children: st.error
-                      }, undefined, false, undefined, this) : st.result ? /* @__PURE__ */ jsx_dev_runtime9.jsxDEV(PanelResult, {
-                        result: st.result,
-                        panel,
-                        size,
-                        cardMode: narrow && !editLayout,
-                        prevResult: st.prevResult
-                      }, undefined, false, undefined, this) : null
-                    }, undefined, false, undefined, this)
-                  }, undefined, false, undefined, this),
+                    children: [
+                      /* @__PURE__ */ jsx_dev_runtime9.jsxDEV(VizBox, {
+                        fallback: fallbackSize(panel, l),
+                        children: (size) => monitor ? /* @__PURE__ */ jsx_dev_runtime9.jsxDEV(MonitorPanelBody, {
+                          panel,
+                          metrics: monData.metrics,
+                          access: monData.access,
+                          rangeMs,
+                          alerts: activeAlerts,
+                          size
+                        }, undefined, false, undefined, this) : st?.result ? /* @__PURE__ */ jsx_dev_runtime9.jsxDEV(PanelResult, {
+                          result: st.result,
+                          panel,
+                          size,
+                          cardMode: narrow && !editLayout,
+                          prevResult: st.prevResult
+                        }, undefined, false, undefined, this) : !st || st.loading ? /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
+                          className: "viz-center",
+                          children: /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("p", {
+                            className: "dim",
+                            children: "読み込み中…"
+                          }, undefined, false, undefined, this)
+                        }, undefined, false, undefined, this) : st.error ? /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
+                          className: "error-banner",
+                          children: st.error
+                        }, undefined, false, undefined, this) : null
+                      }, undefined, false, undefined, this),
+                      !monitor && st?.result && st.loading && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("span", {
+                        className: "dash-updating",
+                        children: "更新中…"
+                      }, undefined, false, undefined, this),
+                      !monitor && st?.result && !st.loading && st.error && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("span", {
+                        className: "dash-stale-error",
+                        title: st.error,
+                        children: "更新に失敗しました（前回の結果を表示中）"
+                      }, undefined, false, undefined, this)
+                    ]
+                  }, undefined, true, undefined, this),
                   editLayout && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
                     className: "dash-resize",
                     onPointerDown: (e) => onCellPointerDown(e, panel, "resize")
