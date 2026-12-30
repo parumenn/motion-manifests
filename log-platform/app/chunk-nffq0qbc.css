@@ -1430,60 +1430,33 @@ body.dash-dark {
   font-size: 12px;
 }
 
-.dash-editor h3 {
-  color: #e8ecee;
-  margin: 18px 0 8px;
-  font-size: 14px;
+.dash-settings-pop {
+  width: min(430px, 94vw);
 }
 
-.editor-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items:  center;
-  gap: 10px;
-}
-
-.editor-row label {
-  display: inline-flex;
-  color: #c3ccd1;
-  align-items:  center;
-  gap: 8px;
-  font-size: 13px;
-}
-
-.editor-row input, .editor-row select, .var-editor input, .var-editor select {
-  padding: 5px 8px;
-}
-
-.var-editor {
-  display: flex;
-  flex-wrap: wrap;
-  align-items:  center;
-  gap: 8px;
-  margin-bottom: 6px;
-}
-
-.panel-editor {
-  background: #14181c;
-  border: 1px solid #2b3339;
-  border-radius: 3px;
+.dash-settings-pop .dash-alerts-toggle {
+  display: block;
+  color: #9fb0ba;
   margin-bottom: 10px;
-  padding: 10px 12px;
+  font-size: 12px;
 }
 
-.panel-editor textarea {
-  resize: vertical;
-  width: 100%;
-  margin-top: 8px;
-  padding: 7px 9px;
-  font-family: ui-monospace, Menlo, Consolas, monospace;
-  font-size: 13px;
+.dash-settings-sub {
+  color: #9fb0ba;
+  margin: 14px 0 8px;
+  font-size: 12px;
 }
 
-.editor-actions {
-  display: flex;
-  gap: 10px;
-  margin-top: 20px;
+.dash-var-edit {
+  border-top: 1px solid #2a3238;
+  margin-bottom: 4px;
+  padding-top: 8px;
+}
+
+.dash-var-del {
+  white-space: nowrap;
+  align-self:  flex-end;
+  margin-bottom: 10px;
 }
 
 .dash-alerts-toggle {

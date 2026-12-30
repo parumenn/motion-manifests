@@ -26741,7 +26741,7 @@ function AlertSettingsEditor({
       }, undefined, true, undefined, this),
       /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("p", {
         className: "mon-note-inline",
-        children: "しきい値は「その値以上が継続時間ずっと続いたら発報」です（継続0分は最新サンプルで即時判定）。アラートの発報（バナーと音）は、ダッシュボード編集で「アラートを有効化」したダッシュボードを開いているときだけ行われます。音はブラウザの自動再生制限のため、「アラート音を有効化」を押したページでのみ鳴ります。"
+        children: "しきい値は「その値以上が継続時間ずっと続いたら発報」です（継続0分は最新サンプルで即時判定）。アラートの発報（バナーと音）は、ダッシュボードの編集モード（ダッシュボード設定）で「アラートを有効化」したダッシュボードを開いているときだけ行われます。音はブラウザの自動再生制限のため、「アラート音を有効化」を押したページでのみ鳴ります。"
       }, undefined, false, undefined, this)
     ]
   }, undefined, true, undefined, this);
@@ -27034,7 +27034,7 @@ function queryRepresentativeValue(result, panel) {
 function DashboardView({
   id,
   onBack,
-  onEdit
+  startInEdit
 }) {
   const [dash, setDash] = import_react8.useState(null);
   const [period, setPeriod] = import_react8.useState(null);
@@ -27044,10 +27044,14 @@ function DashboardView({
   const [refreshSec, setRefreshSec] = import_react8.useState(0);
   const [tick, setTick] = import_react8.useState(0);
   const [loadError, setLoadError] = import_react8.useState(null);
-  const [editLayout, setEditLayout] = import_react8.useState(false);
+  const [editing, setEditing] = import_react8.useState(false);
+  const [editDef, setEditDef] = import_react8.useState(null);
+  const [savingEdit, setSavingEdit] = import_react8.useState(false);
+  const [showDashSettings, setShowDashSettings] = import_react8.useState(false);
+  const [newPanelId, setNewPanelId] = import_react8.useState(null);
   const [layouts, setLayouts] = import_react8.useState(null);
-  const [savingLayout, setSavingLayout] = import_react8.useState(false);
   const [layoutMsg, setLayoutMsg] = import_react8.useState(null);
+  const editLayout = editing;
   const gridRef = import_react8.useRef(null);
   const dragRef = import_react8.useRef(null);
   const pinchRef = import_react8.useRef(null);
@@ -27056,8 +27060,6 @@ function DashboardView({
   const [narrow, setNarrow] = import_react8.useState(() => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(max-width: 760px)").matches);
   const [menuFor, setMenuFor] = import_react8.useState(null);
   const [panelDraft, setPanelDraft] = import_react8.useState(null);
-  const [savingPanel, setSavingPanel] = import_react8.useState(false);
-  const [panelSaveError, setPanelSaveError] = import_react8.useState(null);
   import_react8.useEffect(() => {
     if (typeof window === "undefined" || !window.matchMedia)
       return;
@@ -27081,7 +27083,8 @@ function DashboardView({
   const [alertSettings, setAlertSettings] = import_react8.useState(null);
   const [showAlertSettings, setShowAlertSettings] = import_react8.useState(false);
   const sound = useAlertSound();
-  const def = dash?.definition ?? null;
+  const savedDef = dash?.definition ?? null;
+  const def = editing && editDef ? editDef : savedDef;
   const hasMonitorPanels = !!def?.panels.some(isMonitorPanel);
   const needMonitor = hasMonitorPanels || alertsEnabled;
   const monData = useMonitorData(needMonitor && period ? { from: period.from, to: period.to } : null, tick, alertSettings);
@@ -27160,55 +27163,144 @@ function DashboardView({
       }
     })));
   }, [period, varValues]);
+  const defRef = import_react8.useRef(null);
+  defRef.current = def;
+  const panelsKey = (def?.panels ?? []).map((p) => `${p.id}:${p.query}`).join("|");
   const runPanels = import_react8.useCallback(() => {
-    if (!dash)
+    const d = defRef.current;
+    if (!d)
       return;
-    for (const panel of dash.definition.panels)
+    for (const panel of d.panels)
       runOne(panel);
-  }, [dash, runOne]);
+  }, [runOne]);
   const reloadPanel = import_react8.useCallback((panel) => {
     if (isMonitorPanel(panel))
       setTick((t) => t + 1);
     else
       runOne(panel);
   }, [runOne]);
-  const openPanelEditor = import_react8.useCallback((panel) => {
-    setPanelDraft(structuredClone(panel));
-    setPanelSaveError(null);
-    setMenuFor(null);
-  }, []);
-  const closePanelEditor = import_react8.useCallback(() => {
-    setPanelDraft(null);
-    setPanelSaveError(null);
-  }, []);
-  const persistPanels = import_react8.useCallback(async (panels) => {
+  const startEdit = import_react8.useCallback(() => {
     if (!dash)
       return;
-    setSavingPanel(true);
-    setPanelSaveError(null);
-    try {
-      const { dashboard } = await api.updateDashboard(dash.id, {
-        ...dash.definition,
-        panels
-      });
-      setDash(dashboard);
-      setPanelDraft(null);
-    } catch (e) {
-      setPanelSaveError(e instanceof ApiError ? e.message : "保存に失敗しました");
-    } finally {
-      setSavingPanel(false);
-    }
+    const clone = structuredClone(dash.definition);
+    setEditDef(clone);
+    setLayouts(new Map(resolveLayouts(clone.panels)));
+    setEditing(true);
+    setLayoutMsg(null);
   }, [dash]);
-  const savePanelDraft = import_react8.useCallback(() => {
-    if (!dash || !panelDraft)
+  const autoEditRef = import_react8.useRef(!!startInEdit);
+  import_react8.useEffect(() => {
+    if (autoEditRef.current && dash && !editing) {
+      autoEditRef.current = false;
+      startEdit();
+    }
+  }, [dash, editing, startEdit]);
+  const saveEdit = import_react8.useCallback(async () => {
+    if (!dash || !editDef)
       return;
-    persistPanels(replacePanel(dash.definition.panels, panelDraft));
-  }, [dash, panelDraft, persistPanels]);
+    setSavingEdit(true);
+    setLayoutMsg(null);
+    try {
+      const nextDef = {
+        ...editDef,
+        panels: editDef.panels.map((p) => ({
+          ...p,
+          layout: layouts?.get(p.id) ?? p.layout
+        }))
+      };
+      const { dashboard } = await api.updateDashboard(dash.id, nextDef);
+      setDash(dashboard);
+      setEditing(false);
+      setEditDef(null);
+      setLayouts(null);
+      setPanelDraft(null);
+      setNewPanelId(null);
+      setShowDashSettings(false);
+      setTick((t) => t + 1);
+    } catch (e) {
+      setLayoutMsg(e instanceof ApiError ? e.message : "保存に失敗しました");
+    } finally {
+      setSavingEdit(false);
+    }
+  }, [dash, editDef, layouts]);
+  const cancelEdit = import_react8.useCallback(() => {
+    setEditing(false);
+    setEditDef(null);
+    setLayouts(null);
+    setPanelDraft(null);
+    setNewPanelId(null);
+    setShowDashSettings(false);
+    setLayoutMsg(null);
+    setTick((t) => t + 1);
+  }, []);
+  const openPanelEditor = import_react8.useCallback((panel) => {
+    if (!editing)
+      startEdit();
+    setShowDashSettings(false);
+    setPanelDraft(structuredClone(panel));
+    setMenuFor(null);
+  }, [editing, startEdit]);
+  const closePanelEditor = import_react8.useCallback(() => {
+    if (panelDraft && newPanelId === panelDraft.id) {
+      const pid = panelDraft.id;
+      setEditDef((d) => d ? { ...d, panels: d.panels.filter((p) => p.id !== pid) } : d);
+      setLayouts((prev) => {
+        if (!prev)
+          return prev;
+        const m = new Map(prev);
+        m.delete(pid);
+        return m;
+      });
+    }
+    setPanelDraft(null);
+    setNewPanelId(null);
+  }, [panelDraft, newPanelId]);
+  const applyPanelDraft = import_react8.useCallback(() => {
+    if (!panelDraft)
+      return;
+    setEditDef((d) => d ? { ...d, panels: replacePanel(d.panels, panelDraft) } : d);
+    setPanelDraft(null);
+    setNewPanelId(null);
+  }, [panelDraft]);
   const deletePanelDraft = import_react8.useCallback(() => {
-    if (!dash || !panelDraft)
+    if (!panelDraft)
       return;
-    persistPanels(dash.definition.panels.filter((p) => p.id !== panelDraft.id));
-  }, [dash, panelDraft, persistPanels]);
+    const pid = panelDraft.id;
+    setEditDef((d) => d ? { ...d, panels: d.panels.filter((p) => p.id !== pid) } : d);
+    setLayouts((prev) => {
+      if (!prev)
+        return prev;
+      const m = new Map(prev);
+      m.delete(pid);
+      return m;
+    });
+    setPanelDraft(null);
+    setNewPanelId(null);
+  }, [panelDraft]);
+  const addPanel = import_react8.useCallback(() => {
+    if (!editDef)
+      return;
+    const p = {
+      id: `panel-${Date.now()}`,
+      title: "",
+      query: "index=blog",
+      viz: "events",
+      chart: "line"
+    };
+    setEditDef((d) => d ? { ...d, panels: [...d.panels, p] } : d);
+    setLayouts((prev) => {
+      if (!prev)
+        return prev;
+      const maxY = Math.max(0, ...[...prev.values()].map((l) => l.y + l.h));
+      const m = new Map(prev);
+      m.set(p.id, { x: 0, y: maxY, w: 6, h: 4 });
+      return m;
+    });
+    setNewPanelId(p.id);
+    setShowDashSettings(false);
+    setPanelDraft(structuredClone(p));
+    setMenuFor(null);
+  }, [editDef]);
   import_react8.useEffect(() => {
     if (!panelDraft || isMonitorPanel(panelDraft))
       return;
@@ -27221,7 +27313,7 @@ function DashboardView({
   }, [panelDraft, def, runOne]);
   import_react8.useEffect(() => {
     runPanels();
-  }, [runPanels, tick]);
+  }, [runPanels, tick, panelsKey]);
   useAutoRefresh(refreshSec, () => {
     if (period && period.preset !== "custom") {
       setPeriod(rangeForPreset(period.preset));
@@ -27347,39 +27439,6 @@ function DashboardView({
         pinchRef.current = null;
     }
   };
-  const startLayoutEdit = () => {
-    setLayouts(new Map(resolvedLayouts));
-    setLayoutMsg(null);
-    setEditLayout(true);
-  };
-  const cancelLayoutEdit = () => {
-    setLayouts(null);
-    setEditLayout(false);
-    setLayoutMsg(null);
-  };
-  const saveLayout = async () => {
-    if (!dash || !layouts)
-      return;
-    setSavingLayout(true);
-    setLayoutMsg(null);
-    try {
-      const nextDef = {
-        ...dash.definition,
-        panels: dash.definition.panels.map((p) => ({
-          ...p,
-          layout: layouts.get(p.id)
-        }))
-      };
-      const { dashboard } = await api.updateDashboard(dash.id, nextDef);
-      setDash(dashboard);
-      setLayouts(null);
-      setEditLayout(false);
-    } catch (e) {
-      setLayoutMsg(e instanceof ApiError ? e.message : "レイアウトの保存に失敗しました");
-    } finally {
-      setSavingLayout(false);
-    }
-  };
   if (loadError) {
     return /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
       className: "dash-page",
@@ -27417,6 +27476,10 @@ function DashboardView({
           }, undefined, false, undefined, this),
           /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("h2", {
             children: def.name
+          }, undefined, false, undefined, this),
+          editing && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("span", {
+            className: "dash-badge",
+            children: "編集中"
           }, undefined, false, undefined, this),
           /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
             className: "dash-view-actions",
@@ -27460,33 +27523,43 @@ function DashboardView({
                 value: period,
                 onChange: setPeriod
               }, undefined, false, undefined, this),
-              editLayout ? /* @__PURE__ */ jsx_dev_runtime9.jsxDEV(jsx_dev_runtime9.Fragment, {
+              editing ? /* @__PURE__ */ jsx_dev_runtime9.jsxDEV(jsx_dev_runtime9.Fragment, {
                 children: [
                   /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
                     type: "button",
-                    className: "btn btn-small btn-search",
-                    onClick: () => void saveLayout(),
-                    disabled: savingLayout,
-                    children: savingLayout ? "保存中…" : "レイアウトを保存"
+                    className: "btn btn-small",
+                    onClick: () => {
+                      setPanelDraft(null);
+                      setNewPanelId(null);
+                      setShowDashSettings(true);
+                    },
+                    children: "ダッシュボード設定"
                   }, undefined, false, undefined, this),
                   /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
                     type: "button",
                     className: "btn btn-small",
-                    onClick: cancelLayoutEdit,
-                    disabled: savingLayout,
+                    onClick: addPanel,
+                    children: "パネルを追加"
+                  }, undefined, false, undefined, this),
+                  /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
+                    type: "button",
+                    className: "btn btn-small btn-search",
+                    onClick: () => void saveEdit(),
+                    disabled: savingEdit || !editDef?.name.trim(),
+                    children: savingEdit ? "保存中…" : "保存"
+                  }, undefined, false, undefined, this),
+                  /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
+                    type: "button",
+                    className: "btn btn-small",
+                    onClick: cancelEdit,
+                    disabled: savingEdit,
                     children: "キャンセル"
                   }, undefined, false, undefined, this)
                 ]
               }, undefined, true, undefined, this) : /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
                 type: "button",
-                className: "btn btn-small layout-edit-btn",
-                onClick: startLayoutEdit,
-                children: "レイアウト編集"
-              }, undefined, false, undefined, this),
-              /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
-                type: "button",
                 className: "btn btn-small",
-                onClick: () => onEdit(dash),
+                onClick: startEdit,
                 children: "編集"
               }, undefined, false, undefined, this)
             ]
@@ -27507,9 +27580,9 @@ function DashboardView({
         className: "error-banner",
         children: layoutMsg
       }, undefined, false, undefined, this),
-      editLayout && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("p", {
+      editing && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("p", {
         className: "dash-layout-hint",
-        children: "パネルは見出しをドラッグで移動、右下の隅をドラッグ（またはパネル上でピンチ）でサイズ変更できます。サイズはグリッドのマス単位で段階調整されます。他のパネルの上に重ねて置くと、押しのけられたパネルは下へずれて詰め直されます。"
+        children: "編集中: パネルは見出しをドラッグで移動、右下の隅をドラッグ（またはパネル上でピンチ）でサイズ変更できます。サイズはグリッドのマス単位で段階調整され、他のパネルの上に重ねて置くと、押しのけられたパネルは下へずれて詰め直されます。パネルの内容は「⋯」メニューの「パネルを編集」、名前・既定の期間・変数は「ダッシュボード設定」から変更できます。変更は「保存」で確定し、「キャンセル」で破棄されます。"
       }, undefined, false, undefined, this),
       def.variables.length > 0 && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
         className: "dash-vars",
@@ -27610,11 +27683,20 @@ function DashboardView({
                                     },
                                     children: "再読み込み"
                                   }, undefined, false, undefined, this),
-                                  /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
+                                  editing ? /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
                                     type: "button",
                                     onClick: () => {
                                       setMenuFor(null);
-                                      onEdit(dash);
+                                      setPanelDraft(null);
+                                      setNewPanelId(null);
+                                      setShowDashSettings(true);
+                                    },
+                                    children: "ダッシュボード設定"
+                                  }, undefined, false, undefined, this) : /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
+                                    type: "button",
+                                    onClick: () => {
+                                      setMenuFor(null);
+                                      startEdit();
                                     },
                                     children: "ダッシュボードを編集"
                                   }, undefined, false, undefined, this)
@@ -27669,19 +27751,26 @@ function DashboardView({
             }),
             viewPanels.length === 0 && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("p", {
               className: "dim",
-              children: "パネルがありません。編集から追加してください。"
-            }, undefined, false, undefined, this)
+              children: [
+                "パネルがありません。",
+                editing ? "「パネルを追加」から追加してください。" : "「編集」から追加してください。"
+              ]
+            }, undefined, true, undefined, this)
           ]
         }, undefined, true, undefined, this)
       }, undefined, false, undefined, this),
       panelDraft && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV(PanelEditorPopup, {
         draft: panelDraft,
+        isNew: newPanelId === panelDraft.id,
         onPatch: (patch) => setPanelDraft((d) => d ? { ...d, ...patch } : d),
-        onSave: savePanelDraft,
+        onApply: applyPanelDraft,
         onCancel: closePanelEditor,
-        onDelete: deletePanelDraft,
-        saving: savingPanel,
-        error: panelSaveError
+        onDelete: deletePanelDraft
+      }, undefined, false, undefined, this),
+      showDashSettings && editDef && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV(DashboardSettingsPopup, {
+        def: editDef,
+        onChange: setEditDef,
+        onClose: () => setShowDashSettings(false)
       }, undefined, false, undefined, this),
       alertsEnabled && showAlertSettings && alertSettings && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV(AlertSettingsEditor, {
         settings: alertSettings,
@@ -27707,12 +27796,11 @@ var PANEL_KIND_OPTIONS = [
 ];
 function PanelEditorPopup({
   draft,
+  isNew,
   onPatch,
-  onSave,
+  onApply,
   onCancel,
-  onDelete,
-  saving,
-  error
+  onDelete
 }) {
   const kind = draft.kind ?? "query";
   return /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("aside", {
@@ -27724,7 +27812,7 @@ function PanelEditorPopup({
         className: "panel-pop-head",
         children: [
           /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("h3", {
-            children: "パネル編集"
+            children: isNew ? "パネルを追加" : "パネル編集"
           }, undefined, false, undefined, this),
           /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
             type: "button",
@@ -27735,10 +27823,6 @@ function PanelEditorPopup({
           }, undefined, false, undefined, this)
         ]
       }, undefined, true, undefined, this),
-      error && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
-        className: "error-banner",
-        children: error
-      }, undefined, false, undefined, this),
       /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("label", {
         className: "panel-pop-field",
         children: [
@@ -27918,7 +28002,6 @@ function PanelEditorPopup({
             type: "button",
             className: "link-btn danger",
             onClick: onDelete,
-            disabled: saving,
             children: "このパネルを削除"
           }, undefined, false, undefined, this),
           /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("span", {
@@ -27928,21 +28011,19 @@ function PanelEditorPopup({
             type: "button",
             className: "btn",
             onClick: onCancel,
-            disabled: saving,
             children: "キャンセル"
           }, undefined, false, undefined, this),
           /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
             type: "button",
             className: "btn btn-search",
-            onClick: onSave,
-            disabled: saving,
-            children: saving ? "保存中…" : "保存"
+            onClick: onApply,
+            children: "適用"
           }, undefined, false, undefined, this)
         ]
       }, undefined, true, undefined, this),
       /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("p", {
         className: "dim panel-pop-note",
-        children: "変更は後ろのパネルに即時プレビューされます。保存するまで確定しません。"
+        children: "変更は後ろのパネルに即時プレビューされます。「適用」でこのパネルの変更を反映し、画面上部の「保存」で確定します。"
       }, undefined, false, undefined, this)
     ]
   }, undefined, true, undefined, this);
@@ -28074,319 +28155,214 @@ function PanelRangesEditor({
     ]
   }, undefined, true, undefined, this);
 }
-function DashboardEditor({
-  initial,
-  onSave,
-  onCancel
+function DashboardSettingsPopup({
+  def,
+  onChange,
+  onClose
 }) {
-  const [def, setDef] = import_react8.useState(() => JSON.parse(JSON.stringify(initial)));
-  const [error, setError] = import_react8.useState(null);
-  const [saving, setSaving] = import_react8.useState(false);
-  const setPanel = (i, patch) => setDef((d) => ({
-    ...d,
-    panels: d.panels.map((p, j) => j === i ? { ...p, ...patch } : p)
-  }));
-  const setVar = (i, patch) => setDef((d) => ({
-    ...d,
-    variables: d.variables.map((v, j) => j === i ? { ...v, ...patch } : v)
-  }));
-  const save = async () => {
-    setError(null);
-    setSaving(true);
-    try {
-      await onSave(def);
-    } catch (e) {
-      setError(e instanceof ApiError ? e.message : "保存に失敗しました");
-      setSaving(false);
-    }
-  };
-  return /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
-    className: "dash-page dash-editor",
+  const setVar = (i, patch) => onChange({
+    ...def,
+    variables: def.variables.map((v, j) => j === i ? { ...v, ...patch } : v)
+  });
+  return /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("aside", {
+    className: "panel-pop dash-settings-pop",
+    role: "dialog",
+    "aria-label": "ダッシュボード設定",
     children: [
-      /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("h2", {
-        children: "ダッシュボード編集"
-      }, undefined, false, undefined, this),
-      error && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
-        className: "error-banner",
-        children: error
-      }, undefined, false, undefined, this),
       /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
-        className: "editor-row",
+        className: "panel-pop-head",
         children: [
-          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("label", {
-            children: [
-              "名前",
-              /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("input", {
-                value: def.name,
-                onChange: (e) => setDef({ ...def, name: e.target.value }),
-                placeholder: "ダッシュボード名"
-              }, undefined, false, undefined, this)
-            ]
-          }, undefined, true, undefined, this),
-          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("label", {
-            children: [
-              "既定の期間",
-              /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("select", {
-                value: def.defaultPeriod,
-                onChange: (e) => setDef({ ...def, defaultPeriod: e.target.value }),
-                children: PRESETS.map((p) => /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("option", {
-                  value: p.key,
-                  children: p.label
-                }, p.key, false, undefined, this))
-              }, undefined, false, undefined, this)
-            ]
-          }, undefined, true, undefined, this),
-          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("label", {
-            className: "dash-alerts-toggle",
-            children: [
-              /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("input", {
-                type: "checkbox",
-                checked: def.alerts?.enabled === true,
-                onChange: (e) => setDef({ ...def, alerts: { enabled: e.target.checked } })
-              }, undefined, false, undefined, this),
-              "このダッシュボードでアラートを有効化（バナーと音。しきい値ルールは全ダッシュボード共通）"
-            ]
-          }, undefined, true, undefined, this)
-        ]
-      }, undefined, true, undefined, this),
-      /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("h3", {
-        children: "変数（$名前$ でパネルのクエリに埋め込み）"
-      }, undefined, false, undefined, this),
-      def.variables.map((v, i) => /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
-        className: "var-editor",
-        children: [
-          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("input", {
-            value: v.name,
-            placeholder: "変数名",
-            onChange: (e) => setVar(i, { name: e.target.value })
-          }, undefined, false, undefined, this),
-          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("select", {
-            value: v.type,
-            onChange: (e) => setVar(i, { type: e.target.value }),
-            children: [
-              /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("option", {
-                value: "text",
-                children: "text"
-              }, undefined, false, undefined, this),
-              /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("option", {
-                value: "dropdown",
-                children: "dropdown"
-              }, undefined, false, undefined, this)
-            ]
-          }, undefined, true, undefined, this),
-          v.type === "dropdown" && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV(jsx_dev_runtime9.Fragment, {
-            children: [
-              /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("input", {
-                value: v.field ?? "",
-                placeholder: "対象フィールド（例: blog）",
-                onChange: (e) => setVar(i, { field: e.target.value })
-              }, undefined, false, undefined, this),
-              /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("input", {
-                value: v.index ?? "",
-                placeholder: "index（空=blog）",
-                onChange: (e) => setVar(i, { index: e.target.value })
-              }, undefined, false, undefined, this)
-            ]
-          }, undefined, true, undefined, this),
-          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("input", {
-            value: v.default ?? "",
-            placeholder: "既定値",
-            onChange: (e) => setVar(i, { default: e.target.value })
+          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("h3", {
+            children: "ダッシュボード設定"
           }, undefined, false, undefined, this),
           /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
             type: "button",
-            className: "link-btn danger",
-            onClick: () => setDef((d) => ({
-              ...d,
-              variables: d.variables.filter((_, j) => j !== i)
-            })),
-            children: "削除"
+            className: "dash-menu-btn",
+            "aria-label": "閉じる",
+            onClick: onClose,
+            children: "✕"
           }, undefined, false, undefined, this)
+        ]
+      }, undefined, true, undefined, this),
+      /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("label", {
+        className: "panel-pop-field",
+        children: [
+          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("span", {
+            children: "名前"
+          }, undefined, false, undefined, this),
+          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("input", {
+            value: def.name,
+            placeholder: "ダッシュボード名",
+            onChange: (e) => onChange({ ...def, name: e.target.value })
+          }, undefined, false, undefined, this)
+        ]
+      }, undefined, true, undefined, this),
+      /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("label", {
+        className: "panel-pop-field",
+        children: [
+          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("span", {
+            children: "既定の期間"
+          }, undefined, false, undefined, this),
+          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("select", {
+            value: def.defaultPeriod,
+            onChange: (e) => onChange({ ...def, defaultPeriod: e.target.value }),
+            children: PRESETS.map((p) => /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("option", {
+              value: p.key,
+              children: p.label
+            }, p.key, false, undefined, this))
+          }, undefined, false, undefined, this)
+        ]
+      }, undefined, true, undefined, this),
+      /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("label", {
+        className: "dash-alerts-toggle",
+        children: [
+          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("input", {
+            type: "checkbox",
+            checked: def.alerts?.enabled === true,
+            onChange: (e) => onChange({ ...def, alerts: { enabled: e.target.checked } })
+          }, undefined, false, undefined, this),
+          "このダッシュボードでアラートを有効化（バナーと音。しきい値ルールは全ダッシュボード共通）"
+        ]
+      }, undefined, true, undefined, this),
+      /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("h4", {
+        className: "dash-settings-sub",
+        children: "変数（$名前$ でパネルのクエリに埋め込み）"
+      }, undefined, false, undefined, this),
+      def.variables.map((v, i) => /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
+        className: "dash-var-edit",
+        children: [
+          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
+            className: "panel-pop-row",
+            children: [
+              /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("label", {
+                className: "panel-pop-field",
+                children: [
+                  /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("span", {
+                    children: "変数名"
+                  }, undefined, false, undefined, this),
+                  /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("input", {
+                    value: v.name,
+                    placeholder: "変数名",
+                    onChange: (e) => setVar(i, { name: e.target.value })
+                  }, undefined, false, undefined, this)
+                ]
+              }, undefined, true, undefined, this),
+              /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("label", {
+                className: "panel-pop-field",
+                children: [
+                  /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("span", {
+                    children: "種別"
+                  }, undefined, false, undefined, this),
+                  /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("select", {
+                    value: v.type,
+                    onChange: (e) => setVar(i, {
+                      type: e.target.value
+                    }),
+                    children: [
+                      /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("option", {
+                        value: "text",
+                        children: "text"
+                      }, undefined, false, undefined, this),
+                      /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("option", {
+                        value: "dropdown",
+                        children: "dropdown"
+                      }, undefined, false, undefined, this)
+                    ]
+                  }, undefined, true, undefined, this)
+                ]
+              }, undefined, true, undefined, this)
+            ]
+          }, undefined, true, undefined, this),
+          v.type === "dropdown" && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
+            className: "panel-pop-row",
+            children: [
+              /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("label", {
+                className: "panel-pop-field",
+                children: [
+                  /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("span", {
+                    children: "対象フィールド"
+                  }, undefined, false, undefined, this),
+                  /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("input", {
+                    value: v.field ?? "",
+                    placeholder: "例: blog",
+                    onChange: (e) => setVar(i, { field: e.target.value })
+                  }, undefined, false, undefined, this)
+                ]
+              }, undefined, true, undefined, this),
+              /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("label", {
+                className: "panel-pop-field",
+                children: [
+                  /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("span", {
+                    children: "index（空=blog）"
+                  }, undefined, false, undefined, this),
+                  /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("input", {
+                    value: v.index ?? "",
+                    placeholder: "index",
+                    onChange: (e) => setVar(i, { index: e.target.value })
+                  }, undefined, false, undefined, this)
+                ]
+              }, undefined, true, undefined, this)
+            ]
+          }, undefined, true, undefined, this),
+          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
+            className: "panel-pop-row",
+            children: [
+              /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("label", {
+                className: "panel-pop-field",
+                children: [
+                  /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("span", {
+                    children: "既定値"
+                  }, undefined, false, undefined, this),
+                  /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("input", {
+                    value: v.default ?? "",
+                    placeholder: "既定値",
+                    onChange: (e) => setVar(i, { default: e.target.value })
+                  }, undefined, false, undefined, this)
+                ]
+              }, undefined, true, undefined, this),
+              /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
+                type: "button",
+                className: "link-btn danger dash-var-del",
+                onClick: () => onChange({
+                  ...def,
+                  variables: def.variables.filter((_, j) => j !== i)
+                }),
+                children: "変数を削除"
+              }, undefined, false, undefined, this)
+            ]
+          }, undefined, true, undefined, this)
         ]
       }, i, true, undefined, this)),
       /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
         type: "button",
         className: "btn btn-small",
-        onClick: () => setDef((d) => ({
-          ...d,
-          variables: [...d.variables, { name: "", type: "text", default: "" }]
-        })),
+        onClick: () => onChange({
+          ...def,
+          variables: [
+            ...def.variables,
+            { name: "", type: "text", default: "" }
+          ]
+        }),
         children: "変数を追加"
       }, undefined, false, undefined, this),
-      /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("h3", {
-        children: "パネル"
-      }, undefined, false, undefined, this),
-      /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("p", {
-        className: "dim",
-        children: "パネルの位置とサイズは、表示画面の「レイアウト編集」でグリッドに合わせて調整します。"
-      }, undefined, false, undefined, this),
-      def.panels.map((p, i) => {
-        const kind = p.kind ?? "query";
-        return /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
-          className: "panel-editor",
-          children: [
-            /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
-              className: "editor-row",
-              children: [
-                /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("input", {
-                  value: p.title,
-                  placeholder: "パネルタイトル",
-                  onChange: (e) => setPanel(i, { title: e.target.value })
-                }, undefined, false, undefined, this),
-                /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("select", {
-                  value: kind,
-                  onChange: (e) => setPanel(i, {
-                    kind: e.target.value
-                  }),
-                  children: PANEL_KIND_OPTIONS.map((o) => /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("option", {
-                    value: o.value,
-                    children: o.label
-                  }, o.value, false, undefined, this))
-                }, undefined, false, undefined, this),
-                kind === "query" && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV(jsx_dev_runtime9.Fragment, {
-                  children: [
-                    /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("select", {
-                      value: p.viz,
-                      onChange: (e) => setPanel(i, { viz: e.target.value }),
-                      children: [
-                        /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("option", {
-                          value: "events",
-                          children: "events"
-                        }, undefined, false, undefined, this),
-                        /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("option", {
-                          value: "stats",
-                          children: "stats"
-                        }, undefined, false, undefined, this),
-                        /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("option", {
-                          value: "timechart",
-                          children: "timechart"
-                        }, undefined, false, undefined, this)
-                      ]
-                    }, undefined, true, undefined, this),
-                    /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("select", {
-                      value: p.chart,
-                      onChange: (e) => setPanel(i, {
-                        chart: e.target.value
-                      }),
-                      children: [
-                        /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("option", {
-                          value: "line",
-                          children: "折れ線"
-                        }, undefined, false, undefined, this),
-                        /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("option", {
-                          value: "bar",
-                          children: "棒"
-                        }, undefined, false, undefined, this),
-                        /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("option", {
-                          value: "area",
-                          children: "面"
-                        }, undefined, false, undefined, this),
-                        /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("option", {
-                          value: "pie",
-                          children: "円"
-                        }, undefined, false, undefined, this)
-                      ]
-                    }, undefined, true, undefined, this),
-                    (p.chart === "line" || p.chart === "area") && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("select", {
-                      value: p.zeroMode ?? "skip",
-                      onChange: (e) => setPanel(i, {
-                        zeroMode: e.target.value
-                      }),
-                      title: "ゼロの扱い",
-                      children: [
-                        /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("option", {
-                          value: "skip",
-                          children: "ゼロは飛ばしてつなぐ"
-                        }, undefined, false, undefined, this),
-                        /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("option", {
-                          value: "zero",
-                          children: "ゼロは0として表示"
-                        }, undefined, false, undefined, this)
-                      ]
-                    }, undefined, true, undefined, this)
-                  ]
-                }, undefined, true, undefined, this),
-                (kind === "kpi" || kind === "metric") && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("select", {
-                  value: p.metric ?? "cpu_pct",
-                  onChange: (e) => setPanel(i, { metric: e.target.value }),
-                  children: Object.entries(kind === "kpi" ? METRIC_LABELS : CHART_METRIC_LABELS).map(([k, v]) => /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("option", {
-                    value: k,
-                    children: v
-                  }, k, false, undefined, this))
-                }, undefined, false, undefined, this),
-                (kind === "kpi" || kind === "metric") && p.metric === "disk_pct" && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("input", {
-                  value: p.mount ?? "/",
-                  placeholder: "マウント（例: /）",
-                  onChange: (e) => setPanel(i, { mount: e.target.value }),
-                  className: "mon-mount-input"
-                }, undefined, false, undefined, this),
-                /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
-                  type: "button",
-                  className: "link-btn danger",
-                  onClick: () => setDef((d) => ({
-                    ...d,
-                    panels: d.panels.filter((_, j) => j !== i)
-                  })),
-                  children: "削除"
-                }, undefined, false, undefined, this)
-              ]
-            }, undefined, true, undefined, this),
-            kind === "query" && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("textarea", {
-              value: p.query,
-              rows: 2,
-              spellCheck: false,
-              placeholder: "index=blog | stats count by class",
-              onChange: (e) => setPanel(i, { query: e.target.value })
-            }, undefined, false, undefined, this),
-            (kind === "access-services" || kind === "access-blogs") && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("p", {
-              className: "dim",
-              children: "監視データ（view_events 集計）を表示します。"
-            }, undefined, false, undefined, this),
-            /* @__PURE__ */ jsx_dev_runtime9.jsxDEV(PanelRangesEditor, {
-              ranges: p.ranges,
-              unit: rangesUnit(kind, p.metric),
-              solid: kind === "kpi",
-              onChange: (ranges) => setPanel(i, { ranges })
-            }, undefined, false, undefined, this)
-          ]
-        }, p.id, true, undefined, this);
-      }),
-      /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
-        type: "button",
-        className: "btn btn-small",
-        onClick: () => setDef((d) => ({
-          ...d,
-          panels: [
-            ...d.panels,
-            {
-              id: `panel-${Date.now()}`,
-              title: "",
-              query: "index=blog",
-              viz: "events",
-              chart: "line"
-            }
-          ]
-        })),
-        children: "パネルを追加"
-      }, undefined, false, undefined, this),
       /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
-        className: "editor-actions",
+        className: "panel-pop-actions",
         children: [
-          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
-            type: "button",
-            className: "btn btn-search",
-            disabled: saving || !def.name.trim(),
-            onClick: () => void save(),
-            children: "保存"
+          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("span", {
+            className: "panel-pop-spacer"
           }, undefined, false, undefined, this),
           /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
             type: "button",
-            className: "btn",
-            onClick: onCancel,
-            children: "キャンセル"
+            className: "btn btn-search",
+            onClick: onClose,
+            children: "閉じる"
           }, undefined, false, undefined, this)
         ]
-      }, undefined, true, undefined, this)
+      }, undefined, true, undefined, this),
+      /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("p", {
+        className: "dim panel-pop-note",
+        children: "変更は画面上部の「保存」で確定します。上部の「キャンセル」で編集全体を破棄します。"
+      }, undefined, false, undefined, this)
     ]
   }, undefined, true, undefined, this);
 }
@@ -28424,23 +28400,8 @@ function DashboardsPage() {
   if (mode.kind === "view") {
     content = /* @__PURE__ */ jsx_dev_runtime9.jsxDEV(DashboardView, {
       id: mode.id,
-      onBack: () => setMode({ kind: "list" }),
-      onEdit: (d) => setMode({ kind: "edit", id: d.id, initial: d.definition })
-    }, undefined, false, undefined, this);
-  } else if (mode.kind === "edit") {
-    const editId = mode.id;
-    content = /* @__PURE__ */ jsx_dev_runtime9.jsxDEV(DashboardEditor, {
-      initial: mode.initial,
-      onCancel: () => setMode(editId ? { kind: "view", id: editId } : { kind: "list" }),
-      onSave: async (def) => {
-        if (editId) {
-          await api.updateDashboard(editId, def);
-          setMode({ kind: "view", id: editId });
-        } else {
-          const { dashboard } = await api.createDashboard(def);
-          setMode({ kind: "view", id: dashboard.id });
-        }
-      }
+      startInEdit: mode.edit === true,
+      onBack: () => setMode({ kind: "list" })
     }, undefined, false, undefined, this);
   } else {
     content = /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
@@ -28455,11 +28416,14 @@ function DashboardsPage() {
             /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
               type: "button",
               className: "btn btn-search",
-              onClick: () => setMode({
-                kind: "edit",
-                id: null,
-                initial: JSON.parse(JSON.stringify(BLANK))
-              }),
+              onClick: async () => {
+                try {
+                  const { dashboard } = await api.createDashboard(JSON.parse(JSON.stringify(BLANK)));
+                  setMode({ kind: "view", id: dashboard.id, edit: true });
+                } catch (e) {
+                  setError(e instanceof ApiError ? e.message : "作成に失敗しました");
+                }
+              },
               children: "新規作成"
             }, undefined, false, undefined, this)
           ]
@@ -28511,7 +28475,7 @@ function DashboardsPage() {
                     /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
                       type: "button",
                       className: "btn btn-small",
-                      onClick: () => setMode({ kind: "edit", id: d.id, initial: d.definition }),
+                      onClick: () => setMode({ kind: "view", id: d.id, edit: true }),
                       children: "編集"
                     }, undefined, false, undefined, this),
                     d.definition.system !== "monitor" && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
