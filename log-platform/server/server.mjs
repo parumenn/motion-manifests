@@ -1800,10 +1800,10 @@ var MONITOR_DASHBOARD_DEFINITION = {
     { id: "kpi-disk", title: "\u30C7\u30A3\u30B9\u30AF\u4F7F\u7528\u7387\uFF08\u73FE\u5728\u30FB/\uFF09", query: "", viz: "stats", chart: "line", kind: "kpi", metric: "disk_pct", mount: "/", ranges: MONITOR_KPI_DEFAULT_RANGES.disk_pct, layout: { x: 6, y: 0, w: 2, h: 2 } },
     { id: "kpi-load", title: "\u30ED\u30FC\u30C9\u5E73\u5747\uFF08\u73FE\u5728\u30FB\u30B3\u30A2\u3042\u305F\u308A\uFF09", query: "", viz: "stats", chart: "line", kind: "kpi", metric: "load_per_core", ranges: MONITOR_KPI_DEFAULT_RANGES.load_per_core, layout: { x: 8, y: 0, w: 2, h: 2 } },
     { id: "kpi-access", title: "\u30A2\u30AF\u30BB\u30B9\u6570\uFF08\u671F\u9593\u5408\u8A08\uFF09", query: "", viz: "stats", chart: "line", kind: "kpi", metric: "access_total", layout: { x: 10, y: 0, w: 2, h: 2 } },
-    { id: "chart-cpu", title: "CPU\u4F7F\u7528\u7387\uFF08%\uFF09", query: "", viz: "timechart", chart: "area", kind: "metric", metric: "cpu_pct", layout: { x: 0, y: 2, w: 6, h: 4 } },
-    { id: "chart-mem", title: "\u30E1\u30E2\u30EA\u4F7F\u7528\u7387\uFF08%\uFF09", query: "", viz: "timechart", chart: "area", kind: "metric", metric: "mem_pct", layout: { x: 6, y: 2, w: 6, h: 4 } },
-    { id: "chart-disk", title: "\u30C7\u30A3\u30B9\u30AF\u4F7F\u7528\u7387\uFF08%\uFF09", query: "", viz: "timechart", chart: "area", kind: "metric", metric: "disk_pct", layout: { x: 0, y: 6, w: 6, h: 4 } },
-    { id: "chart-load", title: "\u30ED\u30FC\u30C9\u5E73\u5747", query: "", viz: "timechart", chart: "area", kind: "metric", metric: "load_per_core", layout: { x: 6, y: 6, w: 6, h: 4 } },
+    { id: "chart-cpu", title: "CPU\u4F7F\u7528\u7387\uFF08%\uFF09", query: "", viz: "timechart", chart: "area", kind: "metric", metric: "cpu_pct", ranges: MONITOR_KPI_DEFAULT_RANGES.cpu_pct, layout: { x: 0, y: 2, w: 6, h: 4 } },
+    { id: "chart-mem", title: "\u30E1\u30E2\u30EA\u4F7F\u7528\u7387\uFF08%\uFF09", query: "", viz: "timechart", chart: "area", kind: "metric", metric: "mem_pct", ranges: MONITOR_KPI_DEFAULT_RANGES.mem_pct, layout: { x: 6, y: 2, w: 6, h: 4 } },
+    { id: "chart-disk", title: "\u30C7\u30A3\u30B9\u30AF\u4F7F\u7528\u7387\uFF08%\uFF09", query: "", viz: "timechart", chart: "area", kind: "metric", metric: "disk_pct", ranges: MONITOR_KPI_DEFAULT_RANGES.disk_pct, layout: { x: 0, y: 6, w: 6, h: 4 } },
+    { id: "chart-load", title: "\u30ED\u30FC\u30C9\u5E73\u5747", query: "", viz: "timechart", chart: "area", kind: "metric", metric: "load_per_core", ranges: MONITOR_KPI_DEFAULT_RANGES.load_per_core, layout: { x: 6, y: 6, w: 6, h: 4 } },
     { id: "access-services", title: "\u30B5\u30FC\u30D3\u30B9\u5225\u30A2\u30AF\u30BB\u30B9\u6570", query: "", viz: "timechart", chart: "area", kind: "access-services", layout: { x: 0, y: 10, w: 12, h: 5 } },
     { id: "access-blogs", title: "\u30D6\u30ED\u30B0\u5225\u30A2\u30AF\u30BB\u30B9\u6570\uFF08\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9\uFF09", query: "", viz: "timechart", chart: "area", kind: "access-blogs", layout: { x: 0, y: 15, w: 12, h: 5 } }
   ]
@@ -1813,7 +1813,7 @@ function ensureMonitorDashboard(userId) {
   if (existing) {
     let changed = false;
     const panels = existing.definition.panels.map((p) => {
-      if (p.kind === "kpi" && p.ranges === undefined && p.metric) {
+      if ((p.kind === "kpi" || p.kind === "metric") && p.ranges === undefined && p.metric) {
         const def = MONITOR_KPI_DEFAULT_RANGES[p.metric];
         if (def) {
           changed = true;
@@ -2419,6 +2419,8 @@ async function handleRequest(req) {
   return serveStatic(url.pathname);
 }
 function watchBundleFiles() {
+  if (process.env.LP_SUPERVISED === "1")
+    return;
   const dist = process.env.LP_CLIENT_DIST;
   if (!dist)
     return;
@@ -2447,9 +2449,10 @@ function watchBundleFiles() {
   const before = new Map(targets.map((t) => [t, sig(t)]));
   const timer = setInterval(() => {
     for (const t of targets) {
-      if (sig(t) !== before.get(t)) {
-        console.log(`bundle changed (${t}); exiting so the container restarts onto the new bundle`);
-        process.exit(0);
+      const now = sig(t);
+      if (now !== before.get(t)) {
+        before.set(t, now);
+        console.log(`bundle changed (${t}); not exiting (stopgap: exit-on-change disabled)`);
       }
     }
   }, 30000);
