@@ -23667,7 +23667,7 @@ var require_jsx_dev_runtime = __commonJS(function(exports, module) {
 var import_client = __toESM(require_client(), 1);
 
 // client/src/App.tsx
-var import_react8 = __toESM(require_react(), 1);
+var import_react9 = __toESM(require_react(), 1);
 
 // client/src/api.ts
 class ApiError extends Error {
@@ -23754,7 +23754,7 @@ function displayFieldValue(field, value) {
 }
 
 // client/src/SearchPage.tsx
-var import_react5 = __toESM(require_react(), 1);
+var import_react6 = __toESM(require_react(), 1);
 
 // client/src/QueryEditor.tsx
 var import_react = __toESM(require_react(), 1);
@@ -24335,8 +24335,82 @@ function Timeline({ data, from, to, onZoom }) {
   }, undefined, true, undefined, this);
 }
 
-// client/src/Charts.tsx
+// client/src/useMeasure.tsx
+var import_react4 = __toESM(require_react(), 1);
 var jsx_dev_runtime4 = __toESM(require_jsx_dev_runtime(), 1);
+function useMeasure() {
+  const ref = import_react4.useRef(null);
+  const [size, setSize] = import_react4.useState({ w: 0, h: 0 });
+  import_react4.useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === "undefined")
+      return;
+    const ro = new ResizeObserver((entries) => {
+      const r = entries[0]?.contentRect;
+      if (r && r.width > 0 && r.height > 0) {
+        setSize({ w: Math.round(r.width), h: Math.round(r.height) });
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  return [ref, size];
+}
+function VizBox({
+  fallback,
+  children
+}) {
+  const [ref, measured] = useMeasure();
+  const size = measured.w > 0 && measured.h > 0 ? measured : fallback;
+  return /* @__PURE__ */ jsx_dev_runtime4.jsxDEV("div", {
+    ref,
+    className: "viz-box",
+    "data-viz-size": `${size.w}x${size.h}`,
+    children: children(size)
+  }, undefined, false, undefined, this);
+}
+
+// client/src/panelFit.ts
+function kpiDensity(bodyH) {
+  if (bodyH >= 118)
+    return "full";
+  if (bodyH >= 78)
+    return "medium";
+  return "compact";
+}
+var EVENTS_HEAD_PX = 27;
+var EVENTS_ROW_PX = 25;
+var EVENTS_CARD_ROW_PX = 118;
+var EVENTS_FOOT_PX = 20;
+function eventsRows(bodyH, cardMode, available) {
+  const rowPx = cardMode ? EVENTS_CARD_ROW_PX : EVENTS_ROW_PX;
+  const headPx = cardMode ? 0 : EVENTS_HEAD_PX;
+  const fit = Math.floor((bodyH - headPx - EVENTS_FOOT_PX) / rowPx);
+  return Math.max(1, Math.min(10, available, fit));
+}
+var HBAR_ROW_PX = 24;
+function hbarRows(bodyH, available) {
+  const fit = Math.floor(bodyH / HBAR_ROW_PX);
+  return Math.max(1, Math.min(available, fit));
+}
+function yTicks(max, plotH) {
+  if (plotH < 90)
+    return [0, max];
+  const q = (f) => Math.round(max * f * 100) / 100;
+  return [0, q(0.25), q(0.5), q(0.75), max];
+}
+function fmtTick(v) {
+  if (Number.isInteger(v))
+    return String(v);
+  return String(Math.round(v * 10) / 10);
+}
+function maxXLabels(plotW) {
+  return Math.max(2, Math.floor(plotW / 90));
+}
+var X_LABELS_MIN_PLOT_H = 56;
+
+// client/src/Charts.tsx
+var jsx_dev_runtime5 = __toESM(require_jsx_dev_runtime(), 1);
 var COLORS = [
   "#2563eb",
   "#dc2626",
@@ -24353,13 +24427,13 @@ var COLORS = [
 function colorAt(i) {
   return COLORS[i % COLORS.length];
 }
-var W2 = 720;
-var H2 = 220;
+var DEFAULT_W = 720;
+var DEFAULT_H = 220;
 var PAD = { l: 44, r: 8, t: 10, b: 22 };
-function scales(labels, series, maxOverride) {
+function scales(labels, series, W, H, maxOverride) {
   const max = maxOverride && maxOverride > 0 ? maxOverride : Math.max(1, ...series.flatMap((s) => s.data));
-  const iw = W2 - PAD.l - PAD.r;
-  const ih = H2 - PAD.t - PAD.b;
+  const iw = Math.max(10, W - PAD.l - PAD.r);
+  const ih = Math.max(10, H - PAD.t - PAD.b);
   const x = (i) => PAD.l + (labels.length <= 1 ? iw / 2 : i / (labels.length - 1) * iw);
   const y = (v) => PAD.t + ih - v / max * ih;
   return { max, x, y, iw, ih };
@@ -24368,32 +24442,37 @@ function Axes({
   labels,
   max,
   x,
-  y
+  y,
+  W,
+  H
 }) {
-  const ticks = [0, 0.5, 1].map((f) => Math.round(max * f));
-  const labelIdx = labels.map((_, i) => i).filter((i) => i % Math.max(1, Math.ceil(labels.length / 6)) === 0);
-  return /* @__PURE__ */ jsx_dev_runtime4.jsxDEV("g", {
+  const plotH = H - PAD.t - PAD.b;
+  const ticks = yTicks(max, plotH);
+  const showX = plotH >= X_LABELS_MIN_PLOT_H;
+  const step = Math.max(1, Math.ceil(labels.length / maxXLabels(W - PAD.l - PAD.r)));
+  const labelIdx = labels.map((_, i) => i).filter((i) => i % step === 0);
+  return /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("g", {
     className: "chart-axes",
     children: [
-      ticks.map((t) => /* @__PURE__ */ jsx_dev_runtime4.jsxDEV("g", {
+      ticks.map((t) => /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("g", {
         children: [
-          /* @__PURE__ */ jsx_dev_runtime4.jsxDEV("line", {
+          /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("line", {
             x1: PAD.l,
-            x2: W2 - PAD.r,
+            x2: W - PAD.r,
             y1: y(t),
             y2: y(t)
           }, undefined, false, undefined, this),
-          /* @__PURE__ */ jsx_dev_runtime4.jsxDEV("text", {
+          /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("text", {
             x: PAD.l - 6,
             y: y(t) + 4,
             textAnchor: "end",
-            children: t
+            children: fmtTick(t)
           }, undefined, false, undefined, this)
         ]
       }, t, true, undefined, this)),
-      labelIdx.map((i) => /* @__PURE__ */ jsx_dev_runtime4.jsxDEV("text", {
+      showX && labelIdx.map((i) => /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("text", {
         x: x(i),
-        y: H2 - 6,
+        y: H - 6,
         textAnchor: "middle",
         className: "chart-xlabel",
         children: labels[i].length > 14 ? `${labels[i].slice(0, 14)}…` : labels[i]
@@ -24406,174 +24485,222 @@ function linePath(pts) {
     return "";
   return pts.map(([px, py], i) => `${i === 0 ? "M" : "L"} ${px},${py}`).join(" ");
 }
+function usePlotSize(fill) {
+  const [ref, size] = useMeasure();
+  const W = fill && size.w > 0 ? size.w : DEFAULT_W;
+  const H = fill && size.h > 0 ? size.h : DEFAULT_H;
+  return { ref, W, H };
+}
+function ChartFrame({
+  fill,
+  plotRef,
+  svg,
+  legend
+}) {
+  if (!fill) {
+    return /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("div", {
+      children: [
+        svg,
+        legend
+      ]
+    }, undefined, true, undefined, this);
+  }
+  return /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("div", {
+    className: "chart-fill",
+    children: [
+      /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("div", {
+        className: "chart-plot",
+        ref: plotRef,
+        children: svg
+      }, undefined, false, undefined, this),
+      legend
+    ]
+  }, undefined, true, undefined, this);
+}
 function LineChart({
   labels,
   series,
   area,
   zeroMode = "skip",
-  yMax
+  yMax,
+  fill
 }) {
-  const { max, x, y } = scales(labels, series, yMax);
-  return /* @__PURE__ */ jsx_dev_runtime4.jsxDEV("div", {
+  const { ref, W, H } = usePlotSize(fill);
+  const { max, x, y } = scales(labels, series, W, H, yMax);
+  const svg = /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("svg", {
+    viewBox: `0 0 ${W} ${H}`,
+    className: "chart",
     children: [
-      /* @__PURE__ */ jsx_dev_runtime4.jsxDEV("svg", {
-        viewBox: `0 0 ${W2} ${H2}`,
-        className: "chart",
-        children: [
-          /* @__PURE__ */ jsx_dev_runtime4.jsxDEV(Axes, {
-            labels,
-            max,
-            x,
-            y
-          }, undefined, false, undefined, this),
-          series.map((s, si) => {
-            const kept = s.data.map((v, i) => ({ v, i })).filter((p) => zeroMode === "zero" || p.v !== 0);
-            const pts = kept.map((p) => [
-              x(p.i),
-              y(p.v)
-            ]);
-            const areaPts = pts.map(([px, py]) => `${px},${py}`).join(" ");
-            return /* @__PURE__ */ jsx_dev_runtime4.jsxDEV("g", {
-              children: [
-                area && pts.length > 0 && /* @__PURE__ */ jsx_dev_runtime4.jsxDEV("polygon", {
-                  points: `${pts[0][0]},${y(0)} ${areaPts} ${pts[pts.length - 1][0]},${y(0)}`,
-                  fill: colorAt(si),
-                  opacity: 0.18
-                }, undefined, false, undefined, this),
-                pts.length > 1 ? /* @__PURE__ */ jsx_dev_runtime4.jsxDEV("path", {
-                  d: linePath(pts),
-                  fill: "none",
-                  stroke: colorAt(si),
-                  strokeWidth: 1.8,
-                  strokeLinejoin: "round",
-                  strokeLinecap: "round"
-                }, undefined, false, undefined, this) : null,
-                kept.map((p) => /* @__PURE__ */ jsx_dev_runtime4.jsxDEV("circle", {
-                  cx: x(p.i),
-                  cy: y(p.v),
-                  r: 2,
-                  fill: colorAt(si),
-                  children: /* @__PURE__ */ jsx_dev_runtime4.jsxDEV("title", {
-                    children: [
-                      s.name,
-                      " / ",
-                      labels[p.i],
-                      ": ",
-                      p.v
-                    ]
-                  }, undefined, true, undefined, this)
-                }, p.i, false, undefined, this))
-              ]
-            }, s.name, true, undefined, this);
-          })
-        ]
-      }, undefined, true, undefined, this),
-      /* @__PURE__ */ jsx_dev_runtime4.jsxDEV(Legend, {
-        series
-      }, undefined, false, undefined, this)
+      /* @__PURE__ */ jsx_dev_runtime5.jsxDEV(Axes, {
+        labels,
+        max,
+        x,
+        y,
+        W,
+        H
+      }, undefined, false, undefined, this),
+      series.map((s, si) => {
+        const kept = s.data.map((v, i) => ({ v, i })).filter((p) => zeroMode === "zero" || p.v !== 0);
+        const pts = kept.map((p) => [
+          x(p.i),
+          y(p.v)
+        ]);
+        const areaPts = pts.map(([px, py]) => `${px},${py}`).join(" ");
+        return /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("g", {
+          children: [
+            area && pts.length > 0 && /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("polygon", {
+              points: `${pts[0][0]},${y(0)} ${areaPts} ${pts[pts.length - 1][0]},${y(0)}`,
+              fill: colorAt(si),
+              opacity: 0.18
+            }, undefined, false, undefined, this),
+            pts.length > 1 ? /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("path", {
+              d: linePath(pts),
+              fill: "none",
+              stroke: colorAt(si),
+              strokeWidth: 1.8,
+              strokeLinejoin: "round",
+              strokeLinecap: "round"
+            }, undefined, false, undefined, this) : null,
+            kept.map((p) => /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("circle", {
+              cx: x(p.i),
+              cy: y(p.v),
+              r: 2,
+              fill: colorAt(si),
+              children: /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("title", {
+                children: [
+                  s.name,
+                  " / ",
+                  labels[p.i],
+                  ": ",
+                  p.v
+                ]
+              }, undefined, true, undefined, this)
+            }, p.i, false, undefined, this))
+          ]
+        }, s.name, true, undefined, this);
+      })
     ]
   }, undefined, true, undefined, this);
+  return /* @__PURE__ */ jsx_dev_runtime5.jsxDEV(ChartFrame, {
+    fill,
+    plotRef: ref,
+    svg,
+    legend: /* @__PURE__ */ jsx_dev_runtime5.jsxDEV(Legend, {
+      series
+    }, undefined, false, undefined, this)
+  }, undefined, false, undefined, this);
 }
 function StackedAreaChart({
   labels,
   series,
-  yMax
+  yMax,
+  fill
 }) {
+  const { ref, W, H } = usePlotSize(fill);
   const cum = [];
   series.forEach((s, j) => {
     cum.push(s.data.map((v, i) => v + (j > 0 ? cum[j - 1][i] : 0)));
   });
   const totals = labels.map((_, i) => series.length ? cum[series.length - 1][i] : 0);
-  const { max, x, y } = scales(labels, [{ name: "", data: totals }], yMax);
-  return /* @__PURE__ */ jsx_dev_runtime4.jsxDEV("div", {
+  const { max, x, y } = scales(labels, [{ name: "", data: totals }], W, H, yMax);
+  const svg = /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("svg", {
+    viewBox: `0 0 ${W} ${H}`,
+    className: "chart",
     children: [
-      /* @__PURE__ */ jsx_dev_runtime4.jsxDEV("svg", {
-        viewBox: `0 0 ${W2} ${H2}`,
-        className: "chart",
-        children: [
-          /* @__PURE__ */ jsx_dev_runtime4.jsxDEV(Axes, {
-            labels,
-            max,
-            x,
-            y
-          }, undefined, false, undefined, this),
-          series.map((s, j) => ({ s, j })).reverse().map(({ s, j }) => {
-            const top = labels.map((_, i) => [x(i), y(cum[j][i])]);
-            const bottom = labels.map((_, i) => [x(i), y(j > 0 ? cum[j - 1][i] : 0)]);
-            const pts = [...top, ...bottom.reverse()].map(([px, py]) => `${px},${py}`).join(" ");
-            return /* @__PURE__ */ jsx_dev_runtime4.jsxDEV("g", {
-              children: [
-                /* @__PURE__ */ jsx_dev_runtime4.jsxDEV("polygon", {
-                  points: pts,
-                  fill: colorAt(j),
-                  opacity: 0.72,
-                  children: /* @__PURE__ */ jsx_dev_runtime4.jsxDEV("title", {
-                    children: s.name
-                  }, undefined, false, undefined, this)
-                }, undefined, false, undefined, this),
-                /* @__PURE__ */ jsx_dev_runtime4.jsxDEV("path", {
-                  d: linePath(top),
-                  fill: "none",
-                  stroke: colorAt(j),
-                  strokeWidth: 1.2,
-                  strokeLinejoin: "round"
-                }, undefined, false, undefined, this)
-              ]
-            }, s.name, true, undefined, this);
-          })
-        ]
-      }, undefined, true, undefined, this),
-      /* @__PURE__ */ jsx_dev_runtime4.jsxDEV(Legend, {
-        series
-      }, undefined, false, undefined, this)
+      /* @__PURE__ */ jsx_dev_runtime5.jsxDEV(Axes, {
+        labels,
+        max,
+        x,
+        y,
+        W,
+        H
+      }, undefined, false, undefined, this),
+      series.map((s, j) => ({ s, j })).reverse().map(({ s, j }) => {
+        const top = labels.map((_, i) => [x(i), y(cum[j][i])]);
+        const bottom = labels.map((_, i) => [x(i), y(j > 0 ? cum[j - 1][i] : 0)]);
+        const pts = [...top, ...bottom.reverse()].map(([px, py]) => `${px},${py}`).join(" ");
+        return /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("g", {
+          children: [
+            /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("polygon", {
+              points: pts,
+              fill: colorAt(j),
+              opacity: 0.72,
+              children: /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("title", {
+                children: s.name
+              }, undefined, false, undefined, this)
+            }, undefined, false, undefined, this),
+            /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("path", {
+              d: linePath(top),
+              fill: "none",
+              stroke: colorAt(j),
+              strokeWidth: 1.2,
+              strokeLinejoin: "round"
+            }, undefined, false, undefined, this)
+          ]
+        }, s.name, true, undefined, this);
+      })
     ]
   }, undefined, true, undefined, this);
+  return /* @__PURE__ */ jsx_dev_runtime5.jsxDEV(ChartFrame, {
+    fill,
+    plotRef: ref,
+    svg,
+    legend: /* @__PURE__ */ jsx_dev_runtime5.jsxDEV(Legend, {
+      series
+    }, undefined, false, undefined, this)
+  }, undefined, false, undefined, this);
 }
 function BarChart({
   labels,
-  series
+  series,
+  fill
 }) {
-  const { max, x, y, iw } = scales(labels, series);
+  const { ref, W, H } = usePlotSize(fill);
+  const { max, x, y, iw } = scales(labels, series, W, H);
   const groupW = labels.length > 0 ? iw / labels.length : iw;
   const barW = Math.max(2, groupW / Math.max(1, series.length) * 0.8);
-  return /* @__PURE__ */ jsx_dev_runtime4.jsxDEV("div", {
+  const svg = /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("svg", {
+    viewBox: `0 0 ${W} ${H}`,
+    className: "chart",
     children: [
-      /* @__PURE__ */ jsx_dev_runtime4.jsxDEV("svg", {
-        viewBox: `0 0 ${W2} ${H2}`,
-        className: "chart",
-        children: [
-          /* @__PURE__ */ jsx_dev_runtime4.jsxDEV(Axes, {
-            labels,
-            max,
-            x,
-            y
-          }, undefined, false, undefined, this),
-          series.map((s, si) => s.data.map((v, i) => /* @__PURE__ */ jsx_dev_runtime4.jsxDEV("rect", {
-            x: x(i) - groupW / 2 + si * barW + (groupW - barW * series.length) / 2,
-            y: y(v),
-            width: barW,
-            height: Math.max(0, y(0) - y(v)),
-            fill: colorAt(si),
-            children: /* @__PURE__ */ jsx_dev_runtime4.jsxDEV("title", {
-              children: [
-                s.name,
-                " / ",
-                labels[i],
-                ": ",
-                v
-              ]
-            }, undefined, true, undefined, this)
-          }, `${si}-${i}`, false, undefined, this)))
-        ]
-      }, undefined, true, undefined, this),
-      /* @__PURE__ */ jsx_dev_runtime4.jsxDEV(Legend, {
-        series
-      }, undefined, false, undefined, this)
+      /* @__PURE__ */ jsx_dev_runtime5.jsxDEV(Axes, {
+        labels,
+        max,
+        x,
+        y,
+        W,
+        H
+      }, undefined, false, undefined, this),
+      series.map((s, si) => s.data.map((v, i) => /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("rect", {
+        x: x(i) - groupW / 2 + si * barW + (groupW - barW * series.length) / 2,
+        y: y(v),
+        width: barW,
+        height: Math.max(0, y(0) - y(v)),
+        fill: colorAt(si),
+        children: /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("title", {
+          children: [
+            s.name,
+            " / ",
+            labels[i],
+            ": ",
+            v
+          ]
+        }, undefined, true, undefined, this)
+      }, `${si}-${i}`, false, undefined, this)))
     ]
   }, undefined, true, undefined, this);
+  return /* @__PURE__ */ jsx_dev_runtime5.jsxDEV(ChartFrame, {
+    fill,
+    plotRef: ref,
+    svg,
+    legend: /* @__PURE__ */ jsx_dev_runtime5.jsxDEV(Legend, {
+      series
+    }, undefined, false, undefined, this)
+  }, undefined, false, undefined, this);
 }
 function PieChart({
-  items
+  items,
+  fill
 }) {
   const total = Math.max(1, items.reduce((s, i) => s + i.value, 0));
   const R = 84;
@@ -24591,16 +24718,16 @@ function PieChart({
     const d = items.length === 1 || it.value === total ? `M ${C} ${C - R} A ${R} ${R} 0 1 1 ${C - 0.01} ${C - R} Z` : `M ${C} ${C} L ${x1} ${y1} A ${R} ${R} 0 ${large} 1 ${x2} ${y2} Z`;
     return { d, color: colorAt(i), label: it.label, value: it.value };
   });
-  return /* @__PURE__ */ jsx_dev_runtime4.jsxDEV("div", {
-    className: "pie-wrap",
+  return /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("div", {
+    className: `pie-wrap${fill ? " fill" : ""}`,
     children: [
-      /* @__PURE__ */ jsx_dev_runtime4.jsxDEV("svg", {
+      /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("svg", {
         viewBox: "0 0 200 200",
         className: "chart pie",
-        children: arcs.map((a, i) => /* @__PURE__ */ jsx_dev_runtime4.jsxDEV("path", {
+        children: arcs.map((a, i) => /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("path", {
           d: a.d,
           fill: a.color,
-          children: /* @__PURE__ */ jsx_dev_runtime4.jsxDEV("title", {
+          children: /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("title", {
             children: [
               a.label,
               ": ",
@@ -24609,11 +24736,11 @@ function PieChart({
           }, undefined, true, undefined, this)
         }, i, false, undefined, this))
       }, undefined, false, undefined, this),
-      /* @__PURE__ */ jsx_dev_runtime4.jsxDEV("ul", {
+      /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("ul", {
         className: "pie-legend",
-        children: arcs.map((a, i) => /* @__PURE__ */ jsx_dev_runtime4.jsxDEV("li", {
+        children: arcs.map((a, i) => /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("li", {
           children: [
-            /* @__PURE__ */ jsx_dev_runtime4.jsxDEV("span", {
+            /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("span", {
               className: "swatch",
               style: { background: a.color }
             }, undefined, false, undefined, this),
@@ -24632,11 +24759,11 @@ function PieChart({
 function Legend({ series }) {
   if (series.length <= 1)
     return null;
-  return /* @__PURE__ */ jsx_dev_runtime4.jsxDEV("ul", {
+  return /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("ul", {
     className: "chart-legend",
-    children: series.map((s, i) => /* @__PURE__ */ jsx_dev_runtime4.jsxDEV("li", {
+    children: series.map((s, i) => /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("li", {
       children: [
-        /* @__PURE__ */ jsx_dev_runtime4.jsxDEV("span", {
+        /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("span", {
           className: "swatch",
           style: { background: colorAt(i) }
         }, undefined, false, undefined, this),
@@ -24646,38 +24773,51 @@ function Legend({ series }) {
   }, undefined, false, undefined, this);
 }
 function HBars({
-  items
+  items,
+  maxRows
 }) {
   const max = Math.max(1, ...items.map((i) => i.value));
-  return /* @__PURE__ */ jsx_dev_runtime4.jsxDEV("div", {
+  const shown = maxRows !== undefined ? items.slice(0, Math.max(1, maxRows)) : items;
+  const rest = items.length - shown.length;
+  return /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("div", {
     className: "hbars",
-    children: items.map((it, i) => /* @__PURE__ */ jsx_dev_runtime4.jsxDEV("div", {
-      className: "hbar-row",
-      children: [
-        /* @__PURE__ */ jsx_dev_runtime4.jsxDEV("span", {
-          className: "hbar-label",
-          title: it.label,
-          children: it.label || "(空)"
-        }, undefined, false, undefined, this),
-        /* @__PURE__ */ jsx_dev_runtime4.jsxDEV("span", {
-          className: "hbar-track",
-          children: /* @__PURE__ */ jsx_dev_runtime4.jsxDEV("span", {
-            className: "hbar-fill",
-            style: { width: `${it.value / max * 100}%` }
+    children: [
+      shown.map((it, i) => /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("div", {
+        className: "hbar-row",
+        children: [
+          /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("span", {
+            className: "hbar-label",
+            title: it.label,
+            children: it.label || "(空)"
+          }, undefined, false, undefined, this),
+          /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("span", {
+            className: "hbar-track",
+            children: /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("span", {
+              className: "hbar-fill",
+              style: { width: `${it.value / max * 100}%` }
+            }, undefined, false, undefined, this)
+          }, undefined, false, undefined, this),
+          /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("span", {
+            className: "hbar-value",
+            children: it.value.toLocaleString()
           }, undefined, false, undefined, this)
-        }, undefined, false, undefined, this),
-        /* @__PURE__ */ jsx_dev_runtime4.jsxDEV("span", {
-          className: "hbar-value",
-          children: it.value.toLocaleString()
-        }, undefined, false, undefined, this)
-      ]
-    }, i, true, undefined, this))
-  }, undefined, false, undefined, this);
+        ]
+      }, i, true, undefined, this)),
+      rest > 0 && /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("p", {
+        className: "dim hbar-more",
+        children: [
+          "他 ",
+          rest,
+          " 件"
+        ]
+      }, undefined, true, undefined, this)
+    ]
+  }, undefined, true, undefined, this);
 }
 
 // client/src/AutoRefresh.tsx
-var import_react4 = __toESM(require_react(), 1);
-var jsx_dev_runtime5 = __toESM(require_jsx_dev_runtime(), 1);
+var import_react5 = __toESM(require_react(), 1);
+var jsx_dev_runtime6 = __toESM(require_jsx_dev_runtime(), 1);
 var REFRESH_OPTIONS = [
   { sec: 0, label: "オフ" },
   { sec: 30, label: "30秒" },
@@ -24685,9 +24825,9 @@ var REFRESH_OPTIONS = [
   { sec: 300, label: "5分" }
 ];
 function useAutoRefresh(sec, cb) {
-  const ref = import_react4.useRef(cb);
+  const ref = import_react5.useRef(cb);
   ref.current = cb;
-  import_react4.useEffect(() => {
+  import_react5.useEffect(() => {
     if (!sec)
       return;
     const t = setInterval(() => ref.current(), sec * 1000);
@@ -24698,14 +24838,14 @@ function AutoRefreshSelect({
   value,
   onChange
 }) {
-  return /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("label", {
+  return /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("label", {
     className: "refresh-select",
     children: [
       "自動更新",
-      /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("select", {
+      /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("select", {
         value,
         onChange: (e) => onChange(Number(e.target.value)),
-        children: REFRESH_OPTIONS.map((o) => /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("option", {
+        children: REFRESH_OPTIONS.map((o) => /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("option", {
           value: o.sec,
           children: o.label
         }, o.sec, false, undefined, this))
@@ -24715,7 +24855,7 @@ function AutoRefreshSelect({
 }
 
 // client/src/SearchPage.tsx
-var jsx_dev_runtime6 = __toESM(require_jsx_dev_runtime(), 1);
+var jsx_dev_runtime7 = __toESM(require_jsx_dev_runtime(), 1);
 var PAGE = 50;
 function fmtTime(ms) {
   return new Date(ms).toLocaleString("ja-JP", {
@@ -24766,29 +24906,29 @@ function stripSortPipes(q) {
   return kept.map((p, i) => i === 0 ? p.trim() : ` ${p.trim()}`).join(" |").trim();
 }
 function SearchPage() {
-  const [indexes, setIndexes] = import_react5.useState([]);
-  const [query, setQuery] = import_react5.useState("index=blog");
-  const [period, setPeriod] = import_react5.useState(() => rangeForPreset("24h"));
-  const [result, setResult] = import_react5.useState(null);
-  const [baseEvents, setBaseEvents] = import_react5.useState(null);
-  const [eventsOffset, setEventsOffset] = import_react5.useState(0);
-  const [baseOffset, setBaseOffset] = import_react5.useState(0);
-  const [timeline, setTimeline] = import_react5.useState(null);
-  const [fieldsInfo, setFieldsInfo] = import_react5.useState(null);
-  const [selectedField, setSelectedField] = import_react5.useState(null);
-  const [fieldValues, setFieldValues] = import_react5.useState(null);
-  const [tab, setTab] = import_react5.useState("events");
-  const [chartType, setChartType] = import_react5.useState("line");
-  const [zeroMode, setZeroMode] = import_react5.useState("skip");
-  const [selectedFields, setSelectedFields] = import_react5.useState([]);
-  const [sortState, setSortState] = import_react5.useState(null);
-  const [sidebarTab, setSidebarTab] = import_react5.useState("fields");
-  const [savedList, setSavedList] = import_react5.useState([]);
-  const [historyList, setHistoryList] = import_react5.useState([]);
-  const [saveName, setSaveName] = import_react5.useState("");
-  const [loading, setLoading] = import_react5.useState(false);
-  const [error, setError] = import_react5.useState(null);
-  const [refreshSec, setRefreshSec] = import_react5.useState(() => {
+  const [indexes, setIndexes] = import_react6.useState([]);
+  const [query, setQuery] = import_react6.useState("index=blog");
+  const [period, setPeriod] = import_react6.useState(() => rangeForPreset("24h"));
+  const [result, setResult] = import_react6.useState(null);
+  const [baseEvents, setBaseEvents] = import_react6.useState(null);
+  const [eventsOffset, setEventsOffset] = import_react6.useState(0);
+  const [baseOffset, setBaseOffset] = import_react6.useState(0);
+  const [timeline, setTimeline] = import_react6.useState(null);
+  const [fieldsInfo, setFieldsInfo] = import_react6.useState(null);
+  const [selectedField, setSelectedField] = import_react6.useState(null);
+  const [fieldValues, setFieldValues] = import_react6.useState(null);
+  const [tab, setTab] = import_react6.useState("events");
+  const [chartType, setChartType] = import_react6.useState("line");
+  const [zeroMode, setZeroMode] = import_react6.useState("skip");
+  const [selectedFields, setSelectedFields] = import_react6.useState([]);
+  const [sortState, setSortState] = import_react6.useState(null);
+  const [sidebarTab, setSidebarTab] = import_react6.useState("fields");
+  const [savedList, setSavedList] = import_react6.useState([]);
+  const [historyList, setHistoryList] = import_react6.useState([]);
+  const [saveName, setSaveName] = import_react6.useState("");
+  const [loading, setLoading] = import_react6.useState(false);
+  const [error, setError] = import_react6.useState(null);
+  const [refreshSec, setRefreshSec] = import_react6.useState(() => {
     try {
       const v = window.localStorage.getItem("lp.search.refreshSec");
       if (v !== null) {
@@ -24799,17 +24939,17 @@ function SearchPage() {
     } catch {}
     return 30;
   });
-  const runSeq = import_react5.useRef(0);
-  const fieldNames = import_react5.useMemo(() => [...new Set(indexes.flatMap((i) => i.fields.map((f) => f.name)))], [indexes]);
-  const indexNames = import_react5.useMemo(() => indexes.map((i) => i.name), [indexes]);
-  const refreshLists = import_react5.useCallback(async () => {
+  const runSeq = import_react6.useRef(0);
+  const fieldNames = import_react6.useMemo(() => [...new Set(indexes.flatMap((i) => i.fields.map((f) => f.name)))], [indexes]);
+  const indexNames = import_react6.useMemo(() => indexes.map((i) => i.name), [indexes]);
+  const refreshLists = import_react6.useCallback(async () => {
     try {
       const [s, h] = await Promise.all([api.saved(), api.history()]);
       setSavedList(s.saved);
       setHistoryList(h.history);
     } catch {}
   }, []);
-  const fetchBaseEvents = import_react5.useCallback(async (q, range, offset) => {
+  const fetchBaseEvents = import_react6.useCallback(async (q, range, offset) => {
     const r = await api.search({
       query: q,
       from: range.from,
@@ -24822,7 +24962,7 @@ function SearchPage() {
     setBaseEvents(r);
     setBaseOffset(offset);
   }, []);
-  const run = import_react5.useCallback(async (range, offset = 0, q = query, auto = false) => {
+  const run = import_react6.useCallback(async (range, offset = 0, q = query, auto = false) => {
     const seq = ++runSeq.current;
     setLoading(true);
     setError(null);
@@ -24865,7 +25005,7 @@ function SearchPage() {
         setLoading(false);
     }
   }, [query, fetchBaseEvents, refreshLists]);
-  import_react5.useEffect(() => {
+  import_react6.useEffect(() => {
     api.indexes().then((r) => setIndexes(r.indexes)).catch(() => setIndexes([]));
     run(rangeForPreset("24h"), 0, "index=blog");
   }, []);
@@ -24937,7 +25077,7 @@ function SearchPage() {
     setSortState(null);
     run(period, 0, q);
   };
-  const statsItems = import_react5.useMemo(() => {
+  const statsItems = import_react6.useMemo(() => {
     if (result?.kind !== "stats" || !result.stats)
       return [];
     return result.stats.rows.map((r) => ({
@@ -24946,15 +25086,15 @@ function SearchPage() {
     }));
   }, [result]);
   const statsField = result?.fields.includes("class") ? "class" : result?.fields[0] ?? "class";
-  return /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("div", {
+  return /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("div", {
     className: "search-page",
     children: [
-      /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("div", {
+      /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("div", {
         className: "search-bar",
         children: [
-          /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("div", {
+          /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("div", {
             className: "search-editor",
-            children: /* @__PURE__ */ jsx_dev_runtime6.jsxDEV(QueryEditor, {
+            children: /* @__PURE__ */ jsx_dev_runtime7.jsxDEV(QueryEditor, {
               value: query,
               onChange: (v) => {
                 setQuery(v);
@@ -24967,14 +25107,14 @@ function SearchPage() {
               autoFocus: true
             }, undefined, false, undefined, this)
           }, undefined, false, undefined, this),
-          /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("button", {
+          /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("button", {
             type: "button",
             className: "btn btn-search",
             disabled: loading,
             onClick: () => void run(period, 0),
             children: "検索"
           }, undefined, false, undefined, this),
-          /* @__PURE__ */ jsx_dev_runtime6.jsxDEV(TimeRangePicker, {
+          /* @__PURE__ */ jsx_dev_runtime7.jsxDEV(TimeRangePicker, {
             value: period,
             onChange: (r) => {
               setPeriod(r);
@@ -24983,38 +25123,38 @@ function SearchPage() {
           }, undefined, false, undefined, this)
         ]
       }, undefined, true, undefined, this),
-      timeline && /* @__PURE__ */ jsx_dev_runtime6.jsxDEV(Timeline, {
+      timeline && /* @__PURE__ */ jsx_dev_runtime7.jsxDEV(Timeline, {
         data: timeline,
         from: period.from,
         to: period.to,
         onZoom
       }, undefined, false, undefined, this),
-      result && result.notes.length > 0 && /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("div", {
+      result && result.notes.length > 0 && /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("div", {
         className: "note-banner",
-        children: result.notes.map((n, i) => /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("p", {
+        children: result.notes.map((n, i) => /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("p", {
           children: n
         }, i, false, undefined, this))
       }, undefined, false, undefined, this),
-      error && /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("div", {
+      error && /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("div", {
         className: "error-banner",
         children: error
       }, undefined, false, undefined, this),
-      /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("div", {
+      /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("div", {
         className: "search-layout",
         children: [
-          /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("aside", {
+          /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("aside", {
             className: "sidebar",
             children: [
-              /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("div", {
+              /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("div", {
                 className: "sidebar-tabs",
                 children: [
-                  /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("button", {
+                  /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("button", {
                     type: "button",
                     className: sidebarTab === "fields" ? "sel" : "",
                     onClick: () => setSidebarTab("fields"),
                     children: "フィールド"
                   }, undefined, false, undefined, this),
-                  /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("button", {
+                  /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("button", {
                     type: "button",
                     className: sidebarTab === "history" ? "sel" : "",
                     onClick: () => setSidebarTab("history"),
@@ -25022,40 +25162,40 @@ function SearchPage() {
                   }, undefined, false, undefined, this)
                 ]
               }, undefined, true, undefined, this),
-              sidebarTab === "fields" && /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("div", {
+              sidebarTab === "fields" && /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("div", {
                 className: "sidebar-body",
-                children: selectedField ? /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("div", {
+                children: selectedField ? /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("div", {
                   children: [
-                    /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("button", {
+                    /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("button", {
                       type: "button",
                       className: "link-btn",
                       onClick: () => setSelectedField(null),
                       children: "← フィールド一覧"
                     }, undefined, false, undefined, this),
-                    /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("h4", {
+                    /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("h4", {
                       children: selectedField
                     }, undefined, false, undefined, this),
-                    fieldValues === null ? /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("p", {
+                    fieldValues === null ? /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("p", {
                       className: "dim",
                       children: "読み込み中…"
-                    }, undefined, false, undefined, this) : fieldValues.length === 0 ? /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("p", {
+                    }, undefined, false, undefined, this) : fieldValues.length === 0 ? /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("p", {
                       className: "dim",
                       children: "値がありません"
-                    }, undefined, false, undefined, this) : /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("ul", {
+                    }, undefined, false, undefined, this) : /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("ul", {
                       className: "value-list",
-                      children: fieldValues.map((v, i) => /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("li", {
+                      children: fieldValues.map((v, i) => /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("li", {
                         children: [
-                          /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("span", {
+                          /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("span", {
                             className: "value-name",
                             children: v.value ? displayFieldValue(selectedField ?? "", v.value) : "(空)"
                           }, undefined, false, undefined, this),
-                          /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("span", {
+                          /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("span", {
                             className: "value-bar",
-                            children: /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("span", {
+                            children: /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("span", {
                               style: { width: `${v.pct}%` }
                             }, undefined, false, undefined, this)
                           }, undefined, false, undefined, this),
-                          /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("span", {
+                          /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("span", {
                             className: "value-num",
                             children: [
                               v.count.toLocaleString(),
@@ -25068,30 +25208,30 @@ function SearchPage() {
                       }, i, true, undefined, this))
                     }, undefined, false, undefined, this)
                   ]
-                }, undefined, true, undefined, this) : fieldsInfo === null ? /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("p", {
+                }, undefined, true, undefined, this) : fieldsInfo === null ? /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("p", {
                   className: "dim",
                   children: "検索するとフィールドが表示されます"
-                }, undefined, false, undefined, this) : /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("ul", {
+                }, undefined, false, undefined, this) : /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("ul", {
                   className: "field-list",
-                  children: fieldsInfo.map((f) => /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("li", {
-                    children: /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("button", {
+                  children: fieldsInfo.map((f) => /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("li", {
+                    children: /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("button", {
                       type: "button",
                       onClick: () => void loadFieldValues(f.name),
                       children: [
-                        /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("span", {
+                        /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("span", {
                           className: "field-name",
                           children: f.name
                         }, undefined, false, undefined, this),
-                        /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("span", {
+                        /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("span", {
                           className: "field-label",
                           children: f.label
                         }, undefined, false, undefined, this),
-                        /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("span", {
+                        /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("span", {
                           className: "field-cov",
                           children: [
-                            /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("span", {
+                            /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("span", {
                               className: "cov-bar",
-                              children: /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("span", {
+                              children: /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("span", {
                                 style: { width: `${f.coverage}%` }
                               }, undefined, false, undefined, this)
                             }, undefined, false, undefined, this),
@@ -25106,21 +25246,21 @@ function SearchPage() {
                   }, f.name, false, undefined, this))
                 }, undefined, false, undefined, this)
               }, undefined, false, undefined, this),
-              sidebarTab === "history" && /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("div", {
+              sidebarTab === "history" && /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("div", {
                 className: "sidebar-body",
                 children: [
-                  /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("h4", {
+                  /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("h4", {
                     children: "保存済み検索"
                   }, undefined, false, undefined, this),
-                  /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("div", {
+                  /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("div", {
                     className: "save-row",
                     children: [
-                      /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("input", {
+                      /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("input", {
                         value: saveName,
                         onChange: (e) => setSaveName(e.target.value),
                         placeholder: "名前"
                       }, undefined, false, undefined, this),
-                      /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("button", {
+                      /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("button", {
                         type: "button",
                         className: "btn btn-small",
                         disabled: !saveName.trim(),
@@ -25133,27 +25273,27 @@ function SearchPage() {
                       }, undefined, false, undefined, this)
                     ]
                   }, undefined, true, undefined, this),
-                  /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("ul", {
+                  /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("ul", {
                     className: "history-list",
                     children: [
-                      savedList.map((s) => /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("li", {
+                      savedList.map((s) => /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("li", {
                         children: [
-                          /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("button", {
+                          /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("button", {
                             type: "button",
                             className: "history-q",
                             onClick: () => loadQuery(s.query),
                             children: [
-                              /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("span", {
+                              /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("span", {
                                 className: "history-name",
                                 children: s.name
                               }, undefined, false, undefined, this),
-                              /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("span", {
+                              /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("span", {
                                 className: "history-text",
                                 children: s.query
                               }, undefined, false, undefined, this)
                             ]
                           }, undefined, true, undefined, this),
-                          /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("button", {
+                          /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("button", {
                             type: "button",
                             className: "link-btn danger",
                             onClick: async () => {
@@ -25164,16 +25304,16 @@ function SearchPage() {
                           }, undefined, false, undefined, this)
                         ]
                       }, s.id, true, undefined, this)),
-                      savedList.length === 0 && /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("li", {
+                      savedList.length === 0 && /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("li", {
                         className: "dim",
                         children: "保存済み検索はありません"
                       }, undefined, false, undefined, this)
                     ]
                   }, undefined, true, undefined, this),
-                  /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("h4", {
+                  /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("h4", {
                     children: [
                       "履歴",
-                      /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("button", {
+                      /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("button", {
                         type: "button",
                         className: "link-btn",
                         onClick: async () => {
@@ -25184,27 +25324,27 @@ function SearchPage() {
                       }, undefined, false, undefined, this)
                     ]
                   }, undefined, true, undefined, this),
-                  /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("ul", {
+                  /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("ul", {
                     className: "history-list",
                     children: [
-                      historyList.map((h) => /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("li", {
-                        children: /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("button", {
+                      historyList.map((h) => /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("li", {
+                        children: /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("button", {
                           type: "button",
                           className: "history-q",
                           onClick: () => loadQuery(h.query),
                           children: [
-                            /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("span", {
+                            /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("span", {
                               className: "history-text",
                               children: h.query
                             }, undefined, false, undefined, this),
-                            /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("span", {
+                            /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("span", {
                               className: "history-date",
                               children: fmtTime(h.createdAt)
                             }, undefined, false, undefined, this)
                           ]
                         }, undefined, true, undefined, this)
                       }, h.id, false, undefined, this)),
-                      historyList.length === 0 && /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("li", {
+                      historyList.length === 0 && /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("li", {
                         className: "dim",
                         children: "履歴はありません"
                       }, undefined, false, undefined, this)
@@ -25214,28 +25354,28 @@ function SearchPage() {
               }, undefined, true, undefined, this)
             ]
           }, undefined, true, undefined, this),
-          /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("section", {
+          /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("section", {
             className: "results",
             children: [
-              /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("div", {
+              /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("div", {
                 className: "results-head",
                 children: [
-                  /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("div", {
+                  /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("div", {
                     className: "results-tabs",
                     children: [
-                      /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("button", {
+                      /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("button", {
                         type: "button",
                         className: tab === "events" ? "sel" : "",
                         onClick: () => setTab("events"),
                         children: "イベント"
                       }, undefined, false, undefined, this),
-                      /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("button", {
+                      /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("button", {
                         type: "button",
                         className: tab === "stats" ? "sel" : "",
                         onClick: () => setTab("stats"),
                         children: "統計"
                       }, undefined, false, undefined, this),
-                      /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("button", {
+                      /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("button", {
                         type: "button",
                         className: tab === "viz" ? "sel" : "",
                         onClick: () => setTab("viz"),
@@ -25243,18 +25383,18 @@ function SearchPage() {
                       }, undefined, false, undefined, this)
                     ]
                   }, undefined, true, undefined, this),
-                  /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("div", {
+                  /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("div", {
                     className: "results-actions",
                     children: [
-                      /* @__PURE__ */ jsx_dev_runtime6.jsxDEV(AutoRefreshSelect, {
+                      /* @__PURE__ */ jsx_dev_runtime7.jsxDEV(AutoRefreshSelect, {
                         value: refreshSec,
                         onChange: onRefreshSecChange
                       }, undefined, false, undefined, this),
-                      refreshSec > 0 && periodIsFixed && /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("span", {
+                      refreshSec > 0 && periodIsFixed && /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("span", {
                         className: "dim",
                         children: "固定期間のため自動更新は停止中"
                       }, undefined, false, undefined, this),
-                      result && /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("span", {
+                      result && /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("span", {
                         className: "dim",
                         children: [
                           result.total.toLocaleString(),
@@ -25263,12 +25403,12 @@ function SearchPage() {
                           "）"
                         ]
                       }, undefined, true, undefined, this),
-                      /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("a", {
+                      /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("a", {
                         className: "btn btn-small",
                         href: api.exportUrl(query, period.from, period.to, "csv"),
                         children: "CSV"
                       }, undefined, false, undefined, this),
-                      /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("a", {
+                      /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("a", {
                         className: "btn btn-small",
                         href: api.exportUrl(query, period.from, period.to, "json"),
                         children: "JSON"
@@ -25277,26 +25417,26 @@ function SearchPage() {
                   }, undefined, true, undefined, this)
                 ]
               }, undefined, true, undefined, this),
-              loading && /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("p", {
+              loading && /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("p", {
                 className: "dim",
                 children: "検索中…"
               }, undefined, false, undefined, this),
-              tab === "events" && /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("div", {
-                children: !eventsSource ? /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("p", {
+              tab === "events" && /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("div", {
+                children: !eventsSource ? /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("p", {
                   className: "dim",
                   children: "検索を実行してください"
-                }, undefined, false, undefined, this) : /* @__PURE__ */ jsx_dev_runtime6.jsxDEV(jsx_dev_runtime6.Fragment, {
+                }, undefined, false, undefined, this) : /* @__PURE__ */ jsx_dev_runtime7.jsxDEV(jsx_dev_runtime7.Fragment, {
                   children: [
-                    /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("div", {
+                    /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("div", {
                       className: "fields-picker",
                       children: [
-                        /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("span", {
+                        /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("span", {
                           className: "dim",
                           children: "表示カラム:"
                         }, undefined, false, undefined, this),
-                        (result?.fields ?? eventsSource.fields).map((f) => /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("label", {
+                        (result?.fields ?? eventsSource.fields).map((f) => /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("label", {
                           children: [
-                            /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("input", {
+                            /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("input", {
                               type: "checkbox",
                               checked: selectedFields.includes(f),
                               onChange: (e) => {
@@ -25308,22 +25448,22 @@ function SearchPage() {
                         }, f, true, undefined, this))
                       ]
                     }, undefined, true, undefined, this),
-                    /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("div", {
+                    /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("div", {
                       className: "table-wrap",
-                      children: /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("table", {
+                      children: /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("table", {
                         className: "events-table",
                         children: [
-                          /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("thead", {
-                            children: /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("tr", {
+                          /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("thead", {
+                            children: /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("tr", {
                               children: [
-                                /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("th", {
+                                /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("th", {
                                   onClick: () => onSort("time"),
                                   children: [
                                     "時刻",
                                     sortState?.field === "time" ? sortState.desc ? " ↓" : " ↑" : ""
                                   ]
                                 }, undefined, true, undefined, this),
-                                selectedFields.map((f) => /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("th", {
+                                selectedFields.map((f) => /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("th", {
                                   onClick: () => onSort(f),
                                   children: [
                                     f,
@@ -25333,26 +25473,26 @@ function SearchPage() {
                               ]
                             }, undefined, true, undefined, this)
                           }, undefined, false, undefined, this),
-                          /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("tbody", {
+                          /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("tbody", {
                             children: [
-                              eventsSource.rows.map((r) => /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("tr", {
+                              eventsSource.rows.map((r) => /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("tr", {
                                 children: [
-                                  /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("td", {
+                                  /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("td", {
                                     "data-label": "時刻",
                                     className: "nowrap",
                                     children: fmtTime(r.time)
                                   }, undefined, false, undefined, this),
-                                  selectedFields.map((f) => /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("td", {
+                                  selectedFields.map((f) => /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("td", {
                                     "data-label": f,
-                                    children: r[f] === null || r[f] === "" ? /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("span", {
+                                    children: r[f] === null || r[f] === "" ? /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("span", {
                                       className: "dim",
                                       children: "—"
                                     }, undefined, false, undefined, this) : displayFieldValue(f, r[f])
                                   }, f, false, undefined, this))
                                 ]
                               }, r.id, true, undefined, this)),
-                              eventsSource.rows.length === 0 && /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("tr", {
-                                children: /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("td", {
+                              eventsSource.rows.length === 0 && /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("tr", {
+                                children: /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("td", {
                                   colSpan: selectedFields.length + 1,
                                   className: "dim",
                                   children: "イベントがありません"
@@ -25363,21 +25503,21 @@ function SearchPage() {
                         ]
                       }, undefined, true, undefined, this)
                     }, undefined, false, undefined, this),
-                    /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("div", {
+                    /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("div", {
                       className: "pager",
                       children: [
-                        /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("button", {
+                        /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("button", {
                           type: "button",
                           className: "btn btn-small",
                           disabled: currentOffset === 0,
                           onClick: () => void pageEvents(-1),
                           children: "前へ"
                         }, undefined, false, undefined, this),
-                        /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("span", {
+                        /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("span", {
                           className: "dim",
                           children: eventsTotal === 0 ? "0 件" : `${currentOffset + 1}–${Math.min(eventsTotal, currentOffset + PAGE)} / ${eventsTotal.toLocaleString()} 件`
                         }, undefined, false, undefined, this),
-                        /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("button", {
+                        /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("button", {
                           type: "button",
                           className: "btn btn-small",
                           disabled: currentOffset + PAGE >= eventsTotal,
@@ -25389,34 +25529,34 @@ function SearchPage() {
                   ]
                 }, undefined, true, undefined, this)
               }, undefined, false, undefined, this),
-              tab === "stats" && /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("div", {
-                children: result?.kind === "stats" && result.stats ? /* @__PURE__ */ jsx_dev_runtime6.jsxDEV(jsx_dev_runtime6.Fragment, {
+              tab === "stats" && /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("div", {
+                children: result?.kind === "stats" && result.stats ? /* @__PURE__ */ jsx_dev_runtime7.jsxDEV(jsx_dev_runtime7.Fragment, {
                   children: [
-                    /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("div", {
+                    /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("div", {
                       className: "table-wrap",
-                      children: /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("table", {
+                      children: /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("table", {
                         className: "events-table",
                         children: [
-                          /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("thead", {
-                            children: /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("tr", {
+                          /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("thead", {
+                            children: /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("tr", {
                               children: [
-                                result.stats.by.map((f) => /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("th", {
+                                result.stats.by.map((f) => /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("th", {
                                   children: f
                                 }, f, false, undefined, this)),
-                                /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("th", {
+                                /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("th", {
                                   children: result.stats.agg === "dc" ? `dc(${result.stats.dcField})` : "count"
                                 }, undefined, false, undefined, this)
                               ]
                             }, undefined, true, undefined, this)
                           }, undefined, false, undefined, this),
-                          /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("tbody", {
-                            children: result.stats.rows.map((r, i) => /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("tr", {
+                          /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("tbody", {
+                            children: result.stats.rows.map((r, i) => /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("tr", {
                               children: [
-                                result.stats.by.map((f) => /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("td", {
+                                result.stats.by.map((f) => /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("td", {
                                   "data-label": f,
                                   children: r.group[f] ? displayFieldValue(f, r.group[f]) : "(空)"
                                 }, f, false, undefined, this)),
-                                /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("td", {
+                                /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("td", {
                                   "data-label": "count",
                                   children: (r.count ?? r.dc ?? 0).toLocaleString()
                                 }, undefined, false, undefined, this)
@@ -25426,23 +25566,23 @@ function SearchPage() {
                         ]
                       }, undefined, true, undefined, this)
                     }, undefined, false, undefined, this),
-                    /* @__PURE__ */ jsx_dev_runtime6.jsxDEV(HBars, {
+                    /* @__PURE__ */ jsx_dev_runtime7.jsxDEV(HBars, {
                       items: statsItems
                     }, undefined, false, undefined, this)
                   ]
-                }, undefined, true, undefined, this) : /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("div", {
+                }, undefined, true, undefined, this) : /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("div", {
                   className: "guidance",
                   children: [
-                    /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("p", {
+                    /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("p", {
                       children: [
                         "この検索には集計（stats）が含まれていません。クエリに",
-                        /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("code", {
+                        /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("code", {
                           children: " | stats count by フィールド"
                         }, undefined, false, undefined, this),
                         "を付けると統計が表示されます。"
                       ]
                     }, undefined, true, undefined, this),
-                    /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("button", {
+                    /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("button", {
                       type: "button",
                       className: "btn btn-small",
                       onClick: () => {
@@ -25459,28 +25599,28 @@ function SearchPage() {
                   ]
                 }, undefined, true, undefined, this)
               }, undefined, false, undefined, this),
-              tab === "viz" && /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("div", {
+              tab === "viz" && /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("div", {
                 children: [
-                  /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("div", {
+                  /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("div", {
                     className: "chart-switch",
                     children: [
-                      ["line", "bar", "area", "pie"].map((t) => /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("button", {
+                      ["line", "bar", "area", "pie"].map((t) => /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("button", {
                         type: "button",
                         className: chartType === t ? "sel" : "",
                         disabled: result?.kind === "timechart" && t === "pie",
                         onClick: () => setChartType(t),
                         children: t === "line" ? "折れ線" : t === "bar" ? "棒" : t === "area" ? "面" : "円"
                       }, t, false, undefined, this)),
-                      (chartType === "line" || chartType === "area") && /* @__PURE__ */ jsx_dev_runtime6.jsxDEV(jsx_dev_runtime6.Fragment, {
+                      (chartType === "line" || chartType === "area") && /* @__PURE__ */ jsx_dev_runtime7.jsxDEV(jsx_dev_runtime7.Fragment, {
                         children: [
-                          /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("span", {
+                          /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("span", {
                             className: "chart-switch-sep",
                             children: "ゼロの扱い"
                           }, undefined, false, undefined, this),
                           [
                             ["skip", "飛ばしてつなぐ"],
                             ["zero", "0として表示"]
-                          ].map(([m, label]) => /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("button", {
+                          ].map(([m, label]) => /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("button", {
                             type: "button",
                             className: zeroMode === m ? "sel" : "",
                             onClick: () => setZeroMode(m),
@@ -25490,13 +25630,13 @@ function SearchPage() {
                       }, undefined, true, undefined, this)
                     ]
                   }, undefined, true, undefined, this),
-                  result?.kind === "timechart" && result.timechart ? chartType === "bar" ? /* @__PURE__ */ jsx_dev_runtime6.jsxDEV(BarChart, {
+                  result?.kind === "timechart" && result.timechart ? chartType === "bar" ? /* @__PURE__ */ jsx_dev_runtime7.jsxDEV(BarChart, {
                     labels: result.timechart.buckets.map(fmtBucket),
                     series: result.timechart.series.map((s) => ({
                       name: s.other ? "その他" : s.name,
                       data: s.data
                     }))
-                  }, undefined, false, undefined, this) : /* @__PURE__ */ jsx_dev_runtime6.jsxDEV(LineChart, {
+                  }, undefined, false, undefined, this) : /* @__PURE__ */ jsx_dev_runtime7.jsxDEV(LineChart, {
                     labels: result.timechart.buckets.map(fmtBucket),
                     series: result.timechart.series.map((s) => ({
                       name: s.other ? "その他" : s.name,
@@ -25504,29 +25644,29 @@ function SearchPage() {
                     })),
                     area: chartType === "area",
                     zeroMode
-                  }, undefined, false, undefined, this) : result?.kind === "stats" ? chartType === "pie" ? /* @__PURE__ */ jsx_dev_runtime6.jsxDEV(PieChart, {
+                  }, undefined, false, undefined, this) : result?.kind === "stats" ? chartType === "pie" ? /* @__PURE__ */ jsx_dev_runtime7.jsxDEV(PieChart, {
                     items: statsItems
-                  }, undefined, false, undefined, this) : chartType === "bar" ? /* @__PURE__ */ jsx_dev_runtime6.jsxDEV(BarChart, {
+                  }, undefined, false, undefined, this) : chartType === "bar" ? /* @__PURE__ */ jsx_dev_runtime7.jsxDEV(BarChart, {
                     labels: statsItems.map((i) => i.label),
                     series: [{ name: "count", data: statsItems.map((i) => i.value) }]
-                  }, undefined, false, undefined, this) : /* @__PURE__ */ jsx_dev_runtime6.jsxDEV(LineChart, {
+                  }, undefined, false, undefined, this) : /* @__PURE__ */ jsx_dev_runtime7.jsxDEV(LineChart, {
                     labels: statsItems.map((i) => i.label),
                     series: [{ name: "count", data: statsItems.map((i) => i.value) }],
                     area: chartType === "area",
                     zeroMode
-                  }, undefined, false, undefined, this) : /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("div", {
+                  }, undefined, false, undefined, this) : /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("div", {
                     className: "guidance",
                     children: [
-                      /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("p", {
+                      /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("p", {
                         children: [
                           "グラフは timechart または stats の結果に対して表示されます。クエリに",
-                          /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("code", {
+                          /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("code", {
                             children: " | timechart span=1h count"
                           }, undefined, false, undefined, this),
                           "を付けると時系列グラフになります。"
                         ]
                       }, undefined, true, undefined, this),
-                      /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("button", {
+                      /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("button", {
                         type: "button",
                         className: "btn btn-small",
                         onClick: () => {
@@ -25549,7 +25689,7 @@ function SearchPage() {
 }
 
 // client/src/Dashboards.tsx
-var import_react7 = __toESM(require_react(), 1);
+var import_react8 = __toESM(require_react(), 1);
 
 // src/vars.ts
 var VAR_RE = /\$([A-Za-z_][A-Za-z0-9_]*)\$/g;
@@ -25558,8 +25698,8 @@ function substituteVariables(query, values) {
 }
 
 // client/src/MonitorPanels.tsx
-var import_react6 = __toESM(require_react(), 1);
-var jsx_dev_runtime7 = __toESM(require_jsx_dev_runtime(), 1);
+var import_react7 = __toESM(require_react(), 1);
+var jsx_dev_runtime8 = __toESM(require_jsx_dev_runtime(), 1);
 var METRIC_LABELS = {
   cpu_pct: "CPU使用率（%）",
   mem_pct: "メモリ使用率（%）",
@@ -25656,10 +25796,10 @@ function playPattern(ctx, severity) {
   }
 }
 function useAlertSound() {
-  const [soundOn, setSoundOn] = import_react6.useState(false);
-  const [muted, setMuted] = import_react6.useState(false);
-  const audioRef = import_react6.useRef(null);
-  const enableSound = import_react6.useCallback(() => {
+  const [soundOn, setSoundOn] = import_react7.useState(false);
+  const [muted, setMuted] = import_react7.useState(false);
+  const audioRef = import_react7.useRef(null);
+  const enableSound = import_react7.useCallback(() => {
     if (!audioRef.current) {
       audioRef.current = new AudioContext;
     }
@@ -25668,7 +25808,7 @@ function useAlertSound() {
     setMuted(false);
     playPattern(audioRef.current, "warn");
   }, []);
-  const testSound = import_react6.useCallback(() => {
+  const testSound = import_react7.useCallback(() => {
     if (!audioRef.current) {
       audioRef.current = new AudioContext;
       audioRef.current.resume();
@@ -25677,7 +25817,7 @@ function useAlertSound() {
     }
     playPattern(audioRef.current, "crit");
   }, []);
-  const playWorst = import_react6.useCallback((alerts) => {
+  const playWorst = import_react7.useCallback((alerts) => {
     if (!soundOn || muted || alerts.length === 0)
       return;
     const ctx = audioRef.current;
@@ -25725,14 +25865,14 @@ function toChartProps(points, rangeMs) {
   return { labels, series: [{ name: "", data }] };
 }
 function useMonitorData(range, tick, settings) {
-  const [data, setData] = import_react6.useState({
+  const [data, setData] = import_react7.useState({
     metrics: null,
     access: null,
     tail: null,
     error: null,
     updatedAt: null
   });
-  import_react6.useEffect(() => {
+  import_react7.useEffect(() => {
     if (!range)
       return;
     let cancelled = false;
@@ -25767,57 +25907,57 @@ function useMonitorData(range, tick, settings) {
   return data;
 }
 function KpiTile({
-  label,
   value,
   unit,
   delta,
-  deltaLabel,
+  deltaUnit,
+  deltaNote,
+  goodWhenUp,
   state,
-  sub
+  sub,
+  density
 }) {
-  return /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("div", {
-    className: `mon-kpi mon-kpi-${state}`,
+  const deltaEl = delta === null ? density === "compact" ? null : /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("span", {
+    className: "mon-dim",
+    children: "前期間データなし"
+  }, undefined, false, undefined, this) : /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("span", {
+    className: delta >= 0 === (goodWhenUp ?? false) ? "mon-delta-good" : "mon-delta-bad",
     children: [
-      /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("div", {
-        className: "mon-kpi-label",
-        children: label
-      }, undefined, false, undefined, this),
-      /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("div", {
+      delta >= 0 ? "↗" : "↘",
+      " ",
+      Math.abs(delta),
+      deltaUnit
+    ]
+  }, undefined, true, undefined, this);
+  return /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+    className: `mon-kpi mon-kpi-${state} mon-kpi-${density}`,
+    "data-density": density,
+    children: [
+      /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
         className: "mon-kpi-value",
         children: [
           value,
-          unit && /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("span", {
+          unit && /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("span", {
             className: "mon-kpi-unit",
             children: unit
           }, undefined, false, undefined, this)
         ]
       }, undefined, true, undefined, this),
-      /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("div", {
+      density === "compact" ? deltaEl && /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+        className: "mon-kpi-delta",
+        children: deltaEl
+      }, undefined, false, undefined, this) : /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
         className: "mon-kpi-delta",
         children: [
-          delta === null ? /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("span", {
+          deltaEl,
+          delta !== null && /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("span", {
             className: "mon-dim",
-            children: "前期間データなし"
-          }, undefined, false, undefined, this) : /* @__PURE__ */ jsx_dev_runtime7.jsxDEV(jsx_dev_runtime7.Fragment, {
             children: [
-              /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("span", {
-                className: delta >= 0 ? "mon-up" : "mon-down",
-                children: [
-                  delta >= 0 ? "↗" : "↘",
-                  " ",
-                  Math.abs(delta)
-                ]
-              }, undefined, true, undefined, this),
-              /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("span", {
-                className: "mon-dim",
-                children: [
-                  " ",
-                  deltaLabel
-                ]
-              }, undefined, true, undefined, this)
+              " ",
+              deltaNote
             ]
           }, undefined, true, undefined, this),
-          sub && /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("div", {
+          density === "full" && sub && /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
             className: "mon-dim",
             children: sub
           }, undefined, false, undefined, this)
@@ -25831,53 +25971,63 @@ function MonitorPanelBody({
   metrics,
   access,
   rangeMs,
-  alerts
+  alerts,
+  size
 }) {
-  if (!metrics)
-    return /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("p", {
-      className: "dim",
-      children: "読み込み中…"
+  if (!metrics) {
+    return /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+      className: "viz-center",
+      children: /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("p", {
+        className: "dim",
+        children: "読み込み中…"
+      }, undefined, false, undefined, this)
     }, undefined, false, undefined, this);
+  }
   const metric = panel.metric ?? "cpu_pct";
+  const density = kpiDensity(size.h);
   if (panel.kind === "kpi") {
     if (metric === "access_total") {
       const total = access?.services.reduce((s, x) => s + x.total, 0) ?? 0;
       const prev = access?.services.reduce((s, x) => s + x.prevTotal, 0) ?? 0;
-      return /* @__PURE__ */ jsx_dev_runtime7.jsxDEV(KpiTile, {
-        label: panel.title || "アクセス数（期間合計）",
+      return /* @__PURE__ */ jsx_dev_runtime8.jsxDEV(KpiTile, {
         value: total.toLocaleString(),
         delta: deltaPct(total, prev),
-        deltaLabel: "%（vs 前期間）",
+        deltaUnit: "%",
+        deltaNote: "vs 前期間",
+        goodWhenUp: true,
         state: "ok",
-        sub: "ブログ＋itemhiroba の閲覧・クリック"
+        sub: "ブログ＋itemhiroba の閲覧・クリック",
+        density
       }, undefined, false, undefined, this);
     }
     if (metric === "disk_pct") {
       const d = metrics.disk.find((x) => x.mount === (panel.mount ?? "/")) ?? metrics.disk[0];
-      return /* @__PURE__ */ jsx_dev_runtime7.jsxDEV(KpiTile, {
-        label: panel.title || `ディスク使用率（現在・${d?.mount ?? "/"}）`,
+      return /* @__PURE__ */ jsx_dev_runtime8.jsxDEV(KpiTile, {
         value: d ? String(d.kpi.current ?? "—") : "—",
         unit: "%",
         delta: d?.kpi.delta ?? null,
-        deltaLabel: "pt（期間平均 vs 前期間）",
+        deltaUnit: "pt",
+        deltaNote: "期間平均 vs 前期間",
         state: alertStateFor(alerts, "disk_pct", panel.mount ?? "/"),
-        sub: d ? `総容量 ${fmtBytes(d.sizeBytes)}` : undefined
+        sub: d ? `総容量 ${fmtBytes(d.sizeBytes)}` : undefined,
+        density
       }, undefined, false, undefined, this);
     }
     const kpi = metric === "mem_pct" ? metrics.kpi.mem_pct : metric === "load_per_core" ? metrics.kpi.load_per_core : metrics.kpi.cpu_pct;
-    return /* @__PURE__ */ jsx_dev_runtime7.jsxDEV(KpiTile, {
-      label: panel.title || METRIC_LABELS[metric],
+    return /* @__PURE__ */ jsx_dev_runtime8.jsxDEV(KpiTile, {
       value: kpi.current === null ? "—" : String(kpi.current),
       unit: metric === "load_per_core" ? undefined : "%",
       delta: kpi.delta,
-      deltaLabel: metric === "load_per_core" ? "（期間平均 vs 前期間）" : "pt（期間平均 vs 前期間）",
+      deltaUnit: metric === "load_per_core" ? "" : "pt",
+      deltaNote: "期間平均 vs 前期間",
       state: alertStateFor(alerts, metric),
-      sub: metric === "load_per_core" && metrics.cpuCount ? `${metrics.cpuCount} コア` : undefined
+      sub: metric === "load_per_core" && metrics.cpuCount ? `${metrics.cpuCount} コア` : undefined,
+      density
     }, undefined, false, undefined, this);
   }
   if (panel.kind === "metric") {
     if (metric === "disk_pct") {
-      return /* @__PURE__ */ jsx_dev_runtime7.jsxDEV(LineChart, {
+      return /* @__PURE__ */ jsx_dev_runtime8.jsxDEV(LineChart, {
         labels: metrics.disk[0] ? toChartData(metrics.disk[0].series, rangeMs).labels : [],
         series: metrics.disk.map((d) => ({
           name: d.mount,
@@ -25885,11 +26035,12 @@ function MonitorPanelBody({
         })),
         area: true,
         zeroMode: "zero",
-        yMax: 100
+        yMax: 100,
+        fill: true
       }, undefined, false, undefined, this);
     }
     if (metric === "load_per_core") {
-      return /* @__PURE__ */ jsx_dev_runtime7.jsxDEV(LineChart, {
+      return /* @__PURE__ */ jsx_dev_runtime8.jsxDEV(LineChart, {
         labels: toChartData(metrics.series.load1, rangeMs).labels,
         series: [
           {
@@ -25901,33 +26052,41 @@ function MonitorPanelBody({
             data: toChartData(metrics.series.load_per_core, rangeMs).data
           }
         ],
-        zeroMode: "zero"
+        zeroMode: "zero",
+        fill: true
       }, undefined, false, undefined, this);
     }
     const series = metric === "mem_pct" ? metrics.series.mem_pct : metrics.series.cpu_pct;
-    return /* @__PURE__ */ jsx_dev_runtime7.jsxDEV(LineChart, {
+    return /* @__PURE__ */ jsx_dev_runtime8.jsxDEV(LineChart, {
       ...toChartProps(series, rangeMs),
       area: true,
       zeroMode: "zero",
-      yMax: 100
+      yMax: 100,
+      fill: true
     }, undefined, false, undefined, this);
   }
   if (panel.kind === "access-services") {
-    if (!access)
-      return /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("p", {
-        className: "dim",
-        children: "読み込み中…"
+    if (!access) {
+      return /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+        className: "viz-center",
+        children: /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("p", {
+          className: "dim",
+          children: "読み込み中…"
+        }, undefined, false, undefined, this)
       }, undefined, false, undefined, this);
-    return /* @__PURE__ */ jsx_dev_runtime7.jsxDEV(jsx_dev_runtime7.Fragment, {
+    }
+    return /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+      className: "mon-viz",
       children: [
-        /* @__PURE__ */ jsx_dev_runtime7.jsxDEV(StackedAreaChart, {
+        /* @__PURE__ */ jsx_dev_runtime8.jsxDEV(StackedAreaChart, {
           labels: access.services[0] ? toChartData(access.services[0].series, rangeMs).labels : [],
           series: access.services.map((s) => ({
             name: s.label,
             data: toChartData(s.series, rangeMs).data
-          }))
+          })),
+          fill: true
         }, undefined, false, undefined, this),
-        access.unavailable.length > 0 && /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("p", {
+        access.unavailable.length > 0 && /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("p", {
           className: "mon-note-inline",
           children: [
             "データなし（取り込み未接続）:",
@@ -25939,12 +26098,16 @@ function MonitorPanelBody({
     }, undefined, true, undefined, this);
   }
   if (panel.kind === "access-blogs") {
-    if (!access)
-      return /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("p", {
-        className: "dim",
-        children: "読み込み中…"
+    if (!access) {
+      return /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+        className: "viz-center",
+        children: /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("p", {
+          className: "dim",
+          children: "読み込み中…"
+        }, undefined, false, undefined, this)
       }, undefined, false, undefined, this);
-    return /* @__PURE__ */ jsx_dev_runtime7.jsxDEV(StackedAreaChart, {
+    }
+    return /* @__PURE__ */ jsx_dev_runtime8.jsxDEV(StackedAreaChart, {
       labels: access.blogs[0] ? toChartData(access.blogs[0].series, rangeMs).labels : [],
       series: [
         ...access.blogs.map((b) => ({
@@ -25957,30 +26120,34 @@ function MonitorPanelBody({
             data: toChartData(access.otherBlogs.series, rangeMs).data
           }
         ] : []
-      ]
+      ],
+      fill: true
     }, undefined, false, undefined, this);
   }
-  return /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("p", {
-    className: "dim",
-    children: "表示できる結果がありません"
+  return /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+    className: "viz-center",
+    children: /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("p", {
+      className: "dim",
+      children: "表示できる結果がありません"
+    }, undefined, false, undefined, this)
   }, undefined, false, undefined, this);
 }
 function AlertBanner({ alerts }) {
   if (alerts.length === 0)
     return null;
-  return /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("div", {
+  return /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
     className: `mon-alertbar ${alerts.some((a) => a.severity === "crit") ? "mon-alertbar-crit" : "mon-alertbar-warn"}`,
-    children: alerts.map((a) => /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("div", {
+    children: alerts.map((a) => /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
       className: "mon-alertbar-row",
       children: [
-        /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("strong", {
+        /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("strong", {
           children: [
             a.severity === "crit" ? "危険" : "警告",
             ": ",
             a.rule.label
           ]
         }, undefined, true, undefined, this),
-        /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("span", {
+        /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("span", {
           children: [
             "現在値 ",
             Math.round(a.current * 10) / 10,
@@ -26000,10 +26167,10 @@ function AlertSettingsEditor({
   settings,
   onSaved
 }) {
-  const [draft, setDraft] = import_react6.useState(() => structuredClone(settings));
-  const [saveMsg, setSaveMsg] = import_react6.useState(null);
-  const [saving, setSaving] = import_react6.useState(false);
-  import_react6.useEffect(() => {
+  const [draft, setDraft] = import_react7.useState(() => structuredClone(settings));
+  const [saveMsg, setSaveMsg] = import_react7.useState(null);
+  const [saving, setSaving] = import_react7.useState(false);
+  import_react7.useEffect(() => {
     setDraft(structuredClone(settings));
   }, [settings]);
   const updateRule = (idx, patch) => {
@@ -26027,71 +26194,71 @@ function AlertSettingsEditor({
       setSaving(false);
     }
   };
-  return /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("section", {
+  return /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("section", {
     className: "mon-panel mon-settings",
     children: [
-      /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("h3", {
+      /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("h3", {
         children: "アラート設定（ルールは全ダッシュボード共通・サーバ側に保存され、保存と同時に反映されます）"
       }, undefined, false, undefined, this),
-      /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("table", {
+      /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("table", {
         className: "mon-settings-table",
         children: [
-          /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("thead", {
-            children: /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("tr", {
+          /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("thead", {
+            children: /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("tr", {
               children: [
-                /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("th", {
+                /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("th", {
                   children: "有効"
                 }, undefined, false, undefined, this),
-                /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("th", {
+                /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("th", {
                   children: "名前"
                 }, undefined, false, undefined, this),
-                /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("th", {
+                /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("th", {
                   children: "監視項目"
                 }, undefined, false, undefined, this),
-                /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("th", {
+                /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("th", {
                   children: "警告しきい値"
                 }, undefined, false, undefined, this),
-                /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("th", {
+                /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("th", {
                   children: "危険しきい値"
                 }, undefined, false, undefined, this),
-                /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("th", {
+                /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("th", {
                   children: "継続（分）"
                 }, undefined, false, undefined, this),
-                /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("th", {}, undefined, false, undefined, this)
+                /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("th", {}, undefined, false, undefined, this)
               ]
             }, undefined, true, undefined, this)
           }, undefined, false, undefined, this),
-          /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("tbody", {
-            children: draft.rules.map((r, i) => /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("tr", {
+          /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("tbody", {
+            children: draft.rules.map((r, i) => /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("tr", {
               children: [
-                /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("td", {
-                  children: /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("input", {
+                /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("td", {
+                  children: /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("input", {
                     type: "checkbox",
                     checked: r.enabled,
                     onChange: (e) => updateRule(i, { enabled: e.target.checked })
                   }, undefined, false, undefined, this)
                 }, undefined, false, undefined, this),
-                /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("td", {
-                  children: /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("input", {
+                /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("td", {
+                  children: /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("input", {
                     type: "text",
                     value: r.label,
                     onChange: (e) => updateRule(i, { label: e.target.value })
                   }, undefined, false, undefined, this)
                 }, undefined, false, undefined, this),
-                /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("td", {
+                /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("td", {
                   children: [
-                    /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("select", {
+                    /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("select", {
                       value: r.metric,
                       onChange: (e) => updateRule(i, {
                         metric: e.target.value,
                         mount: e.target.value === "disk_pct" ? r.mount ?? "/" : undefined
                       }),
-                      children: Object.entries(METRIC_LABELS).filter(([k]) => k !== "access_total").map(([k, v]) => /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("option", {
+                      children: Object.entries(METRIC_LABELS).filter(([k]) => k !== "access_total").map(([k, v]) => /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("option", {
                         value: k,
                         children: v
                       }, k, false, undefined, this))
                     }, undefined, false, undefined, this),
-                    r.metric === "disk_pct" && /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("input", {
+                    r.metric === "disk_pct" && /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("input", {
                       type: "text",
                       className: "mon-mount-input",
                       value: r.mount ?? "/",
@@ -26100,8 +26267,8 @@ function AlertSettingsEditor({
                     }, undefined, false, undefined, this)
                   ]
                 }, undefined, true, undefined, this),
-                /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("td", {
-                  children: /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("input", {
+                /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("td", {
+                  children: /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("input", {
                     type: "number",
                     step: "any",
                     value: r.warn ?? "",
@@ -26110,8 +26277,8 @@ function AlertSettingsEditor({
                     })
                   }, undefined, false, undefined, this)
                 }, undefined, false, undefined, this),
-                /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("td", {
-                  children: /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("input", {
+                /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("td", {
+                  children: /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("input", {
                     type: "number",
                     step: "any",
                     value: r.crit ?? "",
@@ -26120,8 +26287,8 @@ function AlertSettingsEditor({
                     })
                   }, undefined, false, undefined, this)
                 }, undefined, false, undefined, this),
-                /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("td", {
-                  children: /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("input", {
+                /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("td", {
+                  children: /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("input", {
                     type: "number",
                     min: 0,
                     max: 120,
@@ -26129,8 +26296,8 @@ function AlertSettingsEditor({
                     onChange: (e) => updateRule(i, { durationMin: Number(e.target.value) })
                   }, undefined, false, undefined, this)
                 }, undefined, false, undefined, this),
-                /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("td", {
-                  children: /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("button", {
+                /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("td", {
+                  children: /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("button", {
                     type: "button",
                     onClick: () => setDraft((d) => ({
                       ...d,
@@ -26144,10 +26311,10 @@ function AlertSettingsEditor({
           }, undefined, false, undefined, this)
         ]
       }, undefined, true, undefined, this),
-      /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("div", {
+      /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
         className: "mon-settings-actions",
         children: [
-          /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("button", {
+          /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("button", {
             type: "button",
             onClick: () => setDraft((d) => ({
               ...d,
@@ -26166,20 +26333,20 @@ function AlertSettingsEditor({
             })),
             children: "ルールを追加"
           }, undefined, false, undefined, this),
-          /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("button", {
+          /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("button", {
             type: "button",
             className: "btn btn-search",
             onClick: saveSettings,
             disabled: saving,
             children: saving ? "保存中…" : "保存する"
           }, undefined, false, undefined, this),
-          saveMsg && /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("span", {
+          saveMsg && /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("span", {
             className: "mon-save-msg",
             children: saveMsg
           }, undefined, false, undefined, this)
         ]
       }, undefined, true, undefined, this),
-      /* @__PURE__ */ jsx_dev_runtime7.jsxDEV("p", {
+      /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("p", {
         className: "mon-note-inline",
         children: "しきい値は「その値以上が継続時間ずっと続いたら発報」です（継続0分は最新サンプルで即時判定）。アラートの発報（バナーと音）は、ダッシュボード編集で「アラートを有効化」したダッシュボードを開いているときだけ行われます。音はブラウザの自動再生制限のため、「アラート音を有効化」を押したページでのみ鳴ります。"
       }, undefined, false, undefined, this)
@@ -26310,7 +26477,7 @@ function dragCandidate(orig, mode, dxPx, dyPx, cellW, cellH) {
 }
 
 // client/src/Dashboards.tsx
-var jsx_dev_runtime8 = __toESM(require_jsx_dev_runtime(), 1);
+var jsx_dev_runtime9 = __toESM(require_jsx_dev_runtime(), 1);
 function fmtTime2(ms) {
   return new Date(ms).toLocaleString("ja-JP", {
     timeZone: "Asia/Tokyo",
@@ -26338,45 +26505,48 @@ var ROW_H = 64;
 var GAP = 8;
 function PanelResult({
   result,
-  panel
+  panel,
+  size,
+  cardMode
 }) {
   if (result.kind === "events") {
     const cols = result.fields.slice(0, 6);
-    return /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+    const shown = eventsRows(size.h, cardMode, result.rows.length);
+    return /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
       className: "table-wrap",
       children: [
-        /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("table", {
+        /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("table", {
           className: "events-table mini-table",
           children: [
-            /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("thead", {
-              children: /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("tr", {
+            /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("thead", {
+              children: /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("tr", {
                 children: [
-                  /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("th", {
+                  /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("th", {
                     children: "時刻"
                   }, undefined, false, undefined, this),
-                  cols.map((f) => /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("th", {
+                  cols.map((f) => /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("th", {
                     children: f
                   }, f, false, undefined, this))
                 ]
               }, undefined, true, undefined, this)
             }, undefined, false, undefined, this),
-            /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("tbody", {
+            /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("tbody", {
               children: [
-                result.rows.slice(0, 10).map((r) => /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("tr", {
+                result.rows.slice(0, shown).map((r) => /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("tr", {
                   children: [
-                    /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("td", {
+                    /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("td", {
                       "data-label": "時刻",
                       className: "nowrap",
                       children: fmtTime2(r.time)
                     }, undefined, false, undefined, this),
-                    cols.map((f) => /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("td", {
+                    cols.map((f) => /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("td", {
                       "data-label": f,
                       children: r[f] === null || r[f] === "" ? "—" : displayFieldValue(f, r[f])
                     }, f, false, undefined, this))
                   ]
                 }, r.id, true, undefined, this)),
-                result.rows.length === 0 && /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("tr", {
-                  children: /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("td", {
+                result.rows.length === 0 && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("tr", {
+                  children: /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("td", {
                     colSpan: cols.length + 1,
                     className: "dim",
                     children: "イベントがありません"
@@ -26386,12 +26556,13 @@ function PanelResult({
             }, undefined, true, undefined, this)
           ]
         }, undefined, true, undefined, this),
-        /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("p", {
+        /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("p", {
           className: "dim",
           children: [
             "全 ",
             result.total.toLocaleString(),
-            " 件"
+            " 件",
+            shown < result.rows.length && `（パネルに収まる上位 ${shown} 件を表示）`
           ]
         }, undefined, true, undefined, this)
       ]
@@ -26403,23 +26574,27 @@ function PanelResult({
       value: r.count ?? r.dc ?? 0
     }));
     if (panel.chart === "pie")
-      return /* @__PURE__ */ jsx_dev_runtime8.jsxDEV(PieChart, {
-        items
+      return /* @__PURE__ */ jsx_dev_runtime9.jsxDEV(PieChart, {
+        items,
+        fill: true
       }, undefined, false, undefined, this);
     if (panel.chart === "bar")
-      return /* @__PURE__ */ jsx_dev_runtime8.jsxDEV(BarChart, {
+      return /* @__PURE__ */ jsx_dev_runtime9.jsxDEV(BarChart, {
         labels: items.map((i) => i.label),
-        series: [{ name: "count", data: items.map((i) => i.value) }]
+        series: [{ name: "count", data: items.map((i) => i.value) }],
+        fill: true
       }, undefined, false, undefined, this);
     if (panel.chart === "line" || panel.chart === "area")
-      return /* @__PURE__ */ jsx_dev_runtime8.jsxDEV(LineChart, {
+      return /* @__PURE__ */ jsx_dev_runtime9.jsxDEV(LineChart, {
         labels: items.map((i) => i.label),
         series: [{ name: "count", data: items.map((i) => i.value) }],
         area: panel.chart === "area",
-        zeroMode: panel.zeroMode ?? "skip"
+        zeroMode: panel.zeroMode ?? "skip",
+        fill: true
       }, undefined, false, undefined, this);
-    return /* @__PURE__ */ jsx_dev_runtime8.jsxDEV(HBars, {
-      items
+    return /* @__PURE__ */ jsx_dev_runtime9.jsxDEV(HBars, {
+      items,
+      maxRows: hbarRows(size.h, items.length)
     }, undefined, false, undefined, this);
   }
   if (result.kind === "timechart" && result.timechart) {
@@ -26429,20 +26604,25 @@ function PanelResult({
       data: s.data
     }));
     if (panel.chart === "bar")
-      return /* @__PURE__ */ jsx_dev_runtime8.jsxDEV(BarChart, {
+      return /* @__PURE__ */ jsx_dev_runtime9.jsxDEV(BarChart, {
         labels,
-        series
+        series,
+        fill: true
       }, undefined, false, undefined, this);
-    return /* @__PURE__ */ jsx_dev_runtime8.jsxDEV(LineChart, {
+    return /* @__PURE__ */ jsx_dev_runtime9.jsxDEV(LineChart, {
       labels,
       series,
       area: panel.chart === "area",
-      zeroMode: panel.zeroMode ?? "skip"
+      zeroMode: panel.zeroMode ?? "skip",
+      fill: true
     }, undefined, false, undefined, this);
   }
-  return /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("p", {
-    className: "dim",
-    children: "表示できる結果がありません"
+  return /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
+    className: "viz-center",
+    children: /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("p", {
+      className: "dim",
+      children: "表示できる結果がありません"
+    }, undefined, false, undefined, this)
   }, undefined, false, undefined, this);
 }
 function DashboardView({
@@ -26450,42 +26630,64 @@ function DashboardView({
   onBack,
   onEdit
 }) {
-  const [dash, setDash] = import_react7.useState(null);
-  const [period, setPeriod] = import_react7.useState(null);
-  const [varValues, setVarValues] = import_react7.useState({});
-  const [options, setOptions] = import_react7.useState({});
-  const [panels, setPanels] = import_react7.useState({});
-  const [refreshSec, setRefreshSec] = import_react7.useState(0);
-  const [tick, setTick] = import_react7.useState(0);
-  const [loadError, setLoadError] = import_react7.useState(null);
-  const [editLayout, setEditLayout] = import_react7.useState(false);
-  const [layouts, setLayouts] = import_react7.useState(null);
-  const [savingLayout, setSavingLayout] = import_react7.useState(false);
-  const [layoutMsg, setLayoutMsg] = import_react7.useState(null);
-  const gridRef = import_react7.useRef(null);
-  const dragRef = import_react7.useRef(null);
-  const pinchRef = import_react7.useRef(null);
-  const pointersRef = import_react7.useRef(new Map);
+  const [dash, setDash] = import_react8.useState(null);
+  const [period, setPeriod] = import_react8.useState(null);
+  const [varValues, setVarValues] = import_react8.useState({});
+  const [options, setOptions] = import_react8.useState({});
+  const [panels, setPanels] = import_react8.useState({});
+  const [refreshSec, setRefreshSec] = import_react8.useState(0);
+  const [tick, setTick] = import_react8.useState(0);
+  const [loadError, setLoadError] = import_react8.useState(null);
+  const [editLayout, setEditLayout] = import_react8.useState(false);
+  const [layouts, setLayouts] = import_react8.useState(null);
+  const [savingLayout, setSavingLayout] = import_react8.useState(false);
+  const [layoutMsg, setLayoutMsg] = import_react8.useState(null);
+  const gridRef = import_react8.useRef(null);
+  const dragRef = import_react8.useRef(null);
+  const pinchRef = import_react8.useRef(null);
+  const pointersRef = import_react8.useRef(new Map);
+  const [gridW, setGridW] = import_react8.useState(0);
+  const [narrow, setNarrow] = import_react8.useState(() => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(max-width: 760px)").matches);
+  const [menuFor, setMenuFor] = import_react8.useState(null);
+  import_react8.useEffect(() => {
+    if (typeof window === "undefined" || !window.matchMedia)
+      return;
+    const mq = window.matchMedia("(max-width: 760px)");
+    const onChange = () => setNarrow(mq.matches);
+    onChange();
+    mq.addEventListener?.("change", onChange);
+    return () => mq.removeEventListener?.("change", onChange);
+  }, []);
+  import_react8.useEffect(() => {
+    const read = () => {
+      const el = gridRef.current;
+      if (el && el.clientWidth > 0)
+        setGridW(el.clientWidth);
+    };
+    read();
+    window.addEventListener("resize", read);
+    return () => window.removeEventListener("resize", read);
+  }, [dash, editLayout]);
   const alertsEnabled = dash?.definition.alerts?.enabled === true;
-  const [alertSettings, setAlertSettings] = import_react7.useState(null);
-  const [showAlertSettings, setShowAlertSettings] = import_react7.useState(false);
+  const [alertSettings, setAlertSettings] = import_react8.useState(null);
+  const [showAlertSettings, setShowAlertSettings] = import_react8.useState(false);
   const sound = useAlertSound();
   const def = dash?.definition ?? null;
   const hasMonitorPanels = !!def?.panels.some(isMonitorPanel);
   const needMonitor = hasMonitorPanels || alertsEnabled;
   const monData = useMonitorData(needMonitor && period ? { from: period.from, to: period.to } : null, tick, alertSettings);
-  const activeAlerts = import_react7.useMemo(() => {
+  const activeAlerts = import_react8.useMemo(() => {
     if (!alertsEnabled || !alertSettings || !monData.tail)
       return [];
     return evaluateAlerts(alertSettings, monData.tail);
   }, [alertsEnabled, alertSettings, monData.tail]);
-  const alertsRef = import_react7.useRef([]);
+  const alertsRef = import_react8.useRef([]);
   alertsRef.current = activeAlerts;
-  import_react7.useEffect(() => {
+  import_react8.useEffect(() => {
     if (monData.updatedAt)
       sound.playWorst(alertsRef.current);
   }, [monData.updatedAt]);
-  import_react7.useEffect(() => {
+  import_react8.useEffect(() => {
     api.dashboard(id).then(({ dashboard }) => {
       setDash(dashboard);
       setPeriod(rangeForPreset(dashboard.definition.defaultPeriod));
@@ -26499,14 +26701,14 @@ function DashboardView({
       }
     }).catch((e) => setLoadError(e instanceof ApiError ? e.message : "読み込みに失敗しました"));
   }, [id]);
-  import_react7.useEffect(() => {
+  import_react8.useEffect(() => {
     if (!alertsEnabled)
       return;
     api.alertSettings().then((r) => setAlertSettings(r.settings)).catch(() => {
       return;
     });
   }, [alertsEnabled]);
-  import_react7.useEffect(() => {
+  import_react8.useEffect(() => {
     if (!dash || !period)
       return;
     for (const v of dash.definition.variables) {
@@ -26523,34 +26725,42 @@ function DashboardView({
       }))).catch(() => setOptions((prev) => ({ ...prev, [v.name]: [] })));
     }
   }, [dash, period]);
-  const runPanels = import_react7.useCallback(() => {
-    if (!dash || !period)
+  const runOne = import_react8.useCallback((panel) => {
+    if (!period || isMonitorPanel(panel))
       return;
-    for (const panel of dash.definition.panels) {
-      if (isMonitorPanel(panel))
-        continue;
-      const q = substituteVariables(panel.query, varValues);
-      setPanels((prev) => ({ ...prev, [panel.id]: { loading: true } }));
-      api.search({
-        query: q,
-        from: period.from,
-        to: period.to,
-        limit: 50,
-        offset: 0,
-        recordHistory: false
-      }).then((result) => setPanels((prev) => ({
-        ...prev,
-        [panel.id]: { loading: false, result }
-      }))).catch((e) => setPanels((prev) => ({
-        ...prev,
-        [panel.id]: {
-          loading: false,
-          error: e instanceof ApiError ? e.message : "検索に失敗しました"
-        }
-      })));
-    }
-  }, [dash, period, varValues]);
-  import_react7.useEffect(() => {
+    const q = substituteVariables(panel.query, varValues);
+    setPanels((prev) => ({ ...prev, [panel.id]: { loading: true } }));
+    api.search({
+      query: q,
+      from: period.from,
+      to: period.to,
+      limit: 50,
+      offset: 0,
+      recordHistory: false
+    }).then((result) => setPanels((prev) => ({
+      ...prev,
+      [panel.id]: { loading: false, result }
+    }))).catch((e) => setPanels((prev) => ({
+      ...prev,
+      [panel.id]: {
+        loading: false,
+        error: e instanceof ApiError ? e.message : "検索に失敗しました"
+      }
+    })));
+  }, [period, varValues]);
+  const runPanels = import_react8.useCallback(() => {
+    if (!dash)
+      return;
+    for (const panel of dash.definition.panels)
+      runOne(panel);
+  }, [dash, runOne]);
+  const reloadPanel = import_react8.useCallback((panel) => {
+    if (isMonitorPanel(panel))
+      setTick((t) => t + 1);
+    else
+      runOne(panel);
+  }, [runOne]);
+  import_react8.useEffect(() => {
     runPanels();
   }, [runPanels, tick]);
   useAutoRefresh(refreshSec, () => {
@@ -26559,9 +26769,26 @@ function DashboardView({
     }
     setTick((t) => t + 1);
   });
-  const resolvedLayouts = import_react7.useMemo(() => def ? resolveLayouts(def.panels) : new Map, [def]);
+  const resolvedLayouts = import_react8.useMemo(() => def ? resolveLayouts(def.panels) : new Map, [def]);
   const currentLayouts = layouts ?? resolvedLayouts;
-  const applyLayout = import_react7.useCallback((panelId, next, minW, minH) => {
+  const fallbackSize = import_react8.useCallback((panel, l) => {
+    const headH = isMonitorPanel(panel) ? 23 : 39;
+    if (narrow && !editLayout) {
+      const cellH = panel.kind === "kpi" ? 150 : 250;
+      return {
+        w: Math.max(80, (gridW || 360) - 24),
+        h: Math.max(20, cellH - 14 - headH - 4)
+      };
+    }
+    const pitch = ((gridW || 1200) + GAP) / GRID_COLS;
+    const cellW = l.w * pitch - GAP;
+    const cellH = l.h * (ROW_H + GAP) - GAP;
+    return {
+      w: Math.max(60, Math.round(cellW - 24)),
+      h: Math.max(16, Math.round(cellH - 14 - headH - 4))
+    };
+  }, [gridW, narrow, editLayout]);
+  const applyLayout = import_react8.useCallback((panelId, next, minW, minH) => {
     const clamped = clampLayout(next, minW, minH);
     setLayouts((prev) => {
       const base = prev ?? resolvedLayouts;
@@ -26571,7 +26798,7 @@ function DashboardView({
       return reflowLayouts(m, order, panelId);
     });
   }, [def, resolvedLayouts]);
-  const cellSize = import_react7.useCallback(() => {
+  const cellSize = import_react8.useCallback(() => {
     const el = gridRef.current;
     return {
       w: el ? (el.clientWidth + GAP) / GRID_COLS : 60,
@@ -26582,6 +26809,9 @@ function DashboardView({
   const onCellPointerDown = (e, panel, mode) => {
     if (!editLayout)
       return;
+    if (e.target.closest?.(".dash-menu-btn, .dash-menu")) {
+      return;
+    }
     e.preventDefault();
     const sec = e.currentTarget.closest("section");
     sec?.setPointerCapture(e.pointerId);
@@ -26685,16 +26915,16 @@ function DashboardView({
     }
   };
   if (loadError) {
-    return /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+    return /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
       className: "dash-page",
       children: [
-        /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("button", {
+        /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
           type: "button",
           className: "link-btn",
           onClick: onBack,
           children: "← 一覧へ"
         }, undefined, false, undefined, this),
-        /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+        /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
           className: "error-banner",
           children: loadError
         }, undefined, false, undefined, this)
@@ -26702,45 +26932,45 @@ function DashboardView({
     }, undefined, true, undefined, this);
   }
   if (!dash || !period || !def)
-    return /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("p", {
+    return /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("p", {
       className: "dim",
       children: "読み込み中…"
     }, undefined, false, undefined, this);
   const rangeMs = period.to - period.from;
-  return /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+  return /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
     className: "dash-page",
     children: [
-      /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+      /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
         className: "dash-view-head",
         children: [
-          /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("button", {
+          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
             type: "button",
             className: "link-btn",
             onClick: onBack,
             children: "← 一覧へ"
           }, undefined, false, undefined, this),
-          /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("h2", {
+          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("h2", {
             children: def.name
           }, undefined, false, undefined, this),
-          /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
             className: "dash-view-actions",
             children: [
-              alertsEnabled && /* @__PURE__ */ jsx_dev_runtime8.jsxDEV(jsx_dev_runtime8.Fragment, {
+              alertsEnabled && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV(jsx_dev_runtime9.Fragment, {
                 children: [
-                  !sound.soundOn ? /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("button", {
+                  !sound.soundOn ? /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
                     type: "button",
                     className: "btn btn-small",
                     onClick: sound.enableSound,
                     children: "アラート音を有効化"
-                  }, undefined, false, undefined, this) : /* @__PURE__ */ jsx_dev_runtime8.jsxDEV(jsx_dev_runtime8.Fragment, {
+                  }, undefined, false, undefined, this) : /* @__PURE__ */ jsx_dev_runtime9.jsxDEV(jsx_dev_runtime9.Fragment, {
                     children: [
-                      /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("button", {
+                      /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
                         type: "button",
                         className: "btn btn-small",
                         onClick: () => sound.setMuted(!sound.muted),
                         children: sound.muted ? "ミュート解除" : "ミュート"
                       }, undefined, false, undefined, this),
-                      /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("button", {
+                      /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
                         type: "button",
                         className: "btn btn-small",
                         onClick: sound.testSound,
@@ -26748,7 +26978,7 @@ function DashboardView({
                       }, undefined, false, undefined, this)
                     ]
                   }, undefined, true, undefined, this),
-                  /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("button", {
+                  /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
                     type: "button",
                     className: "btn btn-small",
                     onClick: () => setShowAlertSettings((v) => !v),
@@ -26756,24 +26986,24 @@ function DashboardView({
                   }, undefined, false, undefined, this)
                 ]
               }, undefined, true, undefined, this),
-              /* @__PURE__ */ jsx_dev_runtime8.jsxDEV(AutoRefreshSelect, {
+              /* @__PURE__ */ jsx_dev_runtime9.jsxDEV(AutoRefreshSelect, {
                 value: refreshSec,
                 onChange: setRefreshSec
               }, undefined, false, undefined, this),
-              /* @__PURE__ */ jsx_dev_runtime8.jsxDEV(TimeRangePicker, {
+              /* @__PURE__ */ jsx_dev_runtime9.jsxDEV(TimeRangePicker, {
                 value: period,
                 onChange: setPeriod
               }, undefined, false, undefined, this),
-              editLayout ? /* @__PURE__ */ jsx_dev_runtime8.jsxDEV(jsx_dev_runtime8.Fragment, {
+              editLayout ? /* @__PURE__ */ jsx_dev_runtime9.jsxDEV(jsx_dev_runtime9.Fragment, {
                 children: [
-                  /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("button", {
+                  /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
                     type: "button",
                     className: "btn btn-small btn-search",
                     onClick: () => void saveLayout(),
                     disabled: savingLayout,
                     children: savingLayout ? "保存中…" : "レイアウトを保存"
                   }, undefined, false, undefined, this),
-                  /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("button", {
+                  /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
                     type: "button",
                     className: "btn btn-small",
                     onClick: cancelLayoutEdit,
@@ -26781,13 +27011,13 @@ function DashboardView({
                     children: "キャンセル"
                   }, undefined, false, undefined, this)
                 ]
-              }, undefined, true, undefined, this) : /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("button", {
+              }, undefined, true, undefined, this) : /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
                 type: "button",
                 className: "btn btn-small layout-edit-btn",
                 onClick: startLayoutEdit,
                 children: "レイアウト編集"
               }, undefined, false, undefined, this),
-              /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("button", {
+              /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
                 type: "button",
                 className: "btn btn-small",
                 onClick: () => onEdit(dash),
@@ -26797,63 +27027,67 @@ function DashboardView({
           }, undefined, true, undefined, this)
         ]
       }, undefined, true, undefined, this),
-      alertsEnabled && /* @__PURE__ */ jsx_dev_runtime8.jsxDEV(AlertBanner, {
+      alertsEnabled && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV(AlertBanner, {
         alerts: activeAlerts
       }, undefined, false, undefined, this),
-      monData.error && needMonitor && /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+      monData.error && needMonitor && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
         className: "error-banner",
         children: [
           "監視データ: ",
           monData.error
         ]
       }, undefined, true, undefined, this),
-      layoutMsg && /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+      layoutMsg && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
         className: "error-banner",
         children: layoutMsg
       }, undefined, false, undefined, this),
-      editLayout && /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("p", {
+      editLayout && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("p", {
         className: "dash-layout-hint",
         children: "パネルは見出しをドラッグで移動、右下の隅をドラッグ（またはパネル上でピンチ）でサイズ変更できます。サイズはグリッドのマス単位で段階調整されます。他のパネルの上に重ねて置くと、押しのけられたパネルは下へずれて詰め直されます。"
       }, undefined, false, undefined, this),
-      def.variables.length > 0 && /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+      def.variables.length > 0 && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
         className: "dash-vars",
-        children: def.variables.map((v) => /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("label", {
+        children: def.variables.map((v) => /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("label", {
           className: "dash-var",
           children: [
-            /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("span", {
+            /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("span", {
               children: [
                 "$",
                 v.name,
                 "$"
               ]
             }, undefined, true, undefined, this),
-            v.type === "dropdown" ? /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("select", {
+            v.type === "dropdown" ? /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("select", {
               value: varValues[v.name] ?? "",
               onChange: (e) => setVarValues((prev) => ({ ...prev, [v.name]: e.target.value })),
               children: [
-                /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("option", {
+                /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("option", {
                   value: "",
                   children: "（未選択）"
                 }, undefined, false, undefined, this),
-                (options[v.name] ?? []).map((o) => /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("option", {
+                (options[v.name] ?? []).map((o) => /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("option", {
                   value: o,
                   children: o || "(空)"
                 }, o, false, undefined, this))
               ]
-            }, undefined, true, undefined, this) : /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("input", {
+            }, undefined, true, undefined, this) : /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("input", {
               value: varValues[v.name] ?? "",
               onChange: (e) => setVarValues((prev) => ({ ...prev, [v.name]: e.target.value }))
             }, undefined, false, undefined, this)
           ]
         }, v.name, true, undefined, this))
       }, undefined, false, undefined, this),
-      hasMonitorPanels && monData.metrics && monData.metrics.firstSampleAt === null && /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+      hasMonitorPanels && monData.metrics && monData.metrics.firstSampleAt === null && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
         className: "mon-note",
         children: "サーバリソースのデータはまだありません。収集は開始されており、最初のサンプルが入ると表示されます。"
       }, undefined, false, undefined, this),
-      /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+      menuFor && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
+        className: "dash-menu-scrim",
+        onClick: () => setMenuFor(null)
+      }, undefined, false, undefined, this),
+      /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
         className: "dash-grid-scroll",
-        children: /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+        children: /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
           className: `dash-grid12${editLayout ? " editing" : ""}`,
           ref: gridRef,
           children: [
@@ -26861,7 +27095,7 @@ function DashboardView({
               const l = currentLayouts.get(panel.id) ?? { x: 0, y: 0, w: 6, h: 4 };
               const st = panels[panel.id];
               const monitor = isMonitorPanel(panel);
-              return /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("section", {
+              return /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("section", {
                 className: `dash-cell mon-panel${panel.kind === "kpi" ? " kpi-cell" : ""}`,
                 style: {
                   gridColumn: `${l.x + 1} / span ${l.w}`,
@@ -26871,58 +27105,106 @@ function DashboardView({
                 onPointerUp: (e) => onCellPointerUp(e, panel),
                 onPointerCancel: (e) => onCellPointerUp(e, panel),
                 children: [
-                  /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+                  /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
                     className: "dash-cell-head",
                     onPointerDown: (e) => onCellPointerDown(e, panel, "move"),
                     children: [
-                      /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("h3", {
-                        children: panel.title || panel.id
-                      }, undefined, false, undefined, this),
-                      !monitor && /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("span", {
+                      /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
+                        className: "dash-cell-title-row",
+                        children: [
+                          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("h3", {
+                            children: panel.title || panel.id
+                          }, undefined, false, undefined, this),
+                          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
+                            className: "dash-menu-wrap",
+                            children: [
+                              /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
+                                type: "button",
+                                className: "dash-menu-btn",
+                                "aria-label": "パネルメニュー",
+                                onClick: () => setMenuFor(menuFor === panel.id ? null : panel.id),
+                                children: "⋯"
+                              }, undefined, false, undefined, this),
+                              menuFor === panel.id && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
+                                className: "dash-menu",
+                                children: [
+                                  /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
+                                    type: "button",
+                                    onClick: () => {
+                                      setMenuFor(null);
+                                      reloadPanel(panel);
+                                    },
+                                    children: "再読み込み"
+                                  }, undefined, false, undefined, this),
+                                  /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
+                                    type: "button",
+                                    onClick: () => {
+                                      setMenuFor(null);
+                                      onEdit(dash);
+                                    },
+                                    children: "ダッシュボードを編集"
+                                  }, undefined, false, undefined, this)
+                                ]
+                              }, undefined, true, undefined, this)
+                            ]
+                          }, undefined, true, undefined, this)
+                        ]
+                      }, undefined, true, undefined, this),
+                      !monitor && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("span", {
                         className: "dim dash-panel-query",
+                        title: substituteVariables(panel.query, varValues),
                         children: substituteVariables(panel.query, varValues)
                       }, undefined, false, undefined, this)
                     ]
                   }, undefined, true, undefined, this),
-                  /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+                  /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
                     className: "dash-cell-body",
                     onPointerDown: (e) => onCellPointerDown(e, panel, "pinch"),
-                    children: monitor ? /* @__PURE__ */ jsx_dev_runtime8.jsxDEV(MonitorPanelBody, {
-                      panel,
-                      metrics: monData.metrics,
-                      access: monData.access,
-                      rangeMs,
-                      alerts: activeAlerts
-                    }, undefined, false, undefined, this) : !st || st.loading ? /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("p", {
-                      className: "dim",
-                      children: "読み込み中…"
-                    }, undefined, false, undefined, this) : st.error ? /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
-                      className: "error-banner",
-                      children: st.error
-                    }, undefined, false, undefined, this) : st.result ? /* @__PURE__ */ jsx_dev_runtime8.jsxDEV(PanelResult, {
-                      result: st.result,
-                      panel
-                    }, undefined, false, undefined, this) : null
+                    children: /* @__PURE__ */ jsx_dev_runtime9.jsxDEV(VizBox, {
+                      fallback: fallbackSize(panel, l),
+                      children: (size) => monitor ? /* @__PURE__ */ jsx_dev_runtime9.jsxDEV(MonitorPanelBody, {
+                        panel,
+                        metrics: monData.metrics,
+                        access: monData.access,
+                        rangeMs,
+                        alerts: activeAlerts,
+                        size
+                      }, undefined, false, undefined, this) : !st || st.loading ? /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
+                        className: "viz-center",
+                        children: /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("p", {
+                          className: "dim",
+                          children: "読み込み中…"
+                        }, undefined, false, undefined, this)
+                      }, undefined, false, undefined, this) : st.error ? /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
+                        className: "error-banner",
+                        children: st.error
+                      }, undefined, false, undefined, this) : st.result ? /* @__PURE__ */ jsx_dev_runtime9.jsxDEV(PanelResult, {
+                        result: st.result,
+                        panel,
+                        size,
+                        cardMode: narrow && !editLayout
+                      }, undefined, false, undefined, this) : null
+                    }, undefined, false, undefined, this)
                   }, undefined, false, undefined, this),
-                  editLayout && /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+                  editLayout && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
                     className: "dash-resize",
                     onPointerDown: (e) => onCellPointerDown(e, panel, "resize")
                   }, undefined, false, undefined, this)
                 ]
               }, panel.id, true, undefined, this);
             }),
-            def.panels.length === 0 && /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("p", {
+            def.panels.length === 0 && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("p", {
               className: "dim",
               children: "パネルがありません。編集から追加してください。"
             }, undefined, false, undefined, this)
           ]
         }, undefined, true, undefined, this)
       }, undefined, false, undefined, this),
-      alertsEnabled && showAlertSettings && alertSettings && /* @__PURE__ */ jsx_dev_runtime8.jsxDEV(AlertSettingsEditor, {
+      alertsEnabled && showAlertSettings && alertSettings && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV(AlertSettingsEditor, {
         settings: alertSettings,
         onSaved: setAlertSettings
       }, undefined, false, undefined, this),
-      def.system === "monitor" && /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("p", {
+      def.system === "monitor" && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("p", {
         className: "mon-footnote",
         children: [
           "データ取得元: node_exporter（既存の Prometheus 監視基盤）を本基盤が",
@@ -26945,9 +27227,9 @@ function DashboardEditor({
   onSave,
   onCancel
 }) {
-  const [def, setDef] = import_react7.useState(() => JSON.parse(JSON.stringify(initial)));
-  const [error, setError] = import_react7.useState(null);
-  const [saving, setSaving] = import_react7.useState(false);
+  const [def, setDef] = import_react8.useState(() => JSON.parse(JSON.stringify(initial)));
+  const [error, setError] = import_react8.useState(null);
+  const [saving, setSaving] = import_react8.useState(false);
   const setPanel = (i, patch) => setDef((d) => ({
     ...d,
     panels: d.panels.map((p, j) => j === i ? { ...p, ...patch } : p)
@@ -26966,46 +27248,46 @@ function DashboardEditor({
       setSaving(false);
     }
   };
-  return /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+  return /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
     className: "dash-page dash-editor",
     children: [
-      /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("h2", {
+      /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("h2", {
         children: "ダッシュボード編集"
       }, undefined, false, undefined, this),
-      error && /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+      error && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
         className: "error-banner",
         children: error
       }, undefined, false, undefined, this),
-      /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+      /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
         className: "editor-row",
         children: [
-          /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("label", {
+          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("label", {
             children: [
               "名前",
-              /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("input", {
+              /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("input", {
                 value: def.name,
                 onChange: (e) => setDef({ ...def, name: e.target.value }),
                 placeholder: "ダッシュボード名"
               }, undefined, false, undefined, this)
             ]
           }, undefined, true, undefined, this),
-          /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("label", {
+          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("label", {
             children: [
               "既定の期間",
-              /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("select", {
+              /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("select", {
                 value: def.defaultPeriod,
                 onChange: (e) => setDef({ ...def, defaultPeriod: e.target.value }),
-                children: PRESETS.map((p) => /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("option", {
+                children: PRESETS.map((p) => /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("option", {
                   value: p.key,
                   children: p.label
                 }, p.key, false, undefined, this))
               }, undefined, false, undefined, this)
             ]
           }, undefined, true, undefined, this),
-          /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("label", {
+          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("label", {
             className: "dash-alerts-toggle",
             children: [
-              /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("input", {
+              /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("input", {
                 type: "checkbox",
                 checked: def.alerts?.enabled === true,
                 onChange: (e) => setDef({ ...def, alerts: { enabled: e.target.checked } })
@@ -27015,51 +27297,51 @@ function DashboardEditor({
           }, undefined, true, undefined, this)
         ]
       }, undefined, true, undefined, this),
-      /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("h3", {
+      /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("h3", {
         children: "変数（$名前$ でパネルのクエリに埋め込み）"
       }, undefined, false, undefined, this),
-      def.variables.map((v, i) => /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+      def.variables.map((v, i) => /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
         className: "var-editor",
         children: [
-          /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("input", {
+          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("input", {
             value: v.name,
             placeholder: "変数名",
             onChange: (e) => setVar(i, { name: e.target.value })
           }, undefined, false, undefined, this),
-          /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("select", {
+          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("select", {
             value: v.type,
             onChange: (e) => setVar(i, { type: e.target.value }),
             children: [
-              /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("option", {
+              /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("option", {
                 value: "text",
                 children: "text"
               }, undefined, false, undefined, this),
-              /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("option", {
+              /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("option", {
                 value: "dropdown",
                 children: "dropdown"
               }, undefined, false, undefined, this)
             ]
           }, undefined, true, undefined, this),
-          v.type === "dropdown" && /* @__PURE__ */ jsx_dev_runtime8.jsxDEV(jsx_dev_runtime8.Fragment, {
+          v.type === "dropdown" && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV(jsx_dev_runtime9.Fragment, {
             children: [
-              /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("input", {
+              /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("input", {
                 value: v.field ?? "",
                 placeholder: "対象フィールド（例: blog）",
                 onChange: (e) => setVar(i, { field: e.target.value })
               }, undefined, false, undefined, this),
-              /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("input", {
+              /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("input", {
                 value: v.index ?? "",
                 placeholder: "index（空=blog）",
                 onChange: (e) => setVar(i, { index: e.target.value })
               }, undefined, false, undefined, this)
             ]
           }, undefined, true, undefined, this),
-          /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("input", {
+          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("input", {
             value: v.default ?? "",
             placeholder: "既定値",
             onChange: (e) => setVar(i, { default: e.target.value })
           }, undefined, false, undefined, this),
-          /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("button", {
+          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
             type: "button",
             className: "link-btn danger",
             onClick: () => setDef((d) => ({
@@ -27070,7 +27352,7 @@ function DashboardEditor({
           }, undefined, false, undefined, this)
         ]
       }, i, true, undefined, this)),
-      /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("button", {
+      /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
         type: "button",
         className: "btn btn-small",
         onClick: () => setDef((d) => ({
@@ -27079,92 +27361,92 @@ function DashboardEditor({
         })),
         children: "変数を追加"
       }, undefined, false, undefined, this),
-      /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("h3", {
+      /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("h3", {
         children: "パネル"
       }, undefined, false, undefined, this),
-      /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("p", {
+      /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("p", {
         className: "dim",
         children: "パネルの位置とサイズは、表示画面の「レイアウト編集」でグリッドに合わせて調整します。"
       }, undefined, false, undefined, this),
       def.panels.map((p, i) => {
         const kind = p.kind ?? "query";
-        return /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+        return /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
           className: "panel-editor",
           children: [
-            /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+            /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
               className: "editor-row",
               children: [
-                /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("input", {
+                /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("input", {
                   value: p.title,
                   placeholder: "パネルタイトル",
                   onChange: (e) => setPanel(i, { title: e.target.value })
                 }, undefined, false, undefined, this),
-                /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("select", {
+                /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("select", {
                   value: kind,
                   onChange: (e) => setPanel(i, {
                     kind: e.target.value
                   }),
-                  children: PANEL_KIND_OPTIONS.map((o) => /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("option", {
+                  children: PANEL_KIND_OPTIONS.map((o) => /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("option", {
                     value: o.value,
                     children: o.label
                   }, o.value, false, undefined, this))
                 }, undefined, false, undefined, this),
-                kind === "query" && /* @__PURE__ */ jsx_dev_runtime8.jsxDEV(jsx_dev_runtime8.Fragment, {
+                kind === "query" && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV(jsx_dev_runtime9.Fragment, {
                   children: [
-                    /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("select", {
+                    /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("select", {
                       value: p.viz,
                       onChange: (e) => setPanel(i, { viz: e.target.value }),
                       children: [
-                        /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("option", {
+                        /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("option", {
                           value: "events",
                           children: "events"
                         }, undefined, false, undefined, this),
-                        /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("option", {
+                        /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("option", {
                           value: "stats",
                           children: "stats"
                         }, undefined, false, undefined, this),
-                        /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("option", {
+                        /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("option", {
                           value: "timechart",
                           children: "timechart"
                         }, undefined, false, undefined, this)
                       ]
                     }, undefined, true, undefined, this),
-                    /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("select", {
+                    /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("select", {
                       value: p.chart,
                       onChange: (e) => setPanel(i, {
                         chart: e.target.value
                       }),
                       children: [
-                        /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("option", {
+                        /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("option", {
                           value: "line",
                           children: "折れ線"
                         }, undefined, false, undefined, this),
-                        /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("option", {
+                        /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("option", {
                           value: "bar",
                           children: "棒"
                         }, undefined, false, undefined, this),
-                        /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("option", {
+                        /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("option", {
                           value: "area",
                           children: "面"
                         }, undefined, false, undefined, this),
-                        /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("option", {
+                        /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("option", {
                           value: "pie",
                           children: "円"
                         }, undefined, false, undefined, this)
                       ]
                     }, undefined, true, undefined, this),
-                    (p.chart === "line" || p.chart === "area") && /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("select", {
+                    (p.chart === "line" || p.chart === "area") && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("select", {
                       value: p.zeroMode ?? "skip",
                       onChange: (e) => setPanel(i, {
                         zeroMode: e.target.value
                       }),
                       title: "ゼロの扱い",
                       children: [
-                        /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("option", {
+                        /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("option", {
                           value: "skip",
                           children: "ゼロは飛ばしてつなぐ"
                         }, undefined, false, undefined, this),
-                        /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("option", {
+                        /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("option", {
                           value: "zero",
                           children: "ゼロは0として表示"
                         }, undefined, false, undefined, this)
@@ -27172,21 +27454,21 @@ function DashboardEditor({
                     }, undefined, true, undefined, this)
                   ]
                 }, undefined, true, undefined, this),
-                (kind === "kpi" || kind === "metric") && /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("select", {
+                (kind === "kpi" || kind === "metric") && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("select", {
                   value: p.metric ?? "cpu_pct",
                   onChange: (e) => setPanel(i, { metric: e.target.value }),
-                  children: Object.entries(kind === "kpi" ? METRIC_LABELS : CHART_METRIC_LABELS).map(([k, v]) => /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("option", {
+                  children: Object.entries(kind === "kpi" ? METRIC_LABELS : CHART_METRIC_LABELS).map(([k, v]) => /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("option", {
                     value: k,
                     children: v
                   }, k, false, undefined, this))
                 }, undefined, false, undefined, this),
-                (kind === "kpi" || kind === "metric") && p.metric === "disk_pct" && /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("input", {
+                (kind === "kpi" || kind === "metric") && p.metric === "disk_pct" && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("input", {
                   value: p.mount ?? "/",
                   placeholder: "マウント（例: /）",
                   onChange: (e) => setPanel(i, { mount: e.target.value }),
                   className: "mon-mount-input"
                 }, undefined, false, undefined, this),
-                /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("button", {
+                /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
                   type: "button",
                   className: "link-btn danger",
                   onClick: () => setDef((d) => ({
@@ -27197,21 +27479,21 @@ function DashboardEditor({
                 }, undefined, false, undefined, this)
               ]
             }, undefined, true, undefined, this),
-            kind === "query" && /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("textarea", {
+            kind === "query" && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("textarea", {
               value: p.query,
               rows: 2,
               spellCheck: false,
               placeholder: "index=blog | stats count by class",
               onChange: (e) => setPanel(i, { query: e.target.value })
             }, undefined, false, undefined, this),
-            (kind === "access-services" || kind === "access-blogs") && /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("p", {
+            (kind === "access-services" || kind === "access-blogs") && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("p", {
               className: "dim",
               children: "監視データ（view_events 集計）を表示します。追加の設定はありません。"
             }, undefined, false, undefined, this)
           ]
         }, p.id, true, undefined, this);
       }),
-      /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("button", {
+      /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
         type: "button",
         className: "btn btn-small",
         onClick: () => setDef((d) => ({
@@ -27229,17 +27511,17 @@ function DashboardEditor({
         })),
         children: "パネルを追加"
       }, undefined, false, undefined, this),
-      /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+      /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
         className: "editor-actions",
         children: [
-          /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("button", {
+          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
             type: "button",
             className: "btn btn-search",
             disabled: saving || !def.name.trim(),
             onClick: () => void save(),
             children: "保存"
           }, undefined, false, undefined, this),
-          /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("button", {
+          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
             type: "button",
             className: "btn",
             onClick: onCancel,
@@ -27265,10 +27547,10 @@ var BLANK = {
   defaultPeriod: "24h"
 };
 function DashboardsPage() {
-  const [mode, setMode] = import_react7.useState({ kind: "list" });
-  const [list, setList] = import_react7.useState([]);
-  const [error, setError] = import_react7.useState(null);
-  const refresh = import_react7.useCallback(async () => {
+  const [mode, setMode] = import_react8.useState({ kind: "list" });
+  const [list, setList] = import_react8.useState([]);
+  const [error, setError] = import_react8.useState(null);
+  const refresh = import_react8.useCallback(async () => {
     try {
       const r = await api.dashboards();
       setList(r.dashboards);
@@ -27276,20 +27558,20 @@ function DashboardsPage() {
       setError(e instanceof ApiError ? e.message : "読み込みに失敗しました");
     }
   }, []);
-  import_react7.useEffect(() => {
+  import_react8.useEffect(() => {
     if (mode.kind === "list")
       refresh();
   }, [mode, refresh]);
   let content;
   if (mode.kind === "view") {
-    content = /* @__PURE__ */ jsx_dev_runtime8.jsxDEV(DashboardView, {
+    content = /* @__PURE__ */ jsx_dev_runtime9.jsxDEV(DashboardView, {
       id: mode.id,
       onBack: () => setMode({ kind: "list" }),
       onEdit: (d) => setMode({ kind: "edit", id: d.id, initial: d.definition })
     }, undefined, false, undefined, this);
   } else if (mode.kind === "edit") {
     const editId = mode.id;
-    content = /* @__PURE__ */ jsx_dev_runtime8.jsxDEV(DashboardEditor, {
+    content = /* @__PURE__ */ jsx_dev_runtime9.jsxDEV(DashboardEditor, {
       initial: mode.initial,
       onCancel: () => setMode(editId ? { kind: "view", id: editId } : { kind: "list" }),
       onSave: async (def) => {
@@ -27303,16 +27585,16 @@ function DashboardsPage() {
       }
     }, undefined, false, undefined, this);
   } else {
-    content = /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+    content = /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
       className: "dash-page",
       children: [
-        /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+        /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
           className: "dash-head",
           children: [
-            /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("h2", {
+            /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("h2", {
               children: "ダッシュボード"
             }, undefined, false, undefined, this),
-            /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("button", {
+            /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
               type: "button",
               className: "btn btn-search",
               onClick: () => setMode({
@@ -27324,36 +27606,36 @@ function DashboardsPage() {
             }, undefined, false, undefined, this)
           ]
         }, undefined, true, undefined, this),
-        error && /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+        error && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
           className: "error-banner",
           children: error
         }, undefined, false, undefined, this),
-        /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+        /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
           className: "dash-list",
           children: [
-            list.map((d) => /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+            list.map((d) => /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
               className: "dash-card",
               children: [
-                /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("button", {
+                /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
                   type: "button",
                   className: "dash-card-main",
                   onClick: () => setMode({ kind: "view", id: d.id }),
                   children: [
-                    /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("span", {
+                    /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("span", {
                       className: "dash-card-name",
                       children: [
                         d.name,
-                        d.definition.system === "monitor" && /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("span", {
+                        d.definition.system === "monitor" && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("span", {
                           className: "dash-badge",
                           children: "システム"
                         }, undefined, false, undefined, this),
-                        d.definition.alerts?.enabled && /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("span", {
+                        d.definition.alerts?.enabled && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("span", {
                           className: "dash-badge dash-badge-alert",
                           children: "アラート有効"
                         }, undefined, false, undefined, this)
                       ]
                     }, undefined, true, undefined, this),
-                    /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("span", {
+                    /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("span", {
                       className: "dim",
                       children: [
                         "パネル ",
@@ -27365,16 +27647,16 @@ function DashboardsPage() {
                     }, undefined, true, undefined, this)
                   ]
                 }, undefined, true, undefined, this),
-                /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+                /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
                   className: "dash-card-actions",
                   children: [
-                    /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("button", {
+                    /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
                       type: "button",
                       className: "btn btn-small",
                       onClick: () => setMode({ kind: "edit", id: d.id, initial: d.definition }),
                       children: "編集"
                     }, undefined, false, undefined, this),
-                    d.definition.system !== "monitor" && /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("button", {
+                    d.definition.system !== "monitor" && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
                       type: "button",
                       className: "btn btn-small",
                       onClick: async () => {
@@ -27389,7 +27671,7 @@ function DashboardsPage() {
                 }, undefined, true, undefined, this)
               ]
             }, d.id, true, undefined, this)),
-            list.length === 0 && /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("p", {
+            list.length === 0 && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("p", {
               className: "dim",
               children: "ダッシュボードはまだありません。"
             }, undefined, false, undefined, this)
@@ -27398,14 +27680,14 @@ function DashboardsPage() {
       ]
     }, undefined, true, undefined, this);
   }
-  return /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+  return /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
     className: "dashscope",
     children: content
   }, undefined, false, undefined, this);
 }
 
 // client/src/App.tsx
-var jsx_dev_runtime9 = __toESM(require_jsx_dev_runtime(), 1);
+var jsx_dev_runtime10 = __toESM(require_jsx_dev_runtime(), 1);
 var BLOG_LOGIN_URL = "https://blog.parumenn.com/";
 var REASON_MESSAGES = {
   "no-session": "ログインが必要です。ぱるめんプレスに運営者アカウントでログインしてから、このページを開き直してください。",
@@ -27414,45 +27696,45 @@ var REASON_MESSAGES = {
   unavailable: "認証基盤（ブログDB）に接続できません。時間をおいて開き直してください。"
 };
 function App() {
-  const [user, setUser] = import_react8.useState(null);
-  const [reason, setReason] = import_react8.useState(null);
-  const [loading, setLoading] = import_react8.useState(true);
-  const [view, setView] = import_react8.useState("search");
-  import_react8.useEffect(() => {
+  const [user, setUser] = import_react9.useState(null);
+  const [reason, setReason] = import_react9.useState(null);
+  const [loading, setLoading] = import_react9.useState(true);
+  const [view, setView] = import_react9.useState("search");
+  import_react9.useEffect(() => {
     api.me().then((u) => setUser(u)).catch((e) => {
       setReason(e instanceof ApiError && e.reason ? e.reason : "no-session");
     }).finally(() => setLoading(false));
   }, []);
   if (loading) {
-    return /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
+    return /* @__PURE__ */ jsx_dev_runtime10.jsxDEV("div", {
       className: "login-screen",
-      children: /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("p", {
+      children: /* @__PURE__ */ jsx_dev_runtime10.jsxDEV("p", {
         className: "dim",
         children: "読み込み中…"
       }, undefined, false, undefined, this)
     }, undefined, false, undefined, this);
   }
   if (!user) {
-    return /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
+    return /* @__PURE__ */ jsx_dev_runtime10.jsxDEV("div", {
       className: "login-screen",
-      children: /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
+      children: /* @__PURE__ */ jsx_dev_runtime10.jsxDEV("div", {
         className: "login-card",
         children: [
-          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("h1", {
+          /* @__PURE__ */ jsx_dev_runtime10.jsxDEV("h1", {
             children: "parumenn log platform"
           }, undefined, false, undefined, this),
-          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("p", {
+          /* @__PURE__ */ jsx_dev_runtime10.jsxDEV("p", {
             children: REASON_MESSAGES[reason ?? "no-session"] ?? REASON_MESSAGES["no-session"]
           }, undefined, false, undefined, this),
-          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("p", {
-            children: /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("a", {
+          /* @__PURE__ */ jsx_dev_runtime10.jsxDEV("p", {
+            children: /* @__PURE__ */ jsx_dev_runtime10.jsxDEV("a", {
               className: "btn btn-search",
               href: BLOG_LOGIN_URL,
               children: "ぱるめんプレスでログイン"
             }, undefined, false, undefined, this)
           }, undefined, false, undefined, this),
-          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("p", {
-            children: /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
+          /* @__PURE__ */ jsx_dev_runtime10.jsxDEV("p", {
+            children: /* @__PURE__ */ jsx_dev_runtime10.jsxDEV("button", {
               type: "button",
               className: "btn",
               onClick: () => window.location.reload(),
@@ -27463,26 +27745,26 @@ function App() {
       }, undefined, true, undefined, this)
     }, undefined, false, undefined, this);
   }
-  return /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
+  return /* @__PURE__ */ jsx_dev_runtime10.jsxDEV("div", {
     className: "app",
     children: [
-      /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("header", {
+      /* @__PURE__ */ jsx_dev_runtime10.jsxDEV("header", {
         className: "app-header",
         children: [
-          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("span", {
+          /* @__PURE__ */ jsx_dev_runtime10.jsxDEV("span", {
             className: "app-title",
             children: "parumenn log platform"
           }, undefined, false, undefined, this),
-          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("nav", {
+          /* @__PURE__ */ jsx_dev_runtime10.jsxDEV("nav", {
             className: "app-nav",
             children: [
-              /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
+              /* @__PURE__ */ jsx_dev_runtime10.jsxDEV("button", {
                 type: "button",
                 className: view === "search" ? "sel" : "",
                 onClick: () => setView("search"),
                 children: "検索"
               }, undefined, false, undefined, this),
-              /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
+              /* @__PURE__ */ jsx_dev_runtime10.jsxDEV("button", {
                 type: "button",
                 className: view === "dashboards" ? "sel" : "",
                 onClick: () => setView("dashboards"),
@@ -27490,23 +27772,23 @@ function App() {
               }, undefined, false, undefined, this)
             ]
           }, undefined, true, undefined, this),
-          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("span", {
+          /* @__PURE__ */ jsx_dev_runtime10.jsxDEV("span", {
             className: "app-user",
             children: user.email
           }, undefined, false, undefined, this)
         ]
       }, undefined, true, undefined, this),
-      /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("main", {
+      /* @__PURE__ */ jsx_dev_runtime10.jsxDEV("main", {
         className: "app-main",
-        children: view === "search" ? /* @__PURE__ */ jsx_dev_runtime9.jsxDEV(SearchPage, {}, undefined, false, undefined, this) : /* @__PURE__ */ jsx_dev_runtime9.jsxDEV(DashboardsPage, {}, undefined, false, undefined, this)
+        children: view === "search" ? /* @__PURE__ */ jsx_dev_runtime10.jsxDEV(SearchPage, {}, undefined, false, undefined, this) : /* @__PURE__ */ jsx_dev_runtime10.jsxDEV(DashboardsPage, {}, undefined, false, undefined, this)
       }, undefined, false, undefined, this)
     ]
   }, undefined, true, undefined, this);
 }
 
 // client/src/main.tsx
-var jsx_dev_runtime10 = __toESM(require_jsx_dev_runtime(), 1);
+var jsx_dev_runtime11 = __toESM(require_jsx_dev_runtime(), 1);
 var el = document.getElementById("root");
 if (el) {
-  import_client.createRoot(el).render(/* @__PURE__ */ jsx_dev_runtime10.jsxDEV(App, {}, undefined, false, undefined, this));
+  import_client.createRoot(el).render(/* @__PURE__ */ jsx_dev_runtime11.jsxDEV(App, {}, undefined, false, undefined, this));
 }
