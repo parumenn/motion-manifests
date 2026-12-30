@@ -97,7 +97,8 @@ function parseSpl(query, registry) {
   const fields = indexDef.fields;
   const groups = [[]];
   let negateNext = false;
-  for (const tok of searchTokens) {
+  for (let ti = 0;ti < searchTokens.length; ti++) {
+    const tok = searchTokens[ti];
     const absPos = searchSeg.start + tok.start;
     if (tok.text.toUpperCase() === "OR") {
       groups.push([]);
@@ -106,6 +107,52 @@ function parseSpl(query, registry) {
     if (tok.text.toUpperCase() === "NOT") {
       negateNext = true;
       continue;
+    }
+    if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(tok.text)) {
+      const head = searchTokens[ti + 1];
+      if (head && (/^in$/i.test(head.text) || /^in\(/i.test(head.text))) {
+        const field = fieldOrError(tok.text, fields, absPos, index);
+        let listText;
+        if (/^in$/i.test(head.text)) {
+          const parts = [];
+          let closed = false;
+          let j = ti + 2;
+          for (;j < searchTokens.length; j++) {
+            parts.push(searchTokens[j].text);
+            if (searchTokens[j].text.endsWith(")")) {
+              closed = true;
+              break;
+            }
+          }
+          if (!closed) {
+            throw new SplError("IN \u306E\u30EA\u30B9\u30C8\u304C ) \u3067\u9589\u3058\u3089\u308C\u3066\u3044\u307E\u305B\u3093", absPos, tok.text.length);
+          }
+          listText = parts.join("");
+          ti = j;
+        } else {
+          listText = head.text.slice(2);
+          ti = ti + 1;
+        }
+        if (!listText.startsWith("(") || !listText.endsWith(")")) {
+          throw new SplError("IN \u306E\u5F8C\u306B\u306F (\u50241, \u50242, ...) \u306E\u30EA\u30B9\u30C8\u304C\u5FC5\u8981\u3067\u3059", absPos, tok.text.length);
+        }
+        const values = listText.slice(1, -1).split(",").map((s) => s.trim().replace(/^["']+|["']+$/g, "")).filter((s) => s.length > 0);
+        if (values.length === 0) {
+          throw new SplError("IN \u306E\u30EA\u30B9\u30C8\u304C\u7A7A\u3067\u3059", absPos, tok.text.length);
+        }
+        if (values.length > 100) {
+          throw new SplError("IN \u306E\u30EA\u30B9\u30C8\u306F100\u4EF6\u307E\u3067\u3067\u3059", absPos, tok.text.length);
+        }
+        groups[groups.length - 1].push({
+          field,
+          op: negateNext ? "notin" : "in",
+          value: "",
+          values,
+          pos: absPos
+        });
+        negateNext = false;
+        continue;
+      }
     }
     const m = TERM_RE.exec(tok.text);
     if (!m) {
@@ -184,11 +231,33 @@ function parseSpl(query, registry) {
       let spanMs = null;
       let sawCount = false;
       let by = null;
+      let limit = 10;
+      let limitDir = "top";
       for (let i = 1;i < tokens.length; i++) {
         const t = tokens[i];
         const tPos = seg.start + t.start;
         const sm = /^span=(.*)$/.exec(t.text);
-        if (sm || t.text === "span") {
+        const lm = /^limit=(.*)$/.exec(t.text);
+        if (lm || t.text === "limit") {
+          let v = lm ? lm[1] : "";
+          if (v.startsWith("="))
+            v = v.slice(1);
+          while (v === "" && tokens[i + 1]) {
+            i++;
+            v = tokens[i].text;
+            if (v.startsWith("="))
+              v = v.slice(1);
+          }
+          const vm = /^(top|bottom)?(\d+)$/i.exec(v);
+          if (!vm) {
+            throw new SplError(`limit \u306E\u5024\u3092\u89E3\u91C8\u3067\u304D\u307E\u305B\u3093: ${v || t.text}\uFF08\u4F8B: limit=5\uFF09`, tPos, t.text.length);
+          }
+          limit = Number(vm[2]);
+          if (limit > 1000) {
+            throw new SplError("limit \u306F0\u301C1000\u3067\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044\uFF080\u3067\u7121\u5236\u9650\uFF09", tPos, t.text.length);
+          }
+          limitDir = vm[1]?.toLowerCase() === "bottom" ? "bottom" : "top";
+        } else if (sm || t.text === "span") {
           let v = sm ? sm[1] : "";
           if (v.startsWith("="))
             v = v.slice(1);
@@ -219,7 +288,7 @@ function parseSpl(query, registry) {
       if (!sawCount) {
         throw new SplError("timechart \u306B\u306F count \u304C\u5FC5\u8981\u3067\u3059", cmdPos);
       }
-      pipes.push({ type: "timechart", spanMs, by, pos: cmdPos });
+      pipes.push({ type: "timechart", spanMs, by, limit, limitDir, pos: cmdPos });
     } else if (cmd === "sort") {
       let raw = tokens[1];
       if (!raw) {
@@ -506,6 +575,16 @@ function buildWhere(def, parsed, from, to) {
           continue;
         }
         const expr = fieldExpr(def, term.field);
+        if (term.op === "in" || term.op === "notin") {
+          const negate = term.op === "notin";
+          const parts = [];
+          for (const v of term.values ?? []) {
+            params.push(v.includes("*") ? splLikePattern(v) : v);
+            parts.push(v.includes("*") ? negate ? `(${expr} IS NULL OR ${expr} NOT LIKE ? ESCAPE '\\')` : `${expr} LIKE ? ESCAPE '\\'` : negate ? `(${expr} IS NULL OR ${expr} <> ?)` : `${expr} = ?`);
+          }
+          termSqls.push(negate ? `(${parts.join(" AND ")})` : `(${parts.join(" OR ")})`);
+          continue;
+        }
         if (term.value.includes("*")) {
           const pat = splLikePattern(term.value);
           params.push(pat);
@@ -597,9 +676,10 @@ function runSearch(db, def, parsedIn, opts) {
         { name: "count", other: false, data: buckets.map((b) => m.get(b) ?? 0) }
       ];
     } else {
-      const names = [...seriesTotals.entries()].sort((a, b) => b[1] - a[1]).map(([n]) => n);
-      const keep = names.slice(0, 10);
-      const rest = names.slice(10);
+      const nullMap = perSeries.get("") ?? null;
+      const names = [...seriesTotals.entries()].filter(([n]) => n !== "").sort((a, b) => timechartPipe.limitDir === "bottom" ? a[1] - b[1] : b[1] - a[1]).map(([n]) => n);
+      const keep = timechartPipe.limit === 0 ? names : names.slice(0, timechartPipe.limit);
+      const rest = timechartPipe.limit === 0 ? [] : names.slice(timechartPipe.limit);
       series = keep.map((name) => {
         const m = perSeries.get(name);
         return {
@@ -614,6 +694,14 @@ function runSearch(db, def, parsedIn, opts) {
           other: true,
           data: buckets.map((b) => rest.reduce((sum, n) => sum + (perSeries.get(n).get(b) ?? 0), 0))
         });
+      }
+      if (nullMap) {
+        series.push({
+          name: "NULL",
+          other: false,
+          data: buckets.map((b) => nullMap.get(b) ?? 0)
+        });
+        result.notes.push(`by ${timechartPipe.by}: \u5024\u304C\u7A7A\u306E\u30A4\u30D9\u30F3\u30C8\u306F NULL \u7CFB\u5217\u3068\u3057\u3066\u96C6\u8A08\u3057\u3066\u3044\u307E\u3059\uFF08Splunk \u306E usenull=true / nullstr=NULL \u76F8\u5F53\uFF09`);
       }
     }
     result.kind = "timechart";
