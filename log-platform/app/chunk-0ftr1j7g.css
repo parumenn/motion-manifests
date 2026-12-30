@@ -972,10 +972,7 @@ button, input, select, textarea {
 }
 
 .dash-page {
-  background: var(--card);
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  padding: 14px 18px 20px;
+  padding: 2px 2px 12px;
 }
 
 .dash-head, .dash-view-head {
@@ -986,6 +983,7 @@ button, input, select, textarea {
 }
 
 .dash-head h2, .dash-view-head h2 {
+  color: #e8ecee;
   flex: 1;
   margin: 0;
   font-size: 17px;
@@ -1007,8 +1005,9 @@ button, input, select, textarea {
 
 .dash-card {
   display: flex;
-  border: 1px solid var(--line);
-  border-radius: 6px;
+  background: #14181c;
+  border: 1px solid #2b3339;
+  border-radius: 3px;
   align-items:  center;
   gap: 10px;
   padding: 10px 14px;
@@ -1018,6 +1017,7 @@ button, input, select, textarea {
   text-align: left;
   cursor: pointer;
   display: flex;
+  color: #e8ecee;
   background: none;
   border: none;
   flex-direction: column;
@@ -1033,7 +1033,7 @@ button, input, select, textarea {
 }
 
 .dash-card-main:hover .dash-card-name {
-  color: var(--accent-dark);
+  color: #6cb3e8;
 }
 
 .dash-card-actions {
@@ -1041,11 +1041,28 @@ button, input, select, textarea {
   gap: 6px;
 }
 
+.dash-badge {
+  display: inline-block;
+  color: #cfe8ff;
+  vertical-align: 2px;
+  background: #14507e;
+  border-radius: 8px;
+  margin-left: 8px;
+  padding: 1px 7px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.dash-badge-alert {
+  color: #ffe9a8;
+  background: #6e5200;
+}
+
 .dash-vars {
   display: flex;
-  border: 1px solid var(--line);
-  background: #f9fafb;
-  border-radius: 4px;
+  background: #14181c;
+  border: 1px solid #2b3339;
+  border-radius: 3px;
   flex-wrap: wrap;
   gap: 10px 18px;
   margin: 12px 0 4px;
@@ -1054,50 +1071,53 @@ button, input, select, textarea {
 
 .dash-var {
   display: inline-flex;
+  color: #c3ccd1;
   align-items:  center;
   gap: 8px;
   font-size: 12px;
 }
 
 .dash-var span {
-  color: #d97706;
+  color: #f0b35c;
   font-family: ui-monospace, Menlo, Consolas, monospace;
   font-weight: 600;
 }
 
 .dash-var input, .dash-var select {
-  border: 1px solid var(--line);
-  border-radius: 4px;
   min-width: 140px;
   padding: 4px 8px;
 }
 
-.dash-grid {
+.dash-grid12 {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  grid-auto-rows: 64px;
+  gap: 8px;
   margin-top: 12px;
 }
 
-.dash-panel {
-  border: 1px solid var(--line);
+.dash-cell {
+  position: relative;
+  display: flex;
   overflow: hidden;
-  border-radius: 6px;
-  min-width: 0;
+  flex-direction: column;
 }
 
-.dash-panel-head {
-  border-bottom: 1px solid var(--line);
+.dash-cell-head {
   display: flex;
-  background: #f3f4f6;
   flex-direction: column;
   gap: 1px;
-  padding: 7px 12px;
+  padding-bottom: 2px;
 }
 
-.dash-panel-head h3 {
-  margin: 0;
-  font-size: 13.5px;
+.dash-cell-head h3 {
+  color: #9fb0ba;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin: 2px 0;
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .dash-panel-query {
@@ -1106,11 +1126,54 @@ button, input, select, textarea {
   font-size: 11px;
 }
 
-.dash-panel-body {
-  padding: 10px 12px;
+.dash-cell-body {
+  overflow: auto;
+  flex: 1;
+  min-height: 0;
+  padding: 2px;
+}
+
+.dash-cell-body > .mon-kpi {
+  box-sizing: border-box;
+  height: 100%;
+}
+
+.dash-grid12.editing .dash-cell {
+  outline: 1px dashed #3a444c;
+  outline-offset: -1px;
+}
+
+.dash-grid12.editing .dash-cell-head {
+  cursor: move;
+  touch-action: none;
+  user-select: none;
+}
+
+.dash-grid12.editing .dash-cell-body {
+  touch-action: none;
+}
+
+.dash-resize {
+  position: absolute;
+  cursor: nwse-resize;
+  touch-action: none;
+  z-index: 3;
+  background: linear-gradient(135deg, #0000 50%, #4a565f 50%);
+  border-bottom-right-radius: 3px;
+  width: 22px;
+  height: 22px;
+  bottom: 0;
+  right: 0;
+}
+
+.dash-layout-hint {
+  color: #8b959c;
+  margin: 8px 0 0;
+  font-size: 12px;
 }
 
 .dash-editor h3 {
+  color: #e8ecee;
   margin: 18px 0 8px;
   font-size: 14px;
 }
@@ -1124,14 +1187,13 @@ button, input, select, textarea {
 
 .editor-row label {
   display: inline-flex;
+  color: #c3ccd1;
   align-items:  center;
   gap: 8px;
   font-size: 13px;
 }
 
 .editor-row input, .editor-row select, .var-editor input, .var-editor select {
-  border: 1px solid var(--line);
-  border-radius: 4px;
   padding: 5px 8px;
 }
 
@@ -1144,16 +1206,15 @@ button, input, select, textarea {
 }
 
 .panel-editor {
-  border: 1px solid var(--line);
-  border-radius: 6px;
+  background: #14181c;
+  border: 1px solid #2b3339;
+  border-radius: 3px;
   margin-bottom: 10px;
   padding: 10px 12px;
 }
 
 .panel-editor textarea {
-  border: 1px solid var(--line);
   resize: vertical;
-  border-radius: 4px;
   width: 100%;
   margin-top: 8px;
   padding: 7px 9px;
@@ -1167,7 +1228,14 @@ button, input, select, textarea {
   margin-top: 20px;
 }
 
-.monitor {
+.dash-alerts-toggle {
+  background: #14181c;
+  border: 1px solid #2b3339;
+  border-radius: 3px;
+  padding: 6px 10px;
+}
+
+.dashscope {
   color: #e8ecee;
   background: #0a0c0e;
   min-height: calc(100vh - 41px);
@@ -1175,73 +1243,89 @@ button, input, select, textarea {
   padding: 10px 12px 20px;
 }
 
-.monitor .chart-axes line {
+.dashscope .chart-axes line {
   stroke: #2b3339;
 }
 
-.monitor .chart-axes text {
+.dashscope .chart-axes text {
   fill: #7f8a92;
 }
 
-.monitor .chart-legend, .monitor .refresh-select {
+.dashscope .chart-legend, .dashscope .refresh-select {
   color: #c3ccd1;
 }
 
-.monitor .refresh-select select {
+.dashscope .refresh-select select {
   color: #e8ecee;
   background: #1d2329;
   border: 1px solid #3a444c;
   border-radius: 3px;
 }
 
-.mon-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items:  center;
-  gap: 14px;
-  margin-bottom: 8px;
-}
-
-.mon-presets {
-  display: flex;
-  gap: 4px;
-}
-
-.mon-presets button, .mon-sound button {
-  color: #c3ccd1;
-  cursor: pointer;
-  background: #1d2329;
+.dashscope input, .dashscope select, .dashscope textarea {
+  color: #e8ecee;
+  background: #0f1316;
   border: 1px solid #3a444c;
   border-radius: 3px;
-  padding: 4px 10px;
-  font-size: 12px;
 }
 
-.mon-presets button.sel {
+.dashscope .btn {
+  color: #c3ccd1;
+  background: #1d2329;
+  border-color: #3a444c;
+}
+
+.dashscope .btn:hover {
+  background: #262e35;
+}
+
+.dashscope .btn-search {
+  background: var(--accent);
+  border-color: var(--accent-dark);
   color: #fff;
-  background: #14507e;
-  border-color: #1d6fb8;
 }
 
-.mon-updated {
-  color: #7f8a92;
-  font-size: 12px;
+.dashscope .btn-search:hover {
+  background: var(--accent-dark);
 }
 
-.mon-sound {
-  display: flex;
-  gap: 4px;
-  margin-left: auto;
+.dashscope .link-btn {
+  color: #6cb3e8;
 }
 
-.mon-error {
+.dashscope .link-btn.danger {
+  color: #f08a8a;
+}
+
+.dashscope .dim {
+  color: #8b959c;
+}
+
+.dashscope .error-banner {
   color: #ffd7d7;
   background: #5c1a1a;
   border: 1px solid #a33;
-  border-radius: 3px;
-  margin-bottom: 8px;
-  padding: 6px 10px;
-  font-size: 13px;
+}
+
+.dashscope .events-table th {
+  color: #c3ccd1;
+  background: #1d2329;
+  border-bottom-color: #2b3339;
+}
+
+.dashscope .events-table td {
+  color: #e8ecee;
+  border-bottom-color: #1e2429;
+}
+
+.dashscope .hbar-track {
+  background: #2b3339;
+}
+
+.dashscope .trp-panel {
+  color: #e8ecee;
+  background: #14181c;
+  border-color: #3a444c;
 }
 
 .mon-note {
@@ -1289,13 +1373,6 @@ button, input, select, textarea {
   display: flex;
   flex-wrap: wrap;
   gap: 12px;
-}
-
-.mon-kpis {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
-  gap: 8px;
-  margin-bottom: 8px;
 }
 
 .mon-kpi {
@@ -1357,12 +1434,6 @@ button, input, select, textarea {
   font-size: 12px;
 }
 
-.mon-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-}
-
 .mon-panel {
   background: #14181c;
   border: 1px solid #2b3339;
@@ -1376,10 +1447,6 @@ button, input, select, textarea {
   margin: 2px 0;
   font-size: 12px;
   font-weight: 600;
-}
-
-.mon-panel-wide {
-  grid-column: span 2;
 }
 
 .mon-settings {
@@ -1455,17 +1522,27 @@ button, input, select, textarea {
 }
 
 @media (max-width: 760px) {
-  .monitor {
+  .dashscope {
     margin: -10px -8px -24px;
     padding: 8px 6px 16px;
   }
 
-  .mon-grid {
-    grid-template-columns: 1fr;
+  .dash-grid12 {
+    display: flex;
+    flex-direction: column;
   }
 
-  .mon-panel-wide {
-    grid-column: span 1;
+  .dash-cell {
+    flex: none;
+    height: 250px;
+  }
+
+  .dash-cell.kpi-cell {
+    height: 150px;
+  }
+
+  .layout-edit-btn {
+    display: none;
   }
 
   .mon-kpi-value {
@@ -1544,12 +1621,13 @@ button, input, select, textarea {
     grid-template-columns: minmax(70px, 120px) 1fr 56px;
   }
 
-  .dash-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
   .dash-card {
     flex-direction: column;
     align-items: stretch;
+  }
+
+  .dashscope .events-table tr {
+    background: #14181c;
+    border-color: #2b3339;
   }
 }

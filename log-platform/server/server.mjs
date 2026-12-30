@@ -1636,6 +1636,38 @@ function listHistory(userId, limit = 50) {
 function clearHistory(userId) {
   ownDb().query(`DELETE FROM search_history WHERE user_id = ?`).run(userId);
 }
+var PANEL_KINDS = [
+  "query",
+  "kpi",
+  "metric",
+  "access-services",
+  "access-blogs"
+];
+var PANEL_METRICS = new Set([
+  "cpu_pct",
+  "mem_pct",
+  "disk_pct",
+  "load_per_core",
+  "access_total"
+]);
+function clampInt(v, min, max) {
+  const n = Number(v);
+  if (!Number.isFinite(n))
+    return null;
+  return Math.min(max, Math.max(min, Math.round(n)));
+}
+function validatePanelLayout(input) {
+  if (!input || typeof input !== "object")
+    return;
+  const l = input;
+  const x = clampInt(l.x, 0, 11);
+  const y = clampInt(l.y, 0, 500);
+  const w = clampInt(l.w, 1, 12);
+  const h = clampInt(l.h, 1, 60);
+  if (x === null || y === null || w === null || h === null)
+    return;
+  return { x: Math.min(x, 12 - w), y, w, h };
+}
 function validateDashboardDefinition(def) {
   if (!def || typeof def !== "object") {
     throw new Error("\u30C0\u30C3\u30B7\u30E5\u30DC\u30FC\u30C9\u5B9A\u7FA9\u304C\u4E0D\u6B63\u3067\u3059");
@@ -1649,12 +1681,19 @@ function validateDashboardDefinition(def) {
     const pp = p ?? {};
     const viz = pp.viz === "stats" || pp.viz === "timechart" ? pp.viz : "events";
     const chart = pp.chart === "bar" || pp.chart === "area" || pp.chart === "pie" ? pp.chart : "line";
+    const kind = PANEL_KINDS.includes(pp.kind) ? pp.kind : undefined;
+    const metric = typeof pp.metric === "string" && PANEL_METRICS.has(pp.metric) ? pp.metric : undefined;
     return {
       id: typeof pp.id === "string" && pp.id ? pp.id : `panel-${i + 1}`,
       title: typeof pp.title === "string" ? pp.title : "",
       query: typeof pp.query === "string" ? pp.query : "",
       viz,
-      chart
+      chart,
+      zeroMode: pp.zeroMode === "zero" ? "zero" : pp.zeroMode === "skip" ? "skip" : undefined,
+      kind,
+      metric,
+      mount: typeof pp.mount === "string" && pp.mount ? pp.mount : undefined,
+      layout: validatePanelLayout(pp.layout)
     };
   });
   const varsIn = Array.isArray(d.variables) ? d.variables : [];
@@ -1668,11 +1707,14 @@ function validateDashboardDefinition(def) {
       default: typeof vv.default === "string" ? vv.default : undefined
     };
   }).filter((v) => v.name);
+  const alertsIn = d.alerts ?? {};
   return {
     name,
     panels,
     variables,
-    defaultPeriod: typeof d.defaultPeriod === "string" ? d.defaultPeriod : "24h"
+    defaultPeriod: typeof d.defaultPeriod === "string" ? d.defaultPeriod : "24h",
+    alerts: d.alerts && typeof d.alerts === "object" ? { enabled: alertsIn.enabled === true } : undefined,
+    system: typeof d.system === "string" && /^[a-z][a-z0-9-]{0,19}$/.test(d.system) ? d.system : undefined
   };
 }
 function rowToDashboard(r) {
@@ -1706,6 +1748,32 @@ function updateDashboard(userId, id, def) {
 function deleteDashboard(userId, id) {
   const res = ownDb().query(`DELETE FROM dashboards WHERE id = ? AND user_id = ?`).run(id, userId);
   return res.changes > 0;
+}
+var MONITOR_DASHBOARD_DEFINITION = {
+  name: "\u30B5\u30FC\u30D0\u76E3\u8996",
+  system: "monitor",
+  alerts: { enabled: true },
+  defaultPeriod: "24h",
+  variables: [],
+  panels: [
+    { id: "kpi-cpu", title: "CPU\u4F7F\u7528\u7387\uFF08\u73FE\u5728\uFF09", query: "", viz: "stats", chart: "line", kind: "kpi", metric: "cpu_pct", layout: { x: 0, y: 0, w: 3, h: 2 } },
+    { id: "kpi-mem", title: "\u30E1\u30E2\u30EA\u4F7F\u7528\u7387\uFF08\u73FE\u5728\uFF09", query: "", viz: "stats", chart: "line", kind: "kpi", metric: "mem_pct", layout: { x: 3, y: 0, w: 3, h: 2 } },
+    { id: "kpi-disk", title: "\u30C7\u30A3\u30B9\u30AF\u4F7F\u7528\u7387\uFF08\u73FE\u5728\u30FB/\uFF09", query: "", viz: "stats", chart: "line", kind: "kpi", metric: "disk_pct", mount: "/", layout: { x: 6, y: 0, w: 2, h: 2 } },
+    { id: "kpi-load", title: "\u30ED\u30FC\u30C9\u5E73\u5747\uFF08\u73FE\u5728\u30FB\u30B3\u30A2\u3042\u305F\u308A\uFF09", query: "", viz: "stats", chart: "line", kind: "kpi", metric: "load_per_core", layout: { x: 8, y: 0, w: 2, h: 2 } },
+    { id: "kpi-access", title: "\u30A2\u30AF\u30BB\u30B9\u6570\uFF08\u671F\u9593\u5408\u8A08\uFF09", query: "", viz: "stats", chart: "line", kind: "kpi", metric: "access_total", layout: { x: 10, y: 0, w: 2, h: 2 } },
+    { id: "chart-cpu", title: "CPU\u4F7F\u7528\u7387\uFF08%\uFF09", query: "", viz: "timechart", chart: "area", kind: "metric", metric: "cpu_pct", layout: { x: 0, y: 2, w: 6, h: 4 } },
+    { id: "chart-mem", title: "\u30E1\u30E2\u30EA\u4F7F\u7528\u7387\uFF08%\uFF09", query: "", viz: "timechart", chart: "area", kind: "metric", metric: "mem_pct", layout: { x: 6, y: 2, w: 6, h: 4 } },
+    { id: "chart-disk", title: "\u30C7\u30A3\u30B9\u30AF\u4F7F\u7528\u7387\uFF08%\uFF09", query: "", viz: "timechart", chart: "area", kind: "metric", metric: "disk_pct", layout: { x: 0, y: 6, w: 6, h: 4 } },
+    { id: "chart-load", title: "\u30ED\u30FC\u30C9\u5E73\u5747", query: "", viz: "timechart", chart: "area", kind: "metric", metric: "load_per_core", layout: { x: 6, y: 6, w: 6, h: 4 } },
+    { id: "access-services", title: "\u30B5\u30FC\u30D3\u30B9\u5225\u30A2\u30AF\u30BB\u30B9\u6570", query: "", viz: "timechart", chart: "area", kind: "access-services", layout: { x: 0, y: 10, w: 12, h: 5 } },
+    { id: "access-blogs", title: "\u30D6\u30ED\u30B0\u5225\u30A2\u30AF\u30BB\u30B9\u6570\uFF08\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9\uFF09", query: "", viz: "timechart", chart: "area", kind: "access-blogs", layout: { x: 0, y: 15, w: 12, h: 5 } }
+  ]
+};
+function ensureMonitorDashboard(userId) {
+  const existing = listDashboards(userId).find((d) => d.definition.system === "monitor");
+  if (existing)
+    return existing;
+  return createDashboard(userId, structuredClone(MONITOR_DASHBOARD_DEFINITION));
 }
 function recordAudit(entry) {
   ownDb().query(`INSERT INTO audit_log (user_id, user_email, query, from_ms, to_ms, result_count, kind, created_at)
@@ -2081,6 +2149,7 @@ async function handleApi(req, url) {
       return json({ ok: true });
     }
     if (path === "/api/dashboards" && method === "GET") {
+      ensureMonitorDashboard(user.id);
       return json({ dashboards: listDashboards(user.id) });
     }
     if (path === "/api/dashboards" && method === "POST") {
