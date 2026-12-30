@@ -1794,6 +1794,7 @@ function validateDashboardDefinition(def) {
       viz,
       chart,
       zeroMode: pp.zeroMode === "zero" ? "zero" : pp.zeroMode === "skip" ? "skip" : undefined,
+      pieTopN: typeof pp.pieTopN === "number" && Number.isFinite(pp.pieTopN) ? Math.min(50, Math.max(1, Math.floor(pp.pieTopN))) : undefined,
       kind,
       metric,
       mount: typeof pp.mount === "string" && pp.mount ? pp.mount : undefined,

@@ -24809,6 +24809,7 @@ function BarChart({
 }
 var PIE_OTHER_LABEL = "その他";
 var PIE_OTHER_COLOR = "#64748B";
+var DEFAULT_PIE_TOP_N = 4;
 function pieSlices(items, topN) {
   const total = items.reduce((s, i) => s + i.value, 0);
   let entries;
@@ -27047,6 +27048,7 @@ function PanelResult({
     if (panel.chart === "pie")
       return /* @__PURE__ */ jsx_dev_runtime9.jsxDEV(PieChart, {
         items,
+        topN: panel.pieTopN ?? DEFAULT_PIE_TOP_N,
         fill: true
       }, undefined, false, undefined, this);
     if (panel.chart === "bar")
@@ -27991,6 +27993,27 @@ function PanelEditorPopup({
                   }, undefined, true, undefined, this)
                 ]
               }, undefined, true, undefined, this)
+            ]
+          }, undefined, true, undefined, this),
+          draft.chart === "pie" && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("label", {
+            className: "panel-pop-field",
+            children: [
+              /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("span", {
+                children: "円グラフの表示件数（上位N件＋その他）"
+              }, undefined, false, undefined, this),
+              /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("input", {
+                type: "number",
+                min: 1,
+                max: 50,
+                step: 1,
+                value: draft.pieTopN ?? DEFAULT_PIE_TOP_N,
+                onChange: (e) => {
+                  const n = parseInt(e.target.value, 10);
+                  onPatch({
+                    pieTopN: Number.isFinite(n) ? Math.min(50, Math.max(1, n)) : DEFAULT_PIE_TOP_N
+                  });
+                }
+              }, undefined, false, undefined, this)
             ]
           }, undefined, true, undefined, this),
           (draft.chart === "line" || draft.chart === "area") && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("label", {
