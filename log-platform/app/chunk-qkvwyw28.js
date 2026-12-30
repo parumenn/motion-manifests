@@ -25811,7 +25811,7 @@ var DEFAULT_ALERT_SOUND = {
   repeat: "every"
 };
 var ALERT_PATTERN_META = [
-  { id: "bell", label: "ベル（サイン波ベルの2打×2セット）" },
+  { id: "bell", label: "ベル（サイン波ベル 2打セット×2 → 休憩 → 2打セット×2）" },
   { id: "rise", label: "上昇（サイン波アルペジオ 660→830→990Hz）" },
   { id: "trill", label: "トリル（三角波 880/1175Hz の塊×4）" }
 ];
@@ -25835,42 +25835,52 @@ function normalizeAlertSound(input) {
   };
 }
 function bellSchedule() {
-  const partials = [
-    { mult: 2.76, peak: 0.05 },
-    { mult: 5.4, peak: 0.02 }
+  const strike = (at) => [
+    {
+      freq: 1046,
+      type: "sine",
+      at,
+      dur: 0.5,
+      peak: 0.16,
+      envelope: "bell"
+    },
+    {
+      freq: 1568,
+      type: "sine",
+      at,
+      dur: 0.3,
+      peak: 0.05,
+      envelope: "bell"
+    }
   ];
-  const strike = (at) => ({
-    freq: 1046.5,
-    type: "sine",
-    at,
-    dur: 0.9,
-    peak: 0.14,
-    partials,
-    envelope: "bell"
-  });
-  return [strike(0), strike(0.38), strike(1.55), strike(1.93)];
+  return [0, 1.05, 2.75, 3.8].flatMap((setStart) => [
+    ...strike(setStart),
+    ...strike(setStart + 0.35)
+  ]);
 }
 function riseSchedule() {
   const note = (freq, at) => ({
     freq,
     type: "sine",
     at,
-    dur: 0.34,
-    peak: 0.09,
-    partials: [{ mult: 2, peak: 0.03 }],
+    dur: 0.16,
+    peak: 0.18,
     envelope: "tone"
   });
   const arpeggio = (start) => [
     note(660, start),
-    note(830, start + 0.15),
-    note(990, start + 0.3)
+    note(830, start + 0.11),
+    note(990, start + 0.22),
+    {
+      freq: 1980,
+      type: "sine",
+      at: start + 0.22,
+      dur: 0.2,
+      peak: 0.05,
+      envelope: "tone"
+    }
   ];
-  return [
-    ...arpeggio(0),
-    ...arpeggio(0.85),
-    ...arpeggio(2.35),
-    ...arpeggio(3.2)
-  ];
+  return [0, 0.55, 1.75, 2.3].flatMap(arpeggio);
 }
 function trillSchedule() {
   const STEP = 0.18;
@@ -25878,17 +25888,11 @@ function trillSchedule() {
     freq,
     type: "triangle",
     at: start + i * STEP,
-    dur: 0.17,
-    peak: 0.11,
+    dur: 0.165,
+    peak: 0.18,
     envelope: "tone"
   }));
-  const blockLen = 4 * STEP;
-  const gap = 0.45;
-  const longRest = 1.1;
-  const b2 = blockLen + gap;
-  const b3 = b2 + blockLen + longRest;
-  const b4 = b3 + blockLen + gap;
-  return [...block(0), ...block(b2), ...block(b3), ...block(b4)];
+  return [0, 1.27, 3.29, 4.56].flatMap(block);
 }
 function patternSchedule(id) {
   switch (id) {
