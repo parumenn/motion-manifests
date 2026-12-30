@@ -24426,6 +24426,32 @@ function kpiRangeColor(ranges, value) {
   }
   return ranges[ranges.length - 1].color;
 }
+function panelRangeColor(ranges, value) {
+  return kpiRangeColor(ranges, value);
+}
+var RANGE_WASH_ALPHA = "2e";
+function rangeWash(color) {
+  return { backgroundColor: `${color}${RANGE_WASH_ALPHA}`, borderColor: color };
+}
+function replacePanel(panels, draft) {
+  return panels.map((p) => p.id === draft.id ? draft : p);
+}
+function lastSeriesValue(data) {
+  if (!data)
+    return null;
+  for (let i = data.length - 1;i >= 0; i--) {
+    const v = data[i];
+    if (typeof v === "number" && Number.isFinite(v))
+      return v;
+  }
+  return null;
+}
+function lastPointValue(points) {
+  if (!points || points.length === 0)
+    return null;
+  const v = points[points.length - 1].v;
+  return typeof v === "number" && Number.isFinite(v) ? v : null;
+}
 function isLightColor(hex) {
   const m = /^#([0-9a-fA-F]{6})$/.exec(hex.trim());
   if (!m)
@@ -25777,6 +25803,167 @@ function substituteVariables(query, values) {
 
 // client/src/MonitorPanels.tsx
 var import_react7 = __toESM(require_react(), 1);
+
+// client/src/alertSound.ts
+var DEFAULT_ALERT_SOUND = {
+  warnPattern: "bell",
+  critPattern: "trill",
+  repeat: "every"
+};
+var ALERT_PATTERN_META = [
+  { id: "bell", label: "ベル（サイン波ベルの2打×2セット）" },
+  { id: "rise", label: "上昇（サイン波アルペジオ 660→830→990Hz）" },
+  { id: "trill", label: "トリル（三角波 880/1175Hz の塊×4）" }
+];
+var ALERT_REPEAT_META = [
+  { id: "every", label: "更新のたび" },
+  { id: "once", label: "1回だけ" },
+  { id: "1min", label: "1分おき" },
+  { id: "5min", label: "5分おき" }
+];
+function isAlertPatternId(v) {
+  return v === "bell" || v === "rise" || v === "trill";
+}
+function isAlertRepeat(v) {
+  return v === "every" || v === "once" || v === "1min" || v === "5min";
+}
+function normalizeAlertSound(input) {
+  return {
+    warnPattern: isAlertPatternId(input?.warnPattern) ? input.warnPattern : DEFAULT_ALERT_SOUND.warnPattern,
+    critPattern: isAlertPatternId(input?.critPattern) ? input.critPattern : DEFAULT_ALERT_SOUND.critPattern,
+    repeat: isAlertRepeat(input?.repeat) ? input.repeat : DEFAULT_ALERT_SOUND.repeat
+  };
+}
+function bellSchedule() {
+  const partials = [
+    { mult: 2.76, peak: 0.05 },
+    { mult: 5.4, peak: 0.02 }
+  ];
+  const strike = (at) => ({
+    freq: 1046.5,
+    type: "sine",
+    at,
+    dur: 0.9,
+    peak: 0.14,
+    partials,
+    envelope: "bell"
+  });
+  return [strike(0), strike(0.38), strike(1.55), strike(1.93)];
+}
+function riseSchedule() {
+  const note = (freq, at) => ({
+    freq,
+    type: "sine",
+    at,
+    dur: 0.34,
+    peak: 0.09,
+    partials: [{ mult: 2, peak: 0.03 }],
+    envelope: "tone"
+  });
+  const arpeggio = (start) => [
+    note(660, start),
+    note(830, start + 0.15),
+    note(990, start + 0.3)
+  ];
+  return [
+    ...arpeggio(0),
+    ...arpeggio(0.85),
+    ...arpeggio(2.35),
+    ...arpeggio(3.2)
+  ];
+}
+function trillSchedule() {
+  const STEP = 0.18;
+  const block = (start) => [880, 1175, 880, 1175].map((freq, i) => ({
+    freq,
+    type: "triangle",
+    at: start + i * STEP,
+    dur: 0.17,
+    peak: 0.11,
+    envelope: "tone"
+  }));
+  const blockLen = 4 * STEP;
+  const gap = 0.45;
+  const longRest = 1.1;
+  const b2 = blockLen + gap;
+  const b3 = b2 + blockLen + longRest;
+  const b4 = b3 + blockLen + gap;
+  return [...block(0), ...block(b2), ...block(b3), ...block(b4)];
+}
+function patternSchedule(id) {
+  switch (id) {
+    case "bell":
+      return bellSchedule();
+    case "rise":
+      return riseSchedule();
+    case "trill":
+      return trillSchedule();
+  }
+}
+function scheduleTone(ctx, ev, t0) {
+  const voices = [
+    { freq: ev.freq, peak: ev.peak },
+    ...(ev.partials ?? []).map((p) => ({
+      freq: ev.freq * p.mult,
+      peak: p.peak
+    }))
+  ];
+  for (const v of voices) {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = ev.type;
+    osc.frequency.value = v.freq;
+    const start = t0 + ev.at;
+    if (ev.envelope === "bell") {
+      gain.gain.setValueAtTime(0, start);
+      gain.gain.linearRampToValueAtTime(v.peak, start + 0.008);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + ev.dur);
+    } else {
+      gain.gain.setValueAtTime(0, start);
+      gain.gain.linearRampToValueAtTime(v.peak, start + 0.02);
+      gain.gain.setValueAtTime(v.peak, start + Math.max(0.02, ev.dur - 0.03));
+      gain.gain.linearRampToValueAtTime(0, start + ev.dur);
+    }
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(start);
+    osc.stop(start + ev.dur + 0.05);
+  }
+}
+function playAlertPattern(ctx, id) {
+  const t0 = ctx.currentTime + 0.05;
+  for (const ev of patternSchedule(id))
+    scheduleTone(ctx, ev, t0);
+}
+var INITIAL_SOUND_STATE = {
+  lastPlayedAt: 0,
+  lastKey: null
+};
+var REPEAT_INTERVAL_MS = {
+  "1min": 60000,
+  "5min": 300000
+};
+function soundDecision(state, alerts, sound, now) {
+  if (alerts.length === 0)
+    return null;
+  const severity = alerts.some((a) => a.severity === "crit") ? "crit" : "warn";
+  const key = `${severity}:${alerts.map((a) => a.ruleId).sort().join(",")}`;
+  if (sound.repeat === "every")
+    return { severity, key };
+  if (state.lastKey !== key)
+    return { severity, key };
+  if (sound.repeat === "once")
+    return null;
+  const interval = REPEAT_INTERVAL_MS[sound.repeat];
+  if (interval !== undefined && now - state.lastPlayedAt >= interval) {
+    return { severity, key };
+  }
+  return null;
+}
+function patternForSeverity(sound, severity) {
+  return severity === "crit" ? sound.critPattern : sound.warnPattern;
+}
+
+// client/src/MonitorPanels.tsx
 var jsx_dev_runtime8 = __toESM(require_jsx_dev_runtime(), 1);
 var METRIC_COLOR_OFFSET = {
   cpu_pct: 0,
@@ -25854,60 +26041,49 @@ function alertStateFor(alerts, metric, mount) {
   }
   return s;
 }
-function beep(ctx, freq, startAt, dur, peak = 0.06) {
-  const osc = ctx.createOscillator();
-  const gain = ctx.createGain();
-  osc.type = "square";
-  osc.frequency.value = freq;
-  gain.gain.setValueAtTime(0, startAt);
-  gain.gain.linearRampToValueAtTime(peak, startAt + 0.02);
-  gain.gain.setValueAtTime(peak, startAt + dur - 0.03);
-  gain.gain.linearRampToValueAtTime(0, startAt + dur);
-  osc.connect(gain).connect(ctx.destination);
-  osc.start(startAt);
-  osc.stop(startAt + dur + 0.05);
-}
-function playPattern(ctx, severity) {
-  const t0 = ctx.currentTime + 0.05;
-  if (severity === "crit") {
-    for (let i = 0;i < 3; i++) {
-      beep(ctx, 880, t0 + i * 0.45, 0.18);
-      beep(ctx, 620, t0 + i * 0.45 + 0.22, 0.18);
-    }
-  } else {
-    beep(ctx, 660, t0, 0.2);
-    beep(ctx, 660, t0 + 0.3, 0.2);
-  }
-}
 function useAlertSound() {
   const [soundOn, setSoundOn] = import_react7.useState(false);
   const [muted, setMuted] = import_react7.useState(false);
   const audioRef = import_react7.useRef(null);
-  const enableSound = import_react7.useCallback(() => {
+  const playStateRef = import_react7.useRef({ ...INITIAL_SOUND_STATE });
+  const ensureCtx = import_react7.useCallback(() => {
     if (!audioRef.current) {
       audioRef.current = new AudioContext;
     }
     audioRef.current.resume();
+    return audioRef.current;
+  }, []);
+  const enableSound = import_react7.useCallback((warnPattern) => {
+    const ctx = ensureCtx();
     setSoundOn(true);
     setMuted(false);
-    playPattern(audioRef.current, "warn");
-  }, []);
-  const testSound = import_react7.useCallback(() => {
-    if (!audioRef.current) {
-      audioRef.current = new AudioContext;
-      audioRef.current.resume();
-      setSoundOn(true);
-      setMuted(false);
+    playAlertPattern(ctx, warnPattern);
+  }, [ensureCtx]);
+  const testSound = import_react7.useCallback((pattern) => {
+    const ctx = ensureCtx();
+    setSoundOn(true);
+    setMuted(false);
+    playAlertPattern(ctx, pattern);
+  }, [ensureCtx]);
+  const playWorst = import_react7.useCallback((alerts, sound) => {
+    if (alerts.length === 0) {
+      playStateRef.current = { ...INITIAL_SOUND_STATE };
+      return;
     }
-    playPattern(audioRef.current, "crit");
-  }, []);
-  const playWorst = import_react7.useCallback((alerts) => {
-    if (!soundOn || muted || alerts.length === 0)
+    if (!soundOn || muted)
       return;
     const ctx = audioRef.current;
     if (!ctx)
       return;
-    playPattern(ctx, alerts.some((a) => a.severity === "crit") ? "crit" : "warn");
+    const settings = normalizeAlertSound(sound);
+    const decision = soundDecision(playStateRef.current, alerts.map((a) => ({ ruleId: a.rule.id, severity: a.severity })), settings, Date.now());
+    if (!decision)
+      return;
+    playStateRef.current = {
+      lastPlayedAt: Date.now(),
+      lastKey: decision.key
+    };
+    playAlertPattern(ctx, patternForSeverity(settings, decision.severity));
   }, [soundOn, muted]);
   return { soundOn, muted, setMuted, enableSound, testSound, playWorst };
 }
@@ -25989,6 +26165,30 @@ function useMonitorData(range, tick, settings) {
     };
   }, [range?.from, range?.to, tick]);
   return data;
+}
+function monitorRepresentativeValue(panel, metrics, access) {
+  const metric = panel.metric ?? "cpu_pct";
+  if (panel.kind === "metric") {
+    if (!metrics)
+      return null;
+    if (metric === "disk_pct") {
+      const d = metrics.disk.find((x) => x.mount === (panel.mount ?? "/")) ?? metrics.disk[0];
+      return d ? lastPointValue(d.series) : null;
+    }
+    if (metric === "mem_pct")
+      return lastPointValue(metrics.series.mem_pct);
+    if (metric === "load_per_core") {
+      return lastPointValue(metrics.series.load_per_core);
+    }
+    return lastPointValue(metrics.series.cpu_pct);
+  }
+  if (panel.kind === "access-services") {
+    return access ? lastPointValue(access.services[0]?.series) : null;
+  }
+  if (panel.kind === "access-blogs") {
+    return access ? lastPointValue(access.blogs[0]?.series) : null;
+  }
+  return null;
 }
 function KpiTile({
   value,
@@ -26284,6 +26484,22 @@ function AlertSettingsEditor({
     }));
     setSaveMsg(null);
   };
+  const soundDraft = normalizeAlertSound(draft.sound);
+  const updateSound = (patch) => {
+    setDraft((d) => ({
+      ...d,
+      sound: { ...normalizeAlertSound(d.sound), ...patch }
+    }));
+    setSaveMsg(null);
+  };
+  const previewCtxRef = import_react7.useRef(null);
+  const previewPattern = (id) => {
+    if (!previewCtxRef.current) {
+      previewCtxRef.current = new AudioContext;
+    }
+    previewCtxRef.current.resume();
+    playAlertPattern(previewCtxRef.current, id);
+  };
   const saveSettings = async () => {
     setSaving(true);
     setSaveMsg(null);
@@ -26413,6 +26629,75 @@ function AlertSettingsEditor({
               ]
             }, r.id, true, undefined, this))
           }, undefined, false, undefined, this)
+        ]
+      }, undefined, true, undefined, this),
+      /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("h4", {
+        className: "mon-settings-subtitle",
+        children: "アラート音（警告と危険で別々に選べます。復旧時の音はありません）"
+      }, undefined, false, undefined, this),
+      /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
+        className: "mon-sound-rows",
+        children: [
+          /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("label", {
+            className: "mon-sound-row",
+            children: [
+              /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("span", {
+                children: "警告の音"
+              }, undefined, false, undefined, this),
+              /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("select", {
+                value: soundDraft.warnPattern,
+                onChange: (e) => updateSound({ warnPattern: e.target.value }),
+                children: ALERT_PATTERN_META.map((p) => /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("option", {
+                  value: p.id,
+                  children: p.label
+                }, p.id, false, undefined, this))
+              }, undefined, false, undefined, this),
+              /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("button", {
+                type: "button",
+                onClick: () => previewPattern(soundDraft.warnPattern),
+                children: "試聴"
+              }, undefined, false, undefined, this)
+            ]
+          }, undefined, true, undefined, this),
+          /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("label", {
+            className: "mon-sound-row",
+            children: [
+              /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("span", {
+                children: "危険の音"
+              }, undefined, false, undefined, this),
+              /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("select", {
+                value: soundDraft.critPattern,
+                onChange: (e) => updateSound({ critPattern: e.target.value }),
+                children: ALERT_PATTERN_META.map((p) => /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("option", {
+                  value: p.id,
+                  children: p.label
+                }, p.id, false, undefined, this))
+              }, undefined, false, undefined, this),
+              /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("button", {
+                type: "button",
+                onClick: () => previewPattern(soundDraft.critPattern),
+                children: "試聴"
+              }, undefined, false, undefined, this)
+            ]
+          }, undefined, true, undefined, this),
+          /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("label", {
+            className: "mon-sound-row",
+            children: [
+              /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("span", {
+                children: "繰り返し"
+              }, undefined, false, undefined, this),
+              /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("select", {
+                value: soundDraft.repeat,
+                onChange: (e) => updateSound({
+                  repeat: e.target.value
+                }),
+                children: ALERT_REPEAT_META.map((r) => /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("option", {
+                  value: r.id,
+                  children: r.label
+                }, r.id, false, undefined, this))
+              }, undefined, false, undefined, this)
+            ]
+          }, undefined, true, undefined, this)
         ]
       }, undefined, true, undefined, this),
       /* @__PURE__ */ jsx_dev_runtime8.jsxDEV("div", {
@@ -26729,6 +27014,19 @@ function PanelResult({
     }, undefined, false, undefined, this)
   }, undefined, false, undefined, this);
 }
+function queryRepresentativeValue(result, panel) {
+  if (result.kind === "timechart" && result.timechart) {
+    return lastSeriesValue(result.timechart.series[0]?.data);
+  }
+  if (result.kind === "stats" && result.stats) {
+    const row = result.stats.rows[0];
+    if (!row)
+      return null;
+    const v = row.count ?? row.dc ?? 0;
+    return Number.isFinite(v) ? v : null;
+  }
+  return null;
+}
 function DashboardView({
   id,
   onBack,
@@ -26753,6 +27051,9 @@ function DashboardView({
   const [gridW, setGridW] = import_react8.useState(0);
   const [narrow, setNarrow] = import_react8.useState(() => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(max-width: 760px)").matches);
   const [menuFor, setMenuFor] = import_react8.useState(null);
+  const [panelDraft, setPanelDraft] = import_react8.useState(null);
+  const [savingPanel, setSavingPanel] = import_react8.useState(false);
+  const [panelSaveError, setPanelSaveError] = import_react8.useState(null);
   import_react8.useEffect(() => {
     if (typeof window === "undefined" || !window.matchMedia)
       return;
@@ -26787,9 +27088,12 @@ function DashboardView({
   }, [alertsEnabled, alertSettings, monData.tail]);
   const alertsRef = import_react8.useRef([]);
   alertsRef.current = activeAlerts;
+  const soundSettingsRef = import_react8.useRef(alertSettings?.sound);
+  soundSettingsRef.current = alertSettings?.sound;
   import_react8.useEffect(() => {
-    if (monData.updatedAt)
-      sound.playWorst(alertsRef.current);
+    if (monData.updatedAt) {
+      sound.playWorst(alertsRef.current, soundSettingsRef.current);
+    }
   }, [monData.updatedAt]);
   import_react8.useEffect(() => {
     api.dashboard(id).then(({ dashboard }) => {
@@ -26864,6 +27168,53 @@ function DashboardView({
     else
       runOne(panel);
   }, [runOne]);
+  const openPanelEditor = import_react8.useCallback((panel) => {
+    setPanelDraft(structuredClone(panel));
+    setPanelSaveError(null);
+    setMenuFor(null);
+  }, []);
+  const closePanelEditor = import_react8.useCallback(() => {
+    setPanelDraft(null);
+    setPanelSaveError(null);
+  }, []);
+  const persistPanels = import_react8.useCallback(async (panels) => {
+    if (!dash)
+      return;
+    setSavingPanel(true);
+    setPanelSaveError(null);
+    try {
+      const { dashboard } = await api.updateDashboard(dash.id, {
+        ...dash.definition,
+        panels
+      });
+      setDash(dashboard);
+      setPanelDraft(null);
+    } catch (e) {
+      setPanelSaveError(e instanceof ApiError ? e.message : "保存に失敗しました");
+    } finally {
+      setSavingPanel(false);
+    }
+  }, [dash]);
+  const savePanelDraft = import_react8.useCallback(() => {
+    if (!dash || !panelDraft)
+      return;
+    persistPanels(replacePanel(dash.definition.panels, panelDraft));
+  }, [dash, panelDraft, persistPanels]);
+  const deletePanelDraft = import_react8.useCallback(() => {
+    if (!dash || !panelDraft)
+      return;
+    persistPanels(dash.definition.panels.filter((p) => p.id !== panelDraft.id));
+  }, [dash, panelDraft, persistPanels]);
+  import_react8.useEffect(() => {
+    if (!panelDraft || isMonitorPanel(panelDraft))
+      return;
+    const orig = def?.panels.find((p) => p.id === panelDraft.id);
+    if (orig && orig.query === panelDraft.query && (orig.kind ?? "query") === (panelDraft.kind ?? "query")) {
+      return;
+    }
+    const t = setTimeout(() => runOne(panelDraft), 600);
+    return () => clearTimeout(t);
+  }, [panelDraft, def, runOne]);
   import_react8.useEffect(() => {
     runPanels();
   }, [runPanels, tick]);
@@ -26875,6 +27226,13 @@ function DashboardView({
   });
   const resolvedLayouts = import_react8.useMemo(() => def ? resolveLayouts(def.panels) : new Map, [def]);
   const currentLayouts = layouts ?? resolvedLayouts;
+  const viewPanels = import_react8.useMemo(() => {
+    if (!def)
+      return [];
+    if (!panelDraft)
+      return def.panels;
+    return replacePanel(def.panels, panelDraft);
+  }, [def, panelDraft]);
   const fallbackSize = import_react8.useCallback((panel, l) => {
     const headH = isMonitorPanel(panel) ? 23 : 39;
     if (narrow && !editLayout) {
@@ -27064,7 +27422,7 @@ function DashboardView({
                   !sound.soundOn ? /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
                     type: "button",
                     className: "btn btn-small",
-                    onClick: sound.enableSound,
+                    onClick: () => sound.enableSound(normalizeAlertSound(alertSettings?.sound).warnPattern),
                     children: "アラート音を有効化"
                   }, undefined, false, undefined, this) : /* @__PURE__ */ jsx_dev_runtime9.jsxDEV(jsx_dev_runtime9.Fragment, {
                     children: [
@@ -27077,7 +27435,7 @@ function DashboardView({
                       /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
                         type: "button",
                         className: "btn btn-small",
-                        onClick: sound.testSound,
+                        onClick: () => sound.testSound(normalizeAlertSound(alertSettings?.sound).critPattern),
                         children: "テスト音"
                       }, undefined, false, undefined, this)
                     ]
@@ -27195,15 +27553,18 @@ function DashboardView({
           className: `dash-grid12${editLayout ? " editing" : ""}`,
           ref: gridRef,
           children: [
-            def.panels.map((panel) => {
+            viewPanels.map((panel) => {
               const l = currentLayouts.get(panel.id) ?? { x: 0, y: 0, w: 6, h: 4 };
               const st = panels[panel.id];
               const monitor = isMonitorPanel(panel);
+              const repValue = panel.kind === "kpi" ? null : monitor ? monitorRepresentativeValue(panel, monData.metrics, monData.access) : st?.result ? queryRepresentativeValue(st.result, panel) : null;
+              const washColor = panelRangeColor(panel.ranges, repValue);
               return /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("section", {
-                className: `dash-cell mon-panel${panel.kind === "kpi" ? " kpi-cell" : ""}`,
+                className: `dash-cell mon-panel${panel.kind === "kpi" ? " kpi-cell" : ""}${panelDraft?.id === panel.id ? " dash-cell-editing" : ""}`,
                 style: {
                   gridColumn: `${l.x + 1} / span ${l.w}`,
-                  gridRow: `${l.y + 1} / span ${l.h}`
+                  gridRow: `${l.y + 1} / span ${l.h}`,
+                  ...washColor ? rangeWash(washColor) : {}
                 },
                 onPointerMove: (e) => onCellPointerMove(e, panel),
                 onPointerUp: (e) => onCellPointerUp(e, panel),
@@ -27232,6 +27593,11 @@ function DashboardView({
                               menuFor === panel.id && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
                                 className: "dash-menu",
                                 children: [
+                                  /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
+                                    type: "button",
+                                    onClick: () => openPanelEditor(panel),
+                                    children: "パネルを編集"
+                                  }, undefined, false, undefined, this),
                                   /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
                                     type: "button",
                                     onClick: () => {
@@ -27297,12 +27663,21 @@ function DashboardView({
                 ]
               }, panel.id, true, undefined, this);
             }),
-            def.panels.length === 0 && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("p", {
+            viewPanels.length === 0 && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("p", {
               className: "dim",
               children: "パネルがありません。編集から追加してください。"
             }, undefined, false, undefined, this)
           ]
         }, undefined, true, undefined, this)
+      }, undefined, false, undefined, this),
+      panelDraft && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV(PanelEditorPopup, {
+        draft: panelDraft,
+        onPatch: (patch) => setPanelDraft((d) => d ? { ...d, ...patch } : d),
+        onSave: savePanelDraft,
+        onCancel: closePanelEditor,
+        onDelete: deletePanelDraft,
+        saving: savingPanel,
+        error: panelSaveError
       }, undefined, false, undefined, this),
       alertsEnabled && showAlertSettings && alertSettings && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV(AlertSettingsEditor, {
         settings: alertSettings,
@@ -27326,12 +27701,290 @@ var PANEL_KIND_OPTIONS = [
   { value: "access-services", label: "サービス別アクセス（監視）" },
   { value: "access-blogs", label: "ブログ別アクセス（監視）" }
 ];
-function KpiRangesEditor({
+function PanelEditorPopup({
+  draft,
+  onPatch,
+  onSave,
+  onCancel,
+  onDelete,
+  saving,
+  error
+}) {
+  const kind = draft.kind ?? "query";
+  return /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("aside", {
+    className: "panel-pop",
+    role: "dialog",
+    "aria-label": "パネル編集",
+    children: [
+      /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
+        className: "panel-pop-head",
+        children: [
+          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("h3", {
+            children: "パネル編集"
+          }, undefined, false, undefined, this),
+          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
+            type: "button",
+            className: "dash-menu-btn",
+            "aria-label": "閉じる",
+            onClick: onCancel,
+            children: "✕"
+          }, undefined, false, undefined, this)
+        ]
+      }, undefined, true, undefined, this),
+      error && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
+        className: "error-banner",
+        children: error
+      }, undefined, false, undefined, this),
+      /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("label", {
+        className: "panel-pop-field",
+        children: [
+          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("span", {
+            children: "タイトル"
+          }, undefined, false, undefined, this),
+          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("input", {
+            value: draft.title,
+            placeholder: "パネルタイトル",
+            onChange: (e) => onPatch({ title: e.target.value })
+          }, undefined, false, undefined, this)
+        ]
+      }, undefined, true, undefined, this),
+      /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("label", {
+        className: "panel-pop-field",
+        children: [
+          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("span", {
+            children: "種別"
+          }, undefined, false, undefined, this),
+          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("select", {
+            value: kind,
+            onChange: (e) => onPatch({ kind: e.target.value }),
+            children: PANEL_KIND_OPTIONS.map((o) => /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("option", {
+              value: o.value,
+              children: o.label
+            }, o.value, false, undefined, this))
+          }, undefined, false, undefined, this)
+        ]
+      }, undefined, true, undefined, this),
+      kind === "query" && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV(jsx_dev_runtime9.Fragment, {
+        children: [
+          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
+            className: "panel-pop-row",
+            children: [
+              /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("label", {
+                className: "panel-pop-field",
+                children: [
+                  /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("span", {
+                    children: "表示"
+                  }, undefined, false, undefined, this),
+                  /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("select", {
+                    value: draft.viz,
+                    onChange: (e) => onPatch({ viz: e.target.value }),
+                    children: [
+                      /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("option", {
+                        value: "events",
+                        children: "events"
+                      }, undefined, false, undefined, this),
+                      /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("option", {
+                        value: "stats",
+                        children: "stats"
+                      }, undefined, false, undefined, this),
+                      /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("option", {
+                        value: "timechart",
+                        children: "timechart"
+                      }, undefined, false, undefined, this)
+                    ]
+                  }, undefined, true, undefined, this)
+                ]
+              }, undefined, true, undefined, this),
+              /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("label", {
+                className: "panel-pop-field",
+                children: [
+                  /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("span", {
+                    children: "グラフ"
+                  }, undefined, false, undefined, this),
+                  /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("select", {
+                    value: draft.chart,
+                    onChange: (e) => onPatch({ chart: e.target.value }),
+                    children: [
+                      /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("option", {
+                        value: "line",
+                        children: "折れ線"
+                      }, undefined, false, undefined, this),
+                      /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("option", {
+                        value: "bar",
+                        children: "棒"
+                      }, undefined, false, undefined, this),
+                      /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("option", {
+                        value: "area",
+                        children: "面"
+                      }, undefined, false, undefined, this),
+                      /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("option", {
+                        value: "pie",
+                        children: "円"
+                      }, undefined, false, undefined, this)
+                    ]
+                  }, undefined, true, undefined, this)
+                ]
+              }, undefined, true, undefined, this)
+            ]
+          }, undefined, true, undefined, this),
+          (draft.chart === "line" || draft.chart === "area") && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("label", {
+            className: "panel-pop-field",
+            children: [
+              /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("span", {
+                children: "ゼロの扱い"
+              }, undefined, false, undefined, this),
+              /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("select", {
+                value: draft.zeroMode ?? "skip",
+                onChange: (e) => onPatch({
+                  zeroMode: e.target.value
+                }),
+                children: [
+                  /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("option", {
+                    value: "skip",
+                    children: "ゼロは飛ばしてつなぐ"
+                  }, undefined, false, undefined, this),
+                  /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("option", {
+                    value: "zero",
+                    children: "ゼロは0として表示"
+                  }, undefined, false, undefined, this)
+                ]
+              }, undefined, true, undefined, this)
+            ]
+          }, undefined, true, undefined, this),
+          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("label", {
+            className: "panel-pop-field",
+            children: [
+              /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("span", {
+                children: "クエリ"
+              }, undefined, false, undefined, this),
+              /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("textarea", {
+                value: draft.query,
+                rows: 4,
+                spellCheck: false,
+                placeholder: "index=blog | stats count by class",
+                onChange: (e) => onPatch({ query: e.target.value })
+              }, undefined, false, undefined, this)
+            ]
+          }, undefined, true, undefined, this)
+        ]
+      }, undefined, true, undefined, this),
+      (kind === "kpi" || kind === "metric") && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("label", {
+        className: "panel-pop-field",
+        children: [
+          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("span", {
+            children: "指標"
+          }, undefined, false, undefined, this),
+          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("select", {
+            value: draft.metric ?? "cpu_pct",
+            onChange: (e) => onPatch({ metric: e.target.value }),
+            children: Object.entries(kind === "kpi" ? METRIC_LABELS : CHART_METRIC_LABELS).map(([k, v]) => /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("option", {
+              value: k,
+              children: v
+            }, k, false, undefined, this))
+          }, undefined, false, undefined, this)
+        ]
+      }, undefined, true, undefined, this),
+      (kind === "kpi" || kind === "metric") && draft.metric === "disk_pct" && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("label", {
+        className: "panel-pop-field",
+        children: [
+          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("span", {
+            children: "マウント"
+          }, undefined, false, undefined, this),
+          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("input", {
+            value: draft.mount ?? "/",
+            placeholder: "マウント（例: /）",
+            onChange: (e) => onPatch({ mount: e.target.value })
+          }, undefined, false, undefined, this)
+        ]
+      }, undefined, true, undefined, this),
+      (kind === "access-services" || kind === "access-blogs") && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("p", {
+        className: "dim",
+        children: "監視データ（view_events 集計）を表示します。"
+      }, undefined, false, undefined, this),
+      /* @__PURE__ */ jsx_dev_runtime9.jsxDEV(PanelRangesEditor, {
+        ranges: draft.ranges,
+        unit: rangesUnit(kind, draft.metric),
+        solid: kind === "kpi",
+        onChange: (ranges) => onPatch({ ranges })
+      }, undefined, false, undefined, this),
+      /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
+        className: "panel-pop-actions",
+        children: [
+          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
+            type: "button",
+            className: "link-btn danger",
+            onClick: onDelete,
+            disabled: saving,
+            children: "このパネルを削除"
+          }, undefined, false, undefined, this),
+          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("span", {
+            className: "panel-pop-spacer"
+          }, undefined, false, undefined, this),
+          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
+            type: "button",
+            className: "btn",
+            onClick: onCancel,
+            disabled: saving,
+            children: "キャンセル"
+          }, undefined, false, undefined, this),
+          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
+            type: "button",
+            className: "btn btn-search",
+            onClick: onSave,
+            disabled: saving,
+            children: saving ? "保存中…" : "保存"
+          }, undefined, false, undefined, this)
+        ]
+      }, undefined, true, undefined, this),
+      /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("p", {
+        className: "dim panel-pop-note",
+        children: "変更は後ろのパネルに即時プレビューされます。保存するまで確定しません。"
+      }, undefined, false, undefined, this)
+    ]
+  }, undefined, true, undefined, this);
+}
+var RANGE_COLOR_PRESETS = [
+  ...SERIES_COLORS,
+  "#9a6206",
+  "#a41f1f"
+];
+function RangeColorSwatches({
+  value,
+  onPick
+}) {
+  const extra = RANGE_COLOR_PRESETS.some((c) => c.toLowerCase() === value.toLowerCase()) ? [] : [value];
+  return /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
+    className: "range-swatches",
+    role: "radiogroup",
+    "aria-label": "範囲の色",
+    children: [...RANGE_COLOR_PRESETS, ...extra].map((c) => {
+      const selected = c.toLowerCase() === value.toLowerCase();
+      return /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
+        type: "button",
+        role: "radio",
+        "aria-checked": selected,
+        title: c,
+        className: `range-swatch${selected ? " selected" : ""}`,
+        style: { background: c },
+        onClick: () => onPick(c)
+      }, c, false, undefined, this);
+    })
+  }, undefined, false, undefined, this);
+}
+function rangesUnit(kind, metric) {
+  if (kind === "kpi" || kind === "metric") {
+    return metric === "load_per_core" ? "コアあたりの実数" : metric === "access_total" ? "件数" : "%";
+  }
+  if (kind === "access-services" || kind === "access-blogs")
+    return "件数";
+  return "代表値（主系列の最新値）";
+}
+function PanelRangesEditor({
   ranges,
-  metric,
+  unit,
+  solid,
   onChange
 }) {
-  const unit = metric === "load_per_core" ? "コアあたりの実数" : metric === "access_total" ? "件数" : "%";
   const list = ranges ?? [];
   const setRange = (j, patch) => onChange(list.map((r, k) => k === j ? { ...r, ...patch } : r));
   return /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
@@ -27388,20 +28041,9 @@ function KpiRangesEditor({
           /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("span", {
             children: "未満は"
           }, undefined, false, undefined, this),
-          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("input", {
-            type: "color",
+          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV(RangeColorSwatches, {
             value: r.color,
-            onChange: (e) => setRange(j, { color: e.target.value })
-          }, undefined, false, undefined, this),
-          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("input", {
-            type: "text",
-            value: r.color,
-            spellCheck: false,
-            onChange: (e) => {
-              if (/^#[0-9a-fA-F]{6}$/.test(e.target.value)) {
-                setRange(j, { color: e.target.value });
-              }
-            }
+            onPick: (color) => setRange(j, { color })
           }, undefined, false, undefined, this),
           /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
             type: "button",
@@ -27421,7 +28063,7 @@ function KpiRangesEditor({
           }, undefined, false, undefined, this),
           /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("p", {
             className: "dim kpi-ranges-note",
-            children: "現在値が上限値未満になる最初の範囲の色がタイルの背景になります（上限値ちょうどは次の範囲の色）。「上限なし」は最後の範囲に使います。"
+            children: solid ? "現在値が上限値未満になる最初の範囲の色がタイルの背景になります（上限値ちょうどは次の範囲の色）。「上限なし」は最後の範囲に使います。" : "代表値（主系列の最新値）が上限値未満になる最初の範囲の色が、パネルの背景（半透明）と枠線になります（上限値ちょうどは次の範囲の色）。「上限なし」は最後の範囲に使います。"
           }, undefined, false, undefined, this)
         ]
       }, undefined, true, undefined, this)
@@ -27694,11 +28336,12 @@ function DashboardEditor({
             }, undefined, false, undefined, this),
             (kind === "access-services" || kind === "access-blogs") && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("p", {
               className: "dim",
-              children: "監視データ（view_events 集計）を表示します。追加の設定はありません。"
+              children: "監視データ（view_events 集計）を表示します。"
             }, undefined, false, undefined, this),
-            kind === "kpi" && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV(KpiRangesEditor, {
+            /* @__PURE__ */ jsx_dev_runtime9.jsxDEV(PanelRangesEditor, {
               ranges: p.ranges,
-              metric: p.metric,
+              unit: rangesUnit(kind, p.metric),
+              solid: kind === "kpi",
               onChange: (ranges) => setPanel(i, { ranges })
             }, undefined, false, undefined, this)
           ]

@@ -1225,6 +1225,92 @@ body.dash-dark {
   inset: 0;
 }
 
+.dash-cell-editing {
+  outline: 2px solid #6366f1;
+  outline-offset: -2px;
+}
+
+.panel-pop {
+  position: fixed;
+  z-index: 20;
+  overflow-y: auto;
+  color: #e8ecee;
+  background: #14181c;
+  border-left: 1px solid #3a444c;
+  width: min(360px, 92vw);
+  padding: 14px 16px;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  box-shadow: -8px 0 24px #00000080;
+}
+
+.panel-pop-head {
+  display: flex;
+  justify-content: space-between;
+  align-items:  center;
+  margin-bottom: 10px;
+}
+
+.panel-pop-head h3 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.panel-pop-field {
+  display: block;
+  color: #9fb0ba;
+  margin-bottom: 10px;
+  font-size: 12px;
+}
+
+.panel-pop-field > span {
+  display: block;
+  margin-bottom: 4px;
+}
+
+.panel-pop-field input, .panel-pop-field select, .panel-pop-field textarea {
+  box-sizing: border-box;
+  color: #e8ecee;
+  background: #0f1316;
+  border: 1px solid #3a444c;
+  border-radius: 3px;
+  width: 100%;
+  padding: 6px 8px;
+  font-size: 13px;
+}
+
+.panel-pop-field textarea {
+  resize: vertical;
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+  font-size: 12px;
+}
+
+.panel-pop-row {
+  display: flex;
+  gap: 8px;
+}
+
+.panel-pop-row .panel-pop-field {
+  flex: 1;
+}
+
+.panel-pop-actions {
+  display: flex;
+  align-items:  center;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.panel-pop-spacer {
+  flex: 1;
+}
+
+.panel-pop-note {
+  margin-top: 8px;
+  font-size: 11px;
+}
+
 .dash-cell-body {
   overflow: hidden;
   flex: 1;
@@ -1553,21 +1639,33 @@ body.dash-dark {
   margin-left: 6px;
 }
 
-.kpi-range-row input[type="text"] {
-  width: 84px;
-  font-family: ui-monospace, Menlo, Consolas, monospace;
-}
-
-.kpi-range-row input[type="color"] {
-  cursor: pointer;
-  width: 38px;
-  height: 26px;
-  padding: 1px;
-}
-
 .kpi-ranges-note {
   margin: 6px 0 0;
   font-size: 11px;
+}
+
+.range-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.range-swatch {
+  cursor: pointer;
+  border: 1px solid #ffffff40;
+  border-radius: 4px;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+}
+
+.range-swatch:hover {
+  border-color: #e8ecee;
+}
+
+.range-swatch.selected {
+  border-color: #fff;
+  box-shadow: 0 0 0 2px #0a0c0e, 0 0 0 4px #fff;
 }
 
 .mon-note {
@@ -1730,6 +1828,7 @@ body.dash-dark {
   border-radius: 3px;
   min-width: 0;
   padding: 6px 10px 8px;
+  transition: background-color .3s, border-color .3s;
 }
 
 .mon-panel h3 {
@@ -1808,6 +1907,54 @@ body.dash-dark {
 
 .mon-save-msg {
   color: #9fd3a8;
+  font-size: 12px;
+}
+
+.mon-settings-subtitle {
+  color: #c3ccd1;
+  margin: 14px 0 6px;
+  font-size: 13px;
+}
+
+.mon-sound-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mon-sound-row {
+  display: flex;
+  align-items:  center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.mon-sound-row > span {
+  color: #9fb0ba;
+  flex: none;
+  width: 64px;
+}
+
+.mon-sound-row select {
+  color: #e8ecee;
+  background: #0f1316;
+  border: 1px solid #3a444c;
+  border-radius: 3px;
+  flex: 1;
+  min-width: 0;
+  max-width: 420px;
+  padding: 3px 6px;
+  font-size: 13px;
+}
+
+.mon-sound-row button {
+  color: #c3ccd1;
+  cursor: pointer;
+  background: #1d2329;
+  border: 1px solid #3a444c;
+  border-radius: 3px;
+  flex: none;
+  padding: 4px 10px;
   font-size: 12px;
 }
 

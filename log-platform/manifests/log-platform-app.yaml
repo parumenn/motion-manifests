@@ -120,7 +120,7 @@ spec:
         app: log-platform-app
       annotations:
         # server.mjs を差し替えたらこの値を更新して Pod をロールさせる（値は log-platform/server/server.mjs の sha256 先頭16桁）
-        log-platform/src-sha256: "fd0b5aaea62e0320"
+        log-platform/src-sha256: "4486ee52d687db7c"
         log-platform/supervisor-sha256: "8305898102127e15"
     spec:
       automountServiceAccountToken: false

@@ -1,3 +1,0 @@
-handover check 2026-12-30
-handover check 2
-handover check 3 (fixed supervisor)
