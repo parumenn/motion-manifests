@@ -1,7 +1,7 @@
 // @bun
 // supervisor.ts
 import { createServer, connect } from "net";
-import { existsSync, realpathSync } from "fs";
+import { cpSync, existsSync, realpathSync, rmSync } from "fs";
 import { join, normalize } from "path";
 var FRONT_PORT = Number(process.env.PORT ?? 8741);
 var INTERNAL_PORTS = (process.env.LP_FRONT_PORTS ?? "18081,18082").split(",").map((s) => Number(s.trim())).filter((n) => Number.isFinite(n) && n > 0);
@@ -31,26 +31,39 @@ function bundlePaths(worktree) {
     dist: join(worktree, "log-platform", "app")
   };
 }
+var STAGE_ROOT = process.env.LP_STAGE_DIR ?? join(process.env.TMPDIR ?? "/tmp", "lp-supervisor");
+function stageBundle(worktree, id) {
+  const root = join(STAGE_ROOT, `child-${id}`);
+  rmSync(root, { recursive: true, force: true });
+  cpSync(join(worktree, "log-platform"), root, { recursive: true });
+  return {
+    root,
+    server: join(root, "server", "server.mjs"),
+    dist: join(root, "app")
+  };
+}
 var nextChildId = 1;
 var active = null;
 var handoverBusy = false;
 var handoverPending = false;
 var shuttingDown = false;
 function spawnChild(worktree, port) {
-  const { server, dist } = bundlePaths(worktree);
-  const proc = Bun.spawn(["bun", server], {
+  const id = nextChildId++;
+  const staged = stageBundle(worktree, id);
+  const proc = Bun.spawn(["bun", staged.server], {
     env: {
       ...process.env,
       PORT: String(port),
-      LP_CLIENT_DIST: dist,
+      LP_CLIENT_DIST: staged.dist,
       LP_SUPERVISED: "1"
     },
     stdout: "inherit",
     stderr: "inherit"
   });
   const child = {
-    id: nextChildId++,
+    id,
     worktree,
+    stageRoot: staged.root,
     port,
     proc,
     sockets: new Set,
@@ -63,12 +76,14 @@ function spawnChild(worktree, port) {
     for (const s of child.sockets)
       s.destroy();
     child.sockets.clear();
+    rmSync(child.stageRoot, { recursive: true, force: true });
     if (shuttingDown || child.stopping)
       return;
     if (active === child) {
       active = null;
-      log(`active child died; restarting on ${worktree}`);
-      startAndActivate(worktree).catch((e) => log(`restart failed: ${e instanceof Error ? e.message : e}`));
+      const target = currentWorktree() ?? worktree;
+      log(`active child died; restarting on ${target}`);
+      startAndActivate(target).catch((e) => log(`restart failed: ${e instanceof Error ? e.message : e}`));
     }
   });
   return child;
