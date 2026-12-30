@@ -27701,6 +27701,13 @@ function App() {
   const [loading, setLoading] = import_react9.useState(true);
   const [view, setView] = import_react9.useState("search");
   import_react9.useEffect(() => {
+    const dark = !!user && view === "dashboards";
+    document.body.classList.toggle("dash-dark", dark);
+    return () => {
+      document.body.classList.remove("dash-dark");
+    };
+  }, [user, view]);
+  import_react9.useEffect(() => {
     api.me().then((u) => setUser(u)).catch((e) => {
       setReason(e instanceof ApiError && e.reason ? e.reason : "no-session");
     }).finally(() => setLoading(false));
@@ -27779,7 +27786,7 @@ function App() {
         ]
       }, undefined, true, undefined, this),
       /* @__PURE__ */ jsx_dev_runtime10.jsxDEV("main", {
-        className: "app-main",
+        className: view === "dashboards" ? "app-main app-main--dash" : "app-main",
         children: view === "search" ? /* @__PURE__ */ jsx_dev_runtime10.jsxDEV(SearchPage, {}, undefined, false, undefined, this) : /* @__PURE__ */ jsx_dev_runtime10.jsxDEV(DashboardsPage, {}, undefined, false, undefined, this)
       }, undefined, false, undefined, this)
     ]
