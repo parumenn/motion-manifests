@@ -65,6 +65,7 @@ spec:
         - --git-gc=auto
         - --sparse-checkout-file=/etc/git-sync/sparse-checkout
         resources:
+          requests: { memory: "32Mi", cpu: "10m" }
           limits: { memory: "512Mi", cpu: "500m" }
         volumeMounts:
         - name: content
