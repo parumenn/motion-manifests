@@ -1323,6 +1323,10 @@ body.dash-dark {
   height: 100%;
 }
 
+.single-viz {
+  height: 190px;
+}
+
 .viz-center {
   display: flex;
   text-align: center;

@@ -1784,7 +1784,7 @@ function validateDashboardDefinition(def) {
   const panels = panelsIn.map((p, i) => {
     const pp = p ?? {};
     const viz = pp.viz === "stats" || pp.viz === "timechart" ? pp.viz : "events";
-    const chart = pp.chart === "bar" || pp.chart === "area" || pp.chart === "pie" || pp.chart === "map" ? pp.chart : "line";
+    const chart = pp.chart === "bar" || pp.chart === "area" || pp.chart === "pie" || pp.chart === "map" || pp.chart === "single" ? pp.chart : "line";
     const kind = PANEL_KINDS.includes(pp.kind) ? pp.kind : undefined;
     const metric = typeof pp.metric === "string" && PANEL_METRICS.has(pp.metric) ? pp.metric : undefined;
     return {
