@@ -60,11 +60,18 @@ spec:
         - --ref=main
         - --root=/git
         - --link=linkcurrent
-        - --period=120s
+        - --period=270s
         - --max-failures=30
+        - --git-gc=auto
+        - --sparse-checkout-file=/etc/git-sync/sparse-checkout
+        resources:
+          limits: { memory: "512Mi", cpu: "500m" }
         volumeMounts:
         - name: content
           mountPath: /git
+        - name: sparse
+          mountPath: /etc/git-sync
+          readOnly: true
       - name: auth
         image: node:20-alpine
         command:
@@ -112,6 +119,9 @@ spec:
       volumes:
       - name: content
         emptyDir: {}
+      - name: sparse
+        configMap:
+          name: link-auth-gitsync-sparse
       - name: data
         persistentVolumeClaim:
           claimName: link-auth-data
@@ -129,3 +139,12 @@ spec:
     port: 8080
     targetPort: 8080
   type: ClusterIP
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: link-auth-gitsync-sparse
+  namespace: default
+data:
+  sparse-checkout: |
+    /link/auth/
