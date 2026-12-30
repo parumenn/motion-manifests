@@ -70044,7 +70044,7 @@ function getSpaHtml(head) {
     `<link rel="canonical" href="${escapeHtml(head.canonical)}" />`,
     ...feedAlternateTag(head.canonical, head.siteName) ? [feedAlternateTag(head.canonical, head.siteName)] : [],
     ...head.jsonLd ? [`<script type="application/ld+json">${head.jsonLd}</script>`] : [],
-    `<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-${ADSENSE_CLIENT}" crossorigin="anonymous"></script>`
+    `<script nonce="__CSP_NONCE__">window.__PARUMENN_ADS_DEFERRED__="ca-${ADSENSE_CLIENT}";(function(){var done=false;function go(){if(done)return;done=true;var s=document.createElement("script");s.async=true;s.src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-${ADSENSE_CLIENT}";s.crossOrigin="anonymous";document.head.appendChild(s);}["scroll","pointerdown","keydown","touchstart"].forEach(function(t){window.addEventListener(t,go,{once:true,passive:true});});function arm(){setTimeout(go,3500);}if(document.readyState==="complete"){arm();}else{window.addEventListener("load",arm);}})();</script>`
   ].join(`
     `);
   html = html.replace("</head>", `    ${extra}
