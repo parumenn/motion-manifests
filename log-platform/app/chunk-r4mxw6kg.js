@@ -23667,7 +23667,7 @@ var require_jsx_dev_runtime = __commonJS(function(exports, module) {
 var import_client = __toESM(require_client(), 1);
 
 // client/src/App.tsx
-var import_react9 = __toESM(require_react(), 1);
+var import_react10 = __toESM(require_react(), 1);
 
 // client/src/api.ts
 class ApiError extends Error {
@@ -23754,7 +23754,7 @@ function displayFieldValue(field, value) {
 }
 
 // client/src/SearchPage.tsx
-var import_react6 = __toESM(require_react(), 1);
+var import_react7 = __toESM(require_react(), 1);
 
 // client/src/QueryEditor.tsx
 var import_react = __toESM(require_react(), 1);
@@ -24335,6 +24335,9 @@ function Timeline({ data, from, to, onZoom }) {
   }, undefined, true, undefined, this);
 }
 
+// client/src/Charts.tsx
+var import_react5 = __toESM(require_react(), 1);
+
 // client/src/useMeasure.tsx
 var import_react4 = __toESM(require_react(), 1);
 var jsx_dev_runtime4 = __toESM(require_jsx_dev_runtime(), 1);
@@ -24511,6 +24514,14 @@ var SERIES_COLORS = [
 function mixWithWhite(hex, ratio) {
   const n = parseInt(hex.slice(1), 16);
   const mix = (c) => Math.round(c + (255 - c) * ratio);
+  const r = mix(n >> 16 & 255);
+  const g = mix(n >> 8 & 255);
+  const b = mix(n & 255);
+  return `#${(r << 16 | g << 8 | b).toString(16).padStart(6, "0")}`;
+}
+function mixWithBlack(hex, ratio) {
+  const n = parseInt(hex.slice(1), 16);
+  const mix = (c) => Math.round(c * (1 - ratio));
   const r = mix(n >> 16 & 255);
   const g = mix(n >> 8 & 255);
   const b = mix(n & 255);
@@ -24796,25 +24807,73 @@ function BarChart({
     }, undefined, false, undefined, this)
   }, undefined, false, undefined, this);
 }
+var PIE_OTHER_LABEL = "その他";
+var PIE_OTHER_COLOR = "#64748B";
+function pieSlices(items, topN) {
+  const total = items.reduce((s, i) => s + i.value, 0);
+  let entries;
+  if (topN !== undefined && topN >= 1 && items.length > topN) {
+    const ranked = items.map((it, i) => ({ it, i })).sort((a, b) => b.it.value - a.it.value || a.i - b.i).map(({ it }) => it);
+    const head = ranked.slice(0, topN);
+    const restValue = ranked.slice(topN).reduce((s, i) => s + i.value, 0);
+    entries = head.map((it, i) => ({
+      label: it.label,
+      value: it.value,
+      color: colorAt(i),
+      other: false
+    }));
+    entries.push({
+      label: PIE_OTHER_LABEL,
+      value: restValue,
+      color: PIE_OTHER_COLOR,
+      other: true
+    });
+  } else {
+    entries = items.map((it, i) => ({
+      label: it.label,
+      value: it.value,
+      color: colorAt(i),
+      other: false
+    }));
+  }
+  const tenths = entries.map(() => 0);
+  if (total > 0 && entries.length > 0) {
+    const raw = entries.map((e) => e.value / total * 1000);
+    const base = raw.map((v) => Math.floor(v));
+    let remainder = 1000 - base.reduce((s, v) => s + v, 0);
+    const byFraction = raw.map((v, i) => ({ i, frac: v - Math.floor(v) })).sort((a, b) => b.frac - a.frac || a.i - b.i);
+    for (let k = 0;k < byFraction.length && remainder > 0; k++) {
+      base[byFraction[k].i] += 1;
+      remainder -= 1;
+    }
+    base.forEach((v, i) => {
+      tenths[i] = v;
+    });
+  }
+  return entries.map((e, i) => ({ ...e, pct: tenths[i] / 10 }));
+}
 function PieChart({
   items,
-  fill
+  fill,
+  topN
 }) {
-  const total = Math.max(1, items.reduce((s, i) => s + i.value, 0));
+  const slices = pieSlices(items, topN);
+  const total = Math.max(1, slices.reduce((s, i) => s + i.value, 0));
+  const uid = import_react5.useId().replace(/[^a-zA-Z0-9]/g, "");
   const R = 84;
   const C = 100;
   let acc = 0;
-  const arcs = items.map((it, i) => {
+  const arcs = slices.map((s, i) => {
     const start = acc / total * Math.PI * 2;
-    acc += it.value;
+    acc += s.value;
     const end = acc / total * Math.PI * 2;
     const large = end - start > Math.PI ? 1 : 0;
     const x1 = C + R * Math.sin(start);
     const y1 = C - R * Math.cos(start);
     const x2 = C + R * Math.sin(end);
     const y2 = C - R * Math.cos(end);
-    const d = items.length === 1 || it.value === total ? `M ${C} ${C - R} A ${R} ${R} 0 1 1 ${C - 0.01} ${C - R} Z` : `M ${C} ${C} L ${x1} ${y1} A ${R} ${R} 0 ${large} 1 ${x2} ${y2} Z`;
-    return { d, color: colorAt(i), label: it.label, value: it.value };
+    const d = slices.length === 1 || s.value === total ? `M ${C} ${C - R} A ${R} ${R} 0 1 1 ${C - 0.01} ${C - R} Z` : `M ${C} ${C} L ${x1} ${y1} A ${R} ${R} 0 ${large} 1 ${x2} ${y2} Z`;
+    return { ...s, d, gid: `pie-g-${uid}-${i}` };
   });
   return /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("div", {
     className: `pie-wrap${fill ? " fill" : ""}`,
@@ -24822,31 +24881,68 @@ function PieChart({
       /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("svg", {
         viewBox: "0 0 200 200",
         className: "chart pie",
-        children: arcs.map((a, i) => /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("path", {
-          d: a.d,
-          fill: a.color,
-          children: /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("title", {
-            children: [
-              a.label,
-              ": ",
-              a.value
-            ]
-          }, undefined, true, undefined, this)
-        }, i, false, undefined, this))
-      }, undefined, false, undefined, this),
+        children: [
+          /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("defs", {
+            children: arcs.map((a) => /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("radialGradient", {
+              id: a.gid,
+              gradientUnits: "userSpaceOnUse",
+              cx: C,
+              cy: C - R * 0.3,
+              r: R * 1.25,
+              children: [
+                /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("stop", {
+                  offset: "0%",
+                  stopColor: mixWithWhite(a.color, 0.45)
+                }, undefined, false, undefined, this),
+                /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("stop", {
+                  offset: "40%",
+                  stopColor: mixWithWhite(a.color, 0.15)
+                }, undefined, false, undefined, this),
+                /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("stop", {
+                  offset: "75%",
+                  stopColor: a.color
+                }, undefined, false, undefined, this),
+                /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("stop", {
+                  offset: "100%",
+                  stopColor: mixWithBlack(a.color, 0.18)
+                }, undefined, false, undefined, this)
+              ]
+            }, a.gid, true, undefined, this))
+          }, undefined, false, undefined, this),
+          /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("g", {
+            style: { filter: "drop-shadow(0 3px 5px rgba(0, 0, 0, 0.35))" },
+            children: arcs.map((a, i) => /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("path", {
+              d: a.d,
+              fill: `url(#${a.gid})`,
+              stroke: "var(--card)",
+              strokeWidth: 1.5,
+              strokeLinejoin: "round",
+              children: /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("title", {
+                children: [
+                  a.label,
+                  ": ",
+                  a.value
+                ]
+              }, undefined, true, undefined, this)
+            }, i, false, undefined, this))
+          }, undefined, false, undefined, this)
+        ]
+      }, undefined, true, undefined, this),
       /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("ul", {
         className: "pie-legend",
         children: arcs.map((a, i) => /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("li", {
           children: [
             /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("span", {
               className: "swatch",
-              style: { background: a.color }
+              style: {
+                background: `linear-gradient(135deg, ${mixWithWhite(a.color, 0.35)}, ${a.color})`
+              }
             }, undefined, false, undefined, this),
             a.label || "(空)",
             " — ",
             a.value,
             "（",
-            Math.round(a.value / total * 1000) / 10,
+            a.pct.toFixed(1),
             "%）"
           ]
         }, i, true, undefined, this))
@@ -24920,7 +25016,7 @@ function HBars({
 }
 
 // client/src/AutoRefresh.tsx
-var import_react5 = __toESM(require_react(), 1);
+var import_react6 = __toESM(require_react(), 1);
 var jsx_dev_runtime6 = __toESM(require_jsx_dev_runtime(), 1);
 var REFRESH_OPTIONS = [
   { sec: 0, label: "オフ" },
@@ -24928,10 +25024,13 @@ var REFRESH_OPTIONS = [
   { sec: 60, label: "1分" },
   { sec: 300, label: "5分" }
 ];
+function autoRefreshQuery(draft, submitted) {
+  return draft === submitted ? submitted : null;
+}
 function useAutoRefresh(sec, cb) {
-  const ref = import_react5.useRef(cb);
+  const ref = import_react6.useRef(cb);
   ref.current = cb;
-  import_react5.useEffect(() => {
+  import_react6.useEffect(() => {
     if (!sec)
       return;
     const t = setInterval(() => ref.current(), sec * 1000);
@@ -25010,29 +25109,30 @@ function stripSortPipes(q) {
   return kept.map((p, i) => i === 0 ? p.trim() : ` ${p.trim()}`).join(" |").trim();
 }
 function SearchPage() {
-  const [indexes, setIndexes] = import_react6.useState([]);
-  const [query, setQuery] = import_react6.useState("index=blog");
-  const [period, setPeriod] = import_react6.useState(() => rangeForPreset("24h"));
-  const [result, setResult] = import_react6.useState(null);
-  const [baseEvents, setBaseEvents] = import_react6.useState(null);
-  const [eventsOffset, setEventsOffset] = import_react6.useState(0);
-  const [baseOffset, setBaseOffset] = import_react6.useState(0);
-  const [timeline, setTimeline] = import_react6.useState(null);
-  const [fieldsInfo, setFieldsInfo] = import_react6.useState(null);
-  const [selectedField, setSelectedField] = import_react6.useState(null);
-  const [fieldValues, setFieldValues] = import_react6.useState(null);
-  const [tab, setTab] = import_react6.useState("events");
-  const [chartType, setChartType] = import_react6.useState("line");
-  const [zeroMode, setZeroMode] = import_react6.useState("skip");
-  const [selectedFields, setSelectedFields] = import_react6.useState([]);
-  const [sortState, setSortState] = import_react6.useState(null);
-  const [sidebarTab, setSidebarTab] = import_react6.useState("fields");
-  const [savedList, setSavedList] = import_react6.useState([]);
-  const [historyList, setHistoryList] = import_react6.useState([]);
-  const [saveName, setSaveName] = import_react6.useState("");
-  const [loading, setLoading] = import_react6.useState(false);
-  const [error, setError] = import_react6.useState(null);
-  const [refreshSec, setRefreshSec] = import_react6.useState(() => {
+  const [indexes, setIndexes] = import_react7.useState([]);
+  const [query, setQuery] = import_react7.useState("index=blog");
+  const [period, setPeriod] = import_react7.useState(() => rangeForPreset("24h"));
+  const [result, setResult] = import_react7.useState(null);
+  const [baseEvents, setBaseEvents] = import_react7.useState(null);
+  const [eventsOffset, setEventsOffset] = import_react7.useState(0);
+  const [baseOffset, setBaseOffset] = import_react7.useState(0);
+  const [timeline, setTimeline] = import_react7.useState(null);
+  const [fieldsInfo, setFieldsInfo] = import_react7.useState(null);
+  const [selectedField, setSelectedField] = import_react7.useState(null);
+  const [fieldValues, setFieldValues] = import_react7.useState(null);
+  const [tab, setTab] = import_react7.useState("events");
+  const [chartType, setChartType] = import_react7.useState("line");
+  const [zeroMode, setZeroMode] = import_react7.useState("skip");
+  const [selectedFields, setSelectedFields] = import_react7.useState([]);
+  const [sortState, setSortState] = import_react7.useState(null);
+  const [sidebarTab, setSidebarTab] = import_react7.useState("fields");
+  const [savedList, setSavedList] = import_react7.useState([]);
+  const [historyList, setHistoryList] = import_react7.useState([]);
+  const [saveName, setSaveName] = import_react7.useState("");
+  const [loading, setLoading] = import_react7.useState(false);
+  const [error, setError] = import_react7.useState(null);
+  const [submittedQuery, setSubmittedQuery] = import_react7.useState("index=blog");
+  const [refreshSec, setRefreshSec] = import_react7.useState(() => {
     try {
       const v = window.localStorage.getItem("lp.search.refreshSec");
       if (v !== null) {
@@ -25043,17 +25143,17 @@ function SearchPage() {
     } catch {}
     return 30;
   });
-  const runSeq = import_react6.useRef(0);
-  const fieldNames = import_react6.useMemo(() => [...new Set(indexes.flatMap((i) => i.fields.map((f) => f.name)))], [indexes]);
-  const indexNames = import_react6.useMemo(() => indexes.map((i) => i.name), [indexes]);
-  const refreshLists = import_react6.useCallback(async () => {
+  const runSeq = import_react7.useRef(0);
+  const fieldNames = import_react7.useMemo(() => [...new Set(indexes.flatMap((i) => i.fields.map((f) => f.name)))], [indexes]);
+  const indexNames = import_react7.useMemo(() => indexes.map((i) => i.name), [indexes]);
+  const refreshLists = import_react7.useCallback(async () => {
     try {
       const [s, h] = await Promise.all([api.saved(), api.history()]);
       setSavedList(s.saved);
       setHistoryList(h.history);
     } catch {}
   }, []);
-  const fetchBaseEvents = import_react6.useCallback(async (q, range, offset) => {
+  const fetchBaseEvents = import_react7.useCallback(async (q, range, offset) => {
     const r = await api.search({
       query: q,
       from: range.from,
@@ -25066,7 +25166,7 @@ function SearchPage() {
     setBaseEvents(r);
     setBaseOffset(offset);
   }, []);
-  const run = import_react6.useCallback(async (range, offset = 0, q = query, auto = false) => {
+  const run = import_react7.useCallback(async (range, offset = 0, q = query, auto = false) => {
     const seq = ++runSeq.current;
     setLoading(true);
     setError(null);
@@ -25082,6 +25182,8 @@ function SearchPage() {
       if (seq !== runSeq.current)
         return;
       setResult(r);
+      if (!auto)
+        setSubmittedQuery(q);
       setEventsOffset(offset);
       setSelectedFields((prev) => prev.length > 0 && prev.every((f) => r.fields.includes(f)) ? prev : r.fields);
       setTab(r.kind === "stats" ? "stats" : r.kind === "timechart" ? "viz" : "events");
@@ -25109,7 +25211,7 @@ function SearchPage() {
         setLoading(false);
     }
   }, [query, fetchBaseEvents, refreshLists]);
-  import_react6.useEffect(() => {
+  import_react7.useEffect(() => {
     api.indexes().then((r) => setIndexes(r.indexes)).catch(() => setIndexes([]));
     run(rangeForPreset("24h"), 0, "index=blog");
   }, []);
@@ -25119,9 +25221,12 @@ function SearchPage() {
       return;
     if (typeof document !== "undefined" && document.hidden)
       return;
+    const q = autoRefreshQuery(query, submittedQuery);
+    if (q === null)
+      return;
     const range = rangeForPreset(period.preset);
     setPeriod(range);
-    run(range, 0, query, true);
+    run(range, 0, q, true);
   });
   const onRefreshSecChange = (sec) => {
     setRefreshSec(sec);
@@ -25137,9 +25242,9 @@ function SearchPage() {
     if (next < 0)
       return;
     if (result?.kind === "events") {
-      await run(period, next);
+      await run(period, next, submittedQuery);
     } else {
-      await fetchBaseEvents(query, period, next);
+      await fetchBaseEvents(submittedQuery, period, next);
     }
   };
   const onZoom = (from, to) => {
@@ -25181,7 +25286,7 @@ function SearchPage() {
     setSortState(null);
     run(period, 0, q);
   };
-  const statsItems = import_react6.useMemo(() => {
+  const statsItems = import_react7.useMemo(() => {
     if (result?.kind !== "stats" || !result.stats)
       return [];
     return result.stats.rows.map((r) => ({
@@ -25793,7 +25898,7 @@ function SearchPage() {
 }
 
 // client/src/Dashboards.tsx
-var import_react8 = __toESM(require_react(), 1);
+var import_react9 = __toESM(require_react(), 1);
 
 // src/vars.ts
 var VAR_RE = /\$([A-Za-z_][A-Za-z0-9_]*)\$/g;
@@ -25802,7 +25907,7 @@ function substituteVariables(query, values) {
 }
 
 // client/src/MonitorPanels.tsx
-var import_react7 = __toESM(require_react(), 1);
+var import_react8 = __toESM(require_react(), 1);
 
 // client/src/alertSound.ts
 var DEFAULT_ALERT_SOUND = {
@@ -26019,30 +26124,30 @@ function alertStateFor(alerts, metric, mount) {
   return s;
 }
 function useAlertSound() {
-  const [soundOn, setSoundOn] = import_react7.useState(false);
-  const [muted, setMuted] = import_react7.useState(false);
-  const audioRef = import_react7.useRef(null);
-  const playStateRef = import_react7.useRef({ ...INITIAL_SOUND_STATE });
-  const ensureCtx = import_react7.useCallback(() => {
+  const [soundOn, setSoundOn] = import_react8.useState(false);
+  const [muted, setMuted] = import_react8.useState(false);
+  const audioRef = import_react8.useRef(null);
+  const playStateRef = import_react8.useRef({ ...INITIAL_SOUND_STATE });
+  const ensureCtx = import_react8.useCallback(() => {
     if (!audioRef.current) {
       audioRef.current = new AudioContext;
     }
     audioRef.current.resume();
     return audioRef.current;
   }, []);
-  const enableSound = import_react7.useCallback((warnPattern) => {
+  const enableSound = import_react8.useCallback((warnPattern) => {
     const ctx = ensureCtx();
     setSoundOn(true);
     setMuted(false);
     playAlertPattern(ctx, warnPattern);
   }, [ensureCtx]);
-  const testSound = import_react7.useCallback((pattern) => {
+  const testSound = import_react8.useCallback((pattern) => {
     const ctx = ensureCtx();
     setSoundOn(true);
     setMuted(false);
     playAlertPattern(ctx, pattern);
   }, [ensureCtx]);
-  const playWorst = import_react7.useCallback((alerts, sound) => {
+  const playWorst = import_react8.useCallback((alerts, sound) => {
     if (alerts.length === 0) {
       playStateRef.current = { ...INITIAL_SOUND_STATE };
       return;
@@ -26102,14 +26207,14 @@ function toChartProps(points, rangeMs) {
   return { labels, series: [{ name: "", data }] };
 }
 function useMonitorData(range, tick, settings) {
-  const [data, setData] = import_react7.useState({
+  const [data, setData] = import_react8.useState({
     metrics: null,
     access: null,
     tail: null,
     error: null,
     updatedAt: null
   });
-  import_react7.useEffect(() => {
+  import_react8.useEffect(() => {
     if (!range)
       return;
     let cancelled = false;
@@ -26448,10 +26553,10 @@ function AlertSettingsEditor({
   settings,
   onSaved
 }) {
-  const [draft, setDraft] = import_react7.useState(() => structuredClone(settings));
-  const [saveMsg, setSaveMsg] = import_react7.useState(null);
-  const [saving, setSaving] = import_react7.useState(false);
-  import_react7.useEffect(() => {
+  const [draft, setDraft] = import_react8.useState(() => structuredClone(settings));
+  const [saveMsg, setSaveMsg] = import_react8.useState(null);
+  const [saving, setSaving] = import_react8.useState(false);
+  import_react8.useEffect(() => {
     setDraft(structuredClone(settings));
   }, [settings]);
   const updateRule = (idx, patch) => {
@@ -26469,7 +26574,7 @@ function AlertSettingsEditor({
     }));
     setSaveMsg(null);
   };
-  const previewCtxRef = import_react7.useRef(null);
+  const previewCtxRef = import_react8.useRef(null);
   const previewPattern = (id) => {
     if (!previewCtxRef.current) {
       previewCtxRef.current = new AudioContext;
@@ -27009,31 +27114,31 @@ function DashboardView({
   onBack,
   startInEdit
 }) {
-  const [dash, setDash] = import_react8.useState(null);
-  const [period, setPeriod] = import_react8.useState(null);
-  const [varValues, setVarValues] = import_react8.useState({});
-  const [options, setOptions] = import_react8.useState({});
-  const [panels, setPanels] = import_react8.useState({});
-  const [refreshSec, setRefreshSec] = import_react8.useState(0);
-  const [tick, setTick] = import_react8.useState(0);
-  const [loadError, setLoadError] = import_react8.useState(null);
-  const [editing, setEditing] = import_react8.useState(false);
-  const [editDef, setEditDef] = import_react8.useState(null);
-  const [savingEdit, setSavingEdit] = import_react8.useState(false);
-  const [showDashSettings, setShowDashSettings] = import_react8.useState(false);
-  const [newPanelId, setNewPanelId] = import_react8.useState(null);
-  const [layouts, setLayouts] = import_react8.useState(null);
-  const [layoutMsg, setLayoutMsg] = import_react8.useState(null);
+  const [dash, setDash] = import_react9.useState(null);
+  const [period, setPeriod] = import_react9.useState(null);
+  const [varValues, setVarValues] = import_react9.useState({});
+  const [options, setOptions] = import_react9.useState({});
+  const [panels, setPanels] = import_react9.useState({});
+  const [refreshSec, setRefreshSec] = import_react9.useState(0);
+  const [tick, setTick] = import_react9.useState(0);
+  const [loadError, setLoadError] = import_react9.useState(null);
+  const [editing, setEditing] = import_react9.useState(false);
+  const [editDef, setEditDef] = import_react9.useState(null);
+  const [savingEdit, setSavingEdit] = import_react9.useState(false);
+  const [showDashSettings, setShowDashSettings] = import_react9.useState(false);
+  const [newPanelId, setNewPanelId] = import_react9.useState(null);
+  const [layouts, setLayouts] = import_react9.useState(null);
+  const [layoutMsg, setLayoutMsg] = import_react9.useState(null);
   const editLayout = editing;
-  const gridRef = import_react8.useRef(null);
-  const dragRef = import_react8.useRef(null);
-  const pinchRef = import_react8.useRef(null);
-  const pointersRef = import_react8.useRef(new Map);
-  const [gridW, setGridW] = import_react8.useState(0);
-  const [narrow, setNarrow] = import_react8.useState(() => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(max-width: 760px)").matches);
-  const [menuFor, setMenuFor] = import_react8.useState(null);
-  const [panelDraft, setPanelDraft] = import_react8.useState(null);
-  import_react8.useEffect(() => {
+  const gridRef = import_react9.useRef(null);
+  const dragRef = import_react9.useRef(null);
+  const pinchRef = import_react9.useRef(null);
+  const pointersRef = import_react9.useRef(new Map);
+  const [gridW, setGridW] = import_react9.useState(0);
+  const [narrow, setNarrow] = import_react9.useState(() => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(max-width: 760px)").matches);
+  const [menuFor, setMenuFor] = import_react9.useState(null);
+  const [panelDraft, setPanelDraft] = import_react9.useState(null);
+  import_react9.useEffect(() => {
     if (typeof window === "undefined" || !window.matchMedia)
       return;
     const mq = window.matchMedia("(max-width: 760px)");
@@ -27042,7 +27147,7 @@ function DashboardView({
     mq.addEventListener?.("change", onChange);
     return () => mq.removeEventListener?.("change", onChange);
   }, []);
-  import_react8.useEffect(() => {
+  import_react9.useEffect(() => {
     const read = () => {
       const el = gridRef.current;
       if (el && el.clientWidth > 0)
@@ -27053,29 +27158,29 @@ function DashboardView({
     return () => window.removeEventListener("resize", read);
   }, [dash, editLayout]);
   const alertsEnabled = dash?.definition.alerts?.enabled === true;
-  const [alertSettings, setAlertSettings] = import_react8.useState(null);
-  const [showAlertSettings, setShowAlertSettings] = import_react8.useState(false);
+  const [alertSettings, setAlertSettings] = import_react9.useState(null);
+  const [showAlertSettings, setShowAlertSettings] = import_react9.useState(false);
   const sound = useAlertSound();
   const savedDef = dash?.definition ?? null;
   const def = editing && editDef ? editDef : savedDef;
   const hasMonitorPanels = !!def?.panels.some(isMonitorPanel);
   const needMonitor = hasMonitorPanels || alertsEnabled;
   const monData = useMonitorData(needMonitor && period ? { from: period.from, to: period.to } : null, tick, alertSettings);
-  const activeAlerts = import_react8.useMemo(() => {
+  const activeAlerts = import_react9.useMemo(() => {
     if (!alertsEnabled || !alertSettings || !monData.tail)
       return [];
     return evaluateAlerts(alertSettings, monData.tail);
   }, [alertsEnabled, alertSettings, monData.tail]);
-  const alertsRef = import_react8.useRef([]);
+  const alertsRef = import_react9.useRef([]);
   alertsRef.current = activeAlerts;
-  const soundSettingsRef = import_react8.useRef(alertSettings?.sound);
+  const soundSettingsRef = import_react9.useRef(alertSettings?.sound);
   soundSettingsRef.current = alertSettings?.sound;
-  import_react8.useEffect(() => {
+  import_react9.useEffect(() => {
     if (monData.updatedAt) {
       sound.playWorst(alertsRef.current, soundSettingsRef.current);
     }
   }, [monData.updatedAt]);
-  import_react8.useEffect(() => {
+  import_react9.useEffect(() => {
     api.dashboard(id).then(({ dashboard }) => {
       setDash(dashboard);
       setPeriod(rangeForPreset(dashboard.definition.defaultPeriod));
@@ -27089,14 +27194,14 @@ function DashboardView({
       }
     }).catch((e) => setLoadError(e instanceof ApiError ? e.message : "読み込みに失敗しました"));
   }, [id]);
-  import_react8.useEffect(() => {
+  import_react9.useEffect(() => {
     if (!alertsEnabled)
       return;
     api.alertSettings().then((r) => setAlertSettings(r.settings)).catch(() => {
       return;
     });
   }, [alertsEnabled]);
-  import_react8.useEffect(() => {
+  import_react9.useEffect(() => {
     if (!dash || !period)
       return;
     for (const v of dash.definition.variables) {
@@ -27113,7 +27218,7 @@ function DashboardView({
       }))).catch(() => setOptions((prev) => ({ ...prev, [v.name]: [] })));
     }
   }, [dash, period]);
-  const runOne = import_react8.useCallback((panel) => {
+  const runOne = import_react9.useCallback((panel) => {
     if (!period || isMonitorPanel(panel))
       return;
     const q = substituteVariables(panel.query, varValues);
@@ -27136,23 +27241,23 @@ function DashboardView({
       }
     })));
   }, [period, varValues]);
-  const defRef = import_react8.useRef(null);
+  const defRef = import_react9.useRef(null);
   defRef.current = def;
   const panelsKey = (def?.panels ?? []).map((p) => `${p.id}:${p.query}`).join("|");
-  const runPanels = import_react8.useCallback(() => {
+  const runPanels = import_react9.useCallback(() => {
     const d = defRef.current;
     if (!d)
       return;
     for (const panel of d.panels)
       runOne(panel);
   }, [runOne]);
-  const reloadPanel = import_react8.useCallback((panel) => {
+  const reloadPanel = import_react9.useCallback((panel) => {
     if (isMonitorPanel(panel))
       setTick((t) => t + 1);
     else
       runOne(panel);
   }, [runOne]);
-  const startEdit = import_react8.useCallback(() => {
+  const startEdit = import_react9.useCallback(() => {
     if (!dash)
       return;
     const clone = structuredClone(dash.definition);
@@ -27161,14 +27266,14 @@ function DashboardView({
     setEditing(true);
     setLayoutMsg(null);
   }, [dash]);
-  const autoEditRef = import_react8.useRef(!!startInEdit);
-  import_react8.useEffect(() => {
+  const autoEditRef = import_react9.useRef(!!startInEdit);
+  import_react9.useEffect(() => {
     if (autoEditRef.current && dash && !editing) {
       autoEditRef.current = false;
       startEdit();
     }
   }, [dash, editing, startEdit]);
-  const saveEdit = import_react8.useCallback(async () => {
+  const saveEdit = import_react9.useCallback(async () => {
     if (!dash || !editDef)
       return;
     setSavingEdit(true);
@@ -27196,7 +27301,7 @@ function DashboardView({
       setSavingEdit(false);
     }
   }, [dash, editDef, layouts]);
-  const cancelEdit = import_react8.useCallback(() => {
+  const cancelEdit = import_react9.useCallback(() => {
     setEditing(false);
     setEditDef(null);
     setLayouts(null);
@@ -27206,14 +27311,14 @@ function DashboardView({
     setLayoutMsg(null);
     setTick((t) => t + 1);
   }, []);
-  const openPanelEditor = import_react8.useCallback((panel) => {
+  const openPanelEditor = import_react9.useCallback((panel) => {
     if (!editing)
       startEdit();
     setShowDashSettings(false);
     setPanelDraft(structuredClone(panel));
     setMenuFor(null);
   }, [editing, startEdit]);
-  const closePanelEditor = import_react8.useCallback(() => {
+  const closePanelEditor = import_react9.useCallback(() => {
     if (panelDraft && newPanelId === panelDraft.id) {
       const pid = panelDraft.id;
       setEditDef((d) => d ? { ...d, panels: d.panels.filter((p) => p.id !== pid) } : d);
@@ -27228,14 +27333,14 @@ function DashboardView({
     setPanelDraft(null);
     setNewPanelId(null);
   }, [panelDraft, newPanelId]);
-  const applyPanelDraft = import_react8.useCallback(() => {
+  const applyPanelDraft = import_react9.useCallback(() => {
     if (!panelDraft)
       return;
     setEditDef((d) => d ? { ...d, panels: replacePanel(d.panels, panelDraft) } : d);
     setPanelDraft(null);
     setNewPanelId(null);
   }, [panelDraft]);
-  const deletePanelDraft = import_react8.useCallback(() => {
+  const deletePanelDraft = import_react9.useCallback(() => {
     if (!panelDraft)
       return;
     const pid = panelDraft.id;
@@ -27250,7 +27355,7 @@ function DashboardView({
     setPanelDraft(null);
     setNewPanelId(null);
   }, [panelDraft]);
-  const addPanel = import_react8.useCallback(() => {
+  const addPanel = import_react9.useCallback(() => {
     if (!editDef)
       return;
     const p = {
@@ -27274,7 +27379,7 @@ function DashboardView({
     setPanelDraft(structuredClone(p));
     setMenuFor(null);
   }, [editDef]);
-  import_react8.useEffect(() => {
+  import_react9.useEffect(() => {
     if (!panelDraft || isMonitorPanel(panelDraft))
       return;
     const orig = def?.panels.find((p) => p.id === panelDraft.id);
@@ -27284,7 +27389,7 @@ function DashboardView({
     const t = setTimeout(() => runOne(panelDraft), 600);
     return () => clearTimeout(t);
   }, [panelDraft, def, runOne]);
-  import_react8.useEffect(() => {
+  import_react9.useEffect(() => {
     runPanels();
   }, [runPanels, tick, panelsKey]);
   useAutoRefresh(refreshSec, () => {
@@ -27293,16 +27398,16 @@ function DashboardView({
     }
     setTick((t) => t + 1);
   });
-  const resolvedLayouts = import_react8.useMemo(() => def ? resolveLayouts(def.panels) : new Map, [def]);
+  const resolvedLayouts = import_react9.useMemo(() => def ? resolveLayouts(def.panels) : new Map, [def]);
   const currentLayouts = layouts ?? resolvedLayouts;
-  const viewPanels = import_react8.useMemo(() => {
+  const viewPanels = import_react9.useMemo(() => {
     if (!def)
       return [];
     if (!panelDraft)
       return def.panels;
     return replacePanel(def.panels, panelDraft);
   }, [def, panelDraft]);
-  const fallbackSize = import_react8.useCallback((panel, l) => {
+  const fallbackSize = import_react9.useCallback((panel, l) => {
     const headH = isMonitorPanel(panel) ? 23 : 39;
     if (narrow && !editLayout) {
       const cellH = panel.kind === "kpi" ? 150 : 250;
@@ -27319,7 +27424,7 @@ function DashboardView({
       h: Math.max(16, Math.round(cellH - 14 - headH - 4))
     };
   }, [gridW, narrow, editLayout]);
-  const applyLayout = import_react8.useCallback((panelId, next, minW, minH) => {
+  const applyLayout = import_react9.useCallback((panelId, next, minW, minH) => {
     const clamped = clampLayout(next, minW, minH);
     setLayouts((prev) => {
       const base = prev ?? resolvedLayouts;
@@ -27329,7 +27434,7 @@ function DashboardView({
       return reflowLayouts(m, order, panelId);
     });
   }, [def, resolvedLayouts]);
-  const cellSize = import_react8.useCallback(() => {
+  const cellSize = import_react9.useCallback(() => {
     const el = gridRef.current;
     return {
       w: el ? (el.clientWidth + GAP) / GRID_COLS : 60,
@@ -28354,10 +28459,10 @@ var BLANK = {
   defaultPeriod: "24h"
 };
 function DashboardsPage() {
-  const [mode, setMode] = import_react8.useState({ kind: "list" });
-  const [list, setList] = import_react8.useState([]);
-  const [error, setError] = import_react8.useState(null);
-  const refresh = import_react8.useCallback(async () => {
+  const [mode, setMode] = import_react9.useState({ kind: "list" });
+  const [list, setList] = import_react9.useState([]);
+  const [error, setError] = import_react9.useState(null);
+  const refresh = import_react9.useCallback(async () => {
     try {
       const r = await api.dashboards();
       setList(r.dashboards);
@@ -28365,7 +28470,7 @@ function DashboardsPage() {
       setError(e instanceof ApiError ? e.message : "読み込みに失敗しました");
     }
   }, []);
-  import_react8.useEffect(() => {
+  import_react9.useEffect(() => {
     if (mode.kind === "list")
       refresh();
   }, [mode, refresh]);
@@ -28491,18 +28596,18 @@ var REASON_MESSAGES = {
   unavailable: "認証基盤（ブログDB）に接続できません。時間をおいて開き直してください。"
 };
 function App() {
-  const [user, setUser] = import_react9.useState(null);
-  const [reason, setReason] = import_react9.useState(null);
-  const [loading, setLoading] = import_react9.useState(true);
-  const [view, setView] = import_react9.useState("search");
-  import_react9.useEffect(() => {
+  const [user, setUser] = import_react10.useState(null);
+  const [reason, setReason] = import_react10.useState(null);
+  const [loading, setLoading] = import_react10.useState(true);
+  const [view, setView] = import_react10.useState("search");
+  import_react10.useEffect(() => {
     const dark = !!user && view === "dashboards";
     document.body.classList.toggle("dash-dark", dark);
     return () => {
       document.body.classList.remove("dash-dark");
     };
   }, [user, view]);
-  import_react9.useEffect(() => {
+  import_react10.useEffect(() => {
     api.me().then((u) => setUser(u)).catch((e) => {
       setReason(e instanceof ApiError && e.reason ? e.reason : "no-session");
     }).finally(() => setLoading(false));
