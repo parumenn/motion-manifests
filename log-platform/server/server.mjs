@@ -1744,6 +1744,22 @@ function clampInt(v, min, max) {
     return null;
   return Math.min(max, Math.max(min, Math.round(n)));
 }
+var MAP_COLOR_PALETTE = [
+  "#6366F1",
+  "#22D3EE",
+  "#34D399",
+  "#FBBF24",
+  "#FB7185",
+  "#A78BFA",
+  "#38BDF8",
+  "#A3E635",
+  "#94A3B8"
+];
+function sanitizeMapColor(input) {
+  if (typeof input !== "string")
+    return;
+  return MAP_COLOR_PALETTE.find((c) => c.toLowerCase() === input.trim().toLowerCase());
+}
 function validateKpiRanges(input) {
   if (!Array.isArray(input))
     return;
@@ -1800,6 +1816,9 @@ function validateDashboardDefinition(def) {
       mapMode: pp.mapMode === "bubble" || pp.mapMode === "pie" || pp.mapMode === "arc" ? pp.mapMode : undefined,
       mapArcs: typeof pp.mapArcs === "boolean" ? pp.mapArcs : undefined,
       mapLegend: typeof pp.mapLegend === "boolean" ? pp.mapLegend : undefined,
+      mapColor: sanitizeMapColor(pp.mapColor),
+      mapZoomButtons: typeof pp.mapZoomButtons === "boolean" ? pp.mapZoomButtons : undefined,
+      hideHeader: typeof pp.hideHeader === "boolean" ? pp.hideHeader : undefined,
       kind,
       metric,
       mount: typeof pp.mount === "string" && pp.mount ? pp.mount : undefined,
@@ -2109,7 +2128,9 @@ function validateAlertSettings(input) {
       warn,
       crit,
       durationMin,
-      enabled: rr.enabled !== false
+      enabled: rr.enabled !== false,
+      repeat: ALERT_REPEATS.includes(rr.repeat) ? rr.repeat : undefined,
+      pattern: ALERT_PATTERNS.includes(rr.pattern) ? rr.pattern : undefined
     };
   });
   const sound = normalizeSound(input.sound);

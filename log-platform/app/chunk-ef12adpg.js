@@ -24647,6 +24647,56 @@ function bubbleRadius(total, maxTotal) {
     return 0;
   return 4 + 20 * Math.sqrt(total / maxTotal);
 }
+var MAP_BUBBLE_CORE_R = 13;
+var MAP_BUBBLE_RING_R = 17;
+function mixWithWhite(hex, ratio) {
+  const n = parseInt(hex.slice(1), 16);
+  const mix = (c) => Math.round(c + (255 - c) * ratio);
+  const r = mix(n >> 16 & 255);
+  const g = mix(n >> 8 & 255);
+  const b = mix(n & 255);
+  return `#${(r << 16 | g << 8 | b).toString(16).padStart(6, "0")}`;
+}
+function mixWithBlack(hex, ratio) {
+  const n = parseInt(hex.slice(1), 16);
+  const mix = (c) => Math.round(c * (1 - ratio));
+  const r = mix(n >> 16 & 255);
+  const g = mix(n >> 8 & 255);
+  const b = mix(n & 255);
+  return `#${(r << 16 | g << 8 | b).toString(16).padStart(6, "0")}`;
+}
+function lerpColor(a, b, t) {
+  const na = parseInt(a.slice(1), 16);
+  const nb = parseInt(b.slice(1), 16);
+  const ch = (x, y) => Math.round(x + (y - x) * t);
+  const r = ch(na >> 16 & 255, nb >> 16 & 255);
+  const g = ch(na >> 8 & 255, nb >> 8 & 255);
+  const bl = ch(na & 255, nb & 255);
+  return `#${(r << 16 | g << 8 | bl).toString(16).padStart(6, "0")}`;
+}
+function bubbleIntensity(total, maxTotal) {
+  if (total <= 0 || maxTotal <= 0)
+    return 0;
+  return Math.min(1, Math.sqrt(total / maxTotal));
+}
+function bubbleRampColor(base, t) {
+  const c = Math.min(1, Math.max(0, t));
+  const pale = mixWithWhite(base, 0.78);
+  const deep = mixWithBlack(base, 0.28);
+  return c <= 0.5 ? lerpColor(pale, base, c * 2) : lerpColor(base, deep, (c - 0.5) * 2);
+}
+function bubbleCountLabel(total) {
+  const n = Math.max(0, Math.round(total));
+  const grouped = n.toLocaleString("en-US");
+  if (grouped.length <= 6)
+    return grouped;
+  if (n >= 1e6) {
+    const v = n / 1e6;
+    return `${v >= 100 ? Math.round(v) : Math.round(v * 10) / 10}M`;
+  }
+  const v = n / 1000;
+  return `${v >= 100 ? Math.round(v) : Math.round(v * 10) / 10}k`;
+}
 function arcPath(x1, y1, x2, y2) {
   const mx = (x1 + x2) / 2;
   const my = (y1 + y2) / 2;
@@ -24940,22 +24990,6 @@ var SERIES_COLORS = [
   "#A3E635",
   "#94A3B8"
 ];
-function mixWithWhite(hex, ratio) {
-  const n = parseInt(hex.slice(1), 16);
-  const mix = (c) => Math.round(c + (255 - c) * ratio);
-  const r = mix(n >> 16 & 255);
-  const g = mix(n >> 8 & 255);
-  const b = mix(n & 255);
-  return `#${(r << 16 | g << 8 | b).toString(16).padStart(6, "0")}`;
-}
-function mixWithBlack(hex, ratio) {
-  const n = parseInt(hex.slice(1), 16);
-  const mix = (c) => Math.round(c * (1 - ratio));
-  const r = mix(n >> 16 & 255);
-  const g = mix(n >> 8 & 255);
-  const b = mix(n & 255);
-  return `#${(r << 16 | g << 8 | b).toString(16).padStart(6, "0")}`;
-}
 function colorAt(i) {
   const base = SERIES_COLORS[i % SERIES_COLORS.length];
   const cycle = Math.floor(i / SERIES_COLORS.length);
@@ -25330,6 +25364,38 @@ function truncatePieLabel(label, max = 12) {
   const chars = [...label];
   return chars.length > max ? `${chars.slice(0, max - 1).join("")}…` : label;
 }
+var PIE_CALLOUT_RESERVE = 126;
+var PIE_MAX_PAD = 8;
+function pieGeometry(opts) {
+  const anyCallout = opts.hasCalloutLeft || opts.hasCalloutRight;
+  const legacy = {
+    viewBox: anyCallout ? "-102 -6 404 212" : "0 0 200 200",
+    cx: 100,
+    cy: 100,
+    R: 84,
+    labelMinY: 8,
+    labelMaxY: 192,
+    labelGap: 13
+  };
+  if (!opts.fill || !opts.solo || opts.width <= 0 || opts.height <= 0) {
+    return legacy;
+  }
+  const left = opts.hasCalloutLeft ? PIE_CALLOUT_RESERVE : 0;
+  const right = opts.hasCalloutRight ? PIE_CALLOUT_RESERVE : 0;
+  const spaceX = opts.width - left - right;
+  const D = Math.min(opts.height - PIE_MAX_PAD * 2, spaceX - PIE_MAX_PAD);
+  if (D < 70)
+    return legacy;
+  return {
+    viewBox: `0 0 ${opts.width} ${opts.height}`,
+    cx: left + spaceX / 2,
+    cy: opts.height / 2,
+    R: D / 2,
+    labelMinY: 10,
+    labelMaxY: opts.height - 10,
+    labelGap: 13
+  };
+}
 function PieChart({
   items,
   fill,
@@ -25340,18 +25406,38 @@ function PieChart({
   const slices = pieSlices(items, topN);
   const total = Math.max(1, slices.reduce((s, i) => s + i.value, 0));
   const uid = import_react5.useId().replace(/[^a-zA-Z0-9]/g, "");
-  const R = 84;
+  const solo = pieLabels !== "legend";
+  const [wrapRef, wrapSize] = useMeasure();
+  let accA = 0;
+  const angles = slices.map((s) => {
+    const start = accA / total * Math.PI * 2;
+    accA += s.value;
+    const end = accA / total * Math.PI * 2;
+    const mid = (start + end) / 2;
+    return {
+      start,
+      end,
+      mid,
+      side: Math.sin(mid) >= 0 ? "right" : "left",
+      placement: pieLabelPlacement(pieLabels, s.pct)
+    };
+  });
+  const geo = pieGeometry({
+    fill,
+    solo,
+    width: wrapSize.w,
+    height: wrapSize.h,
+    hasCalloutLeft: angles.some((a) => a.placement === "callout" && a.side === "left"),
+    hasCalloutRight: angles.some((a) => a.placement === "callout" && a.side === "right")
+  });
+  const { cx: CX, cy: CY, R } = geo;
   const IR = pieStyle === "donut" ? R * 0.62 : 0;
-  const C = 100;
   const pt = (a, r) => [
-    C + r * Math.sin(a),
-    C - r * Math.cos(a)
+    CX + r * Math.sin(a),
+    CY - r * Math.cos(a)
   ];
-  let acc = 0;
   const arcs = slices.map((s, i) => {
-    const start = acc / total * Math.PI * 2;
-    acc += s.value;
-    const end = acc / total * Math.PI * 2;
+    const { start, end, mid, side, placement } = angles[i];
     const large = end - start > Math.PI ? 1 : 0;
     const full = slices.length === 1 || s.value === total;
     const [x1, y1] = pt(start, R);
@@ -25360,11 +25446,10 @@ function PieChart({
     if (pieStyle === "donut") {
       const [ix1, iy1] = pt(start, IR);
       const [ix2, iy2] = pt(end, IR);
-      d = full ? `M ${C} ${C - R} A ${R} ${R} 0 1 1 ${C - 0.01} ${C - R} L ${C - 0.01} ${C - IR} A ${IR} ${IR} 0 1 0 ${C} ${C - IR} Z` : `M ${x1} ${y1} A ${R} ${R} 0 ${large} 1 ${x2} ${y2} L ${ix2} ${iy2} A ${IR} ${IR} 0 ${large} 0 ${ix1} ${iy1} Z`;
+      d = full ? `M ${CX} ${CY - R} A ${R} ${R} 0 1 1 ${CX - 0.01} ${CY - R} L ${CX - 0.01} ${CY - IR} A ${IR} ${IR} 0 1 0 ${CX} ${CY - IR} Z` : `M ${x1} ${y1} A ${R} ${R} 0 ${large} 1 ${x2} ${y2} L ${ix2} ${iy2} A ${IR} ${IR} 0 ${large} 0 ${ix1} ${iy1} Z`;
     } else {
-      d = full ? `M ${C} ${C - R} A ${R} ${R} 0 1 1 ${C - 0.01} ${C - R} Z` : `M ${C} ${C} L ${x1} ${y1} A ${R} ${R} 0 ${large} 1 ${x2} ${y2} Z`;
+      d = full ? `M ${CX} ${CY - R} A ${R} ${R} 0 1 1 ${CX - 0.01} ${CY - R} Z` : `M ${CX} ${CY} L ${x1} ${y1} A ${R} ${R} 0 ${large} 1 ${x2} ${y2} Z`;
     }
-    const mid = (start + end) / 2;
     const labelR = pieStyle === "donut" ? (R + IR) / 2 : R * 0.62;
     const [lx, ly] = pt(mid, labelR);
     const [ox, oy] = pt(mid, R * 1.02);
@@ -25372,12 +25457,12 @@ function PieChart({
       ...s,
       d,
       gid: `pie-g-${uid}-${i}`,
-      placement: pieLabelPlacement(pieLabels, s.pct),
+      placement,
       lx,
       ly,
       ox,
       oy,
-      side: Math.sin(mid) >= 0 ? "right" : "left",
+      side,
       textColor: isLightColor(s.color) ? "#16232e" : "#ffffff"
     };
   });
@@ -25385,25 +25470,24 @@ function PieChart({
   const calloutY = new Map;
   for (const side of ["left", "right"]) {
     const sideArcs = callouts.filter((a) => a.side === side);
-    const ys = layoutCalloutLabels(sideArcs.map((a) => a.oy), 13, 8, 192);
+    const ys = layoutCalloutLabels(sideArcs.map((a) => a.oy), geo.labelGap, geo.labelMinY, geo.labelMaxY);
     sideArcs.forEach((a, k) => calloutY.set(arcs.indexOf(a), ys[k]));
   }
-  const solo = pieLabels !== "legend";
   const center = pieStyle === "donut" ? donutCenter(slices) : null;
-  const viewBox = solo ? callouts.length > 0 ? "-102 -6 404 212" : "0 0 200 200" : "0 0 200 200";
   return /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("div", {
+    ref: wrapRef,
     className: `pie-wrap${fill ? " fill" : ""}${solo ? " solo" : ""}`,
     children: [
       /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("svg", {
-        viewBox,
+        viewBox: geo.viewBox,
         className: "chart pie",
         children: [
           /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("defs", {
             children: arcs.map((a) => /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("radialGradient", {
               id: a.gid,
               gradientUnits: "userSpaceOnUse",
-              cx: C,
-              cy: C - R * 0.3,
+              cx: CX,
+              cy: CY - R * 0.3,
               r: R * 1.25,
               children: [
                 /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("stop", {
@@ -25489,7 +25573,7 @@ function PieChart({
             if (a.placement !== "callout")
               return null;
             const ly = calloutY.get(i) ?? a.oy;
-            const elbowX = a.side === "right" ? C + R + 12 : C - R - 12;
+            const elbowX = a.side === "right" ? CX + R + 12 : CX - R - 12;
             const textX = a.side === "right" ? elbowX + 5 : elbowX - 5;
             return /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("g", {
               children: [
@@ -25520,8 +25604,8 @@ function PieChart({
             fill: "var(--ink)",
             children: [
               /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("tspan", {
-                x: C,
-                y: C - 2,
+                x: CX,
+                y: CY - 2,
                 fontSize: 24,
                 fontWeight: 700,
                 children: [
@@ -25530,15 +25614,15 @@ function PieChart({
                 ]
               }, undefined, true, undefined, this),
               /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("tspan", {
-                x: C,
-                y: C + 15,
+                x: CX,
+                y: CY + 15,
                 fontSize: 10.5,
                 fill: "var(--muted)",
                 children: truncatePieLabel(center.topLabel || "(空)", 14)
               }, undefined, false, undefined, this),
               /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("tspan", {
-                x: C,
-                y: C + 29,
+                x: CX,
+                y: CY + 29,
                 fontSize: 9.5,
                 fill: "var(--muted)",
                 children: [
@@ -25609,7 +25693,9 @@ function MapChart({
   mode: modeProp,
   arcs: arcsProp,
   controls = true,
-  legend = true
+  legend = true,
+  baseColor = SERIES_COLORS[0],
+  zoomButtons = true
 }) {
   const data = buildMapData(items);
   const uid = import_react5.useId().replace(/[^a-zA-Z0-9]/g, "");
@@ -25718,7 +25804,47 @@ function MapChart({
     const r = bubbleRadius(b.total, maxTotal);
     const topColorIdx = data.pie ? b.parts[0]?.colorIndex ?? 0 : 0;
     let body;
-    if (mode === "pie" && data.pie && b.parts.length > 1 && r >= 7) {
+    if (!data.pie) {
+      const t = bubbleIntensity(b.total, maxTotal);
+      const col = bubbleRampColor(baseColor, t);
+      const label = bubbleCountLabel(b.total);
+      const fontSize = label.length <= 2 ? 9 : label.length === 3 ? 8.4 : label.length === 4 ? 7.6 : label.length === 5 ? 6.9 : 6.2;
+      body = /* @__PURE__ */ jsx_dev_runtime5.jsxDEV(jsx_dev_runtime5.Fragment, {
+        children: [
+          /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("circle", {
+            cx: b.x,
+            cy: b.y,
+            r: MAP_BUBBLE_RING_R,
+            className: "map-bubble-ring",
+            style: { animationDelay: `${Math.min(i * 35, 500)}ms` },
+            fill: "none",
+            stroke: col,
+            strokeWidth: 1.6,
+            opacity: 0.3 + 0.6 * t
+          }, undefined, false, undefined, this),
+          /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("circle", {
+            cx: b.x,
+            cy: b.y,
+            r: MAP_BUBBLE_CORE_R,
+            fill: col,
+            fillOpacity: 0.94,
+            stroke: "rgba(255,255,255,0.5)",
+            strokeWidth: 0.8
+          }, undefined, false, undefined, this),
+          /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("text", {
+            x: b.x,
+            y: b.y,
+            textAnchor: "middle",
+            dominantBaseline: "central",
+            fontSize,
+            fontWeight: 700,
+            fill: isLightColor(col) ? "#16232e" : "#ffffff",
+            style: { pointerEvents: "none" },
+            children: label
+          }, undefined, false, undefined, this)
+        ]
+      }, undefined, true, undefined, this);
+    } else if (mode === "pie" && b.parts.length > 1 && r >= 7) {
       let acc = 0;
       body = /* @__PURE__ */ jsx_dev_runtime5.jsxDEV(jsx_dev_runtime5.Fragment, {
         children: [
@@ -25774,6 +25900,8 @@ function MapChart({
   };
   const drawBubbles = [...data.bubbles].sort((a, b) => b.total - a.total);
   const ranking = data.bubbles.slice(0, 8);
+  const minTotal = data.bubbles.length > 0 ? Math.min(...data.bubbles.map((b) => b.total)) : 0;
+  const scaleBar = !data.pie ? `linear-gradient(90deg, ${bubbleRampColor(baseColor, 0)}, ${bubbleRampColor(baseColor, 0.5)}, ${bubbleRampColor(baseColor, 1)})` : null;
   return /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("div", {
     className: `map-wrap${fill ? " fill" : ""}`,
     children: [
@@ -25888,7 +26016,7 @@ function MapChart({
                       }, undefined, false, undefined, this),
                       arcs.map((b) => {
                         const topCi = data.pie ? b.parts[0]?.colorIndex ?? 0 : 0;
-                        const col = gradColor(topCi);
+                        const col = data.pie ? gradColor(topCi) : bubbleRampColor(baseColor, bubbleIntensity(b.total, maxTotal));
                         const wdt = 0.8 + 3.2 * Math.sqrt(b.total / maxTotal);
                         const d = arcPath(b.x, b.y, target.x, target.y);
                         return /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("g", {
@@ -25922,6 +26050,7 @@ function MapChart({
                     children: [
                       arcs.map((b) => {
                         const topCi = data.pie ? b.parts[0]?.colorIndex ?? 0 : 0;
+                        const dotCol = data.pie ? gradColor(topCi) : bubbleRampColor(baseColor, bubbleIntensity(b.total, maxTotal));
                         return /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("g", {
                           className: "map-bubble",
                           onClick: () => setSelected(b.code),
@@ -25933,7 +26062,7 @@ function MapChart({
                               cx: b.x,
                               cy: b.y,
                               r: 3.4,
-                              fill: gradColor(topCi),
+                              fill: dotCol,
                               stroke: "rgba(255,255,255,0.6)",
                               strokeWidth: 0.8
                             }, undefined, false, undefined, this)
@@ -25947,7 +26076,7 @@ function MapChart({
                   }, undefined, false, undefined, this)
                 ]
               }, undefined, true, undefined, this),
-              /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("div", {
+              zoomButtons && /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("div", {
                 className: "map-zoom",
                 role: "group",
                 "aria-label": "ズーム",
@@ -26019,6 +26148,31 @@ function MapChart({
               " 件",
               data.unknown.length > 0 && `（うち位置不明 ${data.unknown.reduce((s, u) => s + u.total, 0).toLocaleString()} 件）`
             ]
+          }, undefined, true, undefined, this),
+          !legend && scaleBar && /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("div", {
+            className: "map-scale map-scale-footer",
+            children: [
+              /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("span", {
+                className: "map-scale-cap",
+                children: "色の濃さ＝件数"
+              }, undefined, false, undefined, this),
+              /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("div", {
+                className: "map-scale-bar",
+                style: { background: scaleBar }
+              }, undefined, false, undefined, this),
+              /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("span", {
+                children: [
+                  "少 ",
+                  minTotal.toLocaleString()
+                ]
+              }, undefined, true, undefined, this),
+              /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("span", {
+                children: [
+                  "多 ",
+                  maxTotal.toLocaleString()
+                ]
+              }, undefined, true, undefined, this)
+            ]
           }, undefined, true, undefined, this)
         ]
       }, undefined, true, undefined, this),
@@ -26089,7 +26243,41 @@ function MapChart({
                     ]
                   }, undefined, true, undefined, this)
                 }, b.code, false, undefined, this))
-              }, undefined, false, undefined, this)
+              }, undefined, false, undefined, this),
+              scaleBar && /* @__PURE__ */ jsx_dev_runtime5.jsxDEV(jsx_dev_runtime5.Fragment, {
+                children: [
+                  /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("h4", {
+                    className: "map-side-head",
+                    children: "件数（色の濃さ）"
+                  }, undefined, false, undefined, this),
+                  /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("div", {
+                    className: "map-scale",
+                    children: [
+                      /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("div", {
+                        className: "map-scale-bar",
+                        style: { background: scaleBar }
+                      }, undefined, false, undefined, this),
+                      /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("div", {
+                        className: "map-scale-labels",
+                        children: [
+                          /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("span", {
+                            children: [
+                              "少 ",
+                              minTotal.toLocaleString()
+                            ]
+                          }, undefined, true, undefined, this),
+                          /* @__PURE__ */ jsx_dev_runtime5.jsxDEV("span", {
+                            children: [
+                              "多 ",
+                              maxTotal.toLocaleString()
+                            ]
+                          }, undefined, true, undefined, this)
+                        ]
+                      }, undefined, true, undefined, this)
+                    ]
+                  }, undefined, true, undefined, this)
+                ]
+              }, undefined, true, undefined, this)
             ]
           }, undefined, true, undefined, this),
           data.pie && data.legend.length > 0 && /* @__PURE__ */ jsx_dev_runtime5.jsxDEV(jsx_dev_runtime5.Fragment, {
@@ -26407,29 +26595,105 @@ function playAlertPattern(ctx, id, volumeScale = 1) {
   }
 }
 var INITIAL_SOUND_STATE = {
-  lastPlayedAt: 0,
-  lastKey: null
+  firstSeenAt: {},
+  lastPlayedAt: {},
+  lastPlayedSeverity: {},
+  playedOnce: {}
 };
 var REPEAT_INTERVAL_MS = {
   "1min": 60000,
   "5min": 300000
 };
-function soundDecision(state, alerts, sound, now) {
-  if (alerts.length === 0)
-    return null;
-  const severity = alerts.some((a) => a.severity === "crit") ? "crit" : "warn";
-  const key = `${severity}:${alerts.map((a) => a.ruleId).sort().join(",")}`;
-  if (sound.repeat === "every")
-    return { severity, key };
-  if (state.lastKey !== key)
-    return { severity, key };
-  if (sound.repeat === "once")
-    return null;
-  const interval = REPEAT_INTERVAL_MS[sound.repeat];
-  if (interval !== undefined && now - state.lastPlayedAt >= interval) {
-    return { severity, key };
+function effectiveRuleRepeat(rule, sound) {
+  return rule?.repeat && rule.repeat !== "inherit" ? rule.repeat : sound.repeat;
+}
+function effectiveRulePattern(rule, severity, sound) {
+  return rule?.pattern && rule.pattern !== "inherit" ? rule.pattern : patternForSeverity(sound, severity);
+}
+function representativeAlert(alerts, firstSeenAt) {
+  let best = null;
+  for (const a of alerts) {
+    if (!best) {
+      best = a;
+      continue;
+    }
+    const rank = (s) => s === "crit" ? 2 : 1;
+    if (rank(a.severity) > rank(best.severity)) {
+      best = a;
+    } else if (rank(a.severity) === rank(best.severity) && (firstSeenAt[a.ruleId] ?? Number.POSITIVE_INFINITY) < (firstSeenAt[best.ruleId] ?? Number.POSITIVE_INFINITY)) {
+      best = a;
+    }
   }
-  return null;
+  return best;
+}
+function soundDecision(state, alerts, sound, now) {
+  if (alerts.length === 0) {
+    return {
+      decision: null,
+      state: {
+        firstSeenAt: {},
+        lastPlayedAt: {},
+        lastPlayedSeverity: {},
+        playedOnce: {}
+      }
+    };
+  }
+  const firing = new Set(alerts.map((a) => a.ruleId));
+  const firstSeenAt = {};
+  const lastPlayedAt = {};
+  const lastPlayedSeverity = {};
+  const playedOnce = {};
+  for (const id of firing) {
+    firstSeenAt[id] = state.firstSeenAt[id] ?? now;
+    if (state.lastPlayedAt[id] !== undefined) {
+      lastPlayedAt[id] = state.lastPlayedAt[id];
+    }
+    if (state.lastPlayedSeverity[id] !== undefined) {
+      lastPlayedSeverity[id] = state.lastPlayedSeverity[id];
+    }
+  }
+  for (const [k, v] of Object.entries(state.playedOnce)) {
+    if (firing.has(k.slice(k.indexOf(":") + 1)))
+      playedOnce[k] = v;
+  }
+  const next = {
+    firstSeenAt,
+    lastPlayedAt,
+    lastPlayedSeverity,
+    playedOnce
+  };
+  const rep = representativeAlert(alerts, firstSeenAt);
+  if (!rep)
+    return { decision: null, state: next };
+  const repeat = effectiveRuleRepeat(rep.rule, sound);
+  const pattern = effectiveRulePattern(rep.rule, rep.severity, sound);
+  const key = `${rep.severity}:${rep.ruleId}`;
+  let play = false;
+  if (repeat === "every") {
+    play = true;
+  } else if (repeat === "once") {
+    play = !playedOnce[key];
+  } else {
+    const interval = REPEAT_INTERVAL_MS[repeat];
+    const last = lastPlayedAt[rep.ruleId];
+    const escalated = rep.severity === "crit" && last !== undefined && state.lastPlayedSeverity[rep.ruleId] !== "crit";
+    play = last === undefined || escalated || interval !== undefined && now - last >= interval;
+  }
+  if (!play)
+    return { decision: null, state: next };
+  next.lastPlayedAt[rep.ruleId] = now;
+  next.lastPlayedSeverity[rep.ruleId] = rep.severity;
+  next.playedOnce[key] = true;
+  return {
+    decision: {
+      ruleId: rep.ruleId,
+      severity: rep.severity,
+      pattern,
+      repeat,
+      key
+    },
+    state: next
+  };
 }
 function patternForSeverity(sound, severity) {
   return severity === "crit" ? sound.critPattern : sound.warnPattern;
@@ -26600,14 +26864,15 @@ function useAlertSound() {
     });
     if (eff.muted || eff.volume <= 0)
       return;
-    const decision = soundDecision(playStateRef.current, alerts.map((a) => ({ ruleId: a.rule.id, severity: a.severity })), settings, Date.now());
+    const { decision, state: nextState } = soundDecision(playStateRef.current, alerts.map((a) => ({
+      ruleId: a.rule.id,
+      severity: a.severity,
+      rule: a.rule
+    })), settings, Date.now());
+    playStateRef.current = nextState;
     if (!decision)
       return;
-    playStateRef.current = {
-      lastPlayedAt: Date.now(),
-      lastKey: decision.key
-    };
-    playAlertPattern(ctx, patternForSeverity(settings, decision.severity), eff.volume);
+    playAlertPattern(ctx, decision.pattern, eff.volume);
   }, [soundOn, muted, unlocked]);
   const arm = soundArmState({ on: soundOn, muted }, unlocked);
   return {
@@ -27078,6 +27343,12 @@ function AlertSettingsEditor({
                 /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("th", {
                   children: "継続（分）"
                 }, undefined, false, undefined, this),
+                /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("th", {
+                  children: "繰り返し"
+                }, undefined, false, undefined, this),
+                /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("th", {
+                  children: "音"
+                }, undefined, false, undefined, this),
                 /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("th", {}, undefined, false, undefined, this)
               ]
             }, undefined, true, undefined, this)
@@ -27151,6 +27422,57 @@ function AlertSettingsEditor({
                   }, undefined, false, undefined, this)
                 }, undefined, false, undefined, this),
                 /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("td", {
+                  children: /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("select", {
+                    value: r.repeat ?? "inherit",
+                    onChange: (e) => updateRule(i, {
+                      repeat: e.target.value === "inherit" ? undefined : e.target.value
+                    }),
+                    children: [
+                      /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("option", {
+                        value: "inherit",
+                        children: "全体設定に従う"
+                      }, undefined, false, undefined, this),
+                      ALERT_REPEAT_META.map((x) => /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("option", {
+                        value: x.id,
+                        children: x.label
+                      }, x.id, false, undefined, this))
+                    ]
+                  }, undefined, true, undefined, this)
+                }, undefined, false, undefined, this),
+                /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("td", {
+                  children: [
+                    /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("select", {
+                      value: r.pattern ?? "inherit",
+                      onChange: (e) => updateRule(i, {
+                        pattern: e.target.value === "inherit" ? undefined : e.target.value
+                      }),
+                      children: [
+                        /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("option", {
+                          value: "inherit",
+                          children: "全体設定に従う"
+                        }, undefined, false, undefined, this),
+                        /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("option", {
+                          value: "bell",
+                          children: "ベル"
+                        }, undefined, false, undefined, this),
+                        /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("option", {
+                          value: "rise",
+                          children: "上昇"
+                        }, undefined, false, undefined, this),
+                        /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("option", {
+                          value: "trill",
+                          children: "トリル"
+                        }, undefined, false, undefined, this)
+                      ]
+                    }, undefined, true, undefined, this),
+                    r.pattern && /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("button", {
+                      type: "button",
+                      onClick: () => previewPattern(r.pattern),
+                      children: "試聴"
+                    }, undefined, false, undefined, this)
+                  ]
+                }, undefined, true, undefined, this),
+                /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("td", {
                   children: /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("button", {
                     type: "button",
                     onClick: () => setDraft((d) => ({
@@ -27165,6 +27487,10 @@ function AlertSettingsEditor({
           }, undefined, false, undefined, this)
         ]
       }, undefined, true, undefined, this),
+      /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("p", {
+        className: "mon-note-inline",
+        children: "繰り返しと音はルールごとに上書きできます。音をルールに設定すると、そのルールでは警告・危険の両方にその音を使います（深刻度で音を変えたい場合は「全体設定に従う」のままにしてください）。複数のルールが同時に発報しているときは、最も深刻なルール（同じ深刻度では発報が早いルール）の設定で鳴らします。"
+      }, undefined, false, undefined, this),
       /* @__PURE__ */ jsx_dev_runtime6.jsxDEV("h4", {
         className: "mon-settings-subtitle",
         children: "アラート音（警告と危険で別々に選べます。復旧時の音はありません）"
@@ -28529,6 +28855,34 @@ function dragCandidate(orig, mode, dxPx, dyPx, cellW, cellH) {
   return { ...orig, w: orig.w + dx, h: orig.h + dy };
 }
 
+// client/src/autoScroll.ts
+var AUTO_SCROLL_VIEWPORTS_PER_SEC = 1 / 8;
+var AUTO_SCROLL_PAUSE_BOTTOM_MS = 3000;
+var AUTO_SCROLL_PAUSE_TOP_MS = 2000;
+function initialAutoScrollState(y, now) {
+  return { phase: "down", y: Math.max(0, y), since: now };
+}
+function autoScrollStep(state, dtMs, now, maxY, viewportH) {
+  if (maxY <= 0)
+    return { phase: "down", y: 0, since: state.since };
+  const speed = Math.max(1, viewportH * AUTO_SCROLL_VIEWPORTS_PER_SEC);
+  const dy = speed * Math.max(0, dtMs) / 1000;
+  switch (state.phase) {
+    case "down": {
+      const y = state.y + dy;
+      return y >= maxY ? { phase: "pauseBottom", y: maxY, since: now } : { phase: "down", y, since: state.since };
+    }
+    case "pauseBottom":
+      return now - state.since >= AUTO_SCROLL_PAUSE_BOTTOM_MS ? { phase: "up", y: state.y, since: now } : state;
+    case "up": {
+      const y = state.y - dy;
+      return y <= 0 ? { phase: "pauseTop", y: 0, since: now } : { phase: "up", y, since: state.since };
+    }
+    case "pauseTop":
+      return now - state.since >= AUTO_SCROLL_PAUSE_TOP_MS ? { phase: "down", y: state.y, since: now } : state;
+  }
+}
+
 // client/src/Dashboards.tsx
 var jsx_dev_runtime9 = __toESM(require_jsx_dev_runtime(), 1);
 function fmtTime2(ms) {
@@ -28693,6 +29047,8 @@ function PanelResult({
         arcs: panel.mapArcs,
         controls: false,
         legend: panel.mapLegend ?? true,
+        baseColor: panel.mapColor,
+        zoomButtons: panel.mapZoomButtons ?? true,
         fill: true
       }, undefined, false, undefined, this);
     }
@@ -29111,7 +29467,7 @@ function DashboardView({
     return replacePanel(def.panels, panelDraft);
   }, [def, panelDraft]);
   const fallbackSize = import_react9.useCallback((panel, l) => {
-    const headH = isMonitorPanel(panel) || panel.chart === "single" ? 23 : 39;
+    const headH = panel.hideHeader && !editLayout ? 0 : isMonitorPanel(panel) || panel.chart === "single" ? 23 : 39;
     if (narrow && !editLayout) {
       const cellH = panel.kind === "kpi" || panel.chart === "single" ? 150 : 250;
       return {
@@ -29168,6 +29524,81 @@ function DashboardView({
     window.addEventListener("scroll", onScroll, { capture: true, passive: true });
     return () => window.removeEventListener("scroll", onScroll, { capture: true });
   }, []);
+  import_react9.useEffect(() => {
+    if (!editLayout)
+      return;
+    const onGestureStart = (e) => e.preventDefault();
+    const onTouchMove = (e) => {
+      if (e.touches.length >= 2)
+        e.preventDefault();
+    };
+    window.addEventListener("gesturestart", onGestureStart);
+    window.addEventListener("touchmove", onTouchMove, { passive: false });
+    return () => {
+      window.removeEventListener("gesturestart", onGestureStart);
+      window.removeEventListener("touchmove", onTouchMove);
+    };
+  }, [editLayout]);
+  const [autoScrollOn, setAutoScrollOn] = import_react9.useState(false);
+  const autoScrollRef = import_react9.useRef(null);
+  import_react9.useEffect(() => {
+    if (!autoScrollOn)
+      return;
+    let raf = 0;
+    let last = performance.now();
+    autoScrollRef.current = initialAutoScrollState(window.scrollY, last);
+    const frame = (now) => {
+      const dt = Math.min(now - last, 100);
+      last = now;
+      const maxY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+      if (maxY <= 0) {
+        setAutoScrollOn(false);
+        return;
+      }
+      const st = autoScrollStep(autoScrollRef.current, dt, now, maxY, window.innerHeight);
+      autoScrollRef.current = st;
+      if (Math.abs(st.y - window.scrollY) > 0.5) {
+        window.scrollTo(0, st.y);
+      }
+      raf = requestAnimationFrame(frame);
+    };
+    raf = requestAnimationFrame(frame);
+    return () => cancelAnimationFrame(raf);
+  }, [autoScrollOn]);
+  import_react9.useEffect(() => {
+    if (!autoScrollOn)
+      return;
+    const stop = () => setAutoScrollOn(false);
+    window.addEventListener("wheel", stop, { capture: true, passive: true });
+    window.addEventListener("touchstart", stop, {
+      capture: true,
+      passive: true
+    });
+    window.addEventListener("pointerdown", stop, {
+      capture: true,
+      passive: true
+    });
+    window.addEventListener("keydown", stop);
+    return () => {
+      window.removeEventListener("wheel", stop, { capture: true });
+      window.removeEventListener("touchstart", stop, { capture: true });
+      window.removeEventListener("pointerdown", stop, { capture: true });
+      window.removeEventListener("keydown", stop);
+    };
+  }, [autoScrollOn]);
+  import_react9.useEffect(() => {
+    if (editing)
+      setAutoScrollOn(false);
+  }, [editing]);
+  const toggleAutoScroll = import_react9.useCallback(() => {
+    if (autoScrollOn) {
+      setAutoScrollOn(false);
+      return;
+    }
+    if (document.documentElement.scrollHeight <= window.innerHeight)
+      return;
+    setAutoScrollOn(true);
+  }, [autoScrollOn]);
   const onCellPointerDown = (e, panel, mode) => {
     if (!editLayout)
       return;
@@ -29340,6 +29771,13 @@ function DashboardView({
                 value: period,
                 onChange: setPeriod
               }, undefined, false, undefined, this),
+              !editing && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
+                type: "button",
+                className: "btn btn-small",
+                "aria-pressed": autoScrollOn,
+                onClick: toggleAutoScroll,
+                children: autoScrollOn ? "自動スクロール停止" : "自動スクロール"
+              }, undefined, false, undefined, this),
               editing ? /* @__PURE__ */ jsx_dev_runtime9.jsxDEV(jsx_dev_runtime9.Fragment, {
                 children: [
                   /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
@@ -29465,7 +29903,7 @@ function DashboardView({
                 onPointerUp: (e) => onCellPointerUp(e, panel),
                 onPointerCancel: (e) => onCellPointerUp(e, panel),
                 children: [
-                  /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
+                  (!panel.hideHeader || editLayout) && /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
                     className: "dash-cell-head",
                     onPointerDown: (e) => onCellPointerDown(e, panel, "move"),
                     children: [
@@ -29655,6 +30093,32 @@ function PanelEditorPopup({
           }, undefined, false, undefined, this)
         ]
       }, undefined, true, undefined, this),
+      /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("label", {
+        className: "panel-pop-field",
+        children: [
+          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("span", {
+            children: "タイトル欄"
+          }, undefined, false, undefined, this),
+          /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("select", {
+            value: draft.hideHeader ? "hide" : "show",
+            onChange: (e) => onPatch({ hideHeader: e.target.value === "hide" }),
+            children: [
+              /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("option", {
+                value: "show",
+                children: "表示（既定）"
+              }, undefined, false, undefined, this),
+              /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("option", {
+                value: "hide",
+                children: "非表示"
+              }, undefined, false, undefined, this)
+            ]
+          }, undefined, true, undefined, this)
+        ]
+      }, undefined, true, undefined, this),
+      /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("p", {
+        className: "dim panel-pop-note",
+        children: "タイトル欄を非表示にすると、中身がパネル全体に広がります。編集モードでは操作（メニュー／移動）のため常にタイトル欄を表示します。"
+      }, undefined, false, undefined, this),
       /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("label", {
         className: "panel-pop-field",
         children: [
@@ -29912,6 +30376,59 @@ function PanelEditorPopup({
                       }, undefined, false, undefined, this)
                     ]
                   }, undefined, true, undefined, this)
+                ]
+              }, undefined, true, undefined, this),
+              /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("label", {
+                className: "panel-pop-field",
+                children: [
+                  /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("span", {
+                    children: "ズームボタン（＋／−）"
+                  }, undefined, false, undefined, this),
+                  /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("select", {
+                    value: draft.mapZoomButtons === undefined ? "" : draft.mapZoomButtons ? "on" : "off",
+                    onChange: (e) => onPatch({
+                      mapZoomButtons: e.target.value === "" ? undefined : e.target.value === "on"
+                    }),
+                    children: [
+                      /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("option", {
+                        value: "",
+                        children: "表示（既定）"
+                      }, undefined, false, undefined, this),
+                      /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("option", {
+                        value: "on",
+                        children: "表示"
+                      }, undefined, false, undefined, this),
+                      /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("option", {
+                        value: "off",
+                        children: "非表示"
+                      }, undefined, false, undefined, this)
+                    ]
+                  }, undefined, true, undefined, this)
+                ]
+              }, undefined, true, undefined, this),
+              /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
+                className: "panel-pop-field",
+                children: [
+                  /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("span", {
+                    children: "バブルのベースカラー（バブル表示の色の濃さ）"
+                  }, undefined, false, undefined, this),
+                  /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("div", {
+                    className: "range-swatches",
+                    role: "radiogroup",
+                    "aria-label": "バブルのベースカラー",
+                    children: SERIES_COLORS.map((c) => {
+                      const selected = (draft.mapColor ?? SERIES_COLORS[0]).toLowerCase() === c.toLowerCase();
+                      return /* @__PURE__ */ jsx_dev_runtime9.jsxDEV("button", {
+                        type: "button",
+                        role: "radio",
+                        "aria-checked": selected,
+                        title: c,
+                        className: `range-swatch${selected ? " selected" : ""}`,
+                        style: { background: c },
+                        onClick: () => onPatch({ mapColor: c })
+                      }, c, false, undefined, this);
+                    })
+                  }, undefined, false, undefined, this)
                 ]
               }, undefined, true, undefined, this)
             ]
