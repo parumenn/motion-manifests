@@ -43,13 +43,30 @@ spec:
         - --link=blogcurrent
         - --period=120s
         - --max-failures=30
+        - --git-gc=auto
+        - --sparse-checkout-file=/etc/git-sync/sparse-checkout
         resources:
           requests: { memory: "32Mi", cpu: "10m" }
-          limits: { memory: "128Mi", cpu: "200m" }
+          limits: { memory: "512Mi", cpu: "500m" }
         volumeMounts:
         - name: content
           mountPath: /git
+        - name: sparse
+          mountPath: /etc/git-sync
+          readOnly: true
       volumes:
       - name: content
         persistentVolumeClaim:
           claimName: blog-git
+      - name: sparse
+        configMap:
+          name: blog-gitsync-sparse
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: blog-gitsync-sparse
+  namespace: default
+data:
+  sparse-checkout: |
+    /blog/
