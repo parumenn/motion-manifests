@@ -137,17 +137,22 @@ spec:
         - --ref=main
         - --root=/git
         - --link=logplatformcurrent
-        - --period=120s
+        - --period=150s
         - --max-failures=30
+        - --git-gc=auto
+        - --sparse-checkout-file=/etc/git-sync/sparse-checkout
         # 既定timeout(120s)だと大きなfetch+checkoutが途中で打ち切られ、
         # shallow.lockが残って以後の同期が全滅する (2026-12-19障害)。余裕を持たせる。
         - --sync-timeout=600s
         resources:
           requests: { memory: "32Mi", cpu: "10m" }
-          limits: { memory: "128Mi", cpu: "200m" }
+          limits: { memory: "512Mi", cpu: "500m" }
         volumeMounts:
         - name: content
           mountPath: /git
+        - name: sparse
+          mountPath: /etc/git-sync
+          readOnly: true
       - name: app
         image: oven/bun:1-alpine@sha256:da816670775f4c2b4e990b6b1847cf5540dcdc721a42033dd331ce7a88ba6a3b
         command:
@@ -195,6 +200,9 @@ spec:
       - name: data
         persistentVolumeClaim:
           claimName: log-platform-data
+      - name: sparse
+        configMap:
+          name: log-platform-gitsync-sparse
 ---
 apiVersion: v1
 kind: Service
@@ -209,3 +217,12 @@ spec:
     port: 8080
     targetPort: 8080
   type: ClusterIP
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: log-platform-gitsync-sparse
+  namespace: default
+data:
+  sparse-checkout: |
+    /log-platform/
