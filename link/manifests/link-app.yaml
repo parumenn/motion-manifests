@@ -835,11 +835,19 @@ spec:
         - --ref=main
         - --root=/git
         - --link=linkcurrent
-        - --period=120s
+        - --period=240s
         - --max-failures=30
+        - --git-gc=auto
+        - --sparse-checkout-file=/etc/git-sync/sparse-checkout
+        resources:
+          requests: { memory: "32Mi", cpu: "10m" }
+          limits: { memory: "512Mi", cpu: "500m" }
         volumeMounts:
         - name: content
           mountPath: /git
+        - name: sparse
+          mountPath: /etc/git-sync
+          readOnly: true
       - name: nginx
         image: nginx:alpine
         ports:
@@ -855,6 +863,9 @@ spec:
       volumes:
       - name: content
         emptyDir: {}
+      - name: sparse
+        configMap:
+          name: link-app-gitsync-sparse
       - name: conf
         configMap:
           name: link-nginx-conf
@@ -872,3 +883,12 @@ spec:
     port: 80
     targetPort: 80
   type: ClusterIP
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: link-app-gitsync-sparse
+  namespace: default
+data:
+  sparse-checkout: |
+    /link/app/
