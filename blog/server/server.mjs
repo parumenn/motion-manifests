@@ -30152,6 +30152,7 @@ var articles = sqliteTable("articles", {
   excerpt: text("excerpt").notNull().default(""),
   category: text("category").notNull().default("\u672A\u5206\u985E"),
   tags: text("tags").notNull().default("[]"),
+  keyPoints: text("key_points").notNull().default("[]"),
   status: text("status", { enum: ["draft", "published", "scheduled"] }).notNull().default("draft"),
   featured: integer("featured", { mode: "boolean" }).notNull().default(false),
   coverKey: text("cover_key").notNull().default(""),
@@ -32567,6 +32568,7 @@ var articleSummarySchema = object({
   excerpt: string2(),
   category: string2(),
   tags: array(string2()),
+  keyPoints: array(string2()),
   status: _enum(STATUS),
   featured: boolean2(),
   coverKey: string2(),
@@ -32662,6 +32664,32 @@ function parseTags(raw) {
     return [];
   }
 }
+var KEY_POINTS_MAX = 3;
+var KEY_POINT_MAX_LEN = 40;
+function sanitizeKeyPoints(input) {
+  if (!Array.isArray(input))
+    return [];
+  const out = [];
+  for (const item of input) {
+    if (typeof item !== "string")
+      continue;
+    const v = item.trim().slice(0, KEY_POINT_MAX_LEN);
+    if (v)
+      out.push(v);
+    if (out.length >= KEY_POINTS_MAX)
+      break;
+  }
+  return out;
+}
+function parseKeyPoints(raw) {
+  if (!raw)
+    return [];
+  try {
+    return sanitizeKeyPoints(JSON.parse(raw));
+  } catch {
+    return [];
+  }
+}
 var PAID_MARKER = "<!-- paid -->";
 function paidFreePart(body, paid) {
   if (!paid)
@@ -32704,6 +32732,7 @@ function toSummary(row) {
     excerpt: visibilityOf(row) === "password" ? "" : safeExcerpt(row),
     category: row.category,
     tags: parseTags(row.tags),
+    keyPoints: parseKeyPoints(row.keyPoints),
     status: row.status,
     featured: row.featured,
     coverKey: row.coverKey,
@@ -33977,6 +34006,7 @@ async function saveArticleImpl(ctx, args, access, authBlogId) {
   const ogTitleToSet = (args.ogTitle ?? existingRow?.ogTitle ?? "").trim();
   const ogDescriptionToSet = (args.ogDescription ?? existingRow?.ogDescription ?? "").trim();
   const ogImageKeyToSet = (args.ogImageKey ?? existingRow?.ogImageKey ?? "").trim();
+  const keyPointsToSet = args.keyPoints !== undefined ? sanitizeKeyPoints(args.keyPoints) : parseKeyPoints(existingRow?.keyPoints);
   if (visibilityToSet !== "public" && !ownerPaidForGate) {
     throw httpError(403, "\u9650\u5B9A\u516C\u958B\u30FB\u30D1\u30B9\u30EF\u30FC\u30C9\u4ED8\u304D\u8A18\u4E8B\u306F\u6709\u6599\u30D7\u30E9\u30F3\u306E\u6A5F\u80FD\u3067\u3059\u3002");
   }
@@ -34002,6 +34032,7 @@ async function saveArticleImpl(ctx, args, access, authBlogId) {
     excerpt,
     category: args.category,
     tags: JSON.stringify(args.tags),
+    keyPoints: JSON.stringify(keyPointsToSet),
     status: args.status,
     featured: args.featured,
     coverKey: args.coverKey,
@@ -36479,6 +36510,7 @@ var Actions = {
       excerpt: string2().max(500).default(""),
       category: string2().trim().min(1).max(100).default("\u672A\u5206\u985E"),
       tags: array(string2().trim().min(1).max(50)).max(20).default([]),
+      keyPoints: array(string2().trim().min(1).max(KEY_POINT_MAX_LEN)).max(KEY_POINTS_MAX).optional(),
       status: _enum(STATUS),
       featured: boolean2().default(false),
       coverKey: string2().max(500).default(""),
@@ -38612,6 +38644,7 @@ Sitemap: ${base}/news-sitemap.xml`;
           excerpt: a.excerpt,
           category: a.category,
           tags: parseTags(a.tags),
+          keyPoints: parseKeyPoints(a.keyPoints),
           status: a.status,
           featured: a.featured,
           coverKey: a.coverKey,
@@ -38678,6 +38711,7 @@ Sitemap: ${base}/news-sitemap.xml`;
         if (clash.length > 0)
           slug = `${slug}-imported-${Date.now().toString(36)}`;
         const tags = Array.isArray(raw.tags) ? raw.tags.filter((t) => typeof t === "string") : [];
+        const keyPoints = sanitizeKeyPoints(raw.keyPoints);
         const accountName = typeof raw.accountName === "string" ? raw.accountName : null;
         await db.insert(articles).values({
           slug,
@@ -38687,6 +38721,7 @@ Sitemap: ${base}/news-sitemap.xml`;
           excerpt: typeof raw.excerpt === "string" ? raw.excerpt : "",
           category: typeof raw.category === "string" ? raw.category : "\u672A\u5206\u985E",
           tags: JSON.stringify(tags),
+          keyPoints: JSON.stringify(keyPoints),
           status,
           featured: raw.featured === true,
           coverKey: typeof raw.coverKey === "string" ? raw.coverKey : "",
@@ -38720,6 +38755,7 @@ Sitemap: ${base}/news-sitemap.xml`;
       excerpt: string2().max(500).default(""),
       category: string2().trim().min(1).max(100).default("\u672A\u5206\u985E"),
       tags: array(string2().trim().min(1).max(50)).max(20).default([]),
+      keyPoints: array(string2().trim().min(1).max(KEY_POINT_MAX_LEN)).max(KEY_POINTS_MAX).default([]),
       publish: boolean2().default(false),
       featured: boolean2().default(false),
       coverKey: string2().max(500).default(""),
@@ -38845,6 +38881,7 @@ Sitemap: ${base}/news-sitemap.xml`;
         excerpt,
         category: args.category,
         tags: JSON.stringify(args.tags),
+        keyPoints: JSON.stringify(args.keyPoints),
         status: insStatus,
         featured: insFeatured,
         coverKey: args.coverKey,
@@ -39221,6 +39258,7 @@ Sitemap: ${base}/news-sitemap.xml`;
         excerpt: string2(),
         category: string2(),
         tags: array(string2()),
+        keyPoints: array(string2()),
         status: _enum(STATUS),
         featured: boolean2(),
         coverKey: string2(),
@@ -39290,6 +39328,7 @@ Sitemap: ${base}/news-sitemap.xml`;
           excerpt: row.excerpt,
           category: row.category,
           tags: parseTags(row.tags),
+          keyPoints: parseKeyPoints(row.keyPoints),
           status: anchor.status,
           featured: anchor.featured,
           coverKey: row.coverKey,
@@ -39375,7 +39414,7 @@ Sitemap: ${base}/news-sitemap.xml`;
     }
   }),
   apiUpdateArticle: defineAction({
-    description: `Blog API for agents: updates an article of a blog the API account belongs to, through the SAME save path as the Web editor (saveArticleImpl): revision snapshot, paid-boundary excerpt handling, S-3 date clamping and publish side effects are identical. J-109: status and featured are ARTICLE-level \u2014 setting them on any edition moves every language edition of the article at once; content fields stay per-edition. MERGE semantics: every omitted field keeps its stored value (post-hoc fixes are a primary use case \u2014 resend only the body, or only the cover). Explicit clearing follows the editor's save semantics: "" clears subtitle/coverKey/series/paidUrl/og*, [] clears tags, excerpt "" regenerates the excerpt from the body. Slug changes are APPLIED and leave a redirect from the old path (same as the editor). Status transitions: published = publish now, draft = back to draft, scheduled (+ scheduledAt) = scheduled publishing; omitting status/scheduledAt leaves the publication state untouched, and the PERK-O paid gate applies only when a NEW scheduledAt is actually being set. Paid settings (paid/paidUrl) are writable here.`,
+    description: `Blog API for agents: updates an article of a blog the API account belongs to, through the SAME save path as the Web editor (saveArticleImpl): revision snapshot, paid-boundary excerpt handling, S-3 date clamping and publish side effects are identical. J-109: status and featured are ARTICLE-level \u2014 setting them on any edition moves every language edition of the article at once; content fields stay per-edition. MERGE semantics: every omitted field keeps its stored value (post-hoc fixes are a primary use case \u2014 resend only the body, or only the cover). Explicit clearing follows the editor's save semantics: "" clears subtitle/coverKey/series/paidUrl/og*, [] clears tags, excerpt "" regenerates the excerpt from the body. keyPoints (up to 3 points, 40 chars each) sets the article-top key-points box; [] removes the box. Slug changes are APPLIED and leave a redirect from the old path (same as the editor). Status transitions: published = publish now, draft = back to draft, scheduled (+ scheduledAt) = scheduled publishing; omitting status/scheduledAt leaves the publication state untouched, and the PERK-O paid gate applies only when a NEW scheduledAt is actually being set. Paid settings (paid/paidUrl) are writable here.`,
     request: object({
       apiKey: string2().min(1).max(200),
       id: number2().int().positive(),
@@ -39386,6 +39425,7 @@ Sitemap: ${base}/news-sitemap.xml`;
       excerpt: string2().max(500).optional(),
       category: string2().trim().min(1).max(100).optional(),
       tags: array(string2().trim().min(1).max(50)).max(20).optional(),
+      keyPoints: array(string2().trim().min(1).max(KEY_POINT_MAX_LEN)).max(KEY_POINTS_MAX).optional(),
       coverKey: string2().max(500).optional(),
       series: string2().max(100).optional(),
       seriesOrder: number2().int().min(0).max(9999).optional(),
@@ -39445,6 +39485,7 @@ Sitemap: ${base}/news-sitemap.xml`;
         excerpt: args.excerpt ?? row.excerpt,
         category: args.category ?? row.category,
         tags: args.tags ?? parseTags(row.tags),
+        keyPoints: args.keyPoints,
         status,
         featured: args.featured ?? row.featured,
         coverKey: args.coverKey ?? row.coverKey,
@@ -45957,6 +45998,12 @@ var ja_default = {
   articlesCountSuffix: "\u8A18\u4E8B",
   attachments: "\u6DFB\u4ED8\u30D5\u30A1\u30A4\u30EB",
   verifySourcesTitle: "\u51FA\u5178\u3068\u691C\u8A3C",
+  keyPointsTitle: "\u3053\u306E\u8A18\u4E8B\u306E\u30DD\u30A4\u30F3\u30C8",
+  editKeyPointsEdit: "\u30DD\u30A4\u30F3\u30C8\u3092\u7DE8\u96C6",
+  editKeyPointsNote: "\u8A18\u4E8B\u306E\u5192\u982D\u306B\u8868\u793A\u3055\u308C\u307E\u3059\u30021\u4EF640\u5B57\u307E\u3067\u3001\u6700\u59273\u4EF6\u3002\u9577\u3044\u6587\u306B\u305B\u305A\u30011\u884C\u3067\u77ED\u304F\u66F8\u3044\u3066\u304F\u3060\u3055\u3044\u3002",
+  editKeyPointsEmpty: "\u307E\u3060\u8A2D\u5B9A\u3055\u308C\u3066\u3044\u307E\u305B\u3093",
+  editKeyPointsPlaceholder: "\u4F8B\uFF1A\u65E5\u672C\u3067\u89E3\u7981\u3055\u308C\u305F",
+  editKeyPointsAdd: "\u30DD\u30A4\u30F3\u30C8\u3092\u8FFD\u52A0",
   verifyMethodText: "\u3053\u306E\u8A18\u4E8B\u306F\u3001\u4E00\u6B21\u60C5\u5831\uFF08\u516C\u5F0F\u767A\u8868\u30FB\u516C\u5F0F\u30B5\u30A4\u30C8\u30FB\u516C\u5F0FSNS\u306A\u3069\uFF09\u3092\u539F\u6587\u3067\u78BA\u8A8D\u3057\u3001\u6570\u5024\u30FB\u65E5\u7A0B\u30FB\u6587\u8A00\u3092\u7167\u5408\u3057\u305F\u3046\u3048\u3067\u516C\u958B\u3057\u3066\u3044\u307E\u3059\u3002",
   verifySourcesLabel: "\u51FA\u5178",
   verifyRetrievedLabel: "\u53D6\u5F97\u6642\u523B",
@@ -47681,6 +47728,12 @@ var en_default2 = {
   articlesCountSuffix: " articles",
   attachments: "Attachments",
   verifySourcesTitle: "Sources and verification",
+  keyPointsTitle: "Key points",
+  editKeyPointsEdit: "Edit key points",
+  editKeyPointsNote: "Shown at the top of the article. Up to 3 points, 40 characters each. Keep each one short \u2014 a single line.",
+  editKeyPointsEmpty: "Not set yet",
+  editKeyPointsPlaceholder: "e.g. Now available in Japan",
+  editKeyPointsAdd: "Add a point",
   verifyMethodText: "This article was published after checking primary sources (official announcements, official websites, official social media accounts and similar) in the original, and cross-checking the figures, dates and wording against them.",
   verifySourcesLabel: "Sources",
   verifyRetrievedLabel: "Retrieved",
@@ -49405,6 +49458,12 @@ var zh_default = {
   articlesCountSuffix: "\u7BC7\u6587\u7AE0",
   attachments: "\u9644\u4EF6",
   verifySourcesTitle: "\u6765\u6E90\u4E0E\u6838\u67E5",
+  keyPointsTitle: "\u672C\u6587\u8981\u70B9",
+  editKeyPointsEdit: "\u7F16\u8F91\u8981\u70B9",
+  editKeyPointsNote: "\u663E\u793A\u5728\u6587\u7AE0\u5F00\u5934\u3002\u6700\u591A3\u6761\uFF0C\u6BCF\u676140\u5B57\u4EE5\u5185\u3002\u8BF7\u7B80\u77ED\u5730\u5199\u6210\u4E00\u884C\u3002",
+  editKeyPointsEmpty: "\u5C1A\u672A\u8BBE\u7F6E",
+  editKeyPointsPlaceholder: "\u4F8B\uFF1A\u5DF2\u5728\u65E5\u672C\u4E0A\u7EBF",
+  editKeyPointsAdd: "\u6DFB\u52A0\u8981\u70B9",
   verifyMethodText: "\u672C\u6587\u5728\u53D1\u5E03\u524D\u5DF2\u6838\u5BF9\u4E00\u624B\u4FE1\u606F\uFF08\u5B98\u65B9\u516C\u544A\u3001\u5B98\u65B9\u7F51\u7AD9\u3001\u5B98\u65B9\u793E\u4EA4\u8D26\u53F7\u7B49\uFF09\u7684\u539F\u6587\uFF0C\u5E76\u5BF9\u6570\u503C\u3001\u65E5\u671F\u4E0E\u8868\u8FF0\u9010\u9879\u5BF9\u7167\u786E\u8BA4\u3002",
   verifySourcesLabel: "\u6765\u6E90",
   verifyRetrievedLabel: "\u83B7\u53D6\u65F6\u95F4",
@@ -51129,6 +51188,12 @@ var ko_default = {
   articlesCountSuffix: "\uAC1C\uC758 \uAE00",
   attachments: "\uCCA8\uBD80 \uD30C\uC77C",
   verifySourcesTitle: "\uCD9C\uCC98\uC640 \uAC80\uC99D",
+  keyPointsTitle: "\uC774 \uAE00\uC758 \uD3EC\uC778\uD2B8",
+  editKeyPointsEdit: "\uD3EC\uC778\uD2B8 \uD3B8\uC9D1",
+  editKeyPointsNote: "\uAE00 \uC0C1\uB2E8\uC5D0 \uD45C\uC2DC\uB429\uB2C8\uB2E4. \uCD5C\uB300 3\uAC1C, \uAC01 40\uC790 \uC774\uB0B4. \uAE38\uAC8C \uC4F0\uC9C0 \uB9D0\uACE0 \uD55C \uC904\uB85C \uC9E7\uAC8C \uC368 \uC8FC\uC138\uC694.",
+  editKeyPointsEmpty: "\uC544\uC9C1 \uC124\uC815\uB418\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4",
+  editKeyPointsPlaceholder: "\uC608: \uC77C\uBCF8\uC5D0\uC11C \uCD9C\uC2DC",
+  editKeyPointsAdd: "\uD3EC\uC778\uD2B8 \uCD94\uAC00",
   verifyMethodText: "\uC774 \uAE30\uC0AC\uB294 1\uCC28 \uC815\uBCF4(\uACF5\uC2DD \uBC1C\uD45C, \uACF5\uC2DD \uC0AC\uC774\uD2B8, \uACF5\uC2DD SNS \uB4F1)\uB97C \uC6D0\uBB38\uC73C\uB85C \uD655\uC778\uD558\uACE0 \uC218\uCE58\xB7\uC77C\uC815\xB7\uBB38\uAD6C\uB97C \uB300\uC870\uD55C \uB4A4 \uACF5\uAC1C\uD588\uC2B5\uB2C8\uB2E4.",
   verifySourcesLabel: "\uCD9C\uCC98",
   verifyRetrievedLabel: "\uCDE8\uB4DD \uC2DC\uAC01",
@@ -52853,6 +52918,12 @@ var zh_Hant_default = {
   articlesCountSuffix: " \u7BC7\u6587\u7AE0",
   attachments: "\u9644\u4EF6",
   verifySourcesTitle: "\u4F86\u6E90\u8207\u6838\u67E5",
+  keyPointsTitle: "\u672C\u6587\u8981\u9EDE",
+  editKeyPointsEdit: "\u7DE8\u8F2F\u8981\u9EDE",
+  editKeyPointsNote: "\u986F\u793A\u5728\u6587\u7AE0\u958B\u982D\u3002\u6700\u591A3\u689D\uFF0C\u6BCF\u689D40\u5B57\u4EE5\u5167\u3002\u8ACB\u7C21\u77ED\u5730\u5BEB\u6210\u4E00\u884C\u3002",
+  editKeyPointsEmpty: "\u5C1A\u672A\u8A2D\u5B9A",
+  editKeyPointsPlaceholder: "\u4F8B\uFF1A\u5DF2\u5728\u65E5\u672C\u4E0A\u7DDA",
+  editKeyPointsAdd: "\u65B0\u589E\u8981\u9EDE",
   verifyMethodText: "\u672C\u6587\u5728\u767C\u5E03\u524D\u5DF2\u6838\u5C0D\u4E00\u624B\u8CC7\u8A0A\uFF08\u5B98\u65B9\u516C\u544A\u3001\u5B98\u65B9\u7DB2\u7AD9\u3001\u5B98\u65B9\u793E\u7FA4\u5E33\u865F\u7B49\uFF09\u7684\u539F\u6587\uFF0C\u4E26\u5C0D\u6578\u503C\u3001\u65E5\u671F\u8207\u8868\u8FF0\u9010\u9805\u5C0D\u7167\u78BA\u8A8D\u3002",
   verifySourcesLabel: "\u4F86\u6E90",
   verifyRetrievedLabel: "\u53D6\u5F97\u6642\u9593",
@@ -54577,6 +54648,12 @@ var es_default = {
   articlesCountSuffix: " art.",
   attachments: "Archivos adjuntos",
   verifySourcesTitle: "Fuentes y verificaci\xF3n",
+  keyPointsTitle: "Puntos clave",
+  editKeyPointsEdit: "Editar puntos",
+  editKeyPointsNote: "Se muestran al principio del art\xEDculo. Hasta 3 puntos, 40 caracteres cada uno. Que cada uno sea corto, en una sola l\xEDnea.",
+  editKeyPointsEmpty: "A\xFAn no hay puntos",
+  editKeyPointsPlaceholder: "Ej.: Ya disponible en Jap\xF3n",
+  editKeyPointsAdd: "A\xF1adir un punto",
   verifyMethodText: "Este art\xEDculo se public\xF3 despu\xE9s de comprobar las fuentes primarias (anuncios oficiales, sitios web oficiales, cuentas oficiales en redes sociales y similares) en el original y de contrastar las cifras, fechas y formulaciones.",
   verifySourcesLabel: "Fuentes",
   verifyRetrievedLabel: "Consultado",
@@ -56301,6 +56378,12 @@ var fr_default = {
   articlesCountSuffix: " articles",
   attachments: "Pi\xE8ces jointes",
   verifySourcesTitle: "Sources et v\xE9rification",
+  keyPointsTitle: "Points cl\xE9s",
+  editKeyPointsEdit: "Modifier les points",
+  editKeyPointsNote: "Affich\xE9s en haut de l'article. 3 points maximum, 40 caract\xE8res chacun. Restez bref, une seule ligne par point.",
+  editKeyPointsEmpty: "Pas encore d\xE9fini",
+  editKeyPointsPlaceholder: "Ex. : Disponible au Japon",
+  editKeyPointsAdd: "Ajouter un point",
   verifyMethodText: "Cet article a \xE9t\xE9 publi\xE9 apr\xE8s v\xE9rification des sources primaires (annonces officielles, sites officiels, comptes officiels sur les r\xE9seaux sociaux, etc.) dans leur texte original et recoupement des chiffres, des dates et des formulations.",
   verifySourcesLabel: "Sources",
   verifyRetrievedLabel: "Consult\xE9 le",
@@ -58025,6 +58108,12 @@ var de_default = {
   articlesCountSuffix: " Artikel",
   attachments: "Anh\xE4nge",
   verifySourcesTitle: "Quellen und \xDCberpr\xFCfung",
+  keyPointsTitle: "Kernpunkte",
+  editKeyPointsEdit: "Punkte bearbeiten",
+  editKeyPointsNote: "Wird am Anfang des Artikels angezeigt. Bis zu 3 Punkte, je 40 Zeichen. Bitte kurz halten, eine Zeile pro Punkt.",
+  editKeyPointsEmpty: "Noch nicht festgelegt",
+  editKeyPointsPlaceholder: "z. B. Jetzt in Japan verf\xFCgbar",
+  editKeyPointsAdd: "Punkt hinzuf\xFCgen",
   verifyMethodText: "Dieser Artikel wurde ver\xF6ffentlicht, nachdem die Prim\xE4rquellen (offizielle Ank\xFCndigungen, offizielle Websites, offizielle Social-Media-Konten u. \xC4.) im Original gepr\xFCft und Zahlen, Termine und Formulierungen abgeglichen wurden.",
   verifySourcesLabel: "Quellen",
   verifyRetrievedLabel: "Abgerufen",
@@ -59749,6 +59838,12 @@ var pt_default = {
   articlesCountSuffix: " artigos",
   attachments: "Anexos",
   verifySourcesTitle: "Fontes e verifica\xE7\xE3o",
+  keyPointsTitle: "Pontos-chave",
+  editKeyPointsEdit: "Editar pontos",
+  editKeyPointsNote: "Exibidos no in\xEDcio do artigo. At\xE9 3 pontos, 40 caracteres cada. Mantenha cada um curto, em uma \xFAnica linha.",
+  editKeyPointsEmpty: "Ainda n\xE3o definido",
+  editKeyPointsPlaceholder: "Ex.: J\xE1 dispon\xEDvel no Jap\xE3o",
+  editKeyPointsAdd: "Adicionar ponto",
   verifyMethodText: "Este artigo foi publicado depois de conferir as fontes prim\xE1rias (an\xFAncios oficiais, sites oficiais, contas oficiais em redes sociais e similares) no original e de confrontar os valores, as datas e as formula\xE7\xF5es.",
   verifySourcesLabel: "Fontes",
   verifyRetrievedLabel: "Consultado",
@@ -61473,6 +61568,12 @@ var ru_default = {
   articlesCountSuffix: " \u0441\u0442.",
   attachments: "\u0412\u043B\u043E\u0436\u0435\u043D\u0438\u044F",
   verifySourcesTitle: "\u0418\u0441\u0442\u043E\u0447\u043D\u0438\u043A\u0438 \u0438 \u043F\u0440\u043E\u0432\u0435\u0440\u043A\u0430",
+  keyPointsTitle: "\u041A\u043B\u044E\u0447\u0435\u0432\u044B\u0435 \u043C\u043E\u043C\u0435\u043D\u0442\u044B",
+  editKeyPointsEdit: "\u0418\u0437\u043C\u0435\u043D\u0438\u0442\u044C \u043C\u043E\u043C\u0435\u043D\u0442\u044B",
+  editKeyPointsNote: "\u041F\u043E\u043A\u0430\u0437\u044B\u0432\u0430\u044E\u0442\u0441\u044F \u0432 \u043D\u0430\u0447\u0430\u043B\u0435 \u0441\u0442\u0430\u0442\u044C\u0438. \u0414\u043E 3 \u043F\u0443\u043D\u043A\u0442\u043E\u0432, \u043F\u043E 40 \u0441\u0438\u043C\u0432\u043E\u043B\u043E\u0432. \u041F\u0438\u0448\u0438\u0442\u0435 \u043A\u043E\u0440\u043E\u0442\u043A\u043E, \u0432 \u043E\u0434\u043D\u0443 \u0441\u0442\u0440\u043E\u043A\u0443.",
+  editKeyPointsEmpty: "\u041F\u043E\u043A\u0430 \u043D\u0435 \u0437\u0430\u0434\u0430\u043D\u043E",
+  editKeyPointsPlaceholder: "\u041D\u0430\u043F\u0440.: \u0423\u0436\u0435 \u0434\u043E\u0441\u0442\u0443\u043F\u043D\u043E \u0432 \u042F\u043F\u043E\u043D\u0438\u0438",
+  editKeyPointsAdd: "\u0414\u043E\u0431\u0430\u0432\u0438\u0442\u044C \u043F\u0443\u043D\u043A\u0442",
   verifyMethodText: "\u042D\u0442\u0430 \u0441\u0442\u0430\u0442\u044C\u044F \u043E\u043F\u0443\u0431\u043B\u0438\u043A\u043E\u0432\u0430\u043D\u0430 \u043F\u043E\u0441\u043B\u0435 \u043F\u0440\u043E\u0432\u0435\u0440\u043A\u0438 \u043F\u0435\u0440\u0432\u043E\u0438\u0441\u0442\u043E\u0447\u043D\u0438\u043A\u043E\u0432 (\u043E\u0444\u0438\u0446\u0438\u0430\u043B\u044C\u043D\u044B\u0445 \u043E\u0431\u044A\u044F\u0432\u043B\u0435\u043D\u0438\u0439, \u043E\u0444\u0438\u0446\u0438\u0430\u043B\u044C\u043D\u044B\u0445 \u0441\u0430\u0439\u0442\u043E\u0432, \u043E\u0444\u0438\u0446\u0438\u0430\u043B\u044C\u043D\u044B\u0445 \u0430\u043A\u043A\u0430\u0443\u043D\u0442\u043E\u0432 \u0432 \u0441\u043E\u0446\u0441\u0435\u0442\u044F\u0445 \u0438 \u0442. \u043F.) \u0432 \u043E\u0440\u0438\u0433\u0438\u043D\u0430\u043B\u0435 \u0438 \u0441\u0432\u0435\u0440\u043A\u0438 \u0446\u0438\u0444\u0440, \u0434\u0430\u0442 \u0438 \u0444\u043E\u0440\u043C\u0443\u043B\u0438\u0440\u043E\u0432\u043E\u043A.",
   verifySourcesLabel: "\u0418\u0441\u0442\u043E\u0447\u043D\u0438\u043A\u0438",
   verifyRetrievedLabel: "\u041F\u043E\u043B\u0443\u0447\u0435\u043D\u043E",
@@ -63197,6 +63298,12 @@ var id_default = {
   articlesCountSuffix: " artikel",
   attachments: "Lampiran",
   verifySourcesTitle: "Sumber dan verifikasi",
+  keyPointsTitle: "Poin penting",
+  editKeyPointsEdit: "Edit poin",
+  editKeyPointsNote: "Ditampilkan di awal artikel. Maksimal 3 poin, masing-masing 40 karakter. Tulis singkat, satu baris saja.",
+  editKeyPointsEmpty: "Belum diatur",
+  editKeyPointsPlaceholder: "Cth.: Sudah rilis di Jepang",
+  editKeyPointsAdd: "Tambah poin",
   verifyMethodText: "Artikel ini diterbitkan setelah memeriksa sumber primer (pengumuman resmi, situs web resmi, akun media sosial resmi, dan sejenisnya) pada teks aslinya serta mencocokkan angka, tanggal, dan redaksinya.",
   verifySourcesLabel: "Sumber",
   verifyRetrievedLabel: "Diambil",
@@ -64921,6 +65028,12 @@ var th_default = {
   articlesCountSuffix: " \u0E1A\u0E17\u0E04\u0E27\u0E32\u0E21",
   attachments: "\u0E44\u0E1F\u0E25\u0E4C\u0E41\u0E19\u0E1A",
   verifySourcesTitle: "\u0E41\u0E2B\u0E25\u0E48\u0E07\u0E17\u0E35\u0E48\u0E21\u0E32\u0E41\u0E25\u0E30\u0E01\u0E32\u0E23\u0E15\u0E23\u0E27\u0E08\u0E2A\u0E2D\u0E1A",
+  keyPointsTitle: "\u0E1B\u0E23\u0E30\u0E40\u0E14\u0E47\u0E19\u0E2A\u0E33\u0E04\u0E31\u0E0D",
+  editKeyPointsEdit: "\u0E41\u0E01\u0E49\u0E44\u0E02\u0E1B\u0E23\u0E30\u0E40\u0E14\u0E47\u0E19",
+  editKeyPointsNote: "\u0E41\u0E2A\u0E14\u0E07\u0E17\u0E35\u0E48\u0E14\u0E49\u0E32\u0E19\u0E1A\u0E19\u0E02\u0E2D\u0E07\u0E1A\u0E17\u0E04\u0E27\u0E32\u0E21 \u0E2A\u0E39\u0E07\u0E2A\u0E38\u0E14 3 \u0E02\u0E49\u0E2D \u0E02\u0E49\u0E2D\u0E25\u0E30 40 \u0E15\u0E31\u0E27\u0E2D\u0E31\u0E01\u0E29\u0E23 \u0E40\u0E02\u0E35\u0E22\u0E19\u0E43\u0E2B\u0E49\u0E2A\u0E31\u0E49\u0E19\u0E40\u0E1E\u0E35\u0E22\u0E07\u0E1A\u0E23\u0E23\u0E17\u0E31\u0E14\u0E40\u0E14\u0E35\u0E22\u0E27",
+  editKeyPointsEmpty: "\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49\u0E15\u0E31\u0E49\u0E07\u0E04\u0E48\u0E32",
+  editKeyPointsPlaceholder: "\u0E40\u0E0A\u0E48\u0E19 \u0E40\u0E1B\u0E34\u0E14\u0E15\u0E31\u0E27\u0E43\u0E19\u0E0D\u0E35\u0E48\u0E1B\u0E38\u0E48\u0E19\u0E41\u0E25\u0E49\u0E27",
+  editKeyPointsAdd: "\u0E40\u0E1E\u0E34\u0E48\u0E21\u0E1B\u0E23\u0E30\u0E40\u0E14\u0E47\u0E19",
   verifyMethodText: "\u0E1A\u0E17\u0E04\u0E27\u0E32\u0E21\u0E19\u0E35\u0E49\u0E40\u0E1C\u0E22\u0E41\u0E1E\u0E23\u0E48\u0E2B\u0E25\u0E31\u0E07\u0E08\u0E32\u0E01\u0E15\u0E23\u0E27\u0E08\u0E2A\u0E2D\u0E1A\u0E41\u0E2B\u0E25\u0E48\u0E07\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E1B\u0E10\u0E21\u0E20\u0E39\u0E21\u0E34 (\u0E1B\u0E23\u0E30\u0E01\u0E32\u0E28\u0E2D\u0E22\u0E48\u0E32\u0E07\u0E40\u0E1B\u0E47\u0E19\u0E17\u0E32\u0E07\u0E01\u0E32\u0E23 \u0E40\u0E27\u0E47\u0E1A\u0E44\u0E0B\u0E15\u0E4C\u0E17\u0E32\u0E07\u0E01\u0E32\u0E23 \u0E1A\u0E31\u0E0D\u0E0A\u0E35\u0E42\u0E0B\u0E40\u0E0A\u0E35\u0E22\u0E25\u0E21\u0E35\u0E40\u0E14\u0E35\u0E22\u0E17\u0E32\u0E07\u0E01\u0E32\u0E23 \u0E41\u0E25\u0E30\u0E2D\u0E37\u0E48\u0E19 \u0E46) \u0E08\u0E32\u0E01\u0E15\u0E49\u0E19\u0E09\u0E1A\u0E31\u0E1A \u0E41\u0E25\u0E30\u0E40\u0E17\u0E35\u0E22\u0E1A\u0E40\u0E04\u0E35\u0E22\u0E07\u0E15\u0E31\u0E27\u0E40\u0E25\u0E02 \u0E27\u0E31\u0E19\u0E17\u0E35\u0E48 \u0E41\u0E25\u0E30\u0E16\u0E49\u0E2D\u0E22\u0E04\u0E33\u0E41\u0E25\u0E49\u0E27",
   verifySourcesLabel: "\u0E41\u0E2B\u0E25\u0E48\u0E07\u0E17\u0E35\u0E48\u0E21\u0E32",
   verifyRetrievedLabel: "\u0E40\u0E27\u0E25\u0E32\u0E17\u0E35\u0E48\u0E40\u0E02\u0E49\u0E32\u0E16\u0E36\u0E07",
@@ -66645,6 +66758,12 @@ var vi_default = {
   articlesCountSuffix: " b\xE0i vi\u1EBFt",
   attachments: "T\u1EC7p \u0111\xEDnh k\xE8m",
   verifySourcesTitle: "Ngu\u1ED3n v\xE0 ki\u1EC3m ch\u1EE9ng",
+  keyPointsTitle: "\u0110i\u1EC3m ch\xEDnh",
+  editKeyPointsEdit: "S\u1EEDa \u0111i\u1EC3m ch\xEDnh",
+  editKeyPointsNote: "Hi\u1EC3n th\u1ECB \u1EDF \u0111\u1EA7u b\xE0i vi\u1EBFt. T\u1ED1i \u0111a 3 \u0111i\u1EC3m, m\u1ED7i \u0111i\u1EC3m 40 k\xFD t\u1EF1. H\xE3y vi\u1EBFt ng\u1EAFn g\u1ECDn trong m\u1ED9t d\xF2ng.",
+  editKeyPointsEmpty: "Ch\u01B0a \u0111\u01B0\u1EE3c \u0111\u1EB7t",
+  editKeyPointsPlaceholder: "VD: \u0110\xE3 ph\xE1t h\xE0nh t\u1EA1i Nh\u1EADt B\u1EA3n",
+  editKeyPointsAdd: "Th\xEAm \u0111i\u1EC3m",
   verifyMethodText: "B\xE0i vi\u1EBFt n\xE0y \u0111\u01B0\u1EE3c \u0111\u0103ng sau khi ki\u1EC3m tra ngu\u1ED3n th\xF4ng tin s\u01A1 c\u1EA5p (th\xF4ng b\xE1o ch\xEDnh th\u1EE9c, trang web ch\xEDnh th\u1EE9c, t\xE0i kho\u1EA3n m\u1EA1ng x\xE3 h\u1ED9i ch\xEDnh th\u1EE9c v\xE0 t\u01B0\u01A1ng t\u1EF1) \u1EDF b\u1EA3n g\u1ED1c, \u0111\u1ED3ng th\u1EDDi \u0111\u1ED1i chi\u1EBFu c\xE1c s\u1ED1 li\u1EC7u, ng\xE0y th\xE1ng v\xE0 c\xE1ch di\u1EC5n \u0111\u1EA1t.",
   verifySourcesLabel: "Ngu\u1ED3n",
   verifyRetrievedLabel: "Th\u1EDDi gian truy xu\u1EA5t",
@@ -69001,7 +69120,7 @@ function pageHtml(opts) {
   const siteName = opts.siteName ?? SITE_TITLE;
   const ogImage = opts.ogImage ?? (opts.canonical.startsWith(PORTAL_BASE) ? PORTAL_OG_IMAGE_URL : undefined);
   const redirect = opts.redirectHash ? `<script nonce="${cspNonceSync()}">if(!location.hash){try{if(document.referrer)sessionStorage.setItem("parumenn:landingRef",document.referrer);}catch(e){}location.replace("/"+location.search+${JSON.stringify(opts.redirectHash)});}</script>` : "";
-  const ssrBaseStyle = `<style>:root{color-scheme:light dark}body{margin:0 auto;max-width:760px;padding:24px 16px 48px;font-family:"Hiragino Kaku Gothic ProN","Hiragino Sans","Noto Sans JP",system-ui,-apple-system,"Segoe UI",sans-serif;line-height:1.8;color:#26221c;background:#fdfcf9}h1,h2,h3{line-height:1.4}a{color:#7a4b21}img{max-width:100%;height:auto}header img{max-width:80vw}pre,code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}table{border-collapse:collapse}th,td{border:1px solid #d8d2c4;padding:4px 8px}@media (prefers-color-scheme:dark){html:not([data-theme="light"]) body{background:#171512;color:#f0ede6}html:not([data-theme="light"]) main a,html:not([data-theme="light"]) footer a{color:#9aa8d6}html:not([data-theme="light"]) th,html:not([data-theme="light"]) td{border-color:#4a463d}html:not([data-theme="light"]) .ssr-lang{color:#a89f92}html:not([data-theme="light"]) .ssr-logo-light{display:none}html:not([data-theme="light"]) .ssr-logo-dark{display:block}}.ssr-header{border-bottom:2px solid #26221c;margin:-8px 0 20px;padding:10px 0 12px}.ssr-header-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.ssr-brand{display:flex;align-items:center;gap:10px;text-decoration:none;color:inherit;font-weight:700;font-size:19px;line-height:1.2}.ssr-brand img{display:block}.ssr-search{display:flex;flex:1 1 150px;max-width:320px}.ssr-search input{flex:1;min-width:0;border:1px solid #d8d2c4;border-radius:999px 0 0 999px;padding:6px 12px;font:inherit;font-size:14px;background:transparent;color:inherit}.ssr-search button{border:1px solid #d8d2c4;border-left:0;border-radius:0 999px 999px 0;background:transparent;color:inherit;padding:0 12px;cursor:pointer;display:flex;align-items:center}.ssr-tools{display:flex;align-items:center;gap:8px;margin-left:auto}.ssr-lang{display:flex;align-items:center;gap:5px;color:#6b6455}.ssr-lang select{max-width:7.5rem;border:1px solid #d8d2c4;border-radius:999px;background:transparent;color:inherit;padding:6px 8px;font:inherit;font-size:13px;font-weight:700}.ssr-iconbtn{border:1px solid #d8d2c4;border-radius:999px;background:transparent;color:inherit;width:34px;height:34px;cursor:pointer;font-size:15px;line-height:1}.ssr-session{display:flex;align-items:center;gap:8px}.ssr-btn{border-radius:999px;padding:7px 14px;font-size:13px;font-weight:700;text-decoration:none;white-space:nowrap}.ssr-btn-ghost{border:1px solid #d8d2c4;color:inherit}.ssr-btn-solid{background:#c93a1a;color:#fff}html,body{overflow-x:clip}:focus-visible{outline:2px solid #c93a1a;outline-offset:2px}html[data-theme="dark"] :focus-visible{outline-color:#e0603a}html[data-theme="dark"] .ssr-header{border-color:#f0ede6}html[data-theme="dark"] .ssr-search input,html[data-theme="dark"] .ssr-search button,html[data-theme="dark"] .ssr-lang select,html[data-theme="dark"] .ssr-iconbtn,html[data-theme="dark"] .ssr-btn-ghost{border-color:#4a463d}.md-table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch;margin:0 0 1.4em}.md-table{border-collapse:collapse;width:100%;font-size:15px;line-height:1.7}.md-table th,.md-table td{border:1px solid #d8d2c4;padding:8px 12px;text-align:left;vertical-align:top}.md-table th{background:#f1ede2;font-weight:700}html[data-theme="dark"] .md-table th{background:#262019}.ssr-brand .ssr-logo-light{display:block}.ssr-brand .ssr-logo-dark{display:none}html[data-theme="dark"] .ssr-logo-light{display:none}html[data-theme="dark"] .ssr-logo-dark{display:block}html[data-theme="dark"] .ssr-lang{color:#a89f92}${RAIL_STYLE}</style>`;
+  const ssrBaseStyle = `<style>:root{color-scheme:light dark}body{margin:0 auto;max-width:760px;padding:24px 16px 48px;font-family:"Hiragino Kaku Gothic ProN","Hiragino Sans","Noto Sans JP",system-ui,-apple-system,"Segoe UI",sans-serif;line-height:1.8;color:#26221c;background:#fdfcf9}h1,h2,h3{line-height:1.4}a{color:#7a4b21}img{max-width:100%;height:auto}header img{max-width:80vw}pre,code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}table{border-collapse:collapse}th,td{border:1px solid #d8d2c4;padding:4px 8px}@media (prefers-color-scheme:dark){html:not([data-theme="light"]) body{background:#171512;color:#f0ede6}html:not([data-theme="light"]) main a,html:not([data-theme="light"]) footer a{color:#9aa8d6}html:not([data-theme="light"]) th,html:not([data-theme="light"]) td{border-color:#4a463d}html:not([data-theme="light"]) .ssr-lang{color:#a89f92}html:not([data-theme="light"]) .ssr-logo-light{display:none}html:not([data-theme="light"]) .ssr-logo-dark{display:block}}.ssr-header{border-bottom:2px solid #26221c;margin:-8px 0 20px;padding:10px 0 12px}.ssr-header-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.ssr-brand{display:flex;align-items:center;gap:10px;text-decoration:none;color:inherit;font-weight:700;font-size:19px;line-height:1.2}.ssr-brand img{display:block}.ssr-search{display:flex;flex:1 1 150px;max-width:320px}.ssr-search input{flex:1;min-width:0;border:1px solid #d8d2c4;border-radius:999px 0 0 999px;padding:6px 12px;font:inherit;font-size:14px;background:transparent;color:inherit}.ssr-search button{border:1px solid #d8d2c4;border-left:0;border-radius:0 999px 999px 0;background:transparent;color:inherit;padding:0 12px;cursor:pointer;display:flex;align-items:center}.ssr-tools{display:flex;align-items:center;gap:8px;margin-left:auto}.ssr-lang{display:flex;align-items:center;gap:5px;color:#6b6455}.ssr-lang select{max-width:7.5rem;border:1px solid #d8d2c4;border-radius:999px;background:transparent;color:inherit;padding:6px 8px;font:inherit;font-size:13px;font-weight:700}.ssr-iconbtn{border:1px solid #d8d2c4;border-radius:999px;background:transparent;color:inherit;width:34px;height:34px;cursor:pointer;font-size:15px;line-height:1}.ssr-session{display:flex;align-items:center;gap:8px}.ssr-btn{border-radius:999px;padding:7px 14px;font-size:13px;font-weight:700;text-decoration:none;white-space:nowrap}.ssr-btn-ghost{border:1px solid #d8d2c4;color:inherit}.ssr-btn-solid{background:#c93a1a;color:#fff}html,body{overflow-x:clip}:focus-visible{outline:2px solid #c93a1a;outline-offset:2px}html[data-theme="dark"] :focus-visible{outline-color:#e0603a}html[data-theme="dark"] .ssr-header{border-color:#f0ede6}html[data-theme="dark"] .ssr-search input,html[data-theme="dark"] .ssr-search button,html[data-theme="dark"] .ssr-lang select,html[data-theme="dark"] .ssr-iconbtn,html[data-theme="dark"] .ssr-btn-ghost{border-color:#4a463d}.md-table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch;margin:0 0 1.4em}.md-table{border-collapse:collapse;width:100%;font-size:15px;line-height:1.7}.md-table th,.md-table td{border:1px solid #d8d2c4;padding:8px 12px;text-align:left;vertical-align:top}.md-table th{background:#f1ede2;font-weight:700}html[data-theme="dark"] .md-table th{background:#262019}.key-points{border:1px solid #d8d2c4;border-radius:12px;background:#f4f1ea;padding:16px 18px 6px;margin:24px 0}.key-points h2{display:flex;align-items:center;gap:8px;font-size:16px;margin:0 0 10px}.key-points ul{list-style:none;margin:0;padding:0}.key-points li{display:flex;gap:9px;align-items:flex-start;font-size:15px;line-height:1.7;margin:0 0 10px}.key-points .kp-check{flex:0 0 auto;margin-top:6px;color:#2e9e5b}html[data-theme="dark"] .key-points{background:#262019;border-color:#4a463d}@media (prefers-color-scheme:dark){html:not([data-theme="light"]) .key-points{background:#262019;border-color:#4a463d}}.ssr-brand .ssr-logo-light{display:block}.ssr-brand .ssr-logo-dark{display:none}html[data-theme="dark"] .ssr-logo-light{display:none}html[data-theme="dark"] .ssr-logo-dark{display:block}html[data-theme="dark"] .ssr-lang{color:#a89f92}${RAIL_STYLE}</style>`;
   const customCss = requestSsrStorage.getStore()?.customCss ?? "";
   const ssrFonts = ssrFontPresentation(requestSsrStorage.getStore()?.fonts, requestSsrStorage.getStore()?.ownerPaid ?? false);
   const uiLangCode = opts.uiLang ?? PLATFORM_LANG;
@@ -69299,6 +69418,29 @@ function ssrVerificationBoxHtml(a, visibleBody, uiLang) {
     parts.push(`          <p style="font-size:13px;margin:10px 0 0"><strong>${escapeHtml(ssrT(uiLang, "verifyRetrievedLabel"))}</strong>${colon}${escapeHtml(v.retrieved.join(joiner))}</p>`);
   }
   parts.push(`          <p style="font-size:13px;margin:6px 0 0"><strong>${escapeHtml(ssrT(uiLang, "lastUpdated"))}</strong>${colon}${escapeHtml(ssrFmtDate(modifiedDate, uiLang))}</p>`, `        </section>`);
+  return parts.join(`
+`) + `
+`;
+}
+function ssrKeyPointsHtml(a, uiLang) {
+  let points = [];
+  try {
+    points = sanitizeKeyPoints(JSON.parse(a.keyPoints || "[]"));
+  } catch {
+    points = [];
+  }
+  if (!points.length)
+    return "";
+  const checkSvg = `<svg class="kp-check" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.5 8.5l3.5 3.5 7-8" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  const noteSvg = `<svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true"><rect x="3" y="2.5" width="14" height="15" rx="2" stroke="currentColor" stroke-width="1.6"/><path d="M6.5 7h7M6.5 10.5h7M6.5 14h4.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>`;
+  const parts = [
+    `        <section class="key-points" aria-label="${escapeHtml(ssrT(uiLang, "keyPointsTitle"))}">`,
+    `          <h2>${noteSvg}<span>${escapeHtml(ssrT(uiLang, "keyPointsTitle"))}</span></h2>`,
+    `          <ul>`,
+    ...points.map((p) => `            <li>${checkSvg}<span>${escapeHtml(p)}</span></li>`),
+    `          </ul>`,
+    `        </section>`
+  ];
   return parts.join(`
 `) + `
 `;
@@ -72299,6 +72441,7 @@ ${approvedComments.map((c) => `          <div>
           ogImageOverride = `${site.base}/blobs/${key}`;
       }
       const verifyBoxHtml = ssrVerificationBoxHtml(a, visibleBody, uiLang);
+      const keyPointsHtml = ssrKeyPointsHtml(a, uiLang);
       const setlistCardHtml = isSetlistArticle(a) ? `        <p><a href="/card/${encodeURIComponent(a.slug)}.svg" download>${ssrT(uiLang, "shareCardDownload")}</a></p>
 ` : "";
       const csvTables = isDbTypeArticle(a) ? extractMarkdownTables(visibleBody) : [];
@@ -72323,7 +72466,7 @@ ${site.blog && site.blog.slug !== LEGACY_BLOG_SLUG ? ssrBlogIdentity(site.blog, 
         <h1>${escapeHtml(a.title)}</h1>
         <p>${escapeHtml(a.subtitle)}</p>
 ${bylineHtml}
-${fallbackNoticeHtml}${adSlotHtml(adSlots.top, "top")}${renderArticleBody(visibleBody, mediaUrls, !site.blog || site.blog.slug === LEGACY_BLOG_SLUG || site.blog.linkTrusted, true, pollDefs.length ? { articleId: a.id, states: pollStates } : null, { seen: 0 }, adSlots.inline, uiLang)}
+${fallbackNoticeHtml}${adSlotHtml(adSlots.top, "top")}${keyPointsHtml}${renderArticleBody(visibleBody, mediaUrls, !site.blog || site.blog.slug === LEGACY_BLOG_SLUG || site.blog.linkTrusted, true, pollDefs.length ? { articleId: a.id, states: pollStates } : null, { seen: 0 }, adSlots.inline, uiLang)}
 ${paywallHtml}
 ${adSlotHtml(adSlots.bottom, "bottom")}${adSlotHtml(adSlots.sidebar, "sidebar")}${tagsHtml}${attachmentsHtml}
 ${verifyBoxHtml}${setlistCardHtml}${csvLinksHtml}${likeHtml}
