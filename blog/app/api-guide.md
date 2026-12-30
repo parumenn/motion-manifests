@@ -29,6 +29,7 @@
 | excerpt | string | | 抜粋（500文字まで）。省略時は本文から自動生成（有料記事では空になります。下記参照） |
 | category | string | | カテゴリ名（既定「未分類」） |
 | tags | string[] | | タグ（各50文字まで、最大20件） |
+| keyPoints | string[] | | 「この記事のポイント」ボックス（最大3件、各40文字まで）。記事ページの冒頭にチェック付き箇条書きで表示されます。長い文にせず、1行で短く書いてください。省略時・空配列ではボックスは表示されません |
 | publish | boolean | | true で即時公開、false（既定）で下書き |
 | featured | boolean | | おすすめ記事フラグ |
 | coverKey | string | | カバー画像。`media:<メディアID>` または `url:https://...` 形式 |
@@ -139,7 +140,7 @@
 
 引数: `{ apiKey, id }` または `{ apiKey, blogSlug, slug, lang? }`（lang を指定すると、その言語版を返します）。
 
-戻り値: `{ article: { id, blogId, blogSlug, slug, title, subtitle, body, excerpt, category, tags, status, featured, coverKey, series, seriesOrder, paid, paidUrl, noindex, visibility, scheduledAt, publishedAt, createdAt, updatedAt, url, attachments, edition } }`。
+戻り値: `{ article: { id, blogId, blogSlug, slug, title, subtitle, body, excerpt, category, tags, keyPoints, status, featured, coverKey, series, seriesOrder, paid, paidUrl, noindex, visibility, scheduledAt, publishedAt, createdAt, updatedAt, url, attachments, edition } }`。
 
 - `body` は**全文・無加工**です。有料記事でも、有料部分を含む全文が返ります（自分の記事だからです）。
 - `edition` は `{ lang, groupId, isDefault, editions: [{ articleId, lang, slug, status }] }` で、グループ内の全言語版が分かります。
@@ -152,11 +153,11 @@
 
 ### apiUpdateArticle（記事の更新）
 
-引数: `{ apiKey, id, slug?, title?, subtitle?, body?, excerpt?, category?, tags?, coverKey?, series?, seriesOrder?, featured?, status?, scheduledAt?, paid?, paidUrl?, noindex?, visibility?, accessPassword?, ogTitle?, ogDescription?, ogImageKey? }`。
+引数: `{ apiKey, id, slug?, title?, subtitle?, body?, excerpt?, category?, tags?, keyPoints?, coverKey?, series?, seriesOrder?, featured?, status?, scheduledAt?, paid?, paidUrl?, noindex?, visibility?, accessPassword?, ogTitle?, ogDescription?, ogImageKey? }`。
 
 - **マージ方式（merge）です**: 省略したフィールドは**現在の保存値のまま**変わりません。公開後の手直しが主な用途なので、「本文だけ送って1段落直す」「カバーだけ送って差し替える」がそのままできます。タイトル・タグ・カテゴリ・有料設定など、送らなかったものは一切リセットされません（抜粋も同様で、本文だけ直しても手書きの抜粋は保持されます）。
 - **推奨フロー**: まず apiGetArticle で現在の記事を取得し、変更したいフィールドだけ書き換えて apiUpdateArticle に送ります。これが標準の編集パターンです。
-- 明示的に**空にする**こともできます（エディタの保存と同じ意味づけです）: `subtitle: ""` / `coverKey: ""` / `series: ""` / `paidUrl: ""` / `ogTitle: ""` 等の空文字でクリア、`tags: []` でタグを全消去、`excerpt: ""` は抜粋を本文から自動生成し直します。タイトルとカテゴリは空にできません。
+- 明示的に**空にする**こともできます（エディタの保存と同じ意味づけです）: `subtitle: ""` / `coverKey: ""` / `series: ""` / `paidUrl: ""` / `ogTitle: ""` 等の空文字でクリア、`tags: []` でタグを全消去、`keyPoints: []` でポイントボックスを消去、`excerpt: ""` は抜粋を本文から自動生成し直します。タイトルとカテゴリは空にできません。
 - Webエディタの保存と**同一の保存処理**を通ります: 更新前の版はリビジョン履歴に自動保存され、有料境界に基づく抜粋の再計算、日付の整合（公開日が未来にならない）もエディタと同一です。
 - ステータス遷移: `status: "published"` で即時公開、`"draft"` で下書きに戻す、`"scheduled"` + `scheduledAt` で予約投稿（**有料プラン限定**。無料では 403「APIからの予約投稿は有料プランで利用できます」）。`scheduledAt: null` を渡すと予約を取り消して下書きに戻ります。`status` と `scheduledAt` を**両方省略すると公開状態は一切変わりません**。有料ゲートがかかるのは「新しい scheduledAt を実際に設定するとき」だけです（予約済み記事の本文だけを直す場合にはかかりません）。**公開状態と `featured` は記事単位です**: どの言語版の id に送っても、記事の全言語版が同時に同じ状態になります（§2.5 のモデル）。本文・タイトルなどの内容フィールドは言語版ごとのままです。
 - 有料設定（`paid` / `paidUrl`）はこのAPIで変更できます。本文中の `<!-- paid -->` が有料境界です。
