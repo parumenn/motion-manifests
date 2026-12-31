@@ -68442,24 +68442,56 @@ async function portalSettings() {
   return out;
 }
 var announcementsCache = null;
-async function activeAnnouncementsJson() {
+async function activeAnnouncements() {
   if (announcementsCache && Date.now() - announcementsCache.at < 30000) {
-    return announcementsCache.json;
+    return announcementsCache.rows;
   }
-  let json = "[]";
+  let rows = [];
   try {
     const now = new Date;
-    const rows = await db.select().from(announcements).orderBy(desc(announcements.id));
-    json = JSON.stringify(rows.filter((a) => a.publishedAt !== null && a.publishedAt.getTime() <= now.getTime() && (a.expiresAt === null || a.expiresAt.getTime() > now.getTime())).slice(0, 5).map((a) => ({
+    const all = await db.select().from(announcements).orderBy(desc(announcements.id));
+    rows = all.filter((a) => a.publishedAt !== null && a.publishedAt.getTime() <= now.getTime() && (a.expiresAt === null || a.expiresAt.getTime() > now.getTime())).slice(0, 5).map((a) => ({
       id: a.id,
       title: a.title,
       body: a.body,
       linkUrl: a.linkUrl ?? "",
       publishedAt: a.publishedAt.toISOString()
-    }))).replace(/</g, "\\u003c");
+    }));
   } catch {}
-  announcementsCache = { at: Date.now(), json };
-  return json;
+  announcementsCache = { at: Date.now(), rows };
+  return rows;
+}
+async function activeAnnouncementsJson() {
+  const rows = await activeAnnouncements();
+  return JSON.stringify(rows).replace(/</g, "\\u003c");
+}
+function ssrLinkifiedBody(body) {
+  return body.split(/(https?:\/\/[^\s<>"']+)/g).map((part) => {
+    if (!/^https?:\/\//.test(part))
+      return escapeHtml(part);
+    const trail = part.match(/[\u3002\u3001\uFF0C\uFF09\u300D\u300F\u3011\u3015>]+$/)?.[0] ?? "";
+    const url = trail ? part.slice(0, -trail.length) : part;
+    return `<a href="${escapeHtml(url)}" class="font-bold text-[var(--accent)] underline" target="_blank" rel="noopener noreferrer">${escapeHtml(url)}</a>${escapeHtml(trail)}`;
+  }).join("");
+}
+async function ssrAnnouncementCardsHtml(lang) {
+  const rows = await activeAnnouncements();
+  if (rows.length === 0)
+    return "";
+  const label = escapeHtml(ssrT(lang, "announcementLabel"));
+  const detail = escapeHtml(ssrT(lang, "announcementDetail"));
+  const cards = rows.map((a) => {
+    const inner = a.linkUrl ? `<a href="${escapeHtml(a.linkUrl)}" class="block"><p class="font-bold">${escapeHtml(a.title)}</p>${a.body ? `<p class="mt-0.5 whitespace-pre-wrap text-sm leading-relaxed text-[var(--dim)]">${escapeHtml(a.body)}</p>` : ""}<p class="mt-1 text-sm font-bold text-[var(--accent)] underline">${detail} \u2192</p></a>` : `<p class="font-bold">${escapeHtml(a.title)}</p><p class="mt-0.5 whitespace-pre-wrap text-sm leading-relaxed text-[var(--dim)]">${ssrLinkifiedBody(a.body)}</p>`;
+    return `      <div role="status" class="flex items-start gap-3 rounded-lg border-2 border-[var(--accent)] bg-[var(--surface)] px-4 py-3">
+        <span class="mt-0.5 shrink-0 rounded-full bg-[var(--accent)] px-2.5 py-0.5 text-xs font-bold text-[var(--on-accent)]">${label}</span>
+        <div class="min-w-0 flex-1">${inner}</div>
+      </div>`;
+  }).join(`
+`);
+  return `      <div class="mb-6 space-y-2">
+${cards}
+      </div>
+`;
 }
 var LIVE_HUB_URL = "https://live-setlist-ticket.parumenn.com/";
 var BUILTIN_BANNER_WINDOWS = [
@@ -70108,7 +70140,8 @@ ${spots}
 ${featured}
       </ul>
 ` : "";
-  return `      <h1>${escapeHtml(name)}</h1>
+  const annHtml = await ssrAnnouncementCardsHtml(lang);
+  return `${annHtml}      <h1>${escapeHtml(name)}</h1>
       <p>${escapeHtml(portalDescriptionFor(description || info.description, lang))}</p>
 ${featuredHtml}${spotsHtml}${campaignActiveSync() ? `      <h2>${ssrT(lang, "campaignFooterCta")}</h2>
       <p><a href="${PORTAL_BASE}/campaign/parukichi-stamp">${ssrT(lang, "campaignFooterCta")}</a></p>
@@ -70306,8 +70339,9 @@ async function ssrHomeHtml(blogId, site, lang = PLATFORM_LANG) {
         }
       }
     }
+    const annHtml = await ssrAnnouncementCardsHtml(lang);
     const html = `<div>
-      ${site.blog && site.blog.slug !== LEGACY_BLOG_SLUG ? ssrBlogIdentity(site.blog, identityMediaKeys, false, lang) : `<h1>${escapeHtml(ssrSiteTitle(site, lang))}</h1>`}
+${annHtml}      ${site.blog && site.blog.slug !== LEGACY_BLOG_SLUG ? ssrBlogIdentity(site.blog, identityMediaKeys, false, lang) : `<h1>${escapeHtml(ssrSiteTitle(site, lang))}</h1>`}
       <nav aria-label="${escapeHtml(ssrT(lang, "categories"))}">
         <h2>${ssrT(lang, "categories")}</h2>
         <ul>
