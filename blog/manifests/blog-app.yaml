@@ -86,7 +86,7 @@ spec:
         app: blog-app
       annotations:
         # server.mjs を差し替えたらこの値を更新して Pod をロールさせる（値は blog/server/server.mjs の sha256 先頭16桁）
-        blog/src-sha256: 1ed34fcd4e42f651
+        blog/src-sha256: f45009518230c8b1
         # クライアントバンドルだけ差し替えたときも Pod をロールさせる（値は blog/app/assets の JS バンドルの sha256 先頭16桁。SPA の index.html はサーバがメモリにキャッシュするため）
         blog/client-sha256: 21bd3eee86ec8787
     spec:

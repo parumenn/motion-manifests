@@ -68390,9 +68390,8 @@ function escapeHtml(s) {
 }
 function headExtras(extra = "") {
   return [
-    `<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-${ADSENSE_CLIENT}" crossorigin="anonymous"></script>`,
-    `<script async src="https://www.googletagmanager.com/gtag/js?id=${GA4_ID}"></script>`,
-    `<script nonce="${cspNonceSync()}">window.dataLayer = window.dataLayer || []; function gtag(){dataLayer.push(arguments);} gtag('js', new Date()); gtag('config', '${GA4_ID}');</script>`,
+    `<script nonce="${cspNonceSync()}">window.__PARUMENN_ADS_DEFERRED__="ca-${ADSENSE_CLIENT}";(function(){var done=false;function go(){if(done)return;done=true;var s=document.createElement("script");s.async=true;s.src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-${ADSENSE_CLIENT}";s.crossOrigin="anonymous";document.head.appendChild(s);}["scroll","pointerdown","keydown","touchstart"].forEach(function(t){window.addEventListener(t,go,{once:true,passive:true});});function arm(){setTimeout(go,3500);}if(document.readyState==="complete"){arm();}else{window.addEventListener("load",arm);}})();</script>`,
+    `<script nonce="${cspNonceSync()}">(function(){var done=false;function inject(){if(done)return;done=true;if(document.getElementById("ga4-script"))return;var s=document.createElement("script");s.id="ga4-script";s.async=true;s.src="https://www.googletagmanager.com/gtag/js?id=${GA4_ID}";document.head.appendChild(s);var inl=document.createElement("script");inl.nonce="${cspNonceSync()}";inl.textContent="window.dataLayer = window.dataLayer || []; function gtag(){dataLayer.push(arguments);} gtag('js', new Date()); gtag('config', '${GA4_ID}');";document.head.appendChild(inl);}["scroll","pointerdown","keydown","touchstart"].forEach(function(t){window.addEventListener(t,inject,{once:true,passive:true});});function arm(){setTimeout(inject,3500);}if(document.readyState==="complete"){arm();}else{window.addEventListener("load",arm);}})();</script>`,
     extra
   ].join(`
     `);
