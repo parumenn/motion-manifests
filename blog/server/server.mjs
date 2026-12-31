@@ -70250,7 +70250,7 @@ function spaHeadFor(resolution, site, noindex, lang = PLATFORM_LANG, mediaKeys) 
         "@context": "https://schema.org",
         "@graph": [
           {
-            "@type": "Organization",
+            "@type": PLATFORM_ORG_TYPE,
             "@id": PLATFORM_ORG_ID,
             name: PLATFORM_ORG_NAME,
             url: `${PORTAL_BASE}/`,
@@ -70286,7 +70286,7 @@ function spaHeadFor(resolution, site, noindex, lang = PLATFORM_LANG, mediaKeys) 
       description,
       inLanguage: lang,
       publisher: {
-        "@type": "Organization",
+        "@type": PLATFORM_ORG_TYPE,
         "@id": PLATFORM_ORG_ID,
         name: PLATFORM_ORG_NAME,
         url: `${PORTAL_BASE}/`,
@@ -70580,6 +70580,7 @@ ${perBlog}
 }
 var PORTAL_BASE = "https://blog.parumenn.com";
 var PLATFORM_ORG_NAME = "\u3071\u308B\u3081\u3093\u30D7\u30EC\u30B9";
+var PLATFORM_ORG_TYPE = ["Organization", "NewsMediaOrganization"];
 var PLATFORM_ORG_ID = `${PORTAL_BASE}/#organization`;
 var PLATFORM_ORG_LOGO_URL = `${PORTAL_BASE}/logo.svg`;
 var PORTAL_OG_IMAGE_URL = `${PORTAL_BASE}/og-default.png`;
@@ -72385,7 +72386,7 @@ ${approvedComments.map((c) => `          <div>
         authorLd.sameAs = [`https://x.com/${articleXHandle}`];
       }
       const publisherLd = {
-        "@type": "Organization",
+        "@type": PLATFORM_ORG_TYPE,
         "@id": PLATFORM_ORG_ID,
         name: PLATFORM_ORG_NAME,
         url: `${PORTAL_BASE}/`,
