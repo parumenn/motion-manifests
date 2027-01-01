@@ -1426,6 +1426,12 @@ loadAuthInfo();
 const ANA_START = '2026-11-29';
 const ANA_COLORS = { kokonyasu: '#B07B4F', mugi: '#BC6A86', nemu: '#555555', soruto: '#C96A28', tsuku: '#CE5F88', siromiya: '#C9A227', otel: '#3E5C76', crache: '#7A8F6E', romu: '#6FA287', yusakura: '#8A6FA8', biyori: '#8A6FA8', yoi: '#A83E32', nico: '#2F4858' };
 const anaColor = slug => ANA_COLORS[slug] || '#5B4636';
+// フォロワーグラフの表示から除外するアカウント（2027-01-01 指示）
+// しろみや（muse5 / siromiya_555）と ほーむどあ（muse7 / crache_777）はアカウント停止が確定したため、
+// グラフ系列・凡例・比較対象の選択肢からのみ外す。分析データ自体（日次データ表・報告状況・目標・CSV）は保持する。
+// 表示を戻すときは、この配列を空にするだけでよい（データ削除はしていない）。
+const ANA_GRAPH_EXCLUDED_SLUGS = ['siromiya', 'crache'];
+const anaGraphAccounts = () => anaAccounts().filter(a => !ANA_GRAPH_EXCLUDED_SLUGS.includes(a.slug));
 const anaEsc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 let anaData = null;
 let anaDataKey = '';
@@ -1478,7 +1484,7 @@ function anaCustomSet() {
   return anaSelCustom;
 }
 function anaSelected() {
-  const all = anaAccounts();
+  const all = anaGraphAccounts();
   if (anaSelMode === 'custom') { const set = anaCustomSet(); return all.filter(a => set.has(a.slug) && !anaHidden[a.slug]); }
   if (anaSelMode === 'all') return all.filter(a => !anaHidden[a.slug]);
   return all;
@@ -1507,10 +1513,10 @@ function anaViewPoints(acct, metric) {
   }
   return out;
 }
-function anaTotalRaw(metric) {
+function anaTotalRaw(metric, accts) {
   const { from, to } = anaRange();
   const dates = anaDates(from, to);
-  const maps = anaAccounts().map(a => anaPoints(a, metric));
+  const maps = (accts || anaAccounts()).map(a => anaPoints(a, metric));
   const last = maps.map(() => null);
   const out = [];
   for (const d of dates) {
@@ -1521,7 +1527,7 @@ function anaTotalRaw(metric) {
   return out;
 }
 function anaTotalPoints(metric) {
-  const raw = anaTotalRaw(metric);
+  const raw = anaTotalRaw(metric, anaGraphAccounts());
   if (anaView === 'raw') return raw;
   const out = [];
   for (let i = 1; i < raw.length; i++) {
@@ -1533,7 +1539,7 @@ function anaTotalPoints(metric) {
 function anaChartSeries() {
   const list = [];
   if (anaSelMode === 'total') {
-    list.push({ slug: '__total', name: '合計', color: '#5B4636', points: anaTotalPoints('followers'), posts: anaAccounts().flatMap(a => a.posts_in_period || []), acct: null });
+    list.push({ slug: '__total', name: '合計', color: '#5B4636', points: anaTotalPoints('followers'), posts: anaGraphAccounts().flatMap(a => a.posts_in_period || []), acct: null });
     return list;
   }
   for (const a of anaSelected()) {
@@ -1795,7 +1801,7 @@ function renderAnalytics() {
 <div class="ana-row"><span class="ana-label">アカウント</span><div class="seg">${modeDefs.map(([k, l]) => `<button type="button" data-anamode="${k}" class="${anaSelMode === k ? 'active' : ''}">${l}</button>`).join('')}</div></div>`;
   if (anaSelMode === 'custom') {
     const set = anaCustomSet();
-    html += `<div class="ana-row"><span class="ana-label">比較対象</span>${anaAccounts().map(a => `<label class="ana-chip"><input type="checkbox" data-anacustom="${a.slug}" ${set.has(a.slug) ? 'checked' : ''}><span class="dot" style="background:${anaColor(a.slug)}"></span>${anaEsc(a.name)}</label>`).join('')}</div>`;
+    html += `<div class="ana-row"><span class="ana-label">比較対象</span>${anaGraphAccounts().map(a => `<label class="ana-chip"><input type="checkbox" data-anacustom="${a.slug}" ${set.has(a.slug) ? 'checked' : ''}><span class="dot" style="background:${anaColor(a.slug)}"></span>${anaEsc(a.name)}</label>`).join('')}</div>`;
   }
   html += `<div class="ana-row"><span class="ana-label">期間</span><div class="seg">${presetDefs.map(([k, l]) => `<button type="button" data-anapreset="${k}" class="${anaPreset === k ? 'active' : ''}">${l}</button>`).join('')}</div></div>`;
   if (anaPreset === 'custom') {
@@ -1837,7 +1843,7 @@ function renderAnalytics() {
   // 凡例（表示ON/OFF）
   const legend = document.getElementById('anaLegend');
   if (legend && anaSelMode !== 'total') {
-    const scope = anaSelMode === 'custom' ? anaAccounts().filter(a => anaCustomSet().has(a.slug)) : anaAccounts();
+    const scope = anaSelMode === 'custom' ? anaGraphAccounts().filter(a => anaCustomSet().has(a.slug)) : anaGraphAccounts();
     legend.innerHTML = scope.map(a => `<button type="button" class="ana-leg${anaHidden[a.slug] ? ' off' : ''}" data-analeg="${a.slug}"><span class="dot" style="background:${anaColor(a.slug)}"></span>${anaEsc(a.name)}</button>`).join('');
     legend.querySelectorAll('[data-analeg]').forEach(b => b.addEventListener('click', () => {
       const slug = b.getAttribute('data-analeg');
