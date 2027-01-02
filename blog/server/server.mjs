@@ -2127,6 +2127,7 @@ __export(exports_schema, {
   adminSessions: () => adminSessions,
   announcements: () => announcements,
   articleAttachments: () => articleAttachments,
+  articleIndexableMarks: () => articleIndexableMarks,
   articleLikes: () => articleLikes,
   articleRevisions: () => articleRevisions,
   articleUnlocks: () => articleUnlocks,
@@ -30380,6 +30381,7 @@ var blogs = sqliteTable("blogs", {
   fontHeading: text("font_heading").notNull().default(""),
   fontBody: text("font_body").notNull().default(""),
   indexable: integer("indexable", { mode: "boolean" }).notNull().default(false),
+  indexableEditionLangs: text("indexable_edition_langs").notNull().default("[]"),
   linkTrusted: integer("link_trusted", { mode: "boolean" }).notNull().default(false),
   status: text("status", { enum: ["active", "suspended"] }).notNull().default("active"),
   customCss: text("custom_css").notNull().default(""),
@@ -30682,6 +30684,12 @@ var hubNoindexMarks = sqliteTable("hub_noindex_marks", {
   primaryKey({ columns: [t.blogId, t.kind, t.key] }),
   index("hub_noindex_marks_reason").on(t.reason)
 ]);
+var articleIndexableMarks = sqliteTable("article_indexable_marks", {
+  articleId: integer("article_id").primaryKey(),
+  reason: text("reason").notNull(),
+  appliedAt: integer("applied_at", { mode: "timestamp_ms" }).notNull(),
+  note: text("note").notNull().default("")
+}, (t) => [index("article_indexable_marks_reason").on(t.reason)]);
 
 // src/actions.ts
 var requestIpStorage = new AsyncLocalStorage;
@@ -31979,6 +31987,44 @@ async function editionsOfGroup(ctx, row) {
       return 1;
     return articleLangOf(a).localeCompare(articleLangOf(b));
   });
+}
+function blogIndexableEditionLangs(blog) {
+  if (!blog?.indexableEditionLangs)
+    return [];
+  try {
+    const v = JSON.parse(blog.indexableEditionLangs);
+    if (!Array.isArray(v))
+      return [];
+    return v.filter((x) => typeof x === "string" && !!languageDef(x) && x !== PLATFORM_LANG);
+  } catch {
+    return [];
+  }
+}
+function editionIndexableByBlog(blog, a) {
+  if (isDefaultEdition(a))
+    return false;
+  return blogIndexableEditionLangs(blog).includes(articleLangOf(a));
+}
+async function articleIndexableMarkIds(ctx) {
+  try {
+    const db = ctx.db();
+    const rows = await db.select().from(articleIndexableMarks);
+    return new Set(rows.map((r) => r.articleId));
+  } catch {
+    return new Set;
+  }
+}
+function isIndexableEdition(blog, a, markIds) {
+  if (!a.noindex)
+    return true;
+  if (markIds.has(a.id))
+    return true;
+  return editionIndexableByBlog(blog, a);
+}
+function isSitemapListedEdition(blog, a, markIds) {
+  if (isDefaultEdition(a))
+    return !a.noindex;
+  return markIds.has(a.id) || editionIndexableByBlog(blog, a);
 }
 function pickGroupRepresentatives(rows, displayLang) {
   const want = displayLang && languageDef(displayLang) ? displayLang : null;
@@ -36788,17 +36834,33 @@ Disallow: /`
         };
       }
       const rows = allLive.filter((a) => isDefaultEdition(a));
+      const indexableMarks = await articleIndexableMarkIds(ctx);
+      const editionsByGroup = new Map;
+      for (const a of allLive) {
+        const g = articleGroupIdOf(a);
+        const arr = editionsByGroup.get(g);
+        if (arr)
+          arr.push(a);
+        else
+          editionsByGroup.set(g, [a]);
+      }
       const urls = rows.flatMap((d) => {
         if (d.noindex)
           return [];
-        const lastmod = clampedModified(d).toISOString().slice(0, 10);
-        const alternates = `    <xhtml:link rel="alternate" hreflang="x-default" href="${escapeXml(base + articlePathOf(d))}" />`;
-        return [
-          `  <url>
-    <loc>${escapeXml(base + articlePathOf(d))}</loc>
-    <lastmod>${lastmod}</lastmod>
+        const members = (editionsByGroup.get(articleGroupIdOf(d)) ?? [d]).filter((e) => isSitemapListedEdition(blog, e, indexableMarks));
+        const alternates = members.length > 1 ? [
+          ...members.map((e) => `    <xhtml:link rel="alternate" hreflang="${articleLangOf(e)}" href="${escapeXml(base + articlePathOf(e))}" />`),
+          `    <xhtml:link rel="alternate" hreflang="x-default" href="${escapeXml(base + articlePathOf(d))}" />`
+        ].join(`
+`) : `    <xhtml:link rel="alternate" hreflang="x-default" href="${escapeXml(base + articlePathOf(d))}" />`;
+        const entry = (a) => `  <url>
+    <loc>${escapeXml(base + articlePathOf(a))}</loc>
+    <lastmod>${clampedModified(a).toISOString().slice(0, 10)}</lastmod>
 ${alternates}
-  </url>`
+  </url>`;
+        return [
+          entry(d),
+          ...members.filter((e) => !isDefaultEdition(e)).map(entry)
         ];
       }).join(`
 `);
@@ -69879,7 +69941,9 @@ async function portalSeoFiles() {
     const blogRows = await db.select().from(blogs);
     const eligibleBlogs = blogRows.filter((b) => b.status === "active" && !b.deletedAt && (b.indexable || b.slug === LEGACY_BLOG_SLUG));
     const eligibleIds = new Set(eligibleBlogs.map((b) => b.id));
+    const blogById = new Map(eligibleBlogs.map((b) => [b.id, b]));
     const baseByBlog = new Map(eligibleBlogs.map((b) => [b.id, baseForBlog(b)]));
+    const indexableMarks = await articleIndexableMarkIds(ctx);
     const live = (await db.select().from(articles).where(eq(articles.status, "published"))).filter((a) => eligibleIds.has(a.blogId ?? 1) && isPublicLiveRow(a));
     const byGroup = new Map;
     for (const a of live) {
@@ -69893,11 +69957,21 @@ async function portalSeoFiles() {
       const def = members.find((m) => isDefaultEdition(m)) ?? members.find((m) => m.id === (m.groupId ?? m.id)) ?? members[0];
       if (!isDefaultEdition(def) || def.noindex)
         continue;
-      const alternates = `    <xhtml:link rel="alternate" hreflang="x-default" href="${xmlEscape(`${baseByBlog.get(def.blogId ?? 1) ?? PORTAL_BASE}${articlePathOf(def)}`)}" />`;
+      const defBlog = blogById.get(def.blogId ?? 1) ?? null;
+      const liveMembers = members.filter((m) => isSitemapListedEdition(defBlog, m, indexableMarks));
+      const base = baseByBlog.get(def.blogId ?? 1) ?? PORTAL_BASE;
+      const alternates = liveMembers.length > 1 ? [
+        ...liveMembers.map((m) => `    <xhtml:link rel="alternate" hreflang="${articleLangOf(m)}" href="${xmlEscape(`${base}${articlePathOf(m)}`)}" />`),
+        `    <xhtml:link rel="alternate" hreflang="x-default" href="${xmlEscape(`${base}${articlePathOf(def)}`)}" />`
+      ].join(`
+`) : `    <xhtml:link rel="alternate" hreflang="x-default" href="${xmlEscape(`${base}${articlePathOf(def)}`)}" />`;
       entries.push(`  <url>
-    <loc>${xmlEscape(`${baseByBlog.get(def.blogId ?? 1) ?? PORTAL_BASE}${articlePathOf(def)}`)}</loc>
+    <loc>${xmlEscape(`${base}${articlePathOf(def)}`)}</loc>
 ${alternates}
-  </url>`);
+  </url>`, ...liveMembers.filter((m) => !isDefaultEdition(m)).map((m) => `  <url>
+    <loc>${xmlEscape(`${base}${articlePathOf(m)}`)}</loc>
+${alternates}
+  </url>`));
       const pubDate = def.publishedAt ?? def.createdAt;
       const pubAt = new Date(pubDate).getTime();
       if (pubAt <= newsNow && newsNow - pubAt < 48 * 60 * 60 * 1000) {
@@ -72193,7 +72267,12 @@ async function handleResolvedInner(req, resolution, path, pathLang) {
         } catch {}
       }
     }
-    if (a && a.status === "published" && !a.noindex) {
+    let indexableMarks = new Set;
+    if (a && a.status === "published") {
+      indexableMarks = await articleIndexableMarkIds(ctx);
+    }
+    const aIndexable = a ? isIndexableEdition(site.blog, a, indexableMarks) : false;
+    if (a && a.status === "published" && aIndexable) {
       const uiLang = requestedLang ?? articleLangOf(a);
       const visitor = visitorCookieToken(req);
       let likedByMe = false;
@@ -72476,7 +72555,7 @@ ${approvedComments.map((c) => `          <div>
       let hreflangExtra = "";
       try {
         const editions = await editionsOfGroup(ctx, a);
-        const liveEditions = editions.filter((e) => e.status === "published" && isPublicLiveRow(e) && !e.noindex);
+        const liveEditions = editions.filter((e) => e.status === "published" && isPublicLiveRow(e) && isIndexableEdition(site.blog, e, indexableMarks));
         if (liveEditions.length > 1) {
           const defEd = liveEditions.find((e) => e.id === (e.groupId ?? e.id)) ?? liveEditions[0];
           hreflangExtra = [
@@ -72545,10 +72624,10 @@ ${relatedHtml}
       <script type="application/ld+json">${jsonLdText}</script>`
       }), { headers: { "content-type": "text/html; charset=utf-8" } });
     }
-    if (a && a.status === "published" && a.noindex) {
+    if (a && a.status === "published" && !aIndexable) {
       try {
         const editions = await editionsOfGroup(ctx, a);
-        const indexable = editions.filter((e) => e.status === "published" && isPublicLiveRow(e) && !e.noindex);
+        const indexable = editions.filter((e) => e.status === "published" && isPublicLiveRow(e) && isIndexableEdition(site.blog, e, indexableMarks));
         const target = pickGroupRepresentatives(indexable, resolveSsrUiLang(req, requestedLang))[0] ?? indexable[0];
         if (target && target.id !== a.id) {
           return new Response(null, {
