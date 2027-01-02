@@ -36887,21 +36887,8 @@ ${alternates}
         for (const t of parseTags(a.tags))
           if (!hubMarks.has(`tag:${t}`))
             pushHub(`/tag/${encodeURIComponent(t)}`);
-        if (a.accountId && !hubMarks.has(`author:${a.accountId}`))
-          pushHub(`/author/${a.accountId}`);
       }
-      for (const p of ["/about", "/privacy", "/terms", "/policy", "/takedown", "/contact"]) {
-        pushHub(p);
-      }
-      const monthSeen = new Set;
-      for (const a of rows) {
-        const d = a.publishedAt ?? a.createdAt;
-        const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-        if (!monthSeen.has(key)) {
-          monthSeen.add(key);
-          pushHub(`/archive/${key}`);
-        }
-      }
+      pushHub("/about");
       const sitemap = `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">
   <url>
